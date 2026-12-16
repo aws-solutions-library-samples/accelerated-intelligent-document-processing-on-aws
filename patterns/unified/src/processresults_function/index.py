@@ -10,6 +10,7 @@ import boto3
 from idp_common import s3, utils
 from idp_common.config import get_config
 from idp_common.config.feature_flags import policy_rule_validation_enabled
+from idp_common.config.routing_models import STAGE_POST_EXTRACTION
 from idp_common.docs_service import create_document_service
 from idp_common.document_failure import (
     POSTPROCESSING_STAGE,
@@ -26,6 +27,7 @@ from idp_common.review_queues.routing import (
     review_mode,
     route_for_review,
 )
+from idp_common.review_queues.routing_step import runs_tables_at
 from idp_common.review_queues.statuses import LegacyHitlStatus, normalize_hitl_status
 from idp_common.review_queues.store import create_review_store
 
@@ -322,6 +324,11 @@ def handler(event, context):
         "hitl_triggered": hitl_triggered,
         "rule_validation_enabled": rule_validation_enabled
     }
+    # The state after the section map evaluates routing tables only when the
+    # profile has one there. The key is set only then, so a profile without one
+    # gets the answer it always got and invokes nothing new.
+    if runs_tables_at(document, config, STAGE_POST_EXTRACTION):
+        response["post_extraction_routing"] = True
 
     logger.info(f"Response: {json.dumps(response, default=str)}")
 
