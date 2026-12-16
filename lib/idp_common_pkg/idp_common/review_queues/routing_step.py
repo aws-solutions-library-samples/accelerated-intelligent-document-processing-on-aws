@@ -20,8 +20,10 @@ routing rule placed it. The reason can hold extracted values, so it is stored on
 the review item and never logged.
 
 ``decide`` never raises for a configuration or a document it cannot evaluate: an
-unreviewed document then goes to the Default queue, which is the safe side. A
-storage failure does raise, so the state retries.
+unreviewed document then goes to the Default queue, which is the safe side. That
+includes a table whose engine could not answer (``kie``, when its Lambda is not
+configured, cannot be called or refuses the table), which is logged and counted
+apart (``RoutingEngineErrors``). A storage failure does raise, so the state retries.
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ from idp_common.config.routing_reason import (
 )
 from idp_common.config.routing_validation import REVIEW_RESULT_CHOICES, routing_input
 from idp_common.decision_tables import evaluate
-from idp_common.decision_tables.models import DecisionResult
+from idp_common.decision_tables.models import DecisionResult, EngineError
 from idp_common.decision_tables.sfeel import display_values
 
 from .api_models import RoutingTestResult
@@ -224,6 +226,43 @@ def _metric(name: str, dimensions: Optional[list] = None) -> None:
     from .service import _put_metric
 
     _put_metric(name, dimensions=dimensions)
+
+
+def _log_evaluation_failure(
+    table: RoutingTable, error: Exception, event: str, *, run: bool
+) -> None:
+    """Log why ``table`` was not evaluated, and say when its engine could not answer.
+
+    An engine failure (``EngineError``) is the engine's or its deployment's, not the
+    table's or the document's, so its line carries ``cause=engine``, the engine and the
+    reason (``code``). A run (``run``) logs at ERROR and counts an engine failure in
+    the ``RoutingEngineErrors`` metric, by engine and reason; a test of a table logs
+    at WARNING and counts nothing.
+    """
+    level = logging.ERROR if run else logging.WARNING
+    if isinstance(error, EngineError):
+        logger.log(
+            level,
+            "event=%s cause=engine table=%s engine=%s code=%s error=%s",
+            event,
+            table.id,
+            error.engine,
+            error.code,
+            error,
+            exc_info=run,
+        )
+        if run:
+            _metric(
+                "RoutingEngineErrors",
+                [
+                    {"Name": "Engine", "Value": error.engine},
+                    {"Name": "Code", "Value": error.code},
+                ],
+            )
+        return
+    logger.log(
+        level, "event=%s table=%s error=%s", event, table.id, error, exc_info=run
+    )
 
 
 def _history(
@@ -493,8 +532,8 @@ def test_table(
     try:
         result = evaluate_table(table, built.values)
     except Exception as error:  # noqa: BLE001 — a table that cannot be evaluated
-        logger.warning(
-            "event=routing_test_evaluation_failed table=%s error=%s", table.id, error
+        _log_evaluation_failure(
+            table, error, "routing_test_evaluation_failed", run=False
         )
         # A run places an unreviewed document in the Default queue.
         reason, reason_source = _reason_for(
@@ -711,12 +750,7 @@ def decide(
         outcome_queue = str(result.outputs.get(OUTPUT_QUEUE) or "")
         reason_template = str(result.outputs.get(OUTPUT_REASON) or "")
     except Exception as error:  # noqa: BLE001 — a table or a document it cannot read
-        logger.error(
-            "event=routing_evaluation_failed table=%s error=%s",
-            table.id,
-            error,
-            exc_info=True,
-        )
+        _log_evaluation_failure(table, error, "routing_evaluation_failed", run=True)
         if finalizing and item is not None:
             # The review was just completed: do not hold the document for a
             # second one because the table could not be read.
