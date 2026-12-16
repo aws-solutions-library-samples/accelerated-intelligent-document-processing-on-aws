@@ -2595,6 +2595,10 @@
     "defaultMessage": "Routing Rules",
     "description": "Label of the configuration tab that holds the routing rules of a profile."
   },
+  "configuration.builder.workflowTab": {
+    "defaultMessage": "Workflow",
+    "description": "Label of the configuration tab that draws what happens to a document under the profile."
+  },
   "configuration.layout.backToProfiles": {
     "defaultMessage": "Go to Configuration Profiles",
     "description": "Button, on the error of a missing configuration profile, that opens the list of configuration profiles."
@@ -3234,6 +3238,258 @@
   "configuration.toolsPanel.savingAndActions": {
     "defaultMessage": "<strong>Save changes</strong> persists your edits to an editable version. <strong>Refresh</strong> reloads the saved configuration from the server. Additional actions (Export, Save as default, Restore default (All), and the blueprint syncs of Blueprint mode) are in the <strong>Actions</strong> menu.",
     "description": "Configuration info panel, \"Editing\" list item. Each <strong> phrase is the label of a button or menu on the Configuration page, shown in bold; the names in parentheses are items of the Actions menu."
+  },
+  "configuration.workflow.blueprintDetail": {
+    "defaultMessage": "OCR, classification and extraction",
+    "description": "Under the Blueprint mode step on the Workflow tab, whose name is the AWS service it runs on: the step does OCR, classification and extraction in one."
+  },
+  "configuration.workflow.complete": {
+    "defaultMessage": "Complete",
+    "description": "Last node of the diagram on the Workflow tab: processing of the document is complete."
+  },
+  "configuration.workflow.defaultOutcome": {
+    "defaultMessage": "Default outcome",
+    "description": "Last row of a routing table on the Workflow tab: what happens when no routing rule matches."
+  },
+  "configuration.workflow.defaultOutcomeDetail": {
+    "defaultMessage": "No routing rule matched",
+    "description": "Under the Default outcome row of a routing table on the Workflow tab."
+  },
+  "configuration.workflow.description": {
+    "defaultMessage": "Drawn from the settings on this page. Unsaved changes are included.",
+    "description": "Text under the heading of the Workflow tab."
+  },
+  "configuration.workflow.diagramLabel": {
+    "defaultMessage": "What happens to a document in this profile",
+    "description": "Accessible name of the diagram on the Workflow tab of a configuration profile. Read by screen readers."
+  },
+  "configuration.workflow.disabled": {
+    "defaultMessage": "Disabled",
+    "description": "Under a step, hook, routing table or routing rule on the Workflow tab that is off in this profile."
+  },
+  "configuration.workflow.drawFailed": {
+    "defaultMessage": "The workflow could not be drawn from these settings.",
+    "description": "Error shown in place of the diagram on the Workflow tab when the settings could not be read."
+  },
+  "configuration.workflow.edgeAllMet": {
+    "defaultMessage": "met",
+    "description": "Label of the arrow from the Hold conditions row to the first routing rule on the Workflow tab, taken when the hold conditions are met."
+  },
+  "configuration.workflow.edgeComplete": {
+    "defaultMessage": "Complete",
+    "description": "Label of the arrow from the reviewer's decision on the Workflow tab, taken when the reviewer completes the review."
+  },
+  "configuration.workflow.edgeNoMatch": {
+    "defaultMessage": "no match",
+    "description": "Label of the arrow from a routing rule to the next one on the Workflow tab, taken when the rule does not match."
+  },
+  "configuration.workflow.edgeNoReview": {
+    "defaultMessage": "No review",
+    "description": "Label of the arrow from the Review Routing step to the next step on the Workflow tab, taken by a document that is not held."
+  },
+  "configuration.workflow.edgeOverrides": {
+    "defaultMessage": "Overrides: {keys}",
+    "description": "Label of the arrow from a routing rule back to the step a document is processed again from, on the Workflow tab. {keys} lists the settings the run changes, such as extraction.model."
+  },
+  "configuration.workflow.edgeProfile": {
+    "defaultMessage": "Profile {profile}",
+    "description": "Label of the arrow from a routing rule back to the step a document is processed again from, on the Workflow tab. {profile} is the configuration profile the run uses."
+  },
+  "configuration.workflow.edgeProfileOverrides": {
+    "defaultMessage": "Profile {profile}, overrides: {keys}",
+    "description": "Label of the arrow from a routing rule back to the step a document is processed again from, on the Workflow tab. {profile} is the configuration profile the run uses; {keys} lists the settings it changes."
+  },
+  "configuration.workflow.edgeReject": {
+    "defaultMessage": "Reject",
+    "description": "Label of the arrow from the reviewer's decision to Rejected on the Workflow tab."
+  },
+  "configuration.workflow.edgeRunAgain": {
+    "defaultMessage": "Policy rules and routing run again",
+    "description": "Label of the arrow from Apply Review Changes back up to policy rule validation on the Workflow tab."
+  },
+  "configuration.workflow.edgeSendBack": {
+    "defaultMessage": "Send back: processed again from classification",
+    "description": "Label of the arrow from the reviewer's decision back to the Classification step on the Workflow tab, in Pipeline mode."
+  },
+  "configuration.workflow.edgeSendBackBlueprint": {
+    "defaultMessage": "Send back: processed again from the beginning",
+    "description": "Label of the arrow from the reviewer's decision back to the first step on the Workflow tab, in Blueprint mode."
+  },
+  "configuration.workflow.everyDocument": {
+    "defaultMessage": "Any document",
+    "description": "Under a routing rule with no conditions on the Workflow tab: the rule matches any document."
+  },
+  "configuration.workflow.firstMatch": {
+    "defaultMessage": "First match decides",
+    "description": "Under a routing table on the Workflow tab: the first routing rule whose conditions hold decides what happens."
+  },
+  "configuration.workflow.forEachSection": {
+    "defaultMessage": "Once per section",
+    "description": "Label of the box around the steps on the Workflow tab that run once for each section of a document."
+  },
+  "configuration.workflow.header": {
+    "defaultMessage": "What happens to a document in this profile",
+    "description": "Heading of the Workflow tab of a configuration profile, above a diagram of the processing steps."
+  },
+  "configuration.workflow.holdDetail": {
+    "defaultMessage": "Review Routing on · Default queue on · not Test Studio",
+    "description": "Second line of the Hold conditions row on the Workflow tab: Review Routing is on in the profile, the Default review queue is on, and the document is not a Test Studio run."
+  },
+  "configuration.workflow.holdOutcome": {
+    "defaultMessage": "Not met → No review",
+    "description": "Right of the Hold conditions row on the Workflow tab: when a hold condition is not met, the document is not reviewed."
+  },
+  "configuration.workflow.holdTitle": {
+    "defaultMessage": "Hold conditions",
+    "description": "First row under the Review Routing step on the Workflow tab: what must hold before any routing rule is tried."
+  },
+  "configuration.workflow.hook": {
+    "defaultMessage": "Hook",
+    "description": "First line of a pipeline hook on the Workflow tab: a Lambda function that runs after a step. Its name, the feature that registered it, follows."
+  },
+  "configuration.workflow.integratedConfidence": {
+    "defaultMessage": "Scored in the extraction call",
+    "description": "Under the Assessment step on the Workflow tab: confidence is scored by the extraction call, with no call of its own."
+  },
+  "configuration.workflow.legendDecision": {
+    "defaultMessage": "Decision",
+    "description": "Legend of the diagram on the Workflow tab: the six-sided shape of a decision, such as a routing table."
+  },
+  "configuration.workflow.legendDisabled": {
+    "defaultMessage": "Disabled",
+    "description": "Legend of the diagram on the Workflow tab, shown while Show disabled is on: the dashed shape of something that is off."
+  },
+  "configuration.workflow.legendHook": {
+    "defaultMessage": "Pipeline hook",
+    "description": "Legend of the diagram on the Workflow tab: the dotted shape of a pipeline hook, a Lambda function that runs after a step."
+  },
+  "configuration.workflow.legendLabel": {
+    "defaultMessage": "Legend",
+    "description": "Accessible name of the legend under the diagram on the Workflow tab. Read by screen readers."
+  },
+  "configuration.workflow.legendQueue": {
+    "defaultMessage": "Review queue",
+    "description": "Legend of the diagram on the Workflow tab: the shape of a review queue."
+  },
+  "configuration.workflow.legendStep": {
+    "defaultMessage": "Step",
+    "description": "Legend of the diagram on the Workflow tab: the shape of a processing step."
+  },
+  "configuration.workflow.notDrawnHeader": {
+    "defaultMessage": "Not drawn",
+    "description": "Heading of the note under the diagram on the Workflow tab that lists hooks and routing tables the diagram leaves out, each with why."
+  },
+  "configuration.workflow.notInBlueprintMode": {
+    "defaultMessage": "{name} follows {step}, a step Blueprint mode does not have, so it does not run.",
+    "description": "Note under the diagram on the Workflow tab of a Blueprint mode profile. {name} is a hook or a routing table; {step} is the name of a Pipeline mode step."
+  },
+  "configuration.workflow.ocr": {
+    "defaultMessage": "OCR",
+    "description": "Name of the OCR step in the diagram on the Workflow tab. OCR is optical character recognition."
+  },
+  "configuration.workflow.ocrBda": {
+    "defaultMessage": "Bedrock Data Automation",
+    "description": "Under the OCR step on the Workflow tab: the step reads text with Amazon Bedrock Data Automation. A product name."
+  },
+  "configuration.workflow.ocrBedrock": {
+    "defaultMessage": "Bedrock model",
+    "description": "Under the OCR step on the Workflow tab: the step reads text with a model on Amazon Bedrock."
+  },
+  "configuration.workflow.ocrNone": {
+    "defaultMessage": "No text, page images only",
+    "description": "Under the OCR step on the Workflow tab: the step reads no text and keeps the page images only."
+  },
+  "configuration.workflow.ocrTextract": {
+    "defaultMessage": "Textract",
+    "description": "Under the OCR step on the Workflow tab: the step reads text with Amazon Textract. A product name."
+  },
+  "configuration.workflow.ocrTextractInsights": {
+    "defaultMessage": "Textract Insights",
+    "description": "Under the OCR step on the Workflow tab: the step reads text with Amazon Textract Insights. A product name."
+  },
+  "configuration.workflow.pageByPage": {
+    "defaultMessage": "Page by page",
+    "description": "Under the Classification step on the Workflow tab: each page is classified in its own call."
+  },
+  "configuration.workflow.placements": {
+    "defaultMessage": "{count, plural, one {At most # placement in a row} other {At most # placements in a row}}",
+    "description": "Under the Review Routing step on the Workflow tab. {count} is how many times in a row a document can be placed in a review queue."
+  },
+  "configuration.workflow.policies": {
+    "defaultMessage": "{count, plural, one {# policy} other {# policies}}",
+    "description": "Under the Policy Rule Validation step on the Workflow tab. {count} is the number of policies of the profile."
+  },
+  "configuration.workflow.postprocessingHook": {
+    "defaultMessage": "Postprocessing hook",
+    "description": "First line of the hook that runs after the last step, on the Workflow tab. Its name follows."
+  },
+  "configuration.workflow.preprocessingHook": {
+    "defaultMessage": "Preprocessing hook",
+    "description": "First line of the hook that runs before the first step, on the Workflow tab. Its name follows."
+  },
+  "configuration.workflow.rejected": {
+    "defaultMessage": "Rejected",
+    "description": "Node of the diagram on the Workflow tab where a document ends when its reviewer rejects it."
+  },
+  "configuration.workflow.reviewQueue": {
+    "defaultMessage": "Review queue",
+    "description": "Under the id of a review queue on the Workflow tab."
+  },
+  "configuration.workflow.reviewer": {
+    "defaultMessage": "Reviewer's decision",
+    "description": "Node of the diagram on the Workflow tab where a reviewer completes, sends back or rejects a held document."
+  },
+  "configuration.workflow.routingTable": {
+    "defaultMessage": "Routing table",
+    "description": "Under a routing table that runs among the hooks of a step, on the Workflow tab. Its name is above."
+  },
+  "configuration.workflow.ruleTitle": {
+    "defaultMessage": "{position, number} · {label}",
+    "description": "A routing rule on the Workflow tab. {position} is its place in the table, from 1; {label} is its name."
+  },
+  "configuration.workflow.showDisabled": {
+    "defaultMessage": "Show disabled",
+    "description": "Checkbox on the Workflow tab that also draws the steps, hooks and routing rules that are off in this profile."
+  },
+  "configuration.workflow.splitThenClassify": {
+    "defaultMessage": "Split, then classify",
+    "description": "Under the Classification step on the Workflow tab: the document is split into sections first, then each section is classified."
+  },
+  "configuration.workflow.toContinue": {
+    "defaultMessage": "→ Continue",
+    "description": "Right of a routing rule that runs among the hooks of a step, on the Workflow tab: a matching document goes on."
+  },
+  "configuration.workflow.toNoReview": {
+    "defaultMessage": "→ No review",
+    "description": "Right of a routing rule of the Review Routing step on the Workflow tab: a matching document is not reviewed."
+  },
+  "configuration.workflow.toOther": {
+    "defaultMessage": "→ {type}",
+    "description": "Right of a routing rule on the Workflow tab, for an action this screen has no name for. {type} is the action type as stored."
+  },
+  "configuration.workflow.toOverride": {
+    "defaultMessage": "→ Change later steps",
+    "description": "Right of a routing rule on the Workflow tab: for a matching document, the settings of the steps that have not run yet are changed."
+  },
+  "configuration.workflow.toQueue": {
+    "defaultMessage": "→ {queue}",
+    "description": "Right of a routing rule on the Workflow tab: a matching document goes to this review queue. {queue} is the queue id."
+  },
+  "configuration.workflow.toRunFrom": {
+    "defaultMessage": "→ Run again from {step}",
+    "description": "Right of a routing rule on the Workflow tab: a matching document is processed again from a step. {step} is the name of the step."
+  },
+  "configuration.workflow.unknownStage": {
+    "defaultMessage": "Routing table {table} runs at {stage}, a point this view does not draw yet.",
+    "description": "Note under the diagram on the Workflow tab. {table} is the id of a routing table; {stage} is its stage as stored."
+  },
+  "configuration.workflow.upload": {
+    "defaultMessage": "Upload",
+    "description": "First node of the diagram on the Workflow tab of a configuration profile: a document is uploaded."
+  },
+  "configuration.workflow.wholePacket": {
+    "defaultMessage": "Whole packet",
+    "description": "Under the Classification step on the Workflow tab: the whole document is classified in one call."
   },
   "discovery.policyGroup.constraint": {
     "defaultMessage": "Up to {maxLength} characters: letters, digits, spaces, underscores, hyphens and dots. Rules are added to the group, never replaced.",

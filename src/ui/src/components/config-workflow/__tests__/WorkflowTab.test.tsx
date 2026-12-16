@@ -1,0 +1,82 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * The Workflow tab draws the profile's form values. A step is a button that says what it
+ * opens. Show disabled is off at first, brings back what is off, and is kept in the
+ * browser. Hooks and tables the drawing leaves out are listed under it.
+ */
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { IntlProvider } from 'react-intl';
+
+import WorkflowTab, { SHOW_DISABLED_STORAGE_KEY } from '../WorkflowTab';
+
+const FORM = {
+  ocr: { backend: 'textract', features: [{ name: 'LAYOUT' }] },
+  classification: { strategy: 'combined', combined: { granularity: 'page', llm: { model: 'us.amazon.nova-2-lite-v1:0' } } },
+  extraction: { model: 'us.anthropic.claude-sonnet-5', confidence: { mode: 'separate', model: 'us.amazon.nova-lite-v1:0' } },
+  summarization: { enabled: false, model: 'us.anthropic.claude-haiku-4-5' },
+  hitl: { enabled: false },
+};
+
+const renderTab = (props: Partial<React.ComponentProps<typeof WorkflowTab>> = {}): void => {
+  render(
+    <IntlProvider locale="en">
+      <WorkflowTab formValues={FORM} {...props} />
+    </IntlProvider>,
+  );
+};
+
+afterEach(() => {
+  window.localStorage.removeItem(SHOW_DISABLED_STORAGE_KEY);
+});
+
+describe('the Workflow tab', () => {
+  it('draws the steps of the profile as buttons, each with its main setting', () => {
+    renderTab({ onOpen: vi.fn() });
+
+    expect(screen.getByRole('heading', { name: 'What happens to a document in this profile' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'OCR, Textract, LAYOUT' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Extraction, claude-sonnet-5' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Summarization/ })).toBeNull();
+    expect(screen.getByText('Once per section')).toBeTruthy();
+  });
+
+  it('opens the section of a step that is clicked', () => {
+    const onOpen = vi.fn();
+    renderTab({ onOpen });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Classification,/ }));
+
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'settings', section: 'classification' });
+  });
+
+  it('shows what is off with Show disabled, and keeps the choice', () => {
+    renderTab({ onOpen: vi.fn() });
+    const checkbox = createWrapper(document.body).findCheckbox()!;
+    expect(checkbox.findNativeInput().getElement().checked).toBe(false);
+
+    fireEvent.click(checkbox.findNativeInput().getElement());
+
+    expect(screen.getByRole('button', { name: 'Summarization, Disabled' })).toBeTruthy();
+    expect(window.localStorage.getItem(SHOW_DISABLED_STORAGE_KEY)).toBe('true');
+    expect(screen.getAllByText('Disabled').length).toBeGreaterThan(1);
+  });
+
+  it('starts with Show disabled on when the browser kept it on', () => {
+    window.localStorage.setItem(SHOW_DISABLED_STORAGE_KEY, 'true');
+    renderTab();
+
+    expect(screen.getByText('Summarization')).toBeTruthy();
+  });
+
+  it('lists a routing table at a stage it does not draw', () => {
+    renderTab({ formValues: { ...FORM, routing: { tables: [{ id: 'later', stage: 'post_review', rules: [] }] } } });
+
+    expect(screen.getByText('Not drawn')).toBeTruthy();
+    expect(screen.getByText('Routing table later runs at post_review, a point this view does not draw yet.')).toBeTruthy();
+  });
+});

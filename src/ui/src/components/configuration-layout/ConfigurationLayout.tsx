@@ -2256,6 +2256,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   onTabChange={setConfigBuilderActiveTab}
                   showRuleSchema
                   showRoutingTab
+                  showWorkflowTab
                   routing={formValues.routing}
                   routingReadOnly={!isAdmin}
                   classes={formValues.classes}

@@ -485,6 +485,10 @@ interface RoutingLayoutProps {
   profileName?: string;
   /** What the server refused about the routing table on the last save, as it said it. */
   serverError?: string | null;
+  /** A routing rule to open in its dialog, by table and rule id: the Workflow tab asks for one. */
+  openRule?: { tableId: string; ruleId: string } | null;
+  /** Called once `openRule` has been handled, so the same rule can be asked for again. */
+  onRuleOpened?: () => void;
 }
 
 interface Row {
@@ -505,6 +509,8 @@ const RoutingLayout = ({
   defaults = null,
   profileName = 'profile',
   serverError = null,
+  openRule = null,
+  onRuleOpened,
 }: RoutingLayoutProps): React.JSX.Element => {
   const intl = useIntl();
   const value = useMemo(() => readRouting(routing), [routing]);
@@ -536,6 +542,13 @@ const RoutingLayout = ({
   }, [readOnly]);
 
   const [editing, setEditing] = useState<{ index: number | null; serverError: string | null } | null>(null);
+  // Open the routing rule the Workflow tab asked for, when it is in this tab's table.
+  useEffect(() => {
+    if (!openRule) return;
+    const index = openRule.tableId === table.id ? rules.findIndex((rule) => rule.id === openRule.ruleId) : -1;
+    if (index >= 0) setEditing({ index, serverError: null });
+    onRuleOpened?.();
+  }, [openRule]);
   const [deleting, setDeleting] = useState<number | null>(null);
   // What the test panel last answered; the routing rule dialog is given it.
   const [lastTest, setLastTest] = useState<RoutingTestResult | null>(null);

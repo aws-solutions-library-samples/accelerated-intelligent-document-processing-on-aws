@@ -27,6 +27,8 @@ import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
 import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
 import RoutingLayout from '../config-routing/RoutingLayout';
+import WorkflowTab from '../config-workflow/WorkflowTab';
+import type { WorkflowTarget } from '../config-workflow/workflow-graph';
 import type { RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import useUserRole from '../../hooks/use-user-role';
@@ -35,6 +37,7 @@ import { blueprintService, blueprintServiceName, isBlueprintModeFlagPath, usesAw
 
 const messages = defineMessages<{
   routingTab: NoMessageValues;
+  workflowTab: NoMessageValues;
   generateWritersOnly: NoMessageValues;
   blueprintModeOn: { readonly service: string };
   blueprintModeOff: NoMessageValues;
@@ -56,6 +59,11 @@ const messages = defineMessages<{
     id: 'configuration.builder.routingTab',
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
+  },
+  workflowTab: {
+    id: 'configuration.builder.workflowTab',
+    defaultMessage: 'Workflow',
+    description: 'Label of the configuration tab that draws what happens to a document under the profile.',
   },
   generateWritersOnly: {
     id: 'configuration.builder.generateWritersOnly',
@@ -693,6 +701,8 @@ interface ConfigBuilderProps {
   policyClasses?: unknown;
   /** What the server refused about the routing table on the last save. */
   routingServerError?: string | null;
+  /** Show the Workflow tab (a drawing of what happens to a document), after Routing Rules. */
+  showWorkflowTab?: boolean;
 }
 
 const ConfigBuilder = ({
@@ -724,6 +734,7 @@ const ConfigBuilder = ({
   classes = null,
   policyClasses = null,
   routingServerError = null,
+  showWorkflowTab = false,
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
@@ -757,6 +768,38 @@ const ConfigBuilder = ({
   const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
   const activeTabId = onTabChange ? controlledActiveTabId : localActiveTabId;
   const setActiveTabId = onTabChange || setLocalActiveTabId;
+
+  // What the Workflow tab asked to open: a section of Processing Settings to scroll to
+  // (null for the top), and a routing rule for the Routing Rules tab to open. The
+  // Processing Settings tab scrolls in its own box, marked data-config-settings.
+  const [pendingSection, setPendingSection] = useState<string | null | undefined>(undefined);
+  const [routingOpenRule, setRoutingOpenRule] = useState<{ tableId: string; ruleId: string } | null>(null);
+  useEffect(() => {
+    if (pendingSection === undefined || activeTabId !== 'configuration') return;
+    setPendingSection(undefined);
+    const settings = document.querySelector<HTMLElement>('[data-config-settings]');
+    if (!pendingSection) {
+      if (settings) settings.scrollTop = 0;
+      return;
+    }
+    const element = settings?.querySelector(`[data-config-section="${CSS.escape(pendingSection)}"]`);
+    if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'start' });
+  }, [pendingSection, activeTabId]);
+
+  // Opens what a node of the Workflow tab names: its section of Processing Settings,
+  // expanded and scrolled to, or the Routing Rules tab with the routing rule open.
+  const openFromWorkflow = (target: WorkflowTarget): void => {
+    if (target.kind === 'routing') {
+      if (!showRoutingTab) return;
+      setRoutingOpenRule(target.ruleId ? { tableId: target.tableId, ruleId: target.ruleId } : null);
+      setActiveTabId('routing');
+      return;
+    }
+    const { section } = target;
+    if (section) setExpandedSections((prev) => ({ ...prev, [section]: true }));
+    setPendingSection(section);
+    setActiveTabId('configuration');
+  };
 
   // Component-level function to add a new item with a name
   const addNewItem = (path: string, name: string): void => {
@@ -2102,35 +2145,37 @@ const ConfigBuilder = ({
         const isExpanded = expandedSections[key] !== undefined ? expandedSections[key] : defaultExpanded;
 
         return (
-          <ExpandableSection
-            key={key}
-            variant="container"
-            headerText={sectionTitle}
-            headerDescription={sectionDescription ? stripInlineMarkdown(sectionDescription) : undefined}
-            expanded={isExpanded}
-            onChange={({ detail }) => {
-              setExpandedSections((prev) => ({ ...prev, [key]: detail.expanded }));
-            }}
-          >
-            <ExtBox padding="s">{renderField(key, property)}</ExtBox>
-          </ExpandableSection>
+          <div key={key} data-config-section={key}>
+            <ExpandableSection
+              variant="container"
+              headerText={sectionTitle}
+              headerDescription={sectionDescription ? stripInlineMarkdown(sectionDescription) : undefined}
+              expanded={isExpanded}
+              onChange={({ detail }) => {
+                setExpandedSections((prev) => ({ ...prev, [key]: detail.expanded }));
+              }}
+            >
+              <ExtBox padding="s">{renderField(key, property)}</ExtBox>
+            </ExpandableSection>
+          </div>
         );
       }
 
       return (
-        <Container
-          key={key}
-          header={
-            <Header
-              variant="h3"
-              description={sectionDescription?.trim() ? <FieldDescription>{sectionDescription}</FieldDescription> : undefined}
-            >
-              {sectionTitle}
-            </Header>
-          }
-        >
-          <ExtBox padding="s">{renderField(key, property)}</ExtBox>
-        </Container>
+        <div key={key} data-config-section={key}>
+          <Container
+            header={
+              <Header
+                variant="h3"
+                description={sectionDescription?.trim() ? <FieldDescription>{sectionDescription}</FieldDescription> : undefined}
+              >
+                {sectionTitle}
+              </Header>
+            }
+          >
+            <ExtBox padding="s">{renderField(key, property)}</ExtBox>
+          </Container>
+        </div>
       );
     }
 
@@ -2154,7 +2199,7 @@ const ConfigBuilder = ({
             id: 'configuration',
             label: 'Processing Settings',
             content: (
-              <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
+              <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s" data-config-settings="">
                 <SpaceBetween size="l">
                   {/* Version Description Field */}
                   <FormField
@@ -2245,7 +2290,22 @@ const ConfigBuilder = ({
                         defaults={defaultConfig?.routing}
                         profileName={currentVersionName || 'default'}
                         serverError={routingServerError}
+                        openRule={routingOpenRule}
+                        onRuleOpened={() => setRoutingOpenRule(null)}
                       />
+                    </ExtBox>
+                  ),
+                },
+              ]
+            : []),
+          ...(showWorkflowTab
+            ? [
+                {
+                  id: 'workflow',
+                  label: <FormattedMessage {...messages.workflowTab} />,
+                  content: (
+                    <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
+                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} />
                     </ExtBox>
                   ),
                 },
