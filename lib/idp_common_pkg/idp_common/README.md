@@ -281,11 +281,7 @@ The Document class includes automatic compression support to handle large docume
 compressed_data = document.compress(working_bucket, "processing_step")
 # Returns: {"document_id": "...", "s3_uri": "...", "section_ids": [...], "compressed": True}
 
-# Restore full document from compressed data. The configuration pin
-# (config_version, config_revision, config_source, config_mapping_prefix) and the
-# review result references are taken from the wrapper when it carries them, not
-# from the stored body: a pipeline hook may return a body it wrote itself, and the
-# hooks dispatcher holds those fields to the run's values on the wrapper.
+# Restore full document from compressed data
 restored_document = Document.decompress(working_bucket, compressed_data)
 
 # Handle either compressed or regular document data
