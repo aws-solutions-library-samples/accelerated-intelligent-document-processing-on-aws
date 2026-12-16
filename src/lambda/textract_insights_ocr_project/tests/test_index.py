@@ -139,8 +139,52 @@ def test_a_region_without_the_service_deploys_with_an_empty_arn(index, error):
     client.list_projects.side_effect = error
     with patch.object(index, "_client", return_value=client):
         index.handler(_event(), None)
-    status, data, _ = _sent(index)
+    status, data, kwargs = _sent(index)
     assert status == "SUCCESS" and data == {"ProjectArn": ""}
+    assert kwargs["physicalResourceId"].startswith(index._UNAVAILABLE_PREFIX)
+
+
+_UNREACHABLE = EndpointConnectionError(endpoint_url="https://textract.example")
+
+
+@pytest.mark.unit
+def test_an_update_of_a_working_project_fails_rather_than_empty_the_arn(index):
+    client = MagicMock()
+    client.list_projects.side_effect = _UNREACHABLE
+    event = _event("Update", physical="textract-insights-ocr-project/mystack-ocr")
+    with (
+        patch.object(index, "_client", return_value=client),
+        pytest.raises(EndpointConnectionError),
+    ):
+        index.handler(event, None)
+    assert _sent(index)[0] == "FAILED"
+
+
+@pytest.mark.unit
+def test_an_update_where_the_service_never_answered_still_degrades(index):
+    client = MagicMock()
+    client.list_projects.side_effect = _UNREACHABLE
+    event = _event("Update", physical="textract-insights-ocr-unavailable/mystack-ocr")
+    with patch.object(index, "_client", return_value=client):
+        index.handler(event, None)
+    status, data, kwargs = _sent(index)
+    assert status == "SUCCESS" and data == {"ProjectArn": ""}
+    assert kwargs["physicalResourceId"] == event["PhysicalResourceId"]
+
+
+@pytest.mark.unit
+def test_deleting_the_unavailable_marker_deletes_no_project(index):
+    """An update that finally creates the project changes the physical id, and
+    CloudFormation then deletes the old one: that must not delete the new project."""
+    client = MagicMock()
+    client.list_projects.return_value = {
+        "Projects": [{"ProjectName": "mystack-ocr", "ProjectArn": PROJECT_ARN}]
+    }
+    event = _event("Delete", physical="textract-insights-ocr-unavailable/mystack-ocr")
+    with patch.object(index, "_client", return_value=client):
+        index.handler(event, None)
+    client.delete_project.assert_not_called()
+    assert _sent(index)[0] == "SUCCESS"
 
 
 @pytest.mark.unit

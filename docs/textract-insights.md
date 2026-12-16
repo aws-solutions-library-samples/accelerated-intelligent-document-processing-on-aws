@@ -82,7 +82,7 @@ afterwards.
 
 Textract Insights writes `custom/` and `extraction/` folders where BDA writes
 `custom_output/` and `standard_output/`, and names the segment keys in
-`job_metadata.json` differently. The BDA-mode results step reads both layouts,
+`job_metadata.json` differently. The Blueprint-mode results step reads both layouts,
 so the document, its sections, pages, confidence and review routing come out the
 same.
 

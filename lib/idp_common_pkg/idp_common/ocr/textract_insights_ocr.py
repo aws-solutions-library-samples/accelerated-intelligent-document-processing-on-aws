@@ -72,7 +72,8 @@ def ocr_extraction_configuration() -> Dict[str, Any]:
 def ocr_project_name(stack_name: str) -> str:
     """The OCR project's name for ``stack_name``: ``[a-zA-Z0-9-_]{1,128}``."""
     cleaned = "".join(c if c.isalnum() or c in "-_" else "-" for c in stack_name)
-    return f"{cleaned.strip('-') or 'idp'}-ocr"[:128]
+    # The stem is cut before the suffix is added, so the suffix always survives.
+    return f"{(cleaned.strip('-') or 'idp')[:124]}-ocr"
 
 
 class TextractInsightsOcrError(RuntimeError):

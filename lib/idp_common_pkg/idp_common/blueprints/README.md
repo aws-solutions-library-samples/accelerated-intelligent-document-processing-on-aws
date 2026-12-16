@@ -140,7 +140,7 @@ this module serves both. `textract_insights.py` holds what differs:
 
 The insights operations need botocore 1.44.8 or later; `textract_client()` raises
 a `RuntimeError` naming that version on an older one. See
-[Amazon Textract Insights in BDA Mode](../../../../docs/textract-insights.md).
+[Amazon Textract Insights](../../../../docs/textract-insights.md).
 
 ## Configuration
 

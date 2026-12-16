@@ -11,10 +11,14 @@ current on update, and deletes it on stack delete. The project name is derived
 from the stack name, so stacks in one account do not share it.
 
 Textract Insights is available in fewer Regions than the stack, and an account
-can need access before the API answers. Where it does not answer, the resource
-succeeds with an empty ``ProjectArn`` rather than failing the deployment, and
-logs why at ERROR; the OCR service then refuses the backend with a message that
-names the cause if a profile selects it. The settings must stay identical to
+can need access before the API answers. Where it does not answer when the
+resource is created, the resource succeeds with an empty ``ProjectArn`` rather
+than failing the deployment, logs why at ERROR, and records that in its physical
+id; the OCR service then refuses the backend with a message that names the cause
+if a profile selects it. An update degrades the same way only while that record
+says no project was ever made: once a project exists, the same error (a network
+path that has broken, say) fails the update, which keeps the working project's
+ARN instead of replacing it with an empty one. The settings must stay identical to
 ``idp_common.ocr.textract_insights_ocr.ocr_extraction_configuration``, which
 this function cannot import (SAM builds it from an isolated copy of this
 directory); ``tests/test_index.py`` asserts they match.
@@ -39,6 +43,9 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 _PHYSICAL_ID_PREFIX = "textract-insights-ocr-project/"
+#: The physical id of a resource that answered with an empty ARN because the
+#: service was unavailable. It names no project, so deleting it deletes nothing.
+_UNAVAILABLE_PREFIX = "textract-insights-ocr-unavailable/"
 
 #: Errors that mean Textract Insights cannot be used here, as opposed to a
 #: fixable failure. Detected on the first call, not at client construction.
@@ -67,7 +74,7 @@ def ocr_extraction_configuration():
 def ocr_project_name(stack_name):
     """Must equal ``idp_common.ocr.textract_insights_ocr.ocr_project_name``."""
     cleaned = "".join(c if c.isalnum() or c in "-_" else "-" for c in stack_name)
-    return f"{cleaned.strip('-') or 'idp'}-ocr"[:128]
+    return f"{(cleaned.strip('-') or 'idp')[:124]}-ocr"
 
 
 def _client():
@@ -148,6 +155,14 @@ def _name_to_delete(event, fallback):
     return fallback
 
 
+def _may_degrade(event):
+    """Whether an unavailable service may be answered with an empty ARN: on
+    create, and on an update of a resource that never had a project."""
+    if event.get("RequestType") == "Create":
+        return True
+    return (event.get("PhysicalResourceId") or "").startswith(_UNAVAILABLE_PREFIX)
+
+
 def handler(event, context):
     logger.info("Event received: %s", sanitize_event_for_logging(event))
     props = event.get("ResourceProperties", {}) or {}
@@ -157,7 +172,10 @@ def handler(event, context):
     try:
         client = _client()
         if event.get("RequestType") == "Delete":
-            delete_project_by_name(client, _name_to_delete(event, name))
+            if not (event.get("PhysicalResourceId") or "").startswith(
+                _UNAVAILABLE_PREFIX
+            ):
+                delete_project_by_name(client, _name_to_delete(event, name))
             arn = ""
         else:
             arn = find_or_create_project(client, name, stack_name)
@@ -169,7 +187,7 @@ def handler(event, context):
             physicalResourceId=physical_id,
         )
     except Exception as e:
-        if _unavailable(e):
+        if _unavailable(e) and _may_degrade(event):
             logger.error(
                 "Amazon Textract Insights is not available to this account in this "
                 "Region (%s); returning an empty ProjectArn. The 'textract-insights' "
@@ -181,7 +199,7 @@ def handler(event, context):
                 context,
                 cfnresponse.SUCCESS,
                 {"ProjectArn": ""},
-                physicalResourceId=physical_id,
+                physicalResourceId=f"{_UNAVAILABLE_PREFIX}{name}",
             )
             return
         logger.error(

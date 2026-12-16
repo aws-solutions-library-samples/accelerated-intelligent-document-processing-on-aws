@@ -209,3 +209,4 @@ def test_the_project_name_is_valid_for_any_stack_name():
     assert tio.ocr_project_name("IDP-TXI") == "IDP-TXI-ocr"
     assert tio.ocr_project_name("my stack!") == "my-stack-ocr"
     assert len(tio.ocr_project_name("a" * 200)) == 128
+    assert tio.ocr_project_name("a" * 200).endswith("-ocr")
