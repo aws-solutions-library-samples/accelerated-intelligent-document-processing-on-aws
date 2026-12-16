@@ -313,6 +313,7 @@ class ConfigOperation:
         pattern: str = "pattern-2",
         show_merged: bool = False,
         strict: bool = False,
+        region: Optional[str] = None,
         **kwargs,
     ) -> ConfigValidationResult:
         """Validate a configuration file against system defaults.
@@ -323,6 +324,13 @@ class ConfigOperation:
             show_merged: Include merged configuration in result
             strict: If True, report deprecated/unknown fields as errors
                     (the caller decides whether to fail — the SDK only reports them)
+            region: The Region of the stack the configuration is for. When given,
+                    a model ID whose cross-Region inference-profile prefix that
+                    Region cannot call (an ``eu.`` profile for ``us-east-1``) is an
+                    error. Not taken from the client or the environment: validation
+                    is offline and names no stack, so an ambient Region could be
+                    another stack's. ``upload`` passes the Region it finds the
+                    stack in.
             **kwargs: Additional parameters
 
         Returns:
@@ -368,7 +376,7 @@ class ConfigOperation:
             )
 
         try:
-            result = validate_config(user_config, pattern=pattern)
+            result = validate_config(user_config, pattern=pattern, region=region)
         except ImportError as e:
             return ConfigOperation._validation_unavailable(e, document_loaded=True)
 
@@ -840,7 +848,15 @@ class ConfigOperation:
         # `config-validate`, never the command that stores the configuration.
         validation_warnings: list[str] = []
         if validate:
-            result = self.validate(config_file, pattern=pattern or "pattern-2")
+            from idp_sdk._core.region import resolve_region
+
+            # The Region the stack is looked up in (see _configure_config_env), so
+            # a model ID that Region cannot call is refused before it is stored.
+            result = self.validate(
+                config_file,
+                pattern=pattern or "pattern-2",
+                region=resolve_region(self._client._region),
+            )
             validation_warnings = list(result.warnings)
             if not result.valid:
                 # The gate holds either way — an unchecked configuration is not

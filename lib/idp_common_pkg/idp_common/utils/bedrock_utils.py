@@ -264,6 +264,61 @@ _IMAGE_REJECTION_MARKERS = (
 )
 
 
+class RequestImagePayloadTooLarge(ValueError):
+    """One request's images are too many bytes in total to send to Bedrock (#2567).
+
+    Raised by ``idp_common.image.fit_request_image_payload`` BEFORE the request
+    is sent, when re-encoding the request's images in its bounded steps still
+    leaves them over ``BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES``. Bedrock reports
+    an over-sized request as "Input is too long for requested model", the
+    wording it also uses for a context-window overflow, so a request that
+    reached it would be explained as a token problem; this error names the
+    byte limit instead. Defined here rather than in ``idp_common.image`` so the
+    matchers below can recognise it without importing Pillow.
+
+    Deterministic: the same images are refused identically on every attempt,
+    so :func:`is_image_request_rejection` claims it and no retry ladder spends
+    its backoff on it. Fewer images per request fixes it, so
+    :func:`is_image_count_rejection` claims it too.
+    """
+
+    def __init__(
+        self, message: str, *, encoded_bytes: int, max_encoded_bytes: int, images: int
+    ) -> None:
+        super().__init__(message)
+        self.encoded_bytes = encoded_bytes
+        self.max_encoded_bytes = max_encoded_bytes
+        self.images = images
+
+    def __reduce__(self):  # keyword-only __init__: pickle and copy need this
+        return (
+            _rebuild_request_image_payload_too_large,
+            (str(self), self.encoded_bytes, self.max_encoded_bytes, self.images),
+        )
+
+
+def _rebuild_request_image_payload_too_large(
+    message: str, encoded_bytes: int, max_encoded_bytes: int, images: int
+) -> RequestImagePayloadTooLarge:
+    return RequestImagePayloadTooLarge(
+        message,
+        encoded_bytes=encoded_bytes,
+        max_encoded_bytes=max_encoded_bytes,
+        images=images,
+    )
+
+
+def find_request_image_payload_too_large(
+    error: BaseException,
+) -> RequestImagePayloadTooLarge | None:
+    """The :class:`RequestImagePayloadTooLarge` on ``error``'s ``raise ... from``
+    chain, or None. Judged by type, never by wording."""
+    for node in _cause_chain(error):
+        if isinstance(node, RequestImagePayloadTooLarge):
+            return node
+    return None
+
+
 def is_image_request_rejection(error: BaseException) -> bool:
     """True if ``error`` is Bedrock rejecting an image's dimensions or bytes.
 
@@ -280,7 +335,12 @@ def is_image_request_rejection(error: BaseException) -> bool:
     ``raise ... from`` chain the code is read, and why case is folded). An
     exception with no code anywhere on its chain is judged by its message, which
     is why ``_IMAGE_REJECTION_MARKERS`` is kept narrow enough to stand on its own.
+
+    A :class:`RequestImagePayloadTooLarge` anywhere on the chain is one too: the
+    request-size guard refusing the images before Bedrock could.
     """
+    if find_request_image_payload_too_large(error) is not None:
+        return True
     msg = _validation_error_text(error)
     if msg is None:
         return False
@@ -309,6 +369,8 @@ def is_image_count_rejection(error: BaseException) -> bool:
     """
     if not is_image_request_rejection(error):
         return False
+    if find_request_image_payload_too_large(error) is not None:
+        return True  # fewer images per request is exactly what brings it under
     msg = str(error).lower()
     return any(marker in msg for marker in _IMAGE_COUNT_REJECTION_MARKERS)
 

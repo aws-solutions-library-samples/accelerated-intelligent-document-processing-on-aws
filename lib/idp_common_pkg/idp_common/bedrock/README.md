@@ -218,6 +218,18 @@ rather than failing a request Bedrock might accept, and one aggregate `WARNING` 
 request replaces the per-image line. To avoid the re-encode entirely, set the
 stage's `image.target_width` / `target_height` to 2,000 or less.
 
+The same call then holds the request's images under Bedrock's **total request
+size** (#2567, `_fit_request_payload` and `idp_common.image.fit_request_image_payload`):
+Bedrock refuses an over-sized request as *Input is too long for requested model*,
+whatever its token count. A request whose image and document bytes are within
+`BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` (25,000,000 base64 bytes) is not copied;
+one over it is copied and its images re-encoded in bounded steps until they fit.
+Unlike the many-image sweep this one can raise: a request the last step still cannot
+fit is refused before `converse` with `RequestImagePayloadTooLarge`, which names the
+byte budget, and `converse` is not called. Any other failure inside the fit is logged
+and the request is sent as it is. See the image README for where the figure comes
+from, which is one measurement on one model in one Region.
+
 Three properties worth knowing about the call site:
 
 - **It does not mutate what the caller passed.** When the content carries no

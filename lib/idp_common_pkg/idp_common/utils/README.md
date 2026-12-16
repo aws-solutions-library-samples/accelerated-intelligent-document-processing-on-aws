@@ -287,6 +287,14 @@ own text is judged. Before this, the image and overflow matchers compared
 `ModelThrottledException` (no code of its own) whose text mentioned an image limit
 was taken for a deterministic rejection.
 
+The one exception the matchers recognise by **type** rather than by code and text is
+`RequestImagePayloadTooLarge`, which the image module raises before a request is sent
+when its images cannot be brought under the total request size (#2567).
+`find_request_image_payload_too_large` finds it on the `__cause__` chain;
+`is_image_request_rejection` and `is_image_count_rejection` return `True` for it (it is
+deterministic, and fewer images per request fixes it), and `is_input_token_overflow`
+returns `False`, because a larger window does not help.
+
 In the async decorator's generic branch, `"ValidationException"` is no longer
 matched as a message substring: every wrapper Strands 1.48 raises around a Bedrock
 error is raised `from` it, so the code is on the chain, and the substring only
