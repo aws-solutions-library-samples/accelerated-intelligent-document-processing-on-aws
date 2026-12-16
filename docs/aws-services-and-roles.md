@@ -242,7 +242,7 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:PutObject` on `compressed_documents/*` in the Working bucket (the document passed between states)
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
-  * `lambda:InvokeFunction` on the DMN engine's `live` alias only, for a [routing table](./review-routing.md) that names the `kie` engine. Headless stacks have no engine and no such grant
+  * `lambda:InvokeFunction` on the DMN engine's `live` alias only, for a [routing table](./review-routing.md#engines) that names the `kie` engine. Headless stacks have no engine and no such grant
   * `logs:CreateLogStream`, `logs:PutLogEvents`
 
 * **Apply Review Changes Role** (the first step of the run that follows a completed review, which writes the reviewer's corrections onto the section results):

@@ -473,6 +473,7 @@ namespace:
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document: a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read | Check the routing rule against the profile's classes and Policy Schema; **Test on a document** on the Routing Rules tab names the reference |
 | `RoutingPlacementLimit` | A reviewed document was sent to a queue again more times in a row than `routing.max_consecutive_placements` allows, and continued without another review | Add `reviewed = false` to the routing rule that keeps matching, or raise the limit |
 | `RoutingReasonFallback` (dimension `Cause`: `no_reason`, `render_error`) | A document was given the generated reason: its routing rule has no reason of its own (`no_reason`), or that reason could not be filled in for the document (`render_error`) | `no_reason` is informational; write a reason on the routing rule to replace the generated text. For `render_error`, find the routing rule in the `event=routing_reason_render_failed` log line and check its placeholders |
+| `RoutingEngineErrors` (dimensions `Engine`, `Code`) | A routing table names the `kie` engine and the engine could not answer, so the document went to the Default queue | Read `Code` (see [Engines](review-routing.md#engines)). For `INVOKE_FAILED` or `ENGINE_ERROR`, check the DMN engine's Lambda errors and throttles alarms; for a refusal, test the table on a document |
 
 Each decision is also one log line, `event=routing_decision decision=… reason=… rule=…
 queue=… reason_source=…`, in `/<StackName>-PATTERNSTACK-<id>/lambda/RoutingFunction`.
@@ -491,7 +492,9 @@ The other values are listed in
 `fallback` for a held document, and the reason the reviewer reads is never logged:
 it can hold extracted values. A routing table that cannot be evaluated is logged as
 `event=routing_evaluation_failed` with the error, and the document goes to the
-Default queue rather than past review.
+Default queue rather than past review. When the table's engine could not answer,
+the line carries `cause=engine` and a `code`, and the `RoutingEngineErrors` metric
+counts it (see [Engines](review-routing.md#engines)).
 
 The step that applies a completed review (`ApplyReviewChangesFunction`) logs to
 `/<StackName>-PATTERNSTACK-<id>/lambda/ApplyReviewChangesFunction`. Both names come

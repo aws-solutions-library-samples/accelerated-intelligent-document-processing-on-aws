@@ -16,7 +16,7 @@ unverified. The operations are specified in [Workflow API](workflows-api.md).
 
 Workflows are off by default. The `EnableWorkflows` stack parameter (`false` by default)
 creates the `nested/workflows` stack. The DMN engine's stack, `nested/dmn-engine`, is
-created either way, because a [review routing table](review-routing.md) can name
+created either way, because a [review routing table](review-routing.md#engines) can name
 the `kie` engine too.
 
 ## Decisions
