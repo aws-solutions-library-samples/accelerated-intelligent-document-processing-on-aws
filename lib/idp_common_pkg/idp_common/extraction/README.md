@@ -795,7 +795,12 @@ enforced while the grammar compiles, up to ~90 s — is retried once without the
 format, and remembered for the container, per model, once that retry succeeds. A content-filter
 block is the exception: whether it arrives as a `ValidationException` or as a
 `content_filtered` stop, it is not retried or remembered, and fails the section as
-any content-filter block does. A `max_tokens` stop or a refusal is never trusted as
+any content-filter block does. So is a request Bedrock refuses as too long, in
+tokens or in bytes (`bedrock_utils.is_input_token_overflow`), or over its images
+(`is_image_request_rejection`): without the output format the request carries the
+same pages and text and is refused the same way, so it is raised at once, not
+remembered, and explained by the section's handler as `ExtractionInputTooLarge` or
+`ExtractionImageRejected`. A `max_tokens` stop or a refusal is never trusted as
 complete, even if the text parses, and goes down the ordinary parse-and-repair path.
 
 **`metadata.structured_output`** records `requested`, `applied`, `parsed`,
@@ -1322,6 +1327,69 @@ Outside Lambda no deadline is published and the guard does nothing.
 Tests: `tests/unit/extraction/test_agent_deadline.py` (the guard alone, and the real
 agent with only `converse_stream` scripted) and
 `tests/unit/extraction/test_shard_failed_attempt_usage.py` (the ledger).
+
+### Every agent model call is held to the request size — `idp_common.extraction.agent_request_size`
+
+Extraction sizes the agent's page images once, in `_fit_page_image_payload`, for
+the pages one request attaches. The Strands loop then re-sends every image in the
+conversation on every turn and adds a copy per `view_image` call, so a long
+conversation's request grew past Bedrock's total request size after it was sized,
+Bedrock refused it with *Input is too long for requested model*, Strands raised
+`ContextWindowOverflowException`, and the section failed with context-window
+remedies that cannot help
+([#2601](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2601)).
+
+`structured_output_async` therefore installs `install_agent_request_size_guard`
+after the deadline guard, so it wraps it and the deadline check stays the last thing
+before a request is sent. It wraps the agent client's `converse_stream` and
+`converse`, which covers every call the agent makes: each extraction turn, each turn
+after a tool call, and the conversation manager's summarization call. For each one,
+`fit_agent_request_messages` applies what `BedrockClient` applies to its own
+requests, in the same order: the many-image dimension cap
+(`image.fit_images_in_request`, once the request carries more than 20 image blocks),
+then the total size (`image.fit_request_image_payload`, the bounded re-encode
+ladder). A request within both is sent exactly as Strands built it, without a copy;
+otherwise a copy of its message list is fitted and sent, and `agent.messages` keeps
+the bytes it holds, so one turn's re-encode never compounds into the next.
+
+A request the last rung cannot fit raises `RequestImagePayloadTooLarge` from inside
+the model call, before anything is sent. It is deterministic and matched by type, so
+no retry ladder retries it, and the service raises it as `ExtractionInputTooLarge`
+naming the byte budget, with the usage of the calls the agent completed attached.
+
+The design choices, and what they leave:
+
+- **Re-encode, do not drop older image copies.** Removing an image from a
+  `toolResult` the model has seen changes the conversation without telling the
+  model, and an agent that finds a page gone can view it again, which is a loop with
+  no bound but the model's judgement. Re-encoding keeps every page and is bounded by
+  the ladder's fixed rungs.
+- **Fit at the call, not by sizing for more images up front.** Sizing the load-time
+  pool for twice the attached pages would re-encode every page of every long
+  agentic section at lower quality, including sections whose conversations never
+  grow, and no accuracy comparison exists for that.
+- ⚠️ A page re-encoded at the call is **logged, not recorded** in
+  `metadata.image_downscale`, because the request carries image bytes, not page ids.
+  The budget counts image and document bytes only, so a request whose text takes it
+  over Bedrock's limit is still refused by Bedrock.
+- ⚠️ **Once a conversation is over budget, every image in it is re-encoded**, the
+  pages attached in the first message included, and the ladder moves down a rung as
+  the conversation keeps growing. Each rung change alters the bytes in front of the
+  prompt's cache point, so it is expected to cost a prompt-cache miss and a new cache
+  write on that call (inferred from Bedrock's prefix caching, not measured), and the
+  model then sees a page at a lower JPEG quality than on earlier turns. Within one
+  rung the re-encode is deterministic, so calls between rung changes send identical
+  bytes.
+- **The fit costs time on each over-budget call**, because it starts from the
+  conversation's bytes every time. Each distinct image object is re-encoded once per
+  rung however many copies the request holds. Measured offline on one development
+  host, with synthetic 1,544 x 2,000 px scanned-page images of about 1.96 MB base64
+  each, 12 distinct pages repeated: 0.5 s for 20 images, 1.4 s for 30 and 1.8 s for
+  40. No deployed Lambda has been timed.
+
+Tests: `tests/unit/extraction/test_agent_request_size.py` (the guard alone, and the
+real agent with only `converse_stream` scripted through a conversation of
+`view_image` calls).
 
 Tests: `tests/unit/extraction/test_agentic_failure_metering.py`, which runs the real
 agent with only `converse_stream` scripted.
@@ -3148,11 +3216,12 @@ signals make both loud without changing what is extracted:
   are named after the token figures and the advice is fewer pages per request or smaller
   page images, since a larger window does not help. A request with fewer image bytes keeps
   the window wording, because the likelier cause there is a token under-estimate.
-  ⚠️ Advanced (agentic) mode is held to the budget only at load time, on the pages a
-  request attaches: the Strands loop re-sends them every turn and adds a copy per
-  `view_image` call, and nothing measures a turn before it is sent, so a long agentic
-  conversation can still reach Bedrock's limit and is then explained as a window
-  overflow.
+  In Advanced (agentic) mode every model call the agent makes is held to the same
+  budget just before it is sent (`agent_request_size`, below), so a conversation that
+  outgrows it is re-encoded or refused with the same `RequestImagePayloadTooLarge`;
+  `agentic_idp._is_context_overflow_error` never claims that error, and
+  `_invoke_agent_for_extraction` re-raises it under its own name when Strands has
+  wrapped it.
 - `ExtractionImageRejected` — Bedrock rejected the request over its **images**, not its
   token count: an image over 8,000 px per side, over 2,000 px in a request carrying more
   than 20 images, or over 5 MB base64. Matched by
