@@ -312,6 +312,11 @@ class TestFallbacksNeverFailTheDocument:
                 "too many images and documents: 101 + 0 > 100",
                 "ExtractionImageRejected",
             ),
+            # A per-image rejection, which is not about the image count.
+            (
+                "image exceeds 5 MB maximum: 6000000 bytes > 5242880 bytes",
+                "ExtractionImageRejected",
+            ),
         ],
     )
     def test_a_request_refused_for_its_size_is_not_sent_again(self, message, raised):

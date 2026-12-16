@@ -197,6 +197,17 @@ def test_a_fit_that_fails_otherwise_sends_the_request_unchanged(pages, monkeypat
     assert fit_agent_request_messages(messages) is messages
 
 
+def test_a_failing_many_image_clamp_sends_the_request_unchanged(monkeypatch):
+    small = _flat_png()
+    messages = _request([small] * (image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD + 1))
+
+    def broken(*_a: Any, **_k: Any) -> int:
+        raise OSError("decoder broke")
+
+    monkeypatch.setattr(image, "fit_images_in_request", broken)
+    assert fit_agent_request_messages(messages) is messages
+
+
 def test_installing_twice_wraps_once_and_it_wraps_the_deadline_guard():
     client = _Client()
     agent = _agent_with(client)

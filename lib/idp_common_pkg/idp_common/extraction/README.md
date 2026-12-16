@@ -1372,6 +1372,14 @@ The design choices, and what they leave:
   `metadata.image_downscale`, because the request carries image bytes, not page ids.
   The budget counts image and document bytes only, so a request whose text takes it
   over Bedrock's limit is still refused by Bedrock.
+- ⚠️ **Once a conversation is over budget, every image in it is re-encoded**, the
+  pages attached in the first message included, and the ladder moves down a rung as
+  the conversation keeps growing. Each rung change alters the bytes in front of the
+  prompt's cache point, so it is expected to cost a prompt-cache miss and a new cache
+  write on that call (inferred from Bedrock's prefix caching, not measured), and the
+  model then sees a page at a lower JPEG quality than on earlier turns. Within one
+  rung the re-encode is deterministic, so calls between rung changes send identical
+  bytes.
 - **The fit costs time on each over-budget call**, because it starts from the
   conversation's bytes every time. Each distinct image object is re-encoded once per
   rung however many copies the request holds. Measured offline on one development

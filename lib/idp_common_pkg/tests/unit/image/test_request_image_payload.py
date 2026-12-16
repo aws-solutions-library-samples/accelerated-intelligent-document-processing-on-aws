@@ -157,6 +157,20 @@ class TestReduceImagePayload:
         # The same totals as re-encoding each copy separately.
         assert fit.final_encoded_bytes == _encoded(reduced)
 
+    def test_distinct_images_of_equal_length_are_not_confused(self):
+        """The cache is keyed by object, not by content length: two different
+        pages of the same size must each come back as their own re-encoding."""
+        first = _noise(seed=11)
+        second = bytearray(first)
+        second[len(second) // 2] ^= 0xFF  # same length, different page
+        second = bytes(second)
+        assert len(first) == len(second) and first != second
+        reduced, fit = reduce_image_payload([first, second], max_encoded_bytes=1)
+        assert fit is not None
+        alone_first, _ = reduce_image_payload([first], max_encoded_bytes=1)
+        alone_second, _ = reduce_image_payload([second], max_encoded_bytes=1)
+        assert reduced == alone_first + alone_second
+
     def test_no_image_ever_grows(self):
         """A flat page JPEG-encodes far smaller than noise, and a tiny PNG can
         come out LARGER as JPEG; that one must be kept as it was."""

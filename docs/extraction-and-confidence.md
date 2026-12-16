@@ -3173,7 +3173,8 @@ re-sends the pages already in its conversation on every turn and adds a copy eac
 time it views a page, so every request the agent sends is held to the same budget
 just before it is sent, re-encoded the same way, and refused with the same error
 when it cannot fit. A page re-encoded there is logged but not recorded in
-`metadata.image_downscale`. The
+`metadata.image_downscale`, and because every image in the conversation is
+re-encoded, the call where that starts can miss the prompt cache. The
 figure comes from one measurement on one model in one Region (accepted at 31.1 MB of
 base64 image data, refused at 32.0 MB); see the image library's README for the
 detail.

@@ -54,6 +54,11 @@ heuristic do not, and the extraction service raises it as
 the agent completed before it is attached to the exception like any other
 failure's.
 
+Once a conversation is over budget, every image in it is re-encoded, the first
+message's attachments included, and each move down the ladder changes bytes in front
+of the prompt's cache point, which is expected to cost a prompt-cache miss on that
+call. Within one rung the re-encode is deterministic.
+
 What this does not do: the budget counts image and document bytes only, so a
 request whose TEXT takes it over Bedrock's limit is still refused by Bedrock (the
 budget leaves about 20% of the one measured limit for text). A page re-encoded at
