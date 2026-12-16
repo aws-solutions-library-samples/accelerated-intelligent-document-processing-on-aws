@@ -102,7 +102,7 @@ the workflow over a bad update:
 
 | Rule | Why |
 |---|---|
-| `id` / `input_key` / `input_bucket` / `output_bucket` are immutable | The tracking-table row and output S3 prefixes are keyed off them |
+| `id`, `input_key`, `input_bucket`, `output_bucket`, `workflow_execution_arn`, `test_set_id` and `submission_source` are immutable | The tracking-table row, the input read, the output S3 prefixes and which document list the row appears in are keyed off them. Checked on the inline document, or on the stored body a compressed reference points at as well as on the reference |
 | `sections` in a compressed reference must be a list of section-id strings | The workflow's `ProcessSections` Map iterates it directly |
 | `config_version` (the document's configuration profile) is preserved | It resolves hooks for the rest of the pipeline |
 | A compressed ref's `s3_uri` must be under `compressed_documents/` in the working bucket | `Document.decompress()` discards the URI's bucket and reads the key against the consumer's own working bucket, so an unconstrained URI is a key-injection vector |
