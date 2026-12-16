@@ -189,7 +189,7 @@ def test_invoke_data_automation(
 # ---------------------------------------------------------------------------
 # Partition correctness of the auto-derived data-automation profile ARN.
 #
-# BlueprintRuntime used to build this ARN itself with a literal `arn:aws:` and a naive
+# BdaService (now BlueprintRuntime) used to build this ARN itself with a literal `arn:aws:` and a naive
 # region.split("-")[0]. A live GovCloud deployment reported EVERY BDA invoke
 # failing with "The provided ARN is invalid" as a result (issue #527): account
 # IDs do not span partitions, so `arn:aws:...` is meaningless in aws-us-gov. The
