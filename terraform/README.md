@@ -581,8 +581,9 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   replaces a user whose attributes change, Terraform leaves it. Both let an existing
   pool be adopted with an `import {}` block instead of being replaced.
 - **`TERRAFORM_DIRECTORY_READERS`**, keyed by function logical ID. These functions walk
-  the stack tree at run time through CloudFormation; today that is
-  `DataMartRollupFunction` alone. In the root module each gets
+  the stack tree at run time through CloudFormation: `DataMartRollupFunction`, and
+  `AgentCoreMCPHandlerFunction`, whose MCP batch tools read the stack's resources
+  through the IDP SDK. In the root module each gets
   `IDP_TF_RESOURCE_DIRECTORY` (the S3 URL of the resource directory) and an inline
   policy allowing `s3:GetObject` on that one object.
   `idp_common.utils.terraform_stack.install_if_terraform()` installs the lookup hook

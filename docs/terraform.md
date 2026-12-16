@@ -966,13 +966,17 @@ functions at run time, which matters where a service control policy denies
   customer-managed KMS key check, and the container-image build's rollback check)
   recognise the stack id the bridge sends, which ends in `/terraform`, and do not
   call CloudFormation for it.
-- `DataMartRollupFunction`, which walks the stack tree on CloudFormation, reads the
-  deployment's resource directory from S3 instead. That object is written whether or
+- `DataMartRollupFunction`, which walks the stack tree on CloudFormation, and the MCP
+  handler (`AgentCoreMCPHandlerFunction`), whose batch tools read the stack's resources
+  through the IDP SDK, read the deployment's resource directory from S3 instead. That object is written whether or
   not the label stack exists, and near the end of the first apply, because it lists
   every resource; if the rollup's schedule runs it before then, the lookup answers as
   CloudFormation does for a stack that does not exist, and that run finds nothing to
   attribute, rather than calling CloudFormation. Inside a Terraform deployment the
   lookup never sends a call on to CloudFormation.
+  The MCP handler's batch tools also check the deployment's own label stack with
+  `DescribeStacks`, which goes to CloudFormation, so with the label off they refuse
+  requests; the MCP `search` tool and the web UI are unaffected.
 
 So the module can be deployed where a service control policy denies every
 `cloudformation:` action, with the label off (`--terraform-no-label`, or
