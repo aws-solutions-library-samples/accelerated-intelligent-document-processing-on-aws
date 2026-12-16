@@ -356,9 +356,10 @@ Resources:
             type: boolean
             title: Use AWS managed blueprints (Blueprint mode)
             description: >-
-              Blueprint mode hands OCR, splitting, classification and extraction to
-              an AWS managed blueprint service, chosen below, which runs a project
-              of blueprints built from this profile's classes. Choose Sync
+              Blueprint mode runs documents on Amazon Bedrock Data Automation or
+              Amazon Textract Insights, chosen below. The service does OCR,
+              splitting, classification and extraction in one step, using a
+              project of blueprints built from this profile's classes. Choose Sync
               blueprints after changing it. Off runs the step-by-step Pipeline
               mode.
             default: false
