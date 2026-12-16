@@ -2926,6 +2926,15 @@ Resources:
             - Effect: Allow
               Action: dynamodb:BatchGetItem
               Resource: !GetAtt TrackingTable.Arn
+            # The batch tools build an IDPClient, which validates the stack and
+            # reads its outputs and resources from CloudFormation before serving.
+            - Effect: Allow
+              Action:
+                - cloudformation:DescribeStackResources
+                - cloudformation:DescribeStacks
+                - cloudformation:ListStackResources
+              Resource:
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
