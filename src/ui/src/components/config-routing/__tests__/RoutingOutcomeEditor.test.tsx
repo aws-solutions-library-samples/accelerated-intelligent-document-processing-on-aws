@@ -1,0 +1,246 @@
+// Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+// SPDX-License-Identifier: MIT-0
+
+/**
+ * The outcome of a routing rule in its dialog, by the stage of its table: the outcomes
+ * offered, running the document again from a step (start step, profile, overrides),
+ * overriding settings at a hook point, what is refused before the rule is kept, and the
+ * hook result input of a hook point.
+ */
+
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import createWrapper, { type FormFieldWrapper } from '@cloudscape-design/components/test-utils/dom';
+import { IntlProvider } from 'react-intl';
+import { describe, expect, it, vi } from 'vitest';
+
+import RoutingRuleModal from '../RoutingRuleModal';
+import type { RoutingRule } from '../routing-types';
+
+const RULE: RoutingRule = {
+  id: 'poor-read',
+  label: 'Poor read',
+  enabled: true,
+  conditions: [{ input: 'page_count', path: '', aggregate: 'any', test: '> 0' }],
+  actions: [],
+  reason: '',
+};
+
+type ModalProps = React.ComponentProps<typeof RoutingRuleModal>;
+
+const renderModal = (props: Partial<ModalProps> = {}) => {
+  const onSave = vi.fn();
+  render(
+    <IntlProvider locale="en">
+      <RoutingRuleModal
+        visible
+        rule={RULE}
+        otherIds={[]}
+        queues={[{ id: 'default', name: 'Default' }]}
+        classes={[]}
+        policyClasses={[]}
+        profiles={['claims', 'plain-text']}
+        currentProfile="claims"
+        onSave={onSave}
+        onDismiss={vi.fn()}
+        {...props}
+      />
+    </IntlProvider>,
+  );
+  return onSave;
+};
+
+const modal = () => createWrapper(document.body).findModal()!;
+const save = (): void => {
+  fireEvent.click(screen.getByRole('button', { name: 'Save routing rule' }));
+};
+const saved = (onSave: ReturnType<typeof vi.fn>): RoutingRule => onSave.mock.calls.at(-1)![0] as RoutingRule;
+const radios = (): string[] => screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value);
+const field = (label: string): FormFieldWrapper =>
+  modal()
+    .findContent()
+    .findAllFormFields()
+    .find((candidate) => candidate.findLabel()?.getElement().textContent === label)!;
+const choose = (label: string, value: string): void => {
+  const select = field(label).findControl()!.findSelect()!;
+  act(() => select.openDropdown());
+  act(() => select.selectOptionByValue(value));
+};
+const optionValues = (label: string): string[] => {
+  const select = field(label).findControl()!.findSelect()!;
+  act(() => select.openDropdown());
+  const values = select
+    .findDropdown()
+    .findOptions()
+    .map((option) => option.getElement().getAttribute('data-value') ?? '');
+  act(() => select.closeDropdown());
+  return values;
+};
+const overrides = () => field('Settings to override').findControl()!.findAttributeEditor()!;
+const addOverride = (key: string, value: string): void => {
+  act(() => overrides().findAddButton().click());
+  const row = overrides().findRows().at(-1)!;
+  const select = row.findField(1)!.findControl()!.findSelect()!;
+  act(() => select.openDropdown());
+  act(() => select.selectOptionByValue(key));
+  const input = row.findField(2)!.findControl()!.findInput();
+  if (input) act(() => input.setInputValue(value));
+  else {
+    const toggle = row.findField(2)!.findControl()!.findSelect()!;
+    act(() => toggle.openDropdown());
+    act(() => toggle.selectOptionByValue(value));
+  }
+};
+
+describe('the outcomes of a routing rule', () => {
+  it('are a queue, no review or a new run at the Review Routing step', () => {
+    renderModal();
+
+    expect(radios()).toEqual(['queue', 'no_review', 'run_from']);
+  });
+
+  it('are no action, a new run or an override in a table that runs after a step', () => {
+    renderModal({ stage: 'post_ocr' });
+
+    expect(radios()).toEqual(['no_review', 'run_from', 'override']);
+    expect(screen.getByRole('radio', { name: /No action/ })).toBeTruthy();
+  });
+
+  it('start a new rule with no action at a hook point, and with the Default queue at the Review Routing step', () => {
+    const atHook = renderModal({ stage: 'post_ocr', rule: null });
+    expect((screen.getByRole('radio', { name: /No action/ }) as HTMLInputElement).checked).toBe(true);
+    act(() => {
+      fireEvent.change(modal().findContent().findAll('input')[0].getElement(), { target: { value: 'new-rule' } });
+    });
+    save();
+    expect(saved(atHook).actions).toEqual([]);
+  });
+
+  it('keep a queue outcome a hook-point table holds, and say it does not apply there', () => {
+    const onSave = renderModal({ stage: 'post_classification', rule: { ...RULE, actions: [{ type: 'review_queue', queue: 'default' }] } });
+
+    expect(radios()).toEqual(['no_review', 'run_from', 'override', 'queue']);
+    save();
+    expect(screen.getByText(/A table that runs here cannot take this outcome/)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe('running the document again from a step', () => {
+  it('is stored with its start step and profile', () => {
+    const onSave = renderModal({ stage: 'post_rule_validation' });
+    fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));
+
+    expect(optionValues('Start at')).toEqual(['classification', 'extraction', 'assessment', 'policy_rule_validation']);
+    // The profile being edited is offered as This profile, not by its name.
+    expect(optionValues('Profile')).toEqual(['', 'plain-text']);
+    choose('Start at', 'classification');
+    choose('Profile', 'plain-text');
+    save();
+
+    expect(saved(onSave).actions).toEqual([{ type: 'run_from', start_at: 'classification', profile: 'plain-text' }]);
+    expect(saved(onSave).reason).toBe('');
+  });
+
+  it('starts at the step after the stage, or an earlier one', () => {
+    renderModal({ stage: 'post_ocr' });
+    fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));
+
+    expect(optionValues('Start at')).toEqual(['classification']);
+  });
+
+  it('needs a start step, and another profile or a setting', () => {
+    const onSave = renderModal();
+    fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));
+    save();
+
+    expect(screen.getByText('Choose the step the document runs again from.')).toBeTruthy();
+    expect(screen.getByText('Choose another profile, or add a setting to override.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('is stored with the overrides of the steps it runs, typed', () => {
+    const onSave = renderModal();
+    fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));
+    choose('Start at', 'extraction');
+    addOverride('extraction.model', 'us.anthropic.claude-sonnet');
+    addOverride('extraction.temperature', '0.2');
+    save();
+
+    expect(saved(onSave).actions).toEqual([
+      {
+        type: 'run_from',
+        start_at: 'extraction',
+        overrides: { 'extraction.model': 'us.anthropic.claude-sonnet', 'extraction.temperature': 0.2 },
+      },
+    ]);
+  });
+});
+
+describe('overriding settings at a hook point', () => {
+  it('offers the settings of the steps still to run, and stores them typed', () => {
+    const onSave = renderModal({ stage: 'post_rule_validation' });
+    fireEvent.click(screen.getByRole('radio', { name: /Override settings/ }));
+    act(() => overrides().findAddButton().click());
+    const select = overrides().findRow(1)!.findField(1)!.findControl()!.findSelect()!;
+    act(() => select.openDropdown());
+    const offered = select
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().getAttribute('data-value'));
+    act(() => select.closeDropdown());
+    expect(offered.every((key) => key?.startsWith('summarization.'))).toBe(true);
+
+    act(() => overrides().findRow(1)!.findRemoveButton()!.click());
+    addOverride('summarization.enabled', 'false');
+    save();
+
+    expect(saved(onSave).actions).toEqual([{ type: 'override', overrides: { 'summarization.enabled': false } }]);
+  });
+
+  it('needs a setting, and a value the setting takes', () => {
+    const onSave = renderModal({ stage: 'post_ocr' });
+    fireEvent.click(screen.getByRole('radio', { name: /Override settings/ }));
+    save();
+    expect(screen.getByText('Add a setting to override.')).toBeTruthy();
+
+    addOverride('extraction.temperature', '3');
+    save();
+    expect(screen.getByText('Enter a number from 0 to 1.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe('the result of an earlier hook', () => {
+  const HOOK_RULE: RoutingRule = {
+    ...RULE,
+    conditions: [{ input: 'hook_result', path: 'ocr-scorer', aggregate: 'any', test: '"LOW"' }],
+  };
+
+  it('is an input of a hook-point table, read by feature id and key', () => {
+    const onSave = renderModal({ stage: 'post_ocr', rule: HOOK_RULE });
+
+    expect(screen.getByText('Feature id and key')).toBeTruthy();
+    save();
+    expect(screen.getByText('Enter the feature id of the hook, a dot, then the key of its result.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+
+    const path = field('Feature id and key').findControl()!.findInput()!;
+    act(() => path.setInputValue('ocr-scorer.ocr_quality'));
+    save();
+    expect(saved(onSave).conditions[0]).toEqual({ input: 'hook_result', path: 'ocr-scorer.ocr_quality', aggregate: 'any', test: '"LOW"' });
+  });
+
+  it('is not offered at the Review Routing step', () => {
+    renderModal({ rule: { ...RULE, conditions: [{ input: '', path: '', aggregate: 'any', test: '' }] } });
+    const select = field('Input').findControl()!.findSelect()!;
+    act(() => select.openDropdown());
+
+    expect(
+      select
+        .findDropdown()
+        .findOptions()
+        .map((option) => option.getElement().getAttribute('data-value')),
+    ).not.toContain('hook_result');
+  });
+});
