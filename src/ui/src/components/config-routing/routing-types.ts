@@ -173,38 +173,67 @@ const asRule = (value: unknown): RoutingRule => {
   };
 };
 
+/** The stage of the Review Routing step, the one table this tab edits. */
+const REVIEW_ROUTING_STAGE = 'after_policy_rule_validation';
+
+const stageOf = (table: unknown): string => {
+  const stage = asRecord(table).stage;
+  return typeof stage === 'string' && stage ? stage : REVIEW_ROUTING_STAGE;
+};
+
 /**
- * The routing section of a configuration as the tab's value. A profile holds exactly one
- * table; a configuration with none (or with something that is not a section) reads as
- * one empty table, which is what the tab then saves.
+ * Where the Review Routing step's table is in a section's list: the enabled one at that
+ * stage, else the first one there, else -1. The server evaluates the same one.
+ */
+const reviewTableIndex = (tables: readonly unknown[]): number => {
+  const atStep = tables.flatMap((table, index) => (stageOf(table) === REVIEW_ROUTING_STAGE ? [index] : []));
+  return atStep.find((index) => asRecord(tables[index]).enabled !== false) ?? atStep[0] ?? -1;
+};
+
+/**
+ * The routing section of a configuration as the tab's value. The tab edits the Review
+ * Routing step's table; a section with none there (or something that is not a section)
+ * reads with one empty table first, which is what the tab then saves. The section's other
+ * tables, such as those at hook points, are kept as they are, so a save loses none.
  */
 export const readRouting = (value: unknown): RoutingConfig => {
   const section = asRecord(value);
-  const table = asRecord(Array.isArray(section.tables) ? section.tables[0] : undefined);
+  const listed: unknown[] = Array.isArray(section.tables) ? [...section.tables] : [];
+  let index = reviewTableIndex(listed);
+  if (index < 0) {
+    listed.unshift(undefined);
+    index = 0;
+  }
+  const table = asRecord(listed[index]);
   const placements = Number(section.max_consecutive_placements);
+  const edited: RoutingTable = {
+    // Keys this tab does not edit (a label, a switch, an order) are kept.
+    ...table,
+    id: typeof table.id === 'string' && table.id ? table.id : 'review-routing',
+    stage: typeof table.stage === 'string' && table.stage ? table.stage : REVIEW_ROUTING_STAGE,
+    hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
+    engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
+    rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
+    default_outcome: asDefaultOutcome(table.default_outcome),
+  };
   return {
-    tables: [
-      {
-        id: typeof table.id === 'string' && table.id ? table.id : 'review-routing',
-        stage: typeof table.stage === 'string' && table.stage ? table.stage : 'after_policy_rule_validation',
-        hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
-        engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
-        rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
-        default_outcome: asDefaultOutcome(table.default_outcome),
-      },
-    ],
+    tables: listed.map((entry, position) => (position === index ? edited : (entry as RoutingTable))),
     max_consecutive_placements: Number.isInteger(placements) && placements >= MIN_PLACEMENTS ? placements : 3,
   };
 };
 
-/** The one table of a routing section. */
-export const tableOf = (routing: RoutingConfig): RoutingTable => routing.tables[0];
+/** The table of a routing section the tab edits: the Review Routing step's. */
+export const tableOf = (routing: RoutingConfig): RoutingTable => routing.tables[Math.max(reviewTableIndex(routing.tables), 0)];
+
+/** The section with the Review Routing step's table replaced, and its other tables as they are. */
+export const withTable = (routing: RoutingConfig, table: RoutingTable): RoutingConfig => {
+  const index = Math.max(reviewTableIndex(routing.tables), 0);
+  return { ...routing, tables: routing.tables.map((entry, position) => (position === index ? table : entry)) };
+};
 
 /** The section with its table's routing rules replaced. */
-export const withRules = (routing: RoutingConfig, rules: RoutingRule[]): RoutingConfig => ({
-  ...routing,
-  tables: [{ ...tableOf(routing), rules }],
-});
+export const withRules = (routing: RoutingConfig, rules: RoutingRule[]): RoutingConfig =>
+  withTable(routing, { ...tableOf(routing), rules });
 
 /** The built-in routing rules of the system defaults that a table does not have, in their order. */
 export const missingBuiltInRules = (routing: RoutingConfig, defaults: unknown): RoutingRule[] => {

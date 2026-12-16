@@ -33,6 +33,7 @@ import {
   tableOf,
   withQueue,
   withRules,
+  withTable,
 } from '../routing-types';
 
 const SECTION = {
@@ -141,6 +142,58 @@ describe('readRouting', () => {
     expect(next.max_consecutive_placements).toBe(5);
     expect(tableOf(next).default_outcome).toEqual(tableOf(routing).default_outcome);
     expect(tableOf(routing).rules).toHaveLength(2);
+  });
+});
+
+describe('a section with tables at hook points', () => {
+  // The tab edits the Review Routing step's table; a profile's other tables are written in
+  // its configuration or a DMN file, and a save from the tab keeps them as they are.
+  const AFTER_OCR = { id: 'ocr-quality', stage: 'post_ocr', order: 20, rules: [{ id: 'poor-scan', actions: [] }] };
+  const SPARE = { id: 'spare', enabled: false, rules: [{ id: 'old' }] };
+
+  it('edits the table at the Review Routing step, wherever it is listed, and keeps the others', () => {
+    const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables] });
+
+    expect(tableOf(routing).id).toBe('review-routing');
+    expect(routing.tables[0]).toBe(AFTER_OCR);
+    expect(routing.tables.map((table) => table.id)).toEqual(['ocr-quality', 'review-routing']);
+  });
+
+  it('edits the enabled one of two tables at the step', () => {
+    const routing = readRouting({ tables: [SPARE, ...SECTION.tables] });
+
+    expect(tableOf(routing).id).toBe('review-routing');
+    expect(routing.tables[0]).toBe(SPARE);
+  });
+
+  it('reads a section with no table at the step with an empty one first', () => {
+    const routing = readRouting({ tables: [AFTER_OCR] });
+
+    expect(routing.tables.map((table) => table.id)).toEqual(['review-routing', 'ocr-quality']);
+    expect(tableOf(routing).rules).toEqual([]);
+  });
+
+  it('keeps what the tab does not edit on the table it edits', () => {
+    const routing = readRouting({ tables: [{ ...SECTION.tables[0], label: 'Review', order: 5 }] });
+
+    expect(tableOf(routing)).toMatchObject({ label: 'Review', order: 5 });
+  });
+
+  it('replaces only the step table when its rules change', () => {
+    const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables, SPARE] });
+
+    const changed = withRules(routing, []);
+
+    expect(changed.tables[0]).toBe(AFTER_OCR);
+    expect(changed.tables[2]).toBe(SPARE);
+    expect(tableOf(changed).rules).toEqual([]);
+  });
+
+  it('replaces only the step table with another one', () => {
+    const routing = readRouting({ tables: [AFTER_OCR, ...SECTION.tables] });
+    const imported = { ...tableOf(routing), id: 'imported', rules: [] };
+
+    expect(withTable(routing, imported).tables.map((table) => table.id)).toEqual(['ocr-quality', 'imported']);
   });
 });
 
