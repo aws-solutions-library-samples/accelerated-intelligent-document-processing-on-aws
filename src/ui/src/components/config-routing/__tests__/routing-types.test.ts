@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import catalog from '../routing-inputs.json';
 import { aggregateMessage, inputMessage } from '../RoutingConditionsEditor';
 import { classNames, fieldPathsByClass, fieldType, pathsFor, policyRuleIds, policyTypes } from '../routing-paths';
+import { STAGES } from '../routing-stages';
 import {
   AGGREGATES,
   MAX_CONDITIONS,
@@ -328,6 +329,14 @@ describe('the input catalogue', () => {
     expect(MAX_CONDITIONS).toBe(catalog.limits.max_conditions);
     expect(MAX_REASON_BYTES).toBe(catalog.limits.max_reason_bytes);
     expect(MAX_REASON_PLACEHOLDERS).toBe(catalog.limits.max_reason_placeholders);
+  });
+
+  it('carries the stages of each input, each a stage a table runs at', () => {
+    for (const input of ROUTING_INPUTS) {
+      expect(input.stages, input.name).toEqual(catalog.inputs.find((entry) => entry.name === input.name)?.stages);
+      expect(input.stages.length, input.name).toBeGreaterThan(0);
+      for (const stage of input.stages) expect(STAGES, `${input.name} ${stage}`).toContain(stage);
+    }
   });
 
   it('carries the values a guided control offers', () => {

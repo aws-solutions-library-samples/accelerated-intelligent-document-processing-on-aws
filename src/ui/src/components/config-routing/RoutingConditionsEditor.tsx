@@ -96,6 +96,7 @@ const messages = defineMessages<{
   testAria: { readonly position: number };
   testRequired: NoMessageValues;
   inputRequired: NoMessageValues;
+  inputNotHere: NoMessageValues;
   examples: { readonly first: string; readonly second: string };
   actionsAria: { readonly position: number };
   duplicate: NoMessageValues;
@@ -234,6 +235,12 @@ const messages = defineMessages<{
     id: 'routing.conditions.inputRequired',
     defaultMessage: 'Choose an input.',
     description: 'Error under the input list of a routing condition with no input chosen.',
+  },
+  inputNotHere: {
+    id: 'routing.conditions.inputNotHere',
+    defaultMessage: 'This input has no value where the table runs. Choose another input, or change when the table runs.',
+    description:
+      'Error under the input list of a routing condition when its table runs before the input has a value, for example a field value in a table that runs after OCR.',
   },
   examples: {
     id: 'routing.conditions.examples',
@@ -696,7 +703,7 @@ const inputMessages = defineMessages<{
     id: 'routing.input.hookResult',
     defaultMessage: 'Hook result',
     description:
-      'Routing input: a value from the result of an earlier pipeline hook. Offered in tables that run after OCR, classification or policy rule validation.',
+      'Routing input: a value from the result of an earlier pipeline hook. Offered in tables that run after OCR, classification, extraction or policy rule validation.',
   },
 });
 
@@ -764,10 +771,12 @@ export interface ConditionProblems {
   test?: MessageDescriptor;
 }
 
-export const conditionProblems = (condition: RoutingCondition): ConditionProblems => {
+/** `stage` is where the condition's table runs: an input with no value there is refused, as the server refuses it. */
+export const conditionProblems = (condition: RoutingCondition, stage?: string): ConditionProblems => {
   const input = routingInput(condition.input);
   if (!input) return { input: messages.inputRequired };
   const problems: ConditionProblems = {};
+  if (stage !== undefined && !inputsForStage(stage).includes(input)) problems.input = messages.inputNotHere;
   if (input.needs_path && !condition.path.trim()) problems.path = messages.pathRequired;
   else if (input.path_kind === 'hook_result' && !HOOK_RESULT_PATH_PATTERN.test(condition.path.trim())) {
     problems.path = messages.pathHookResultInvalid;
@@ -1178,7 +1187,7 @@ const RoutingConditionsEditor = ({
     return message ? intl.formatMessage(message) : name;
   };
   const offered = inputsForStage(stage);
-  // An input a condition tests that the stage does not offer stays shown; the server says what is wrong.
+  // An input a condition tests that the stage does not offer stays shown, with its error (conditionProblems).
   const kept = conditions.flatMap((condition) => {
     const input = routingInput(condition.input);
     return input && !offered.includes(input) ? [input] : [];
@@ -1216,7 +1225,7 @@ const RoutingConditionsEditor = ({
     options.flatMap((option) => ('options' in option ? option.options : [option])).find((option) => option.value === value) ?? null;
 
   const problem = (condition: RoutingCondition, part: keyof ConditionProblems): string | undefined => {
-    const found = showProblems ? conditionProblems(condition)[part] : undefined;
+    const found = showProblems ? conditionProblems(condition, stage)[part] : undefined;
     return found ? intl.formatMessage(found) : undefined;
   };
 

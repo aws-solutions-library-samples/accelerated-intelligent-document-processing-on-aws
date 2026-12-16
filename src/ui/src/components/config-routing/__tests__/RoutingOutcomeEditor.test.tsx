@@ -135,17 +135,38 @@ describe('a table after extraction', () => {
     expect(optionValues('Start at')).toEqual(['classification', 'extraction', 'assessment', 'policy_rule_validation']);
   });
 
-  it('tests the section-level inputs and hook results only', () => {
+  it('tests the inputs that have a value after extraction, and hook results', () => {
     renderModal({ stage: 'post_extraction', rule: { ...RULE, conditions: [{ input: '', path: '', aggregate: 'any', test: '' }] } });
 
     expect(optionValues('Input')).toEqual([
+      'document_class',
       'section_classes',
+      'class_present',
+      'page_count',
+      'section_count',
       'confidence_alert_count',
       'missing_required_field_count',
       'extraction_failed_count',
+      'route_missing_required_fields',
       'field_value',
+      'reviewed',
+      'processing_mode',
       'hook_result',
     ]);
+  });
+});
+
+describe('an input a table reads before it has a value', () => {
+  it('is kept, and refused as the server refuses it', () => {
+    const onSave = renderModal({
+      stage: 'post_ocr',
+      rule: { ...RULE, conditions: [{ input: 'field_value', path: 'Invoice.Total', aggregate: 'any', test: '> 0' }] },
+    });
+
+    expect(optionValues('Input')).toContain('field_value');
+    save();
+    expect(screen.getByText(/This input has no value where the table runs/)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
   });
 });
 
@@ -252,6 +273,14 @@ describe('the result of an earlier hook', () => {
     act(() => path.setInputValue('ocr-scorer.ocr_quality'));
     save();
     expect(saved(onSave).conditions[0]).toEqual({ input: 'hook_result', path: 'ocr-scorer.ocr_quality', aggregate: 'any', test: '"LOW"' });
+  });
+
+  it('is refused at the Review Routing step, where it has no value', () => {
+    const onSave = renderModal({ rule: { ...HOOK_RULE, conditions: [{ ...HOOK_RULE.conditions[0], path: 'ocr-scorer.ocr_quality' }] } });
+
+    save();
+    expect(screen.getByText(/This input has no value where the table runs/)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it('is not offered at the Review Routing step', () => {

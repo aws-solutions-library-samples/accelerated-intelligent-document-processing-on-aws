@@ -14379,6 +14379,10 @@
     "defaultMessage": "Input",
     "description": "Field label: what a routing condition tests."
   },
+  "routing.conditions.inputNotHere": {
+    "defaultMessage": "This input has no value where the table runs. Choose another input, or change when the table runs.",
+    "description": "Error under the input list of a routing condition when its table runs before the input has a value, for example a field value in a table that runs after OCR."
+  },
   "routing.conditions.inputPlaceholder": {
     "defaultMessage": "Choose an input",
     "description": "Placeholder of the list of things a routing condition can test."
@@ -14801,7 +14805,7 @@
   },
   "routing.input.hookResult": {
     "defaultMessage": "Hook result",
-    "description": "Routing input: a value from the result of an earlier pipeline hook. Offered in tables that run after OCR, classification or policy rule validation."
+    "description": "Routing input: a value from the result of an earlier pipeline hook. Offered in tables that run after OCR, classification, extraction or policy rule validation."
   },
   "routing.input.missingRequiredFieldCount": {
     "defaultMessage": "Missing required field count",

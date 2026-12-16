@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The `routing` section of a configuration profile, as the Routing Rules tab edits it, and
-// the catalogue of what a condition can test. routing-inputs.json is generated from
-// ROUTING_INPUTS in idp_common/config/routing_validation.py by
+// the catalogue of what a condition can test, with the stages each input has a value at.
+// routing-inputs.json is generated from ROUTING_INPUTS in
+// idp_common/config/routing_validation.py by
 // scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
 // saved section again; nothing here decides what is valid.
 import catalog from './routing-inputs.json';
-import { REVIEW_ROUTING_STAGE, STAGE_POST_EXTRACTION, isHookStage } from './routing-stages';
+import { REVIEW_ROUTING_STAGE, STAGES, isHookStage } from './routing-stages';
 
 /**
  * The one choice an outcome offers in the editor: a review queue, no action (no review at
@@ -90,6 +91,8 @@ export interface RoutingInput {
   path_optional: boolean;
   /** The values a guided control offers; empty when the value is free. */
   choices: string[];
+  /** The stages a table can read the input at: a table after OCR has no extracted values. */
+  stages: string[];
 }
 
 /** Every routing input, in the order the rule editor offers them. */
@@ -101,6 +104,7 @@ export const ROUTING_INPUTS: readonly RoutingInput[] = catalog.inputs.map((entry
   path_kind: entry.path_kind as PathKind,
   path_optional: entry.path_optional,
   choices: entry.choices,
+  stages: entry.stages,
 }));
 
 export const AGGREGATES: readonly string[] = catalog.aggregates;
@@ -114,8 +118,9 @@ export const RULE_ID_PATTERN = new RegExp(catalog.id_pattern);
 
 /**
  * A scalar from the result of an earlier hook, at the same hook point or an earlier one.
- * Hook stages only. The input is not in the generated catalogue yet, so the editor adds
- * it; once the server lists it, the catalogue's entry is used.
+ * Hook stages only. The server keeps the input out of the generated catalogue
+ * (HOOK_ROUTING_INPUTS in routing_validation.py), so the editor adds it as the server
+ * declares it; once the catalogue lists it, the catalogue's entry is used.
  */
 export const HOOK_RESULT_INPUT: RoutingInput = {
   name: 'hook_result',
@@ -125,9 +130,13 @@ export const HOOK_RESULT_INPUT: RoutingInput = {
   path_kind: 'hook_result',
   path_optional: false,
   choices: [],
+  stages: STAGES.filter(isHookStage),
 };
-/** A `hook_result` path: `<featureId>.<key>`. */
-export const HOOK_RESULT_PATH_PATTERN = /^[^.\s]+\.[^\s]+$/;
+/**
+ * A `hook_result` path: `<featureId>.<key>`, with dots for a key inside an object. The
+ * server's HOOK_RESULT_PATH_PATTERN (routing_validation.py), written out here.
+ */
+export const HOOK_RESULT_PATH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(\.[A-Za-z0-9_][A-Za-z0-9_-]{0,63}){1,4}$/;
 
 export const DEFAULT_QUEUE_ID = 'default';
 export const ACTION_REVIEW_QUEUE = 'review_queue';
@@ -139,24 +148,21 @@ export const BUILT_IN_PREFIX = 'builtin-';
 export const MIN_PLACEMENTS = 1;
 export const MAX_PLACEMENTS = 10;
 
-export const routingInput = (name: string): RoutingInput | undefined =>
-  ROUTING_INPUTS.find((input) => input.name === name) ?? (name === HOOK_RESULT_INPUT.name ? HOOK_RESULT_INPUT : undefined);
+/** The catalogue's inputs, and the hook result input after them while the catalogue lacks it. */
+const EDITOR_INPUTS: readonly RoutingInput[] = ROUTING_INPUTS.some((input) => input.name === HOOK_RESULT_INPUT.name)
+  ? ROUTING_INPUTS
+  : [...ROUTING_INPUTS, HOOK_RESULT_INPUT];
 
-/** The inputs a table after extraction can test: the section-level inputs of the Review Routing step, and hook results. */
-const POST_EXTRACTION_INPUTS: readonly string[] = [
-  'section_classes',
-  'field_value',
-  'extraction_failed_count',
-  'confidence_alert_count',
-  'missing_required_field_count',
-];
+export const routingInput = (name: string): RoutingInput | undefined => EDITOR_INPUTS.find((input) => input.name === name);
 
-/** The inputs a condition of a table at this stage can test, in the order the editor offers them. */
+/**
+ * The inputs a condition of a table at this stage can test, in the order the editor offers
+ * them: those the catalogue says have a value there. A stage this editor does not know
+ * offers the inputs of the Review Routing step, where a table runs by default.
+ */
 export const inputsForStage = (stage: string = REVIEW_ROUTING_STAGE): readonly RoutingInput[] => {
-  const others = ROUTING_INPUTS.filter(
-    (input) => input.name !== HOOK_RESULT_INPUT.name && (stage !== STAGE_POST_EXTRACTION || POST_EXTRACTION_INPUTS.includes(input.name)),
-  );
-  return isHookStage(stage) ? [...others, routingInput(HOOK_RESULT_INPUT.name) ?? HOOK_RESULT_INPUT] : others;
+  const known = STAGES.includes(stage) ? stage : REVIEW_ROUTING_STAGE;
+  return EDITOR_INPUTS.filter((input) => input.stages.includes(known));
 };
 
 export const isBuiltIn = (rule: Pick<RoutingRule, 'id'>): boolean => rule.id.startsWith(BUILT_IN_PREFIX);

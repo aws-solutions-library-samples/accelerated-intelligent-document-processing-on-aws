@@ -296,7 +296,7 @@ const RoutingRuleModal = ({
 
   const toQueue = outcome.kind === 'queue';
   const problems = outcomeProblems(outcome, stage);
-  const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition)).length === 0);
+  const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition, stage)).length === 0);
   const reasonValid = !toQueue || byteLength(draft.reason) <= MAX_REASON_BYTES;
   const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid;
 

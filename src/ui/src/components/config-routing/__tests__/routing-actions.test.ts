@@ -22,7 +22,7 @@ import {
   startStepsFor,
   type OutcomeDraft,
 } from '../routing-actions';
-import { inputsForStage, routingInput } from '../routing-types';
+import { HOOK_RESULT_PATH_PATTERN, inputsForStage, routingInput } from '../routing-types';
 
 const draft = (over: Partial<OutcomeDraft>): OutcomeDraft => ({
   kind: 'no_review',
@@ -157,16 +157,46 @@ describe('what a stage offers', () => {
     expect(names('after_policy_rule_validation')).not.toContain('hook_result');
   });
 
-  it('offers the section-level inputs and hook results after extraction', () => {
-    expect(inputsForStage('post_extraction').map((input) => input.name)).toEqual([
-      'section_classes',
-      'confidence_alert_count',
-      'missing_required_field_count',
-      'extraction_failed_count',
-      'field_value',
-      'hook_result',
-    ]);
-    expect(routingInput('hook_result')).toMatchObject({ needs_path: true, path_kind: 'hook_result' });
+  it('offers the inputs the catalogue gives a stage, as the server checks them', () => {
+    const names = (stage: string): string[] => inputsForStage(stage).map((input) => input.name);
+
+    // After OCR the document has no classes, sections or extracted values yet.
+    expect(names('post_ocr')).toEqual(['page_count', 'route_missing_required_fields', 'processing_mode', 'hook_result']);
+    expect(names('post_classification')).toContain('document_class');
+    expect(names('post_classification')).not.toContain('field_value');
+    // A section is reviewed once its extracted result is confirmed.
+    expect(names('post_classification')).not.toContain('reviewed');
+    expect(names('post_extraction')).toEqual(expect.arrayContaining(['field_value', 'reviewed', 'section_classes', 'hook_result']));
+    expect(names('post_extraction')).not.toContain('policy_rule_verdict');
+    expect(names('post_rule_validation')).toContain('policy_rule_verdict');
+  });
+
+  it('offers the review result and reason at the Review Routing step only', () => {
+    for (const stage of ['post_ocr', 'post_classification', 'post_extraction', 'post_rule_validation']) {
+      const names = inputsForStage(stage).map((input) => input.name);
+      expect(names, stage).not.toContain('review_result');
+      expect(names, stage).not.toContain('review_reason');
+    }
+    expect(inputsForStage('after_policy_rule_validation').map((input) => input.name)).toEqual(
+      expect.arrayContaining(['review_result', 'review_reason']),
+    );
+  });
+
+  it('adds the hook result input while the catalogue lacks it, at the hook stages the server reads it', () => {
+    expect(routingInput('hook_result')).toMatchObject({
+      needs_path: true,
+      path_kind: 'hook_result',
+      stages: ['post_ocr', 'post_classification', 'post_extraction', 'post_rule_validation'],
+    });
+  });
+
+  it('reads a hook result path as the server does: a feature id, then one to four keys', () => {
+    expect(HOOK_RESULT_PATH_PATTERN.test('ocr-scorer.ocr_quality')).toBe(true);
+    expect(HOOK_RESULT_PATH_PATTERN.test('ocr-scorer.a.b.c.d')).toBe(true);
+    expect(HOOK_RESULT_PATH_PATTERN.test('ocr-scorer')).toBe(false);
+    expect(HOOK_RESULT_PATH_PATTERN.test('ocr-scorer.a.b.c.d.e')).toBe(false);
+    expect(HOOK_RESULT_PATH_PATTERN.test('ocr scorer.quality')).toBe(false);
+    expect(HOOK_RESULT_PATH_PATTERN.test('.quality')).toBe(false);
   });
 });
 
