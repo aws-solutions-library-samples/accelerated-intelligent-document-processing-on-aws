@@ -3,7 +3,7 @@
 
 import boto3
 import os
-from typing import Dict, Any, Optional, Union, overload, Literal
+from typing import Dict, Any, Mapping, Optional, Union, overload, Literal
 from botocore.exceptions import ClientError
 import logging
 
@@ -184,6 +184,7 @@ class ConfigurationReader:
         as_model: Literal[True],
         version: Optional[str] = None,
         revision: Optional[int] = None,
+        overrides: Optional[Mapping[str, Any]] = None,
     ) -> IDPConfig: ...
 
     # `as_model` carries its default here, matching the implementation below and
@@ -197,6 +198,7 @@ class ConfigurationReader:
         as_model: Literal[False] = False,
         version: Optional[str] = None,
         revision: Optional[int] = None,
+        overrides: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, Any]: ...
 
     def get_merged_configuration(
@@ -205,6 +207,7 @@ class ConfigurationReader:
         as_model: bool = False,
         version: Optional[str] = None,
         revision: Optional[int] = None,
+        overrides: Optional[Mapping[str, Any]] = None,
     ) -> Union[IDPConfig, Dict[str, Any]]:
         """
         Get the full configuration for a version, ready for runtime processing.
@@ -219,6 +222,9 @@ class ConfigurationReader:
             version: Optional Configuration Profile to load. If None, uses the active one.
             revision: Optional revision of that profile to load instead of its current
                 configuration, for a document or test run pinned to a revision.
+            overrides: Settings a routing rule changed for this run (the
+                document's ``config_overrides``), applied after the profile and
+                revision load (``run_overrides.apply_overrides``).
 
         Returns:
             Full configuration as IDPConfig or dictionary
@@ -234,6 +240,19 @@ class ConfigurationReader:
 
             if config is None:
                 raise ValueError(f"Configuration not found for version: {version}")
+
+            if overrides:
+                # For this run only: the stored configuration is not changed. The
+                # values are model ids and numbers; the log names the keys.
+                from .run_overrides import apply_overrides, key_names
+
+                config = apply_overrides(config, overrides)
+                logger.info(
+                    "event=config_overrides_applied profile=%s revision=%s keys=%s",
+                    version,
+                    revision,
+                    key_names(overrides),
+                )
 
             # Runtime readers never see prompt comments ({# ... #}); the stored
             # configuration keeps them. See idp_common.prompt_comments.
@@ -251,6 +270,7 @@ def get_config(
     as_model: Literal[True],
     version: Optional[str] = None,
     revision: Optional[int] = None,
+    overrides: Optional[Mapping[str, Any]] = None,
 ) -> IDPConfig:
     """
     Get configuration as Pydantic model.
@@ -269,6 +289,7 @@ def get_config(
     as_model: Literal[False] = False,
     version: Optional[str] = None,
     revision: Optional[int] = None,
+    overrides: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Get configuration as mutable dictionary."""
     ...
@@ -281,6 +302,7 @@ def get_config(
     version: Optional[str] = None,
     revision: Optional[int] = None,
     region: Optional[str] = None,
+    overrides: Optional[Mapping[str, Any]] = None,
 ) -> Union[IDPConfig, Dict[str, Any]]:
     """
     Get the merged configuration using the environment variable for table name.
@@ -294,6 +316,10 @@ def get_config(
         revision: Optional revision of that profile. Pass document.config_revision so a
             document keeps processing under the configuration it was queued with, even
             if someone saves the profile mid-flight.
+        overrides: Settings a routing rule's run_from action changed for this run.
+            Pass document.config_overrides: the queue processor sets it for the run
+            the rule asked for, and to nothing for every other run. Applied after
+            the profile and revision load, to this read only.
     Returns:
         Merged configuration as IDPConfig (with .to_dict() helper) or mutable dictionary.
 
@@ -308,5 +334,5 @@ def get_config(
     """
     reader = ConfigurationReader(table_name, region=region)
     return reader.get_merged_configuration(
-        as_model=as_model, version=version, revision=revision
+        as_model=as_model, version=version, revision=revision, overrides=overrides
     )

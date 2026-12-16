@@ -26,8 +26,9 @@ A value is checked by the configuration model's own field (its type, its range
 and its validators), so an override is held to what a saved profile is held to.
 Model ids and numbers are not personal data. Logs still name the keys only.
 
-This module imports the standard library and the step list only at load. The
-configuration models are imported when a value is checked.
+This module imports the standard library and the run plan's models and step
+list only at load. The configuration models are imported when a value is
+checked.
 """
 
 from __future__ import annotations
@@ -36,8 +37,9 @@ import logging
 import math
 import typing
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
+from idp_common.run_plan.models import MAX_OVERRIDE_TEXT_BYTES, MAX_OVERRIDES
 from idp_common.run_plan.steps import (
     ASSESSMENT,
     CLASSIFICATION,
@@ -66,10 +68,9 @@ __all__ = [
     "schema_model_choices",
 ]
 
-#: An action changes at most this many settings.
-MAX_OVERRIDES = 20
-#: A model id or ARN, in UTF-8 bytes.
-MAX_MODEL_ID_BYTES = 256
+#: A model id or ARN, in UTF-8 bytes. The run plan that carries the overrides
+#: holds the same limit, and the limit on their number (``MAX_OVERRIDES``).
+MAX_MODEL_ID_BYTES = MAX_OVERRIDE_TEXT_BYTES
 
 #: How a value is written: a model id, a number, a whole number above 0, or a
 #: true or false.
@@ -327,10 +328,3 @@ def schema_model_choices(schema: Any, key: str) -> Optional[list[str]]:
     if not isinstance(enum, list):
         return None
     return [choice for choice in enum if isinstance(choice, str)]
-
-
-def overrides_dict(value: Any) -> Dict[str, Any]:
-    """``value`` as a plain dict of overrides; ``{}`` for anything that is not one."""
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}

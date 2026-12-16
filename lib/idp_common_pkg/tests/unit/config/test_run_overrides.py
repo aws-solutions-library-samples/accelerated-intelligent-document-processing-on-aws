@@ -243,3 +243,95 @@ class TestTheSchemaModelList:
 
     def test_an_empty_schema_has_none(self):
         assert schema_model_choices({}, "extraction.model") is None
+
+
+SMALL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+class TestTheLoader:
+    """``get_config`` applies a run's overrides after the pinned revision loads."""
+
+    @pytest.fixture
+    def reads(self, monkeypatch):
+        reads = []
+
+        class _Manager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def get_merged_configuration(self, version=None, revision=None):
+                reads.append((version, revision))
+                return IDPConfig(
+                    extraction={
+                        "model": SMALL,
+                        "system_prompt": "Read the invoice.{# for authors #}",
+                    }
+                )
+
+        monkeypatch.setattr("idp_common.config.ConfigurationManager", _Manager)
+        return reads
+
+    def test_the_overrides_are_applied_to_the_pinned_revision(self, reads):
+        from idp_common.config import get_config
+
+        config = get_config(
+            as_model=True,
+            version="lending",
+            revision=4,
+            overrides={"extraction.model": LARGE},
+        )
+
+        assert reads == [("lending", 4)]
+        assert config.extraction.model == LARGE
+        # Prompt comments are still stripped from what the step reads.
+        assert config.extraction.system_prompt == "Read the invoice."
+
+    def test_the_dict_form_carries_them_too(self, reads):
+        from idp_common.config import get_config
+
+        config = get_config(
+            version="lending", revision=4, overrides={"extraction.model": LARGE}
+        )
+
+        assert config["extraction"]["model"] == LARGE
+
+    @pytest.mark.parametrize("overrides", [None, {}])
+    def test_without_overrides_the_revision_is_read_as_it_is(self, reads, overrides):
+        from idp_common.config import get_config
+
+        config = get_config(
+            as_model=True, version="lending", revision=4, overrides=overrides
+        )
+
+        assert config.extraction.model == SMALL
+
+    def test_the_log_names_the_keys_and_not_the_values(self, reads, caplog):
+        import logging
+
+        from idp_common.config import get_config
+
+        with caplog.at_level(logging.INFO):
+            get_config(
+                as_model=True,
+                version="lending",
+                revision=4,
+                overrides={"extraction.model": LARGE, "extraction.top_k": 3},
+            )
+
+        logged = [record.getMessage() for record in caplog.records]
+        assert (
+            "event=config_overrides_applied profile=lending revision=4 "
+            "keys=extraction.model,extraction.top_k"
+        ) in logged
+        assert not [message for message in logged if LARGE in message]
+
+    def test_an_override_that_does_not_apply_fails_the_read(self, reads):
+        from idp_common.config import get_config
+
+        with pytest.raises(ConfigurationValidationError, match="extraction.top_p"):
+            get_config(
+                as_model=True,
+                version="lending",
+                revision=4,
+                overrides={"extraction.top_p": 7},
+            )
