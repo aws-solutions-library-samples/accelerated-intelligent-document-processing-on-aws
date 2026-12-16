@@ -161,10 +161,20 @@ export const UNSUPPORTED_OUTCOME_KINDS: readonly OutcomeKind[] = ['override'];
 
 export const outcomeSupported = (kind: OutcomeKind): boolean => !UNSUPPORTED_OUTCOME_KINDS.includes(kind);
 
-/** The steps a `run_from` action at this stage can start at: the step after the stage, or an earlier one. */
-export const startStepsFor = (stage: string = REVIEW_ROUTING_STAGE): string[] => {
+/**
+ * The steps a Blueprint mode profile can run a document again from. One call does OCR,
+ * classification and extraction there, and there is no assessment step, so the server
+ * refuses the other starts.
+ */
+export const BLUEPRINT_START_STEPS: readonly string[] = ['policy_rule_validation'];
+
+/**
+ * The steps a `run_from` action at this stage can start at: the step after the stage, or
+ * an earlier one, and in Blueprint mode those of BLUEPRINT_START_STEPS only.
+ */
+export const startStepsFor = (stage: string = REVIEW_ROUTING_STAGE, blueprintMode = false): string[] => {
   const next = nextStepIndex(stage);
-  return START_STEPS.filter((step) => PIPELINE_STEPS.indexOf(step) <= next);
+  return START_STEPS.filter((step) => PIPELINE_STEPS.indexOf(step) <= next && (!blueprintMode || BLUEPRINT_START_STEPS.includes(step)));
 };
 
 /**
@@ -188,7 +198,7 @@ export interface OutcomeProblems {
   /** The outcome is not one a table at this stage can take, or not one the server carries out yet. */
   kind?: 'notHere' | 'notSupported';
   queue?: 'required';
-  startAt?: 'required' | 'notHere';
+  startAt?: 'required' | 'notHere' | 'notInBlueprintMode';
   /** A `run_from` action names neither a profile nor an override. */
   target?: 'profileOrOverrides';
   overrides?: 'required';
@@ -209,7 +219,7 @@ const rowProblems = (rows: readonly OverrideRow[], allowed: readonly OverrideKey
   });
 };
 
-export const outcomeProblems = (draft: OutcomeDraft, stage: string = REVIEW_ROUTING_STAGE): OutcomeProblems => {
+export const outcomeProblems = (draft: OutcomeDraft, stage: string = REVIEW_ROUTING_STAGE, blueprintMode = false): OutcomeProblems => {
   const problems: OutcomeProblems = { rows: [] };
   if (!outcomeKindsFor(stage).includes(draft.kind)) problems.kind = 'notHere';
   else if (!outcomeSupported(draft.kind)) problems.kind = 'notSupported';
@@ -217,6 +227,7 @@ export const outcomeProblems = (draft: OutcomeDraft, stage: string = REVIEW_ROUT
   if (draft.kind === 'run_from') {
     if (!draft.startAt) problems.startAt = 'required';
     else if (!startStepsFor(stage).includes(draft.startAt)) problems.startAt = 'notHere';
+    else if (!startStepsFor(stage, blueprintMode).includes(draft.startAt)) problems.startAt = 'notInBlueprintMode';
     if (!draft.profile && draft.overrides.length === 0) problems.target = 'profileOrOverrides';
   }
   if (draft.kind === 'override' && draft.overrides.length === 0) problems.overrides = 'required';

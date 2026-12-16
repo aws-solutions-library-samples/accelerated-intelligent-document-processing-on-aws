@@ -558,6 +558,7 @@ const DefaultOutcome = ({
   queues,
   profiles,
   currentProfile,
+  blueprintMode,
   readOnly,
 }: {
   table: RoutingTable;
@@ -565,6 +566,7 @@ const DefaultOutcome = ({
   queues: readonly QueueChoice[];
   profiles: readonly string[];
   currentProfile?: string;
+  blueprintMode: boolean;
   readOnly: boolean;
 }): React.JSX.Element => {
   const intl = useIntl();
@@ -597,7 +599,8 @@ const DefaultOutcome = ({
         onChange={change}
         kinds={ordered}
         stage={table.stage}
-        problems={outcomeProblems(shown, table.stage)}
+        blueprintMode={blueprintMode}
+        problems={outcomeProblems(shown, table.stage, blueprintMode)}
         showProblems
         label={intl.formatMessage(messages.defaultOutcomeLabel)}
         description={intl.formatMessage(messages.defaultOutcomeDescription)}
@@ -652,6 +655,8 @@ interface RoutingTableEditorProps {
   serverError: string | null;
   /** What is wrong with where the table runs. */
   problems: readonly PlacementProblem[];
+  /** True when the profile uses Blueprint mode, which runs a document again from fewer steps. */
+  blueprintMode?: boolean;
   /** Show the limit of consecutive placements: on the table of the Review Routing step. */
   showPlacements: boolean;
   /** False for the only table of the profile. */
@@ -682,6 +687,7 @@ const RoutingTableEditor = ({
   profiles,
   serverError,
   problems,
+  blueprintMode = false,
   showPlacements,
   canDelete,
 }: RoutingTableEditorProps): React.JSX.Element => {
@@ -1192,6 +1198,7 @@ const RoutingTableEditor = ({
             queues={queues ?? []}
             profiles={profiles}
             currentProfile={profileName}
+            blueprintMode={blueprintMode}
             readOnly={readOnly}
           />
           {showPlacements && (
@@ -1231,6 +1238,7 @@ const RoutingTableEditor = ({
         policyClasses={policyClasses}
         tableId={table.id}
         stage={table.stage}
+        blueprintMode={blueprintMode}
         profiles={profiles}
         currentProfile={profileName}
         serverError={editing?.serverError ?? null}

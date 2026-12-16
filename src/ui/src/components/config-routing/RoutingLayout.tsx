@@ -226,6 +226,7 @@ const RoutingLayout = ({
             profiles={profiles}
             serverError={index === refusedIndex ? serverError : null}
             problems={problems[index]}
+            blueprintMode={blueprintMode}
             showPlacements={index === placementsAt}
             canDelete={value.tables.length > 1}
           />

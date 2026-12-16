@@ -235,6 +235,8 @@ interface RoutingRuleModalProps {
   tableId?: string;
   /** When the table runs: it decides the outcomes and the inputs offered. */
   stage?: string;
+  /** True when the profile uses Blueprint mode, which runs a document again from fewer steps. */
+  blueprintMode?: boolean;
   /** The configuration profiles a document can run again under. */
   profiles?: readonly string[];
   /** The profile being edited. */
@@ -261,6 +263,7 @@ const RoutingRuleModal = ({
   policyClasses,
   tableId,
   stage = REVIEW_ROUTING_STAGE,
+  blueprintMode = false,
   profiles = [],
   currentProfile,
   serverError = null,
@@ -295,7 +298,7 @@ const RoutingRuleModal = ({
   else if (otherIds.includes(id)) idError = intl.formatMessage(messages.idTaken);
 
   const toQueue = outcome.kind === 'queue';
-  const problems = outcomeProblems(outcome, stage);
+  const problems = outcomeProblems(outcome, stage, blueprintMode);
   const conditionsValid = draft.conditions.every((condition) => Object.keys(conditionProblems(condition, stage)).length === 0);
   const reasonValid = !toQueue || byteLength(draft.reason) <= MAX_REASON_BYTES;
   const valid = !idError && outcomeValid(problems) && conditionsValid && reasonValid;
@@ -426,6 +429,7 @@ const RoutingRuleModal = ({
                 onChange={setOutcome}
                 kinds={outcomeKindsFor(stage)}
                 stage={stage}
+                blueprintMode={blueprintMode}
                 problems={problems}
                 showProblems={submitted}
                 label={intl.formatMessage(messages.outcomeLabel)}

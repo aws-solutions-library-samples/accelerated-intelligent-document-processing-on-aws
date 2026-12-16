@@ -15211,6 +15211,10 @@
     "message": "Une table qui s’exécute ici ne peut pas commencer à cette étape. Choisissez l’étape suivante ou une étape antérieure.",
     "sourceHash": "bd83511f9d80d3b6"
   },
+  "routing.outcome.startAtNotInBlueprintMode": {
+    "message": "Ce profil utilise le mode Plans, qui exécute de nouveau un document à partir de la validation des règles de politique seulement.",
+    "sourceHash": "1dec9d5d27baa231"
+  },
   "routing.outcome.startAtPlaceholder": {
     "message": "Choisissez une étape",
     "sourceHash": "f1fb3b3ce71b8232"

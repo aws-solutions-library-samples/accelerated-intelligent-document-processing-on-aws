@@ -120,6 +120,19 @@ describe('what a stage offers', () => {
     expect(startStepsFor('after_policy_rule_validation')).toEqual(startStepsFor('post_rule_validation'));
   });
 
+  it('runs again from policy rule validation only in Blueprint mode, as the server allows', () => {
+    expect(startStepsFor('post_rule_validation', true)).toEqual(['policy_rule_validation']);
+    expect(startStepsFor('after_policy_rule_validation', true)).toEqual(['policy_rule_validation']);
+    expect(outcomeProblems(draft({ kind: 'run_from', profile: 'p', startAt: 'extraction' }), 'post_rule_validation', true).startAt).toBe(
+      'notInBlueprintMode',
+    );
+    expect(
+      outcomeValid(
+        outcomeProblems(draft({ kind: 'run_from', profile: 'p', startAt: 'policy_rule_validation' }), 'post_rule_validation', true),
+      ),
+    ).toBe(true);
+  });
+
   it('overrides the settings of the steps still to run', () => {
     const steps = (keys: { step: string }[]): string[] => [...new Set(keys.map((entry) => entry.step))];
 

@@ -60,6 +60,7 @@ const messages = defineMessages<{
   startAtPlaceholder: NoMessageValues;
   startAtRequired: NoMessageValues;
   startAtNotHere: NoMessageValues;
+  startAtNotInBlueprintMode: NoMessageValues;
   profileLabel: NoMessageValues;
   profileDescription: NoMessageValues;
   profileSame: NoMessageValues;
@@ -196,6 +197,12 @@ const messages = defineMessages<{
     id: 'routing.outcome.startAtNotHere',
     defaultMessage: 'A table that runs here cannot start this step. Choose the next step or an earlier one.',
     description: 'Error under the Start at list when the chosen step comes after the step that runs next.',
+  },
+  startAtNotInBlueprintMode: {
+    id: 'routing.outcome.startAtNotInBlueprintMode',
+    defaultMessage: 'This profile uses Blueprint mode, which runs a document again from policy rule validation only.',
+    description:
+      'Error under the Start at list of the Run again from a step outcome, in a profile that uses Blueprint mode, when the chosen step is classification, extraction or assessment.',
   },
   profileLabel: {
     id: 'routing.outcome.profileLabel',
@@ -357,6 +364,12 @@ const KIND_LABELS: Record<OutcomeKind, [MessageDescriptor, MessageDescriptor]> =
   override: [messages.outcomeOverride, messages.outcomeOverrideDescription],
 };
 
+const START_AT_PROBLEMS: Record<NonNullable<OutcomeProblems['startAt']>, MessageDescriptor> = {
+  required: messages.startAtRequired,
+  notHere: messages.startAtNotHere,
+  notInBlueprintMode: messages.startAtNotInBlueprintMode,
+};
+
 const ROW_KEY_PROBLEMS: Record<NonNullable<OverrideRowProblems['key']>, MessageDescriptor> = {
   required: messages.keyRequired,
   notAllowed: messages.keyNotAllowed,
@@ -421,6 +434,8 @@ interface RoutingOutcomeEditorProps {
   kinds: readonly OutcomeKind[];
   /** The stage of the table: it decides the start steps and the settings offered. */
   stage?: string;
+  /** True when the profile uses Blueprint mode, which runs a document again from fewer steps. */
+  blueprintMode?: boolean;
   problems: OutcomeProblems;
   /** Show the problems (after a save was tried, or at once for an outcome edited in place). */
   showProblems: boolean;
@@ -443,6 +458,7 @@ const RoutingOutcomeEditor = ({
   onChange,
   kinds,
   stage = REVIEW_ROUTING_STAGE,
+  blueprintMode = false,
   problems,
   showProblems,
   label,
@@ -490,9 +506,11 @@ const RoutingOutcomeEditor = ({
     const message = stepMessage(step);
     return message ? intl.formatMessage(message) : step;
   };
+  const startSteps = startStepsFor(stage, blueprintMode);
+  const startAtProblem = shown(problems.startAt);
   const startOptions: SelectProps.Option[] = [
-    ...startStepsFor(stage).map((step) => ({ value: step, label: stepLabel(step) })),
-    ...(value.startAt && !startStepsFor(stage).includes(value.startAt) ? [{ value: value.startAt, label: stepLabel(value.startAt) }] : []),
+    ...startSteps.map((step) => ({ value: step, label: stepLabel(step) })),
+    ...(value.startAt && !startSteps.includes(value.startAt) ? [{ value: value.startAt, label: stepLabel(value.startAt) }] : []),
   ];
 
   const profileOptions: SelectProps.Option[] = [
@@ -622,11 +640,7 @@ const RoutingOutcomeEditor = ({
           <FormField
             label={intl.formatMessage(messages.startAtLabel)}
             description={intl.formatMessage(messages.startAtDescription)}
-            errorText={
-              shown(problems.startAt)
-                ? intl.formatMessage(problems.startAt === 'notHere' ? messages.startAtNotHere : messages.startAtRequired)
-                : undefined
-            }
+            errorText={startAtProblem ? intl.formatMessage(START_AT_PROBLEMS[startAtProblem]) : undefined}
           >
             <Select
               selectedOption={selected(startOptions, value.startAt)}

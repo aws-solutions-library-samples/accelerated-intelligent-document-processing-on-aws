@@ -170,6 +170,25 @@ describe('an input a table reads before it has a value', () => {
   });
 });
 
+describe('running the document again in Blueprint mode', () => {
+  it('starts at policy rule validation only, and refuses another step a rule holds', () => {
+    const onSave = renderModal({
+      stage: 'post_rule_validation',
+      blueprintMode: true,
+      rule: { ...RULE, actions: [{ type: 'run_from', start_at: 'extraction', profile: 'plain-text' }] },
+    });
+
+    expect(optionValues('Start at')).toEqual(['policy_rule_validation', 'extraction']);
+    save();
+    expect(screen.getByText(/which runs a document again from policy rule validation only/)).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+
+    choose('Start at', 'policy_rule_validation');
+    save();
+    expect(saved(onSave).actions).toEqual([{ type: 'run_from', start_at: 'policy_rule_validation', profile: 'plain-text' }]);
+  });
+});
+
 describe('running the document again from a step', () => {
   it('is stored with its start step and profile', () => {
     const onSave = renderModal({ stage: 'post_rule_validation' });

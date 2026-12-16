@@ -15211,6 +15211,10 @@
     "defaultMessage": "A table that runs here cannot start this step. Choose the next step or an earlier one.",
     "description": "Error under the Start at list when the chosen step comes after the step that runs next."
   },
+  "routing.outcome.startAtNotInBlueprintMode": {
+    "defaultMessage": "This profile uses Blueprint mode, which runs a document again from policy rule validation only.",
+    "description": "Error under the Start at list of the Run again from a step outcome, in a profile that uses Blueprint mode, when the chosen step is classification, extraction or assessment."
+  },
   "routing.outcome.startAtPlaceholder": {
     "defaultMessage": "Choose a step",
     "description": "Placeholder of the Start at list of the Run again from a step outcome."
