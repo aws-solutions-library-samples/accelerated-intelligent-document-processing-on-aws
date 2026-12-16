@@ -3214,6 +3214,9 @@ STDERR:
                     "<w2_dataset_deployer_HASH_TOKEN>": self.get_directory_checksum(
                         "src/lambda/w2_dataset_deployer"
                     )[:16],
+                    "<extractbenchpro_dataset_deployer_HASH_TOKEN>": self.get_directory_checksum(
+                        "src/lambda/extractbenchpro_dataset_deployer"
+                    )[:16],
                     # BuildHash is the only property of the multi-doc
                     # DockerBuildRun custom resource that changes between
                     # publishes, so it alone decides whether a stack update

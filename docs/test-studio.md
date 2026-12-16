@@ -60,18 +60,19 @@ runs as a background job. See the
 
 ## Pre-Deployed Test Sets
 
-The accelerator deploys **four benchmark datasets** from HuggingFace as ready-to-use test sets during stack deployment, each unless its stack parameter turns it off (see [Choosing which test sets a stack deploys](#choosing-which-test-sets-a-stack-deploys)):
+The accelerator deploys benchmark datasets from HuggingFace as ready-to-use test sets during stack deployment. The first four are deployed unless their stack parameters turn them off; ExtractBench Pro is deployed only when its parameter, `EnableTestSetExtractBenchPro`, is `true` (see [Choosing which test sets a stack deploys](#choosing-which-test-sets-a-stack-deploys)):
 
 1. **RealKIE-FCC-Verified**: 75 FCC invoice documents
 2. **OmniAI-OCR-Benchmark**: 293 diverse document images across 9 formats
 3. **DocSplit-Poly-Seq**: 500 multi-page packets with 13 document types
 4. **Fake-W2-Tax-Forms**: 2,000 synthetic US W-2 tax form images with 45-field ground truth
+5. **ExtractBench Pro** (opt-in): 100 synthetic documents with hard-to-extract values, as two test sets: all 100 (`ExtractBenchPro`) and a 26-document stratified sample (`ExtractBenchPro-Stratified`)
 
-All datasets are deployed automatically with zero manual steps required. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
+The deployed datasets need no manual steps. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
 
 ### Choosing which test sets a stack deploys
 
-Each pre-deployed test set has a `true`/`false` stack parameter in the **Test Sets (Test Studio)** parameter group. All four default to `true`. Set one to `false` to deploy a stack without that dataset, for example where the stack cannot reach HuggingFace or the data is not wanted. A Terraform deployment takes the same settings as module variables, named in the table.
+Each pre-deployed test set has a `true`/`false` stack parameter in the **Test Sets (Test Studio)** parameter group. The first four default to `true`, and `EnableTestSetExtractBenchPro` defaults to `false` (see [ExtractBench Pro](#extractbench-pro)). Set one to `false` to deploy a stack without that dataset, for example where the stack cannot reach HuggingFace or the data is not wanted. A Terraform deployment takes the same settings as module variables, named in the table.
 
 | Parameter | Terraform variable | Test set | Managed profile |
 |---|---|---|---|
@@ -79,10 +80,11 @@ Each pre-deployed test set has a `true`/`false` stack parameter in the **Test Se
 | `EnableTestSetOcrBenchmark` | `enable_test_set_ocr_benchmark` | OmniAI-OCR-Benchmark (`ocr-benchmark`) | `ocr-benchmark` |
 | `EnableTestSetDocSplit` | `enable_test_set_doc_split` | DocSplit-Poly-Seq (`docsplit`) | `docsplit` |
 | `EnableTestSetFakeW2` | `enable_test_set_fake_w2` | Fake-W2-Tax-Forms (`fake-w2`) | `fake-w2` |
+| `EnableTestSetExtractBenchPro` | `enable_test_set_extract_bench_pro` | ExtractBenchPro (`extractbenchpro`) and ExtractBenchPro-Stratified (`extractbenchpro-stratified`) | `extractbenchpro` |
 
 A parameter set to `false` leaves out both the dataset's deployer and its managed configuration profile. On an existing stack, changing a parameter from `true` to `false` stops the stack refreshing that test set and profile, but does not remove them: the test set, its files under `TestSetBucket` and the profile stay in place, because results and profiles may refer to them. Delete the test set in Test Studio if you no longer want it. The profile left behind is still marked as stack-managed, so it stays read-only and cannot be deleted from the web UI, and no later update refreshes it until the parameter is `true` again; use **Create profile** for an editable copy. Changing it back to `true` returns the test set to the stack on that update: the deployer keeps a test set that is still in place, and deploys it again if it was deleted.
 
-Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit` and `fake-w2`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
+Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit`, `fake-w2`, `extractbenchpro` and `extractbenchpro-stratified`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
 
 ---
 
@@ -193,6 +195,7 @@ All test sets are immediately available after stack deployment:
    - "OmniAI-OCR-Benchmark" for multi-format document testing
    - "DocSplit-Poly-Seq" for section splitting and classification testing
    - "Fake-W2-Tax-Forms" for W-2 tax form extraction testing
+   - "ExtractBenchPro-Stratified" or "ExtractBenchPro" for extraction from charts, diagrams, long tables and document-specific rules
 3. Enter a description in the **Context** field
 4. Click **Run Test** to start processing
 5. Monitor progress and view results when complete
@@ -351,6 +354,53 @@ Use with: `config_library/unified/fake-w2/config.yaml`
 - Testing structured form data extraction with nested/repeating sections
 - Assessing image quality impact on OCR and extraction accuracy
 - Comparing model performance across 2,000 documents for statistical significance
+
+---
+
+### ExtractBench Pro
+
+**HuggingFace Source**: https://huggingface.co/datasets/llamaindex/ExtractBenchPro (Apache-2.0)
+**Code and scoring**: https://github.com/run-llama/ExtractBench
+
+ExtractBench Pro holds 100 synthetic documents (2,622 pages, 1 to 83 pages each) across 86 document types, with 144,141 expected values. Many values cannot be copied from the page: they are read off a chart or a drawing, counted under the document's own rules, or decoded with its own vocabulary. The values are fixed before the pages are rendered, so the expected output is exact.
+
+Each document belongs to one of six challenge subsets:
+
+| Subset | What makes a value hard | Documents | Pages | Expected values |
+|---|---|---:|---:|---:|
+| `interpretation_rules` | Instructions in the document govern records, versions, codes and units | 22 | 875 | 121,287 |
+| `custom_terminology` | Definitions in the document set the meaning of terms | 14 | 606 | 15,242 |
+| `conditional_aggregation` | Conditions decide which records count toward totals | 12 | 225 | 409 |
+| `relational_diagrams` | The value depends on a line in a diagram | 20 | 352 | 2,349 |
+| `charts_and_maps` | The value is read from a chart, map or other graphic | 25 | 557 | 1,347 |
+| `long_single_pages` | Hundreds of values on one plotter sheet 13 to 17 feet long | 7 | 7 | 3,507 |
+
+#### Two test sets
+
+- **ExtractBenchPro** (`extractbenchpro`): all 100 documents.
+- **ExtractBenchPro-Stratified** (`extractbenchpro-stratified`): 26 documents (688 pages, 38,580 expected values), for runs that need to finish quickly. The sample takes about a quarter of each subset, with at least 2. Within a subset, the documents are sorted by their number of expected values, and the sample takes the document at the middle of each equal interval. The sample therefore covers each subset's range of output sizes. Its mix of scan quality, length and business domain is within two documents of the full set's proportions.
+
+#### Deployment Details
+
+ExtractBench Pro is opt-in. Set the `EnableTestSetExtractBenchPro` stack parameter (in the **Test Sets (Test Studio)** group; `enable_test_set_extract_bench_pro` for a Terraform deployment) to `true` on a create or update. It defaults to `false` because the profile calls Claude Sonnet 5.5 and a run over the full set is a large, long-running job. With the parameter `false`, the stack deploys neither the test sets nor the `extractbenchpro` profile. Setting it back to `false` on a stack that has them stops the stack refreshing them and leaves them in place.
+
+When the parameter is `true`, stack deployment:
+
+1. **Downloads** the six JSONL files and the PDFs from HuggingFace at a pinned revision
+2. **Uploads PDFs** to `s3://TestSetBucket/extractbenchpro/input/<document>.pdf`
+3. **Uploads Baselines** to `s3://TestSetBucket/extractbenchpro/baseline/`, one section per document whose class is the document's file name
+4. **Copies** the stratified sample to `s3://TestSetBucket/extractbenchpro-stratified/`. The sample is drawn only when every document deployed: a document that fails to download would shift every choice in its subset, so in that case the stratified set is recorded as failed rather than filled with different documents. The full set is still registered when documents are missing, with a description that says how many, and the next stack update that runs the deployer deploys it again
+5. **Registers** both test sets in DynamoDB
+
+#### Corresponding Config
+
+Use with: the stack-managed `extractbenchpro` profile (`config_library/managed_config/extractbenchpro/config.yaml`), which Test Studio selects for both test sets. The profile holds one document class per document, built from the document's own JSON Schema. Each class matches its document by file name (`x-aws-idp-document-name-regex`) and section splitting is disabled, so classification makes no model call and a run measures extraction alone. Extraction uses Claude Sonnet 5.5, whose 1M-token window lets a long document go to the model in one request; the default extraction model id is held to 200,000 tokens. Request Amazon Bedrock access to Claude Sonnet 5.5 before running either test set. An EU stack calls the `eu.` profile of the model. A GovCloud stack stores the profile's `us.` id as written, so save a copy of the profile there with `us-gov.anthropic.claude-sonnet-5-5`. Numbers are scored with `NUMERIC_EXACT` and other values with `EXACT`. `benchmarks/harness/extractbenchpro_config.py` regenerates the profile from the dataset.
+
+#### Limits
+
+- The accelerator's evaluation scores the values only. The dataset's own metric, unified value F1, and its grounding scores come from the [ExtractBench evaluator](https://github.com/run-llama/ExtractBench), so the two sets of numbers are not directly comparable.
+- Simple extraction sends a whole document in one request. Bedrock rejects a request whose page images add up to about 31 MB, with the message "Input is too long for requested model", whatever the model's window; a long scanned document can reach that. Smaller page images (`extraction.image.target_width` and `target_height`) keep the request under it. Advanced extraction splits a long section across requests, but a value that needs a chart or rule from another part of the document can be lost.
+- The long single pages are single images many feet long. OCR and the page image see them at a resolution far below the printed scale.
 
 ---
 

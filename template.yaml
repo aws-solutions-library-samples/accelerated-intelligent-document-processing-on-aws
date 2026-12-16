@@ -1218,6 +1218,17 @@ Parameters:
       from HuggingFace and its managed 'fake-w2' configuration profile. Default 'true'.
       Changing it to 'false' on an existing stack stops the stack refreshing them; the
       test set, its files and the profile already deployed stay in place.
+  EnableTestSetExtractBenchPro:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to deploy the ExtractBench Pro benchmark from HuggingFace as two test
+      sets (ids extractbenchpro and extractbenchpro-stratified) with its managed
+      'extractbenchpro' configuration profile, which extracts with Claude Sonnet 5.5.
+      Default 'false': this benchmark is opt-in. Changing it to 'false' on an existing
+      stack stops the stack refreshing them; the test sets, their files and the profile
+      already deployed stay in place.
 
   # =========================================================================
   # === Feature Platform (optional) — BEGIN ================================
@@ -1460,6 +1471,7 @@ Conditions:
   DeployTestSetOcrBenchmark: !Equals [!Ref EnableTestSetOcrBenchmark, 'true']
   DeployTestSetDocSplit: !Equals [!Ref EnableTestSetDocSplit, 'true']
   DeployTestSetFakeW2: !Equals [!Ref EnableTestSetFakeW2, 'true']
+  DeployTestSetExtractBenchPro: !Equals [!Ref EnableTestSetExtractBenchPro, 'true']
   IsTenantIsolationStrict: !Equals [!Ref TenantIsolationMode, "Strict"]
   IsTenantGrantFromIdpClaim: !Equals [!Ref TenantGrantSource, "IdpClaim"]
   # Mirrors idp_common.config_scope.unscoped_is_denied: tenants granted from outside
@@ -1855,6 +1867,7 @@ Metadata:
           - EnableTestSetOcrBenchmark
           - EnableTestSetDocSplit
           - EnableTestSetFakeW2
+          - EnableTestSetExtractBenchPro
       - Label:
           default: "Workflows (optional)"
         Parameters:
@@ -1883,6 +1896,8 @@ Metadata:
         default: "DocSplit-Poly-Seq (500 multi-page packets)"
       EnableTestSetFakeW2:
         default: "Fake-W2-Tax-Forms (2,000 W-2 images)"
+      EnableTestSetExtractBenchPro:
+        default: "ExtractBench Pro (100 documents, plus a 26-document sample)"
       EnableWorkflows:
         default: "Enable Workflows"
       # --- Feature Platform ---
@@ -3768,6 +3783,7 @@ Resources:
         EnableTestSetOcrBenchmark: !Ref EnableTestSetOcrBenchmark
         EnableTestSetDocSplit: !Ref EnableTestSetDocSplit
         EnableTestSetFakeW2: !Ref EnableTestSetFakeW2
+        EnableTestSetExtractBenchPro: !Ref EnableTestSetExtractBenchPro
         EnableXRayTracing: !Ref EnableXRayTracing
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         ReportingBucket: !If
@@ -5426,6 +5442,107 @@ Resources:
       DatasetName: "Fake-W2-Tax-Forms"
       DatasetDescription: "Test set with 2,000 synthetic US W-2 tax form images and 45-field structured ground truth for extraction evaluation. Source: HuggingFace singhsays/fake-w2-us-tax-form-dataset (CC0: Public Domain)."
       SourceCodeHash: <w2_dataset_deployer_HASH_TOKEN>
+
+  ##########################################################################
+  # ExtractBench Pro Deployer - Automatically deploys the ExtractBench Pro dataset
+  ##########################################################################
+
+  ExtractBenchProDeployerLogGroup:
+    Condition: DeployTestSetExtractBenchPro
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
+
+  ExtractBenchProDeployerFunction:
+    Condition: DeployTestSetExtractBenchPro
+    Type: AWS::Serverless::Function
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
+          - id: W92
+            reason: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
+    Properties:
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      FunctionName: !Sub "${AWS::StackName}-ExtractBenchProDeployer"
+      CodeUri: src/lambda/extractbenchpro_dataset_deployer/
+      Handler: index.handler
+      Runtime: python3.12
+      Timeout: 900
+      MemorySize: 3008
+      EphemeralStorage:
+        Size: 10240
+      VpcConfig:
+        !If
+          - DeployInVPC
+          - SecurityGroupIds:
+              - !Ref LambdaSecurityGroupId
+            SubnetIds: !Ref PrivateSubnetIds
+          - !Ref AWS::NoValue
+      LoggingConfig:
+        LogGroup: !Ref ExtractBenchProDeployerLogGroup
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          TESTSET_BUCKET: !Ref TestSetBucket
+          TRACKING_TABLE: !Ref TrackingTable
+          S3_ENDPOINT_URL: !If
+            - HasS3VpcEndpointAndVpc
+            - !Sub
+              - "https://bucket.${VpceDnsName}"
+              # Only the BYO override provides an S3 VPC endpoint now (APIGateway
+              # hosting uses API Gateway's internal S3 integration, no VPCE). The
+              # S3PresignedUrlViaVpcEndpointRequiresEndpoint rule guarantees the
+              # override is set whenever UseS3VpcEndpointForPresigner is true.
+              - VpceDnsName: !Ref S3VpcEndpointDnsNameOverride
+            - !Ref AWS::NoValue
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref TestSetBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TrackingTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+                - kms:Decrypt
+                - kms:ReEncrypt*
+                - kms:GenerateDataKey*
+                - kms:DescribeKey
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ExtractBenchProDeployerLogGroup}"
+                - !GetAtt ExtractBenchProDeployerLogGroup.Arn
+
+  ExtractBenchProDeployment:
+    Condition: DeployTestSetExtractBenchPro
+    Type: Custom::ExtractBenchProDeployer
+    DependsOn:
+      - TestSetBucket
+      - TrackingTable
+    Properties:
+      ServiceToken: !GetAtt ExtractBenchProDeployerFunction.Arn
+      DatasetVersion: "1.0"
+      DatasetName: "ExtractBenchPro"
+      DatasetDescription: "Test set with the 100 synthetic documents (2,622 pages) of ExtractBench Pro in six challenge subsets, each with its own JSON Schema and exact expected values, for extraction evaluation. Source: HuggingFace llamaindex/ExtractBenchPro (Apache-2.0)."
+      StratifiedDescription: "Stratified sample of ExtractBench Pro: 26 of the 100 documents (688 pages), about a quarter of each challenge subset, spanning its range of output sizes. Source: HuggingFace llamaindex/ExtractBenchPro (Apache-2.0)."
+      SourceCodeHash: <extractbenchpro_dataset_deployer_HASH_TOKEN>
 
   ConfigurationBucket:
     Type: AWS::S3::Bucket
@@ -8942,6 +9059,10 @@ Resources:
       # Saves every preset and then checks each custom profile with revision
       # history against `default` (#1782), stopping 10 s before this limit.
       Timeout: 300
+      # The extractbenchpro preset is 1.8 MB of YAML with 100 classes. Parsing it
+      # alone peaks near 128 MB, the default, and at that size the function ran
+      # out of memory and never answered CloudFormation.
+      MemorySize: 1024
       VpcConfig:
         !If
           - DeployInVPC

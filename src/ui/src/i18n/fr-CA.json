@@ -7532,8 +7532,8 @@
     "sourceHash": "11747ad41d7a7323"
   },
   "documents.upload.autoImport.unavailable": {
-    "message": "Le profil de configuration « {configId} » ne vous est pas accessible, et la bibliothèque de configurations ne contient aucune configuration de ce nom à importer. Décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
-    "sourceHash": "81e8941c962b46df"
+    "message": "La configuration « {configId} » n’a pas pu être chargée depuis la bibliothèque de configurations. S’il s’agit d’un profil géré par la pile auquel votre accès ne s’étend pas, il n’y a rien à importer : décochez « Importer et utiliser également sa configuration » et choisissez une version de configuration que vous pouvez utiliser.",
+    "sourceHash": "193d748e41d7447d"
   },
   "documents.upload.errorNoFiles": {
     "message": "Veuillez sélectionner au moins un fichier à téléverser",
