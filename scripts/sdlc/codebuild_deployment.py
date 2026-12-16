@@ -1935,26 +1935,37 @@ def test_step3_default_config(stack_name):
 
 def test_step4_bda_mode(stack_name):
     """Step 4: Upload and test BDA config (sync without activation for parallel execution)"""
-    print("Step 4: Testing with BDA mode...")
+    print("Step 4: Testing with Blueprint mode...")
     config_version = "test-bda"
     config_path = "config_library/unified/lending-package-sample/config.yaml"
 
     with open(config_path, "r") as f:
         config_content = f.read()
 
-    bda_config_content = config_content.replace("use_bda: false", "use_bda: true")
+    # Blueprint mode on the default service (Bedrock Data Automation). The flag
+    # is `use_aws_blueprints`, formerly `use_bda`; either spelling is flipped, and
+    # a preset carrying neither fails here rather than letting this step run
+    # Pipeline mode under a BDA label.
+    bda_config_content = config_content.replace(
+        "use_aws_blueprints: false", "use_aws_blueprints: true"
+    ).replace("use_bda: false", "use_aws_blueprints: true")
+    if "use_aws_blueprints: true" not in bda_config_content:
+        raise RuntimeError(
+            f"{config_path} sets neither use_aws_blueprints nor use_bda to false, "
+            "so the BDA step cannot switch it to Blueprint mode"
+        )
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
         tmp.write(bda_config_content)
         bda_config_path = tmp.name
 
     try:
-        print("Uploading BDA config (use_bda: true)")
+        print("Uploading BDA config (use_aws_blueprints: true)")
         cmd = f"idp-cli config-upload --stack-name {stack_name} --config-file {regional_config_file(bda_config_path)} --config-version {config_version}"
         run_command(cmd)
 
         print("Syncing BDA config to create blueprints (without activation)")
-        cmd = f"idp-cli config-sync-bda --stack-name {stack_name} --config-version {config_version}"
+        cmd = f"idp-cli config-sync-blueprints --stack-name {stack_name} --config-version {config_version}"
         run_command(cmd)
         print("✅ BDA config synced (will use --config-version for inference)")
 
@@ -2010,6 +2021,232 @@ def test_step4_bda_mode(stack_name):
         return {"success": True}
     finally:
         os.unlink(bda_config_path)
+
+
+#: The answer Amazon Textract Insights gives an account outside its access list.
+_TEXTRACT_INSIGHTS_NOT_ALLOWLISTED = "allow listed"
+
+
+def textract_insights_unavailable(client=None):
+    """Why Amazon Textract Insights cannot be used here, or None when it can.
+
+    Textract Insights is available in fewer Regions than the stack, and an account
+    can need access before it answers. The weekly regional runs deploy where it
+    does not answer, so the steps that need it skip there instead of failing for a
+    reason that is not a defect. Only the service's own refusals count: any other
+    error is raised, so a real failure is not reported as a skip.
+    """
+    from botocore.exceptions import ClientError, EndpointConnectionError
+
+    client = client or boto3.client("textract")
+    if not hasattr(client, "list_blueprints"):
+        return "this botocore has no Amazon Textract Insights operations"
+    try:
+        client.list_blueprints(ResourceOwner="SERVICE", MaxResults=1)
+    except EndpointConnectionError as e:
+        return f"no Amazon Textract Insights endpoint here ({e})"
+    except ClientError as e:
+        err = e.response.get("Error", {})
+        if err.get("Code") == "AccessDeniedException" and (
+            _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED in (err.get("Message") or "")
+        ):
+            return f"this account has no Amazon Textract Insights access here: {err.get('Message')}"
+        raise
+    return None
+
+
+def _textract_insights_preset(blueprint_mode: bool) -> str:
+    """The lending preset as a Textract Insights profile, written to a temp file.
+
+    ``blueprint_mode`` True gives Blueprint mode on Textract Insights; False gives
+    Pipeline mode with the Textract Insights OCR backend. Set through the parsed
+    YAML rather than a string replacement, so a preset that spells the flag either
+    way, or not at all, still gets the setting under test.
+    """
+    path = "config_library/unified/lending-package-sample/config.yaml"
+    with open(path, "r") as f:
+        config = yaml.safe_load(f)
+    config.pop("use_bda", None)
+    config["use_aws_blueprints"] = blueprint_mode
+    if blueprint_mode:
+        config["blueprint_service"] = "textract-insights"
+    else:
+        config.setdefault("ocr", {})["backend"] = "textract-insights"
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
+        yaml.safe_dump(config, tmp, sort_keys=False)
+        return tmp.name
+
+
+def _document_metering(stack_name: str, document_key: str) -> dict:
+    """The metering the tracking table records for ``document_key``."""
+    cf = boto3.client("cloudformation")
+    table = cf.describe_stack_resource(
+        StackName=stack_name, LogicalResourceId="TrackingTable"
+    )["StackResourceDetail"]["PhysicalResourceId"]
+    item = (
+        boto3.client("dynamodb")
+        .get_item(
+            TableName=table,
+            Key={"PK": {"S": f"doc#{document_key}"}, "SK": {"S": "none"}},
+        )
+        .get("Item")
+        or {}
+    )
+    raw = (item.get("Metering") or {}).get("S") or "{}"
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {}
+
+
+def _metering_check(stack_name, document_key, prefix, what):
+    """An error naming what ran instead, or None when ``prefix`` keys are metered."""
+    metering = _document_metering(stack_name, document_key)
+    if any(key.startswith(prefix) for key in metering):
+        return None
+    return (
+        f"the document was not metered as {what} (no {prefix}* key); metering "
+        f"keys were {sorted(metering)}"
+    )
+
+
+def test_step18_textract_insights_blueprint_mode(stack_name):
+    """Step 18: Blueprint mode on Amazon Textract Insights.
+
+    Syncs the lending preset to a Textract Insights project, processes the lending
+    package on it, and checks both the extraction and that the document really ran
+    on Textract Insights: a profile whose project is not on Textract Insights would
+    still extract, on Bedrock Data Automation or in Pipeline mode.
+    """
+    print("Step 18: Testing Blueprint mode on Amazon Textract Insights...")
+    reason = textract_insights_unavailable()
+    if reason:
+        print(f"  ⏭️  SKIPPED: {reason}")
+        return {"success": True, "skipped": True, "reason": reason}
+
+    config_version = "test-textract-insights"
+    config_path = _textract_insights_preset(blueprint_mode=True)
+    try:
+        cmd = (
+            f"idp-cli config-upload --stack-name {stack_name} "
+            f"--config-file {regional_config_file(config_path)} "
+            f"--config-version {config_version}"
+        )
+        run_command(cmd)
+        run_command(
+            f"idp-cli config-sync-blueprints --stack-name {stack_name} "
+            f"--config-version {config_version} --direction idp-to-bda"
+        )
+        batch_id = "test-textract-insights"
+        sample_file = "lending_package.pdf"
+
+        def verify_extraction(json_data):
+            inference_result = json_data.get("inference_result", {})
+            populated = sum(
+                1 for v in inference_result.values() if v not in [None, "", [], {}]
+            )
+            if len(inference_result) < 3 or populated == 0:
+                return False, (
+                    f"{populated}/{len(inference_result)} fields populated; expected "
+                    "at least 3 fields with data"
+                )
+            return True, f"{populated}/{len(inference_result)} fields populated"
+
+        outcome = run_inference_test(
+            stack_name,
+            sample_file,
+            batch_id,
+            "ANYTOWN, USA 12345",
+            "pages/1/parsedResult.json",
+            "text",
+            config_version,
+            "samples",
+            [("Extraction verification", "sections/1/result.json", verify_extraction)],
+        )
+        if not outcome:
+            return {
+                "success": False,
+                "error": "Textract Insights Blueprint mode test failed: "
+                f"{inference_failure_reason(outcome)}",
+            }
+        error = _metering_check(
+            stack_name,
+            f"{batch_id}/{sample_file}",
+            "TextractInsights/",
+            "Amazon Textract Insights Blueprint mode",
+        )
+        if error:
+            return {
+                "success": False,
+                "error": f"Textract Insights Blueprint mode: {error}",
+            }
+        return {"success": True}
+    finally:
+        os.unlink(config_path)
+
+
+def test_step19_textract_insights_ocr(stack_name):
+    """Step 19: Pipeline mode with the Amazon Textract Insights OCR backend.
+
+    Processes the lending package with ``ocr.backend: textract-insights`` and checks
+    the page text, the extraction, and that the pages were metered as Textract
+    Insights OCR rather than by another backend.
+    """
+    print("Step 19: Testing the Amazon Textract Insights OCR backend...")
+    reason = textract_insights_unavailable()
+    if reason:
+        print(f"  ⏭️  SKIPPED: {reason}")
+        return {"success": True, "skipped": True, "reason": reason}
+
+    config_version = "test-textract-insights-ocr"
+    config_path = _textract_insights_preset(blueprint_mode=False)
+    try:
+        cmd = (
+            f"idp-cli config-upload --stack-name {stack_name} "
+            f"--config-file {regional_config_file(config_path)} "
+            f"--config-version {config_version}"
+        )
+        run_command(cmd)
+        batch_id = "test-textract-insights-ocr"
+        sample_file = "lending_package.pdf"
+
+        def verify_extraction(json_data):
+            inference_result = json_data.get("inference_result", {})
+            populated = sum(
+                1 for v in inference_result.values() if v not in [None, "", [], {}]
+            )
+            if populated == 0:
+                return False, "No fields contain extracted data"
+            return True, f"{populated}/{len(inference_result)} fields populated"
+
+        outcome = run_inference_test(
+            stack_name,
+            sample_file,
+            batch_id,
+            "ANYTOWN, USA 12345",
+            "pages/1/result.json",
+            "text",
+            config_version,
+            "samples",
+            [("Extraction verification", "sections/1/result.json", verify_extraction)],
+        )
+        if not outcome:
+            return {
+                "success": False,
+                "error": "Textract Insights OCR test failed: "
+                f"{inference_failure_reason(outcome)}",
+            }
+        error = _metering_check(
+            stack_name,
+            f"{batch_id}/{sample_file}",
+            "OCR/textract-insights/",
+            "Amazon Textract Insights OCR",
+        )
+        if error:
+            return {"success": False, "error": f"Textract Insights OCR: {error}"}
+        return {"success": True}
+    finally:
+        os.unlink(config_path)
 
 
 def test_step5_rule_validation(stack_name):
@@ -4832,7 +5069,24 @@ PARALLEL_TEST_STEPS = [
         "Default config",
         "Default config inference (Pipeline mode)",
     ),
-    (test_step4_bda_mode, "Step 4", "BDA mode", "BDA mode config and inference"),
+    (
+        test_step4_bda_mode,
+        "Step 4",
+        "Blueprint mode",
+        "Blueprint mode config and inference",
+    ),
+    (
+        test_step18_textract_insights_blueprint_mode,
+        "Step 18",
+        "Textract Insights Blueprint mode",
+        "Blueprint mode on Amazon Textract Insights: sync and inference",
+    ),
+    (
+        test_step19_textract_insights_ocr,
+        "Step 19",
+        "Textract Insights OCR",
+        "Pipeline mode with the Amazon Textract Insights OCR backend",
+    ),
     (
         test_step5_rule_validation,
         "Step 5",
@@ -12747,6 +13001,8 @@ def ux_nightly_update_requested(options: dict, environ: dict | None = None) -> b
         and not terraform_migration_mode(env)
         and options.get("terraform_upgrade") is not True
         and not terraform_upgrade_mode(env)
+        and options.get("terraform_no_cloudformation") is not True
+        and not terraform_no_cloudformation_mode(env)
         and not load_probe_options(options)
     )
 
@@ -13371,12 +13627,15 @@ def label_terraform_run(summary_text: str, environ: dict | None = None) -> str:
 
 def label_ci_run(summary_text: str, environ: dict | None = None) -> str:
     """The summary with every label that applies: probe run, region run,
-    Terraform run, migration run, upgrade run."""
-    return label_terraform_upgrade_run(
-        label_terraform_migration_run(
-            label_terraform_run(
-                label_region_run(
-                    label_variant_probe_run(summary_text, environ), environ
+    Terraform run, migration run, upgrade run, no-CloudFormation run."""
+    return label_terraform_no_cloudformation_run(
+        label_terraform_upgrade_run(
+            label_terraform_migration_run(
+                label_terraform_run(
+                    label_region_run(
+                        label_variant_probe_run(summary_text, environ), environ
+                    ),
+                    environ,
                 ),
                 environ,
             ),
@@ -13407,6 +13666,8 @@ def failure_subject(stack_name: str, environ: dict | None = None) -> str:
         labels.append(TERRAFORM_MIGRATION_RUN_LABEL.lower())
     if str(env.get(TERRAFORM_UPGRADE_VARIABLE, "")).strip().lower() == "true":
         labels.append(TERRAFORM_UPGRADE_RUN_LABEL.lower())
+    if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() == "true":
+        labels.append(TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL.lower())
     if not labels:
         return f"IDP CI failure: {stack_name}"
     return f"IDP CI failure ({'; '.join(labels)}): {stack_name}"
@@ -14374,6 +14635,239 @@ TERRAFORM_UPGRADE_ANALYSIS_DESCRIPTION = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Weekly Terraform no-CloudFormation run (IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true)
+#
+# Instead of the primary suite, the build runs
+# scripts/sdlc/terraform_no_cloudformation_test.py against the module this build
+# published: `idp-cli deploy --terraform --terraform-no-label` with credentials
+# that deny every `cloudformation:` action (an sts:AssumeRole of this run's
+# TFDeployRole with a session policy denying `cloudformation:*`), an empty re-plan
+# under the same deny, no label stack, a processed document, and no CloudFormation
+# or Cloud Control call in CloudTrail by the deploy session or the deployment's
+# roles; then it tears the deployment down. The TFDeployRole comes from the same
+# `-iam` pre-stack a Terraform nightly uses; the driver's own reads, upload and
+# CloudTrail lookup run as the build, and its destroy's providers assume the
+# TFDeployRole without the deny.
+# ---------------------------------------------------------------------------
+
+TERRAFORM_NO_CLOUDFORMATION_VARIABLE = "IDP_RUN_TERRAFORM_NO_CLOUDFORMATION"
+#: Heads the summary and marks the failure email on a no-CloudFormation run, so
+#: its result is never read as a nightly's.
+TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL = "WEEKLY TERRAFORM NO-CLOUDFORMATION RUN"
+#: The CodeBuild project timeout the run needs. The driver budgets about an hour
+#: and three quarters end to end (its own docstring: the apply, one document, up
+#: to half an hour of CloudTrail delivery, the destroy), and publish and the `-iam`
+#: pre-stack come in front of it. A shorter build is refused before publish
+#: (terraform_no_cloudformation_timeout_shortfall).
+TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES = 150
+#: What the driver's failure teardown needs: one deployment's destroy (about
+#: twenty minutes) and the sweep, and the `-iam` cleanup after it.
+TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS = 35 * 60
+
+
+def terraform_no_cloudformation_mode(
+    environ: dict | None = None, options: dict | None = None
+) -> bool:
+    """Whether this build runs the no-CloudFormation test:
+    IDP_RUN_TERRAFORM_NO_CLOUDFORMATION in the environment (a run started by
+    hand), else the schedule's choice in ci_run_options.json. main() writes the
+    answer back to the environment."""
+    env = os.environ if environ is None else environ
+    value = str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower()
+    if not value and isinstance(options, dict):
+        value = "true" if options.get("terraform_no_cloudformation") is True else ""
+    return value == "true"
+
+
+def terraform_no_cloudformation_unsupported_reason(
+    environ: dict | None = None,
+) -> str | None:
+    """Why this build cannot be a no-CloudFormation run, or None. The run replaces
+    the primary suite, so it combines with nothing that changes the primary suite,
+    nor with the other weekly Terraform runs that replace it too."""
+    env = os.environ if environ is None else environ
+    name = TERRAFORM_NO_CLOUDFORMATION_VARIABLE
+    if terraform_run(env):
+        return (
+            f"{name}=true cannot be combined with {IAC_VARIABLE}=terraform: the "
+            "no-CloudFormation run replaces the primary suite"
+        )
+    for other in (TERRAFORM_MIGRATION_VARIABLE, TERRAFORM_UPGRADE_VARIABLE):
+        if str(env.get(other, "")).strip().lower() == "true":
+            return (
+                f"{name}=true cannot be combined with {other}=true; give each its "
+                "own schedule"
+            )
+    if variant_probe_run(env):
+        return (
+            f"{name}=true cannot be combined with IDP_RUN_PROBES=true; give each "
+            "its own schedule"
+        )
+    region = region_run(env)
+    if region is not None:
+        return (
+            f"{name}=true runs in {PRIMARY_CI_REGION} only; this build is in {region}"
+        )
+    return None
+
+
+def label_terraform_no_cloudformation_run(
+    summary_text: str, environ: dict | None = None
+) -> str:
+    env = os.environ if environ is None else environ
+    if str(env.get(TERRAFORM_NO_CLOUDFORMATION_VARIABLE, "")).strip().lower() != "true":
+        return summary_text
+    return (
+        f"🚫 {TERRAFORM_NO_CLOUDFORMATION_RUN_LABEL} — this build's Terraform module "
+        "was deployed with every cloudformation: action denied, and CloudTrail was "
+        "checked for CloudFormation calls. This is not the nightly result.\n\n"
+        + summary_text
+    )
+
+
+def terraform_no_cloudformation_timeout_shortfall(codebuild=None) -> str | None:
+    """Why this build is too short for a no-CloudFormation run, or None; checked
+    before publish, as terraform_upgrade_timeout_shortfall is."""
+    minutes = build_timeout_minutes(codebuild)
+    if minutes is None or minutes >= TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES:
+        return None
+    return (
+        f"this build's timeout is {minutes} min, and a Terraform no-CloudFormation "
+        f"run needs at least {TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES}; "
+        "update the CI account's codepipeline stack "
+        "(scripts/sdlc/cfn/codepipeline-s3.yml) first"
+    )
+
+
+def terraform_no_cloudformation_driver_command(
+    stack_name,
+    admin_email,
+    module_url,
+    terraform_bin,
+    work_dir,
+    region,
+    account,
+    role_arn,
+    boundary_arn,
+):
+    """The no-CloudFormation driver's argv. The denied sessions are assumed from
+    the run's TFDeployRole (``--deploy-role-arn``), so the deny applies on top of
+    exactly the identity a Terraform nightly deploys with; the destroy's providers
+    assume the same role without it. The boundary is the deploy's one parameter,
+    as on the upgrade run."""
+    return [
+        sys.executable,
+        "scripts/sdlc/terraform_no_cloudformation_test.py",
+        "--stack-name",
+        stack_name,
+        "--admin-email",
+        admin_email,
+        "--region",
+        region,
+        "--module-url",
+        module_url,
+        "--work-dir",
+        work_dir,
+        "--terraform-bin",
+        terraform_bin,
+        "--deploy-role-arn",
+        role_arn,
+        "--terraform-assume-role-arn",
+        role_arn,
+        "--expected-account",
+        account,
+        "--parameters",
+        f"PermissionsBoundaryArn={boundary_arn}",
+    ]
+
+
+def run_terraform_no_cloudformation(
+    stack_name, module_url, terraform_bin, started=None
+):
+    """Run the no-CloudFormation driver against ``module_url`` (this build's).
+    Returns ``(success, summary_text)``; never raises. ``started`` is the build's
+    ``time.monotonic()`` at start, for the time budget."""
+    region = ci_region()
+    work_dir = terraform_work_directory(f"nocfn-{stack_name}")
+    os.makedirs(work_dir, exist_ok=True)
+    summary = f"MODULE: this build ({module_url})\n\n"
+    success = False
+    iam_created = False
+    try:
+        print("🚫 Terraform no-CloudFormation run: this build's module")
+        role_arn, boundary_arn = create_iam_resources(
+            stack_name, terraform_deployer_arn=_caller_principal_arn()
+        )
+        iam_created = True
+        if not role_arn or not boundary_arn or not _wait_until_assumable(role_arn):
+            return False, summary + (
+                f"❌ the run's TFDeployRole for {stack_name} was not usable"
+            )
+        account = boto3.client("sts").get_caller_identity()["Account"]
+        cmd = terraform_no_cloudformation_driver_command(
+            stack_name,
+            SUPPRESS_INVITE_ADMIN_EMAIL,
+            module_url,
+            terraform_bin,
+            work_dir,
+            region,
+            account,
+            role_arn,
+            boundary_arn,
+        )
+        deadline, timeout = terraform_migration_budget(
+            time.monotonic() - started if started is not None else 0,
+            build_timeout_minutes(),
+            reserve_seconds=TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS,
+            fallback_minutes=TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES,
+        )
+        cmd += ["--deadline-seconds", str(deadline)]
+        print(f"🚫 deadline {deadline // 60} min, hard stop {timeout // 60} min")
+        try:
+            proc = subprocess.run(cmd, timeout=timeout, check=False)  # nosec B603
+            success = proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            summary += (
+                f"❌ the no-CloudFormation driver ran past {timeout // 60} minutes "
+                "and was stopped; its teardown may not have finished\n\n"
+            )
+        summary_path = os.path.join(work_dir, "summary.txt")
+        if os.path.isfile(summary_path):
+            with open(summary_path) as f:
+                summary += f.read()
+        else:
+            summary += "❌ the no-CloudFormation driver wrote no summary"
+    except Exception as e:  # noqa: BLE001 - reported as the run's result
+        summary += (
+            f"❌ the no-CloudFormation run failed before the driver finished: {e}"
+        )
+    finally:
+        if iam_created:
+            for finding in cleanup_iam_resources(stack_name):
+                summary += f"\n⚠️ IAM cleanup: {finding}"
+    if not success:
+        analysis = generate_migration_failure_summary(
+            summary,
+            migration_failure_evidence(work_dir),
+            description=TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION,
+        )
+        summary = f"{analysis}\n\n{summary}"
+    return success, summary
+
+
+TERRAFORM_NO_CLOUDFORMATION_ANALYSIS_DESCRIPTION = (
+    "The weekly Terraform no-CloudFormation integration test of the IDP "
+    "accelerator failed. It deploys the Terraform module built from the commit "
+    "under test with `idp-cli deploy --terraform --terraform-no-label`, using "
+    "credentials whose session policy denies every cloudformation: action, then "
+    "checks an empty re-plan under the same deny, that no label stack exists, that "
+    "a document is processed, and that CloudTrail recorded no CloudFormation or "
+    "Cloud Control call by the deploy session or the deployment's roles, and "
+    "destroys the deployment."
+)
+
+
 #: The driver's context beside run.json in a migration run's mirror
 #: (MIRROR_CONTEXT in terraform_migration_test.py).
 TERRAFORM_MIGRATION_CONTEXT_KEY = "context.json"
@@ -14647,6 +15141,7 @@ def main():
     migration = False
     upgrade = False
     upgrade_from = None
+    no_cloudformation = False
     parity = False
     parity_twin = None
     try:
@@ -14676,6 +15171,22 @@ def main():
             if refusal:
                 raise ValueError(refusal)
             print("⏫ Weekly Terraform-upgrade run: the primary suite does not run")
+            terraform_bin = ensure_terraform_binary()
+        no_cloudformation = terraform_no_cloudformation_mode(options=run_options)
+        os.environ[TERRAFORM_NO_CLOUDFORMATION_VARIABLE] = (
+            "true" if no_cloudformation else ""
+        )
+        if no_cloudformation:
+            refusal = (
+                terraform_no_cloudformation_unsupported_reason()
+                or terraform_no_cloudformation_timeout_shortfall()
+            )
+            if refusal:
+                raise ValueError(refusal)
+            print(
+                "🚫 Weekly Terraform no-CloudFormation run: the primary suite does "
+                "not run"
+            )
             terraform_bin = ensure_terraform_binary()
         if iac == IAC_TERRAFORM:
             refusal = terraform_unsupported_reason()
@@ -14810,7 +15321,7 @@ def main():
     else:
         try:
             artifacts = publish_artifacts(
-                IAC_TERRAFORM if migration or upgrade else iac,
+                IAC_TERRAFORM if migration or upgrade or no_cloudformation else iac,
                 previous_terraform=upgrade_from,
             )
             template_url = artifacts["template_url"]
@@ -14828,12 +15339,20 @@ def main():
             failure_reason = f"publish/build failed: {e}"
             ai_summary = generate_publish_failure_summary(str(e))
 
-    # A weekly Terraform-migration run ends here, and so does a weekly
-    # Terraform-upgrade run: the driver replaces the primary suite, the headless
-    # check and the probes, and its own summary is the result.
-    if migration or upgrade:
+    # A weekly Terraform-migration run ends here, and so do a weekly
+    # Terraform-upgrade run and a weekly Terraform no-CloudFormation run: the
+    # driver replaces the primary suite, the headless check and the probes, and
+    # its own summary is the result.
+    if migration or upgrade or no_cloudformation:
         if publish_success and migration:
             ok, migration_summary = run_terraform_migration(
+                stack_name,
+                artifacts["terraform_module_url"],
+                terraform_bin,
+                started=main_started,
+            )
+        elif publish_success and no_cloudformation:
+            ok, migration_summary = run_terraform_no_cloudformation(
                 stack_name,
                 artifacts["terraform_module_url"],
                 terraform_bin,

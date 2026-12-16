@@ -81,7 +81,7 @@ preferred** category that closes it. The order of preference is:
 
 Use the extension points in `extension-points.yaml` as the menu. Name the extension
 point you would use, its `effort` and `upgrade_risk`, and its `constraints`, and check
-its `modes`: some hook points do not run in BDA mode.
+its `modes`: some hook points do not run in Blueprint mode.
 
 If no category closes a requirement, not even a fork, the verdict for that
 requirement is **not-a-fit**. Say which requirement it is and why. One not-a-fit

@@ -300,7 +300,7 @@ another run. A queued run waits for the group without its job timeout running.
 ⚠️ **BDA as an OCR backend is unavailable in `ca-central-1`**
 ([Canada region model support](../../../docs/canada-region-model-support.md#bedrock-data-automation)).
 No suite step selects `ocr.backend: bda`, so the suite runs unchanged there. The
-stack logs one expected ERROR line when BDA refuses its OCR project. BDA mode
+stack logs one expected ERROR line when BDA refuses its OCR project. Blueprint mode
 (`use_bda`, Step 4) works in both regions.
 
 **Standing up a region.** See [`scripts/sdlc/cfn/README.md`](../cfn/README.md#a-second-ci-region).
@@ -923,6 +923,94 @@ on every failure that leaves the build alive, so this is the case of the build i
 being killed. The migration run's `--state-mirror` and its reaper are the model for
 closing it.
 
+### Weekly Terraform no-CloudFormation run: this build's module with `cloudformation:*` denied
+
+A weekly schedule carrying `IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true` runs
+`scripts/sdlc/terraform_no_cloudformation_test.py`
+(`make stacktest-terraform-no-cloudformation`) **instead of** the primary suite,
+against the module the build just published. It is the live counterpart of the
+offline guard
+`terraform/translator/tests/test_offline_templates.py::test_nothing_but_the_switchable_label_needs_cloudformation`:
+the guard reads the generated module, and this run deploys it where CloudFormation is
+refused and reads CloudTrail afterwards. What it proves is in
+[docs/testing.md](../../../docs/testing.md) (the live-stack tiers) and in tier M of
+`.claude/skills/release-validation/SKILL.md`.
+
+**How the deny is applied.** The build creates the run's `-iam` pre-stack the way a
+Terraform nightly does, and passes its TFDeployRole to the driver as
+`--deploy-role-arn`. Each phase that runs as the denied identity (the deploy, the
+re-plan and the closing CloudTrail marker) calls `sts:AssumeRole` on that role from
+the build's own session with an inline session policy that allows `*` and explicitly
+denies `cloudformation:*`, so the deny sits on top of exactly the identity a Terraform
+nightly's providers deploy with. `idp-cli deploy --terraform --terraform-no-label`
+then runs with those credentials in its environment and every other AWS setting of
+the build removed, instance and container credentials included, so Terraform's
+providers use them directly rather than assuming a role of their own. Before the
+deploy, a control session of the same role with no session policy must be allowed
+`cloudformation:ListStacks`, which shows the role itself may call CloudFormation, and a
+probe in a separate session with the role and the policy must be refused
+`cloudformation:ListStacks` and the Cloud Control `ListResources` and allowed
+`sts:GetCallerIdentity` and `s3:ListAllMyBuckets`; so a refusal there is the session
+policy's doing (the TFDeployRole carries `cloudformation:*`). The driver's
+own reads, the document upload and the CloudTrail lookup run as the build, and the
+destroy's providers assume the TFDeployRole without the deny
+(`--terraform-assume-role-arn`). The pre-stack's boundary is the deploy's
+`PermissionsBoundaryArn`, as on the upgrade run.
+
+⚠️ **The one-hour limit.** Assuming the TFDeployRole from the build's session is role
+chaining, which AWS caps at one hour. Each denied phase assumes the role again, but
+the credentials of one `idp-cli deploy` cannot be refreshed while it runs, so the
+first apply must finish inside that hour (it takes about half an hour). An apply that
+runs past it fails with `ExpiredToken`, the phase says so, and the teardown destroys
+what the partial state holds.
+
+**What it fails on.** A deny probe that does not show the deny biting; a deploy that
+exits non-zero; a re-plan under the deny that is not empty, judged by
+`judge_terraform_replan`, the nightly Terraform run's own verdict; a CloudFormation
+stack named after the deployment, `enable_cfn_stack_label` not `false` in the root
+configuration, or an `aws_cloudformation_*` or `awscc_*` resource in the state; a
+document whose state machine execution does not SUCCEED; and any event from
+`cloudformation.amazonaws.com` or `cloudcontrolapi.amazonaws.com` since the run
+started that was made by a denied deploy session or by a role whose name starts with
+`<stack>-`. The CloudTrail phase first waits, for at most half an hour, until event
+history holds a refused `ListStacks` and a refused Cloud Control `ListResources` from
+both the deploy-time probe and a closing probe made after everything else, and fails
+if any of the four is missing rather than reading an incomplete window, or a service
+whose events never arrived, as clean. The run covers the deploy, the re-plan and one
+document's processing; it does not drive the web UI, the agents or the other
+features, so a call made only when one of those is used is not seen. Refused calls by the deploy session fail the run as allowed ones
+do, and are also counted separately; there is no exception. With the label off,
+`idp-cli deploy --terraform` reads no label (`deploy_terraform` in
+`lib/idp_sdk/idp_sdk/operations/stack.py`, pinned by
+`TestNoCloudFormationCallWithTheLabelOff` in
+`lib/idp_sdk/tests/unit/test_terraform_deploy.py`), so it makes no CloudFormation
+call for the deny to refuse.
+
+| Pipeline | `IDP_RUN_TERRAFORM_NO_CLOUDFORMATION` | Runs |
+|---|---|---|
+| Every other pipeline, buttons included | not set, or ignored off a schedule | as before |
+| Weekly Terraform no-CloudFormation schedule | `true` | the no-CloudFormation driver only: no primary suite, no headless check, no probes; labelled `WEEKLY TERRAFORM NO-CLOUDFORMATION RUN` in the summary, the failure email and both Slack posts; leaves the UX review stack, the dependency audit, the edge sweep and the nightly story jobs alone |
+
+It is kept apart the way the upgrade run is: inactive until a schedule on `develop`
+carrying the variable is created, so it has not run in CI yet; honoured on a scheduled
+pipeline only (`terraform_no_cloudformation_requested`), and refused beside
+`IDP_RUN_PROBES`, `IDP_TEST_REGION`, `IDP_IAC=terraform`,
+`IDP_RUN_TERRAFORM_MIGRATION` or `IDP_RUN_TERRAFORM_UPGRADE`; carried to the build as
+`terraform_no_cloudformation` in `ci_run_options.json`
+(`terraform_no_cloudformation_mode`); not a merge gate, and in no shared gate; held to
+the `integration_deploy` resource group; labelled by
+`label_terraform_no_cloudformation_run`, `failure_subject` and both Slack posts
+(`🚫 WEEKLY TERRAFORM NO-CLOUDFORMATION RUN`). A build whose timeout is below
+`TERRAFORM_NO_CLOUDFORMATION_MIN_TIMEOUT_MINUTES` is refused before publish, and the
+driver's deadline leaves `TERRAFORM_NO_CLOUDFORMATION_RESERVE_SECONDS` of the build's
+limit for its teardown and the `-iam` cleanup.
+
+⚠️ **Before the first scheduled run, update the CI account's codepipeline stack.**
+The CloudTrail phase needs `cloudtrail:LookupEvents` on the build's role, which
+`scripts/sdlc/cfn/codepipeline-s3.yml` grants; the driver's preflight checks for it and
+refuses the run, before anything is deployed, while the deployed stack predates that
+grant. A build that dies mid-run has no state-based reaper, as for the upgrade run.
+
 ### Weekly load probe: real volume and concurrency against an existing stack
 
 The failures that occur in one call out of a few hundred, only under throttling, or
@@ -1220,6 +1308,7 @@ GitHub's own Merge button runs no code from this tree.
 | **Nightly Terraform schedule** (`IDP_IAC=terraform`) | ✅ | — | ✅ auto | ✅ auto¹, against a Terraform deployment | — | — | — | — |
 | **Weekly Terraform-migration schedule** (`IDP_RUN_TERRAFORM_MIGRATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the migration driver instead of the primary suite | — | — | — | — |
 | **Weekly Terraform-upgrade schedule** (`IDP_RUN_TERRAFORM_UPGRADE=true`) | ✅ | — | ✅ auto | ✅ auto¹, the upgrade driver instead of the primary suite | — | — | — | — |
+| **Weekly Terraform no-CloudFormation schedule** (`IDP_RUN_TERRAFORM_NO_CLOUDFORMATION=true`) | ✅ | — | ✅ auto | ✅ auto¹, the no-CloudFormation driver instead of the primary suite | — | — | — | — |
 
 ¹ ⚠️ **THE DEPLOY IS NO LONGER A MERGE GATE.** This is the central trade in the
 current pipeline shape and it has to be read before a green MR pipeline is relied
@@ -2796,6 +2885,42 @@ admission is not serialised. It is kept **out** of the nightly deliberately:
 admitting a few hundred documents starts a few hundred Step Functions executions
 and the Bedrock calls behind them, which is real money for a property that does
 not change nightly. Run it for a release check or after changing the gate.
+
+---
+
+### Step 18: Blueprint mode on Amazon Textract Insights ⚡ *Parallel*
+**What it tests**: that a profile with `use_aws_blueprints: true` and
+`blueprint_service: textract-insights` syncs its classes to a Textract Insights
+project (`idp-cli config-sync-blueprints`) and processes the lending package on
+it.
+- **Checks**: the page text, at least three extracted fields with data in the
+  first section, and that the document was metered under
+  `TextractInsights/textract-insights/*`. The metering check is what makes the
+  step specific to Textract Insights: a profile whose project ended up on Bedrock
+  Data Automation, or that fell back to Pipeline mode, would still extract.
+- **Skips** where Textract Insights does not answer the account (a Region it
+  does not serve, or an account outside its access list), with the reason. This
+  is what the weekly `eu-central-1` and `ca-central-1` runs see. Any other error
+  from the probe, such as a permissions denial, fails the step rather than
+  skipping it.
+
+**Implementation**: `test_step18_textract_insights_blueprint_mode` in
+`scripts/sdlc/codebuild_deployment.py`; its decision logic is unit-tested in
+`scripts/sdlc/tests/test_textract_insights_steps.py`.
+
+---
+
+### Step 19: Amazon Textract Insights OCR backend (Pipeline mode) ⚡ *Parallel*
+**What it tests**: that a Pipeline mode profile with `ocr.backend:
+textract-insights` OCRs the lending package through the stack's Textract
+Insights OCR project, and that classification and extraction run on its output.
+- **Checks**: the page text, extracted fields with data in the first section, and
+  that the pages were metered under `OCR/textract-insights/*`, so another OCR
+  backend cannot pass it.
+- **Skips** under the same rule as step 18.
+
+**Implementation**: `test_step19_textract_insights_ocr` in
+`scripts/sdlc/codebuild_deployment.py`.
 
 ## Additional Deployment Tests: the deployment-variant probe framework
 

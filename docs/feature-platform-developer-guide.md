@@ -589,6 +589,12 @@ Three things to know:
 - **Make mutations idempotent.** The workflow retries a hook dispatch on
   transient Lambda faults, so a mutation that *appends* can apply twice while
   one that *sets* is safe.
+- **A page can carry a separate image for reviewers.** Set a page's
+  `review_image_uri` to an image in the Output bucket, and the review screens show
+  it, and export it, in place of `image_uri`, which every pipeline step and model
+  goes on reading. The PII Anonymization extension uses this to send models a
+  placeholder while reviewers see the page with tokens drawn in. Nothing in the
+  pipeline reads `review_image_uri`, so it can never change what a model receives.
 
 The dispatcher refuses an update that changes the document's identity, breaks
 the `sections` list the Map iterates, or exceeds 5 MB inline — keeping the
@@ -711,14 +717,14 @@ and routed the document forward, so a gating hook could fail and the document wa
 processed as though it had succeeded, with no signal
 ([#919](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/919)).
 
-⚠️ **Three of the seven hook points do not exist in BDA mode, so a `fail` policy
+⚠️ **Three of the seven hook points do not exist in Blueprint mode, so a `fail` policy
 there has nothing to gate.** Walking the ASL graph from `PreprocessingHook` down each
 side of the `CheckProcessingMode` Choice: `PreprocessingHook` precedes the Choice, so
 it runs in both modes; the BDA branch (`CheckExistingBdaData`) reaches only
 `PostRuleValidationHook`, `PostSummarizationHook` and `PostprocessingHook`; the
 Pipeline branch (`OCRStep`) additionally reaches `PostOcrHook`,
 `PostClassificationHook` and — inside the `ProcessSections` Map —
-`PostExtractionHook`. In BDA mode there is no state to invoke the dispatcher for
+`PostExtractionHook`. In Blueprint mode there is no state to invoke the dispatcher for
 those three points, so nothing raises `HookFatalError` and no catcher fires.
 
 Because nothing runs at those points, nothing there can report the problem
@@ -731,7 +737,7 @@ an advisory policy is accepted with a warning, and a hook registered
 `preprocessing` dispatch — ahead of the routing Choice, in both modes — then lists
 every unreachable registered hook at
 `$.HookResults.preprocessing.Payload.unreachableHooks`, reading the mode from the
-document rather than the config, which is what covers a `use_bda` flip made after
+document rather than the config, which is what covers a `use_aws_blueprints` flip made after
 the hook was registered.
 
 The reachability table all three consumers read is GENERATED from the state
@@ -799,7 +805,7 @@ fields say which run the hook is in. In particular:
   a completed review. `postExtraction` fires on it only for a section it extracts
   again.
 - A document that is sent back is processed again from classification (from the
-  beginning in BDA mode), with `runKind` `sent_back` and `reviewed` `false`, and
+  beginning in Blueprint mode), with `runKind` `sent_back` and `reviewed` `false`, and
   fires the hooks of every step that run does.
 
 ⚠️ **Two hooks run in both runs, and must be idempotent.** `postRuleValidation`

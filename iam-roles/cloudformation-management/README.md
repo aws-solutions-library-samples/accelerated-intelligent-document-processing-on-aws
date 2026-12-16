@@ -13,14 +13,14 @@ This approach enables a security model where:
 
 ## <span style="color: blue;">What This Role Does</span>
 
-The **IDPAcceleratorCloudFormationServiceRole** is a CloudFormation service role that provides the necessary permissions for AWS CloudFormation to deploy, update, and manage GenAI IDP Accelerator stacks. The solution now uses a single **unified pattern stack** controlled by the `use_bda` configuration flag — **BDA mode** (Bedrock Data Automation) or **Pipeline mode** (Amazon Textract OCR + Bedrock classification/extraction). This role can only be assumed by the CloudFormation service, not by users directly.
+The **IDPAcceleratorCloudFormationServiceRole** is a CloudFormation service role that provides the necessary permissions for AWS CloudFormation to deploy, update, and manage GenAI IDP Accelerator stacks. The solution now uses a single **unified pattern stack** controlled by the `use_aws_blueprints` configuration flag — **Blueprint mode** (Amazon Bedrock Data Automation or Amazon Textract Insights) or **Pipeline mode** (Amazon Textract OCR + Bedrock classification/extraction). This role can only be assumed by the CloudFormation service, not by users directly.
 
 Demo (5 minutes)
 
 ### Key Capabilities
 - **Full CloudFormation Management**: Create, update, delete IDP stacks - This IAM service role (which CloudFormation assumes) gives necessary privileges to create/update/delete the stack which is helpful in development and sandbox environments. In production environments, admins can further limit these permissions to their discretion (e.g. disabling stack deletion).
 
-- **All Mode Support**: Works with both processing modes of the unified pattern stack — BDA mode (Bedrock Data Automation) and Pipeline mode (Textract + Bedrock)
+- **All Mode Support**: Works with both processing modes of the unified pattern stack — Blueprint mode (Amazon Bedrock Data Automation or Amazon Textract Insights) and Pipeline mode (Textract + Bedrock)
 
 - **Comprehensive AWS Service Access**: Supports all services required by IDP Accelerator
 

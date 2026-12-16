@@ -211,27 +211,33 @@ describe('the direct edit', () => {
     expect(editorProps!.isReadOnly).toBe(false);
   });
 
-  it('offers no page grouping for a BDA-mode document, and keeps Save and Process Changes', async () => {
-    // From the document's configuration; the stack settings mocked above carry no
-    // IDPPattern at all, so nothing else could be deciding.
-    configured.config = { classes: [], use_bda: true };
-    await renderEditor();
-    expect(regroupItem()).toMatchObject({
-      disabled: true,
-      disabledReason: BDA_REGROUP_REASON,
-    });
-    expect(button('Process Changes').isDisabled()).toBe(false);
-    expect(editorProps!.isReadOnly).toBe(false);
-    // Save is offered as soon as there is something to save.
-    await act(async () => (editorProps!.onDirtyChange as (d: boolean) => void)(true));
-    expect(button('Save').isDisabled()).toBe(false);
-  });
+  it.each([{ use_aws_blueprints: true }, { use_bda: true }])(
+    'offers no page grouping for a Blueprint-mode document (%j), and keeps Save and Process Changes',
+    async (flag) => {
+      // From the document's configuration; the stack settings mocked above carry no
+      // IDPPattern at all, so nothing else could be deciding.
+      configured.config = { classes: [], ...flag };
+      await renderEditor();
+      expect(regroupItem()).toMatchObject({
+        disabled: true,
+        disabledReason: BDA_REGROUP_REASON,
+      });
+      expect(button('Process Changes').isDisabled()).toBe(false);
+      expect(editorProps!.isReadOnly).toBe(false);
+      // Save is offered as soon as there is something to save.
+      await act(async () => (editorProps!.onDirtyChange as (d: boolean) => void)(true));
+      expect(button('Save').isDisabled()).toBe(false);
+    },
+  );
 
-  it('offers page grouping when the configuration says use_bda is "false"', async () => {
-    configured.config = { classes: [], use_bda: 'false' };
-    await renderEditor();
-    expect(regroupItem()).toMatchObject({ disabled: false });
-  });
+  it.each([{ use_aws_blueprints: 'false' }, { use_bda: 'false' }, { use_aws_blueprints: false, use_bda: true }])(
+    'offers page grouping when the configuration says %j',
+    async (flag) => {
+      configured.config = { classes: [], ...flag };
+      await renderEditor();
+      expect(regroupItem()).toMatchObject({ disabled: false });
+    },
+  );
 
   describe('Process Changes for a caller who is not an Admin', () => {
     // The server's processChanges rule: hold the document's OPEN review.

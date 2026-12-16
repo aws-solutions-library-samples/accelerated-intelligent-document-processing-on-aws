@@ -12,7 +12,7 @@ account-wide cleanup will find it.
 The sync's per-class status list cannot carry that: the orphan belongs to no class, and
 every consumer of that list *counts* it into "classes synced" and "classes failed", so
 an entry for a non-class would misreport a class as unsynced. It arrives on
-`BdaBlueprintService.orphaned_blueprint_arns` instead, and this resolver's job is to put
+`BlueprintService.orphaned_blueprint_arns` instead, and this resolver's job is to put
 it somewhere a user looks.
 
 That place is `message`, in every outcome branch, and the literal word `WARNING` in it
@@ -88,7 +88,7 @@ def bda_service(monkeypatch):
         else:
             service.create_blueprints_from_custom_configuration.return_value = statuses
         service.orphaned_blueprint_arns = orphans
-        return patch.object(index, "BdaBlueprintService", return_value=service)
+        return patch.object(index, "BlueprintService", return_value=service)
 
     return _configure
 

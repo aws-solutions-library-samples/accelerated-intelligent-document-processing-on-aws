@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import create_only, hcl, suppressions
+from . import create_only, hcl, oauth_urls, suppressions
 from .awscc_schema import ANY, AwsccSchema, Hint, awscc_type_name
 
 NO_VALUE = {"Ref": "AWS::NoValue"}
@@ -132,6 +132,10 @@ BARE_ARN_ATTR = "Arn without suffix"
 # in the standard template.
 TERRAFORM_DIRECTORY_READERS: dict[str, str] = {
     "DataMartRollupFunction": "data_mart_rollup enumerates the stack tree",
+    "AgentCoreMCPHandlerFunction": (
+        "the MCP batch tools build an IDPClient, which validates the stack and "
+        "reads its outputs and resources"
+    ),
 }
 DIRECTORY_PSEUDO = "IDP::TerraformResourceDirectory"
 DIRECTORY_KEY = "terraform/cfn-resource-directory.json"
@@ -144,6 +148,12 @@ LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
         ["value"],
         "UpdateSettingsFunction (custom resource UpdateSettings) merges the "
         "deployment's settings into this parameter at deploy time",
+    ),
+    ("AWS::Cognito::UserPoolClient", "UserPoolClient"): (
+        ["callback_urls", "logout_urls"],
+        "WebUIClientOAuthUrlsFunction (custom resource WebUIClientOAuthUrls) writes "
+        "the client's OAuth URL lists, adding the API Gateway Web UI's URL, which "
+        "the client cannot reference (idp_tf.oauth_urls)",
     ),
 }
 
@@ -340,6 +350,12 @@ class Translator:
     ):
         from . import aws_mappers, mapper_registry
 
+        try:
+            # One writer for the Cognito client's OAuth URL lists; see
+            # idp_tf.oauth_urls for why Terraform needs this.
+            template = oauth_urls.custom_resource_writes_oauth_urls(template)
+        except oauth_urls.OAuthUrlsShapeError as e:
+            raise TranslationError(f"{oauth_urls.CUSTOM_RESOURCE}: {e}") from e
         self.t = template
         self.schema = schema
         if mode not in MODES:
@@ -854,6 +870,16 @@ class Translator:
             return f"split({hcl.string(delim)}, {self.expr(src)})"
         if fn == "Fn::Equals":
             a, b = arg
+            literal = (str, int, float, bool)
+            if isinstance(a, literal) and isinstance(b, literal):
+                # Two literals compare at translation time. checkov evaluates
+                # `tostring("true") == tostring("true")` as false and leaves out
+                # every resource counted on it, so a constant is also what keeps
+                # those resources scanned (idp_tf.oauth_urls.ALWAYS).
+                def text(x: Any) -> str:
+                    return str(x).lower() if isinstance(x, bool) else str(x)
+
+                return "true" if text(a) == text(b) else "false"
             return f"(tostring({self.expr(a)}) == tostring({self.expr(b)}))"
         if fn == "Fn::Not":
             return f"!({self.expr(arg[0])})"

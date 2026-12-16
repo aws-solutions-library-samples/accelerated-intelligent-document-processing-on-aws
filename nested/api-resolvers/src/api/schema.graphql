@@ -273,6 +273,10 @@ type Page @aws_cognito_user_pools @aws_iam {
   Id: Int
   Class: String
   ImageUri: String
+  # The page image to show reviewers when a pipeline hook set one that differs
+  # from ImageUri, the image the pipeline and its models read (the PII
+  # extension's tokenized page in text-only mode). Null means show ImageUri.
+  ReviewImageUri: String
   TextUri: String
   TextConfidenceUri: String
   OcrPageDataUri: String
@@ -2832,6 +2836,13 @@ type Mutation {
     @aws_cognito_user_pools(cognito_groups: ["Admin"])
   generateRuleJson(ruleDescription: String!): GenerateRuleJsonResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
+  # Syncs a configuration profile's document classes with the blueprints of its
+  # linked project, on whichever Blueprint service the profile selects (Amazon
+  # Bedrock Data Automation or Amazon Textract Insights). `syncBdaIdp` is the
+  # earlier name of the same operation, served by the same resolver with the same
+  # arguments, response and groups, and kept for existing clients.
+  syncBlueprints(direction: String, versionName: String, bdaProjectArn: String, saveArn: Boolean, syncMode: String): SyncBdaIdpResponse
+    @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   syncBdaIdp(direction: String, versionName: String, bdaProjectArn: String, saveArn: Boolean, syncMode: String): SyncBdaIdpResponse
     @aws_cognito_user_pools(cognito_groups: ["Admin", "Author"])
   uploadDocument(
@@ -3198,7 +3209,7 @@ type Mutation {
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
   # Sends a document in review back to be processed again. The run starts at
-  # classification (the beginning in BDA mode). The review is withdrawn and its
+  # classification (the beginning in Blueprint mode). The review is withdrawn and its
   # corrections are not kept. For the holder of the item, and for an Admin on an
   # item that is open or assigned.
   sendBackReviewItem(objectKey: String!, cycleId: String!, reviewNote: String): ReprocessDocumentResult!

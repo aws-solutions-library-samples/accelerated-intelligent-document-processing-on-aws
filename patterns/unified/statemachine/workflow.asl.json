@@ -1,5 +1,5 @@
 {
-  "Comment": "Unified IDP Document Processing Workflow. CheckRunPlan starts the run at the step its run plan names (a run without a plan runs every step), and CheckProcessingMode routes between BDA and the step-by-step pipeline on the use_bda flag. Both modes share policy rule validation, review routing (RoutingStep), summarization and evaluation. TimeoutSeconds (WorkflowExecutionTimeoutSeconds) bounds a stalled execution, which otherwise runs for up to one year while holding a concurrency slot (#757).",
+  "Comment": "Unified IDP Document Processing Workflow. CheckRunPlan starts the run at the step its run plan names (a run without a plan runs every step), and CheckProcessingMode routes between Blueprint mode (Bedrock Data Automation or Textract Insights) and the step-by-step pipeline on the use_aws_blueprints flag. Both modes share policy rule validation, review routing (RoutingStep), summarization and evaluation. TimeoutSeconds (WorkflowExecutionTimeoutSeconds) bounds a stalled execution, which otherwise runs for up to one year while holding a concurrency slot (#757).",
   "StartAt": "CheckRunPlan",
   "TimeoutSeconds": ${WorkflowExecutionTimeoutSeconds},
   "States": {
@@ -251,7 +251,7 @@
     },
     "CheckProcessingMode": {
       "Type": "Choice",
-      "Comment": "Route to BDA or step-by-step pipeline based on use_bda flag in document config",
+      "Comment": "Route to Blueprint mode (an AWS managed blueprint service) or the step-by-step pipeline, on the Blueprint mode flag the queue processor sets from the document config. It reads the flag under its earlier wire name, use_bda, which the queue processor writes beside use_aws_blueprints, so an execution started by the previous queue processor during a stack update routes correctly; the pattern stack updates before the main stack replaces the queue processor.",
       "Choices": [
         {
           "Variable": "$.document.use_bda",

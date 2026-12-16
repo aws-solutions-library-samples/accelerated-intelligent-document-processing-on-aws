@@ -4,7 +4,7 @@
 /**
  * The configuration page used to hide the Policy Schema tab, and switch on the BDA
  * actions, for a deployment whose pattern setting named the first of the three separate
- * patterns. Those patterns are gone (processing is one pattern, in BDA mode or Pipeline
+ * patterns. Those patterns are gone (processing is one pattern, in Blueprint mode or Pipeline
  * mode), so the check could never be true and was removed. This guards the removal: the
  * page's source names that pattern nowhere.
  */
@@ -28,8 +28,8 @@ describe('the configuration page', () => {
     expect(source).not.toContain('showRuleSchema={');
   });
 
-  it('decides the BDA actions from the configuration alone', () => {
-    expect(source).toContain('const isBdaConfigActive = Boolean(mergedConfig?.use_bda || formValues?.use_bda);');
+  it('decides the Blueprint-mode actions from the configuration alone', () => {
+    expect(source).toContain('const isBdaConfigActive = usesAwsBlueprints(mergedConfig) || usesAwsBlueprints(formValues);');
   });
 
   it('reports a Policy Schema problem under that name', () => {

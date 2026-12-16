@@ -60,7 +60,7 @@ runs as a background job. See the
 
 ## Pre-Deployed Test Sets
 
-The accelerator automatically deploys **four benchmark datasets** from HuggingFace as ready-to-use test sets during stack deployment:
+The accelerator deploys **four benchmark datasets** from HuggingFace as ready-to-use test sets during stack deployment, each unless its stack parameter turns it off (see [Choosing which test sets a stack deploys](#choosing-which-test-sets-a-stack-deploys)):
 
 1. **RealKIE-FCC-Verified**: 75 FCC invoice documents
 2. **OmniAI-OCR-Benchmark**: 293 diverse document images across 9 formats
@@ -80,7 +80,7 @@ Each pre-deployed test set has a `true`/`false` stack parameter in the **Test Se
 | `EnableTestSetDocSplit` | `enable_test_set_doc_split` | DocSplit-Poly-Seq (`docsplit`) | `docsplit` |
 | `EnableTestSetFakeW2` | `enable_test_set_fake_w2` | Fake-W2-Tax-Forms (`fake-w2`) | `fake-w2` |
 
-A parameter set to `false` leaves out both the dataset's deployer and its managed configuration profile. On an existing stack, changing a parameter from `true` to `false` stops the stack refreshing that test set and profile, but does not remove them: the test set, its files under `TestSetBucket` and the profile stay in place, because results and profiles may refer to them. Delete the test set in Test Studio if you no longer want it. Changing it back to `true` returns the test set to the stack on that update: the deployer keeps a test set that is still in place, and deploys it again if it was deleted.
+A parameter set to `false` leaves out both the dataset's deployer and its managed configuration profile. On an existing stack, changing a parameter from `true` to `false` stops the stack refreshing that test set and profile, but does not remove them: the test set, its files under `TestSetBucket` and the profile stay in place, because results and profiles may refer to them. Delete the test set in Test Studio if you no longer want it. The profile left behind is still marked as stack-managed, so it stays read-only and cannot be deleted from the web UI, and no later update refreshes it until the parameter is `true` again; use **Create profile** for an editable copy. Changing it back to `true` returns the test set to the stack on that update: the deployer keeps a test set that is still in place, and deploys it again if it was deleted.
 
 Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit` and `fake-w2`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
 
@@ -1443,7 +1443,7 @@ existing labels: the document is re-processed with classification **skipped** an
 your chosen class applied to every page, so extraction genuinely runs against that
 class's schema. (Writing it onto the labels alone does not work — the run
 classifies from the source document and would re-derive the class you just
-corrected.) A configuration that uses Bedrock Data Automation (`use_bda: true`)
+corrected.) A configuration that uses Blueprint mode (`use_aws_blueprints: true`)
 classifies the document itself and does not apply your class, so if the run comes
 back under a different class the re-extract fails with that reason and nothing is
 written: the class stays corrected and the fields stay as they were, for you to
@@ -1476,7 +1476,7 @@ record its pages and a class for this to work; set them in **Edit Page Grouping*
 first if one does not. If the run does not come back with that section on the same
 pages under the corrected class, the re-extract fails and the section's fields are
 left as they were, with the reason as the error. That is what happens under a
-configuration that uses Bedrock Data Automation (`use_bda: true`), which does not
+configuration that uses Blueprint mode (`use_aws_blueprints: true`), which does not
 apply a forced grouping.
 
 **Edit Page Grouping cannot save while a re-extract or a draft-labeling job is still

@@ -98,7 +98,7 @@ pip install -e "lib/idp_common_pkg[all]"          # Everything
 - This is enforced by ruff rule `TID251`.
 
 ## Key Dependencies
-- `boto3>=1.43.31,<2.0.0`, `pydantic>=2.12.0`, `jsonschema>=4.25.1`
+- `boto3>=1.44.8,<2.0.0`, `pydantic>=2.12.0`, `jsonschema>=4.25.1`
 - `strands-agents==1.48.0` (agent framework)
 - `bedrock-agentcore>=1.18.1,<2.0.0`
 - These are `lib/idp_common_pkg/pyproject.toml`'s specifiers; read that file

@@ -8,7 +8,7 @@ capabilities:
   - id: pipeline-mode
     title: Pipeline processing mode (OCR, then Bedrock classification and extraction)
     description: >-
-      The default processing mode (use_bda false) runs each step separately: OCR,
+      The default processing mode (use_aws_blueprints false) runs each step separately: OCR,
       classification, extraction, confidence assessment, rule validation,
       summarization and evaluation, each configurable on its own. Classification and
       extraction are Amazon Bedrock inferences driven by the JSON Schema classes in
@@ -22,7 +22,7 @@ capabilities:
       - docs/pattern-2.md
       - patterns/unified/statemachine/workflow.asl.json
     modes: [pipeline]
-    configuration: [use_bda]
+    configuration: [use_aws_blueprints]
     related:
       - capability:bda-mode
       - capability:ocr-backends
@@ -31,24 +31,27 @@ capabilities:
       - capability:advanced-extraction
 
   - id: bda-mode
-    title: Bedrock Data Automation (BDA) processing mode
+    title: Blueprint processing mode (Bedrock Data Automation or Textract Insights)
     description: >-
-      With use_bda true, Amazon Bedrock Data Automation splits, classifies and
-      extracts the document against the blueprints of the BDA project linked to the
-      configuration profile; each blueprint corresponds to a document class. Classes
-      can be pushed to BDA from the solution's configuration or pulled from BDA. The
-      shared tail still runs after BDA: human review, rule validation, summarization
+      With use_aws_blueprints true, an AWS managed blueprint service splits, classifies
+      and extracts the document against the blueprints of the project linked to the
+      configuration profile; each blueprint corresponds to a document class. The
+      profile's blueprint_service chooses the service: Amazon Bedrock Data Automation
+      (the default) or Amazon Textract Insights. Classes are pushed to the service from
+      the solution's configuration, and can be pulled from BDA. The shared tail still
+      runs after the service: human review, rule validation, summarization
       and evaluation. The pipeline-mode classification, OCR and extraction settings,
       few-shot examples and the post-OCR, post-classification and post-extraction
       hooks do not apply, and structural edits such as re-extracting sections are
-      disabled for BDA-mode documents.
+      disabled for Blueprint-mode documents.
     evidence:
       - docs/pattern-1.md
-      - docs/classification.md#bda-mode-use_bda-true
+      - docs/textract-insights.md
+      - docs/classification.md#blueprint-mode-use_aws_blueprints-true
       - docs/architecture.md#unified-pattern-architecture
       - docs/pattern-1.md#limitations
     modes: [bda]
-    configuration: [use_bda]
+    configuration: [use_aws_blueprints, blueprint_service]
     related:
       - capability:pipeline-mode
       - limitation:bda-mode-disabled-features
@@ -194,7 +197,7 @@ capabilities:
       cost about 42% more at the default model in advanced mode; only off saved money.
       With the default Nova Lite confidence model, 0 of 119,937 confidence values on
       that grid scored below 0.9, including wrong values, so a threshold around 0.8
-      rarely routes a document to review. In BDA mode field confidence comes from BDA's
+      rarely routes a document to review. In Blueprint mode field confidence comes from BDA's
       own output, with the configured thresholds applied, and these settings do not
       apply.
     evidence:
@@ -361,7 +364,7 @@ capabilities:
       embeds a folder of mixed documents (default embedding model Cohere Embed v4,
       us.cohere.embed-v4:0), clusters them and drafts one class per
       cluster, filtering clusters smaller than discovery.multi_document.min_cluster_size
-      (2 by default) as noise. In BDA mode the
+      (2 by default) as noise. In Blueprint mode the
       result can also create BDA blueprints. It accepts PDF and image files only (.pdf,
       .png, .jpg, .jpeg, .tiff, .tif, and .webp for collection discovery).
     evidence:
@@ -448,7 +451,7 @@ capabilities:
       packets, W-2 forms, a passport application, a healthcare multi-section package,
       rule validation of a bank statement, OCR and classification benchmarks and a
       GovCloud variant. Every preset resolves to pipeline mode; each says to set
-      use_bda true for BDA mode, and there is no BDA-specific preset.
+      use_aws_blueprints true for Blueprint mode, and there is no Blueprint-mode-specific preset.
     evidence:
       - config_library/README.md
       - config_library/unified/README.md
@@ -528,7 +531,7 @@ capabilities:
       and requests-per-minute quotas and the processing time a planned volume and
       schedule need, from the token usage of documents already processed under a
       configuration profile. Its arithmetic assumes pipeline mode; for a profile with
-      use_bda true it shows that BDA mode is not supported and disables the
+      use_aws_blueprints true it shows that Blueprint mode is not supported and disables the
       calculation. Real processed documents are needed for meaningful numbers.
     evidence:
       - docs/capacity-planning.md
@@ -735,7 +738,7 @@ capabilities:
       A class can carry example documents (text, page images, expected attributes)
       that are inserted into the classification and extraction prompts, and the
       prompts can mark cache points so the examples are served from Bedrock prompt
-      caching. It applies to pipeline mode only; BDA mode ignores examples without an
+      caching. It applies to pipeline mode only; Blueprint mode ignores examples without an
       error. The docs state that the size of the accuracy effect has not been measured
       in the repository's benchmarks and advise an A/B test on the customer's own
       documents.
@@ -760,7 +763,7 @@ capabilities:
       the file extension, with a content check for files without a known one. The web
       UI upload picker offers PDF, PNG, JPG, JPEG, TIFF, TIF, XLSX, XLS, CSV, DOCX and
       TXT; GIF, BMP and WebP reach the pipeline through the input bucket, CLI or SDK.
-      Legacy .doc fails the document with an error asking for .docx, and BDA mode
+      Legacy .doc fails the document with an error asking for .docx, and Blueprint mode
       passes the original file to Bedrock Data Automation, whose accepted formats this
       repository does not document.
     evidence:

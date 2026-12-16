@@ -1501,7 +1501,7 @@ RUN_STACKS = {
 def _bda_resources_named_for(stack):
     """(blueprints, projects) a stack creates in BDA, named as the code names them.
 
-    A class's blueprint is `<stack>-<class>-<uuid8>` (`BdaBlueprintService` and
+    A class's blueprint is `<stack>-<class>-<uuid8>` (`BlueprintService` and
     `BlueprintOptimizer`), with the class id passed through `sanitize_class_name`,
     which keeps an underscore. A configuration version's project is
     `<stack>-<version>`, and its bootstrap blueprint `<project>-bootstrap-<uuid8>`.
@@ -1509,8 +1509,8 @@ def _bda_resources_named_for(stack):
     are real ones, one carrying hyphens of its own and one an underscore, and the
     version is the one Step 4 syncs.
     """
-    from idp_common.bda.bda_ocr import sanitize_ocr_project_name
     from idp_common.config.class_names import sanitize_class_name
+    from idp_common.ocr.bda_ocr import sanitize_ocr_project_name
 
     version_project = f"{stack}-test-bda"
     blueprints = [
@@ -1633,7 +1633,7 @@ def test_a_live_runs_ocr_project_stands_while_a_dead_runs_goes(cbd, monkeypatch)
     left over and delete it while that run's stack was up; the dead run's
     project beside it is still reaped.
     """
-    from idp_common.bda.bda_ocr import sanitize_ocr_project_name
+    from idp_common.ocr.bda_ocr import sanitize_ocr_project_name
 
     live = RUN_STACKS["primary-run"]
     ocr = {run: sanitize_ocr_project_name(run) for run in (live, DEAD_RUN)}
@@ -2767,7 +2767,7 @@ def test_the_ocr_project_named_here_is_the_one_the_stack_creates():
     that name to change, the BDA cases in this section would go on listing a
     name the stack no longer creates.
     """
-    from idp_common.bda.bda_ocr import sanitize_ocr_project_name
+    from idp_common.ocr.bda_ocr import sanitize_ocr_project_name
 
     assert sanitize_ocr_project_name(LONG_LIVED_STACK) == (
         f"{LONG_LIVED_STACK}{OCR_PROJECT_SUFFIX}"

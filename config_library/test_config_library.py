@@ -125,7 +125,11 @@ class TestConfigFilesStructure:
 
     @pytest.mark.parametrize("config_file", discover_config_files())
     def test_use_bda_field_is_boolean(self, config_file: Path):
-        """If a use_bda field exists, it must be a boolean."""
+        """The Blueprint mode flag, when present, must be a boolean.
+
+        Checked under ``use_aws_blueprints`` and under ``use_bda``, its name before
+        Blueprint mode served two services, which a configuration may still use.
+        """
         content = config_file.read_text(encoding="utf-8")
 
         if config_file.suffix == ".json":
@@ -133,12 +137,13 @@ class TestConfigFilesStructure:
         else:
             parsed = yaml.safe_load(content)
 
-        if "use_bda" in parsed:
-            assert isinstance(parsed["use_bda"], bool), (
-                f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
-                f"'use_bda' field should be a boolean, got {type(parsed['use_bda']).__name__} "
-                f"with value '{parsed['use_bda']}'"
-            )
+        for key in ("use_aws_blueprints", "use_bda"):
+            if key in parsed:
+                assert isinstance(parsed[key], bool), (
+                    f"Config file {config_file.relative_to(CONFIG_LIBRARY_ROOT)}: "
+                    f"'{key}' field should be a boolean, got "
+                    f"{type(parsed[key]).__name__} with value '{parsed[key]}'"
+                )
 
 
 def _names_a_model(key) -> bool:

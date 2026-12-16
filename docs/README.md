@@ -61,7 +61,8 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 
 ## Processing Modes
 
-- [BDA Mode Reference](./pattern-1.md) - Bedrock Data Automation (BDA) concepts and behavior
+- [Blueprint Mode Reference](./pattern-1.md) - Bedrock Data Automation (BDA), the default Blueprint mode service: concepts and behavior
+- [Amazon Textract Insights](./textract-insights.md) - the other Blueprint mode service, chosen with `blueprint_service: textract-insights`
 - [Pipeline Mode Reference](./pattern-2.md) - Textract + Bedrock classification and extraction
 - [Discovery](./discovery.md) - Pattern-neutral discovery process and BDA blueprint automation
 

@@ -14,7 +14,7 @@ When implementing Intelligent Document Processing solutions, language support is
 Below is the decision tree illustrating the suggested decision process:
 
 Both processing modes are present in every deployment, so this is a configuration
-decision rather than a deployment one: the `use_bda` flag selects the mode, and
+decision rather than a deployment one: the `use_aws_blueprints` flag selects the mode, and
 switching costs a configuration change rather than a redeployment.
 
 ```mermaid
@@ -22,16 +22,16 @@ flowchart TD
     Start[Documents] --> Q1{Language supported by<br/>Bedrock Data Automation - BDA?}
   
     Q1 -->|Yes| BDACheck{Document quality<br/>and structure<br/>suitable for BDA?}
-    Q1 -->|No| PipelineDirect[Pipeline mode<br/>use_bda false]
+    Q1 -->|No| PipelineDirect[Pipeline mode<br/>use_aws_blueprints false]
   
-    BDACheck -->|Yes| BDAMode[BDA mode<br/>use_bda true]
-    BDACheck -->|No| PipelineAlt[Pipeline mode<br/>use_bda false]
+    BDACheck -->|Yes| BDAMode[Blueprint mode<br/>use_aws_blueprints true]
+    BDACheck -->|No| PipelineAlt[Pipeline mode<br/>use_aws_blueprints false]
   
     BDAMode --> Accuracy1{Accuracy meets<br/>requirements?}
     PipelineDirect --> Accuracy2{Accuracy meets<br/>requirements?}
     PipelineAlt --> Accuracy3{Accuracy meets<br/>requirements?}
   
-    Accuracy1 -->|No| PipelineFallback[Switch to pipeline mode<br/>use_bda false]
+    Accuracy1 -->|No| PipelineFallback[Switch to pipeline mode<br/>use_aws_blueprints false]
     Accuracy1 -->|Yes| Deploy1[Deploy]
   
     Accuracy2 -->|No| OptimizePath2{Issue source:<br/>Classification or Extraction?}
@@ -52,11 +52,11 @@ flowchart TD
     OptimizePath4 -->|Classification| Hook4[Custom classifier via<br/>Lambda Inference Hook]
 ```
 
-## BDA Mode
+## Blueprint Mode
 
-> BDA mode (`use_bda: true`): packet or media processing with Bedrock Data Automation (BDA)
+> Blueprint mode (`use_aws_blueprints: true`): packet or media processing with Bedrock Data Automation (BDA), or with Amazon Textract Insights when the profile sets `blueprint_service: textract-insights` (see [Amazon Textract Insights](./textract-insights.md)). This section covers BDA, the default service.
 
-First, verify if your documents' language is supported by Amazon Bedrock Data Automation (BDA). If your language is supported by BDA, begin with BDA mode.
+First, verify if your documents' language is supported by Amazon Bedrock Data Automation (BDA). If your language is supported by BDA, begin with Blueprint mode.
 
 BDA's supported languages are listed in the [BDA documentation](https://docs.aws.amazon.com/bedrock/latest/userguide/bda-limits.html), which is the authority because the list changes. When this page was last checked against it (2025-09-19), the list was:
 
@@ -69,11 +69,11 @@ BDA's supported languages are listed in the [BDA documentation](https://docs.aws
 
 > Important Note: BDA currently does not support vertical text orientation (commonly found in Japanese and Chinese documents). For the most up-to-date information, please consult the [BDA documentation](https://docs.aws.amazon.com/bedrock/latest/userguide/bda-limits.html).
 
-If BDA's accuracy doesn't meet your requirements for your specific scenario or language, switch `use_bda` to `false` and work through pipeline mode below.
+If BDA's accuracy doesn't meet your requirements for your specific scenario or language, switch `use_aws_blueprints` to `false` and work through pipeline mode below.
 
 ## Pipeline Mode
 
-> Pipeline mode (`use_bda: false`, the default): OCR → Bedrock Classification (combined or split-then-classify, at page or packet granularity) → Bedrock Extraction
+> Pipeline mode (`use_aws_blueprints: false`, the default): OCR → Bedrock Classification (combined or split-then-classify, at page or packet granularity) → Bedrock Extraction
 
 For this mode, follow this structured implementation approach:
 

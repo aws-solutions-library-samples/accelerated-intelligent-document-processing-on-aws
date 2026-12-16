@@ -221,7 +221,7 @@ class. In the editor this is **Class confidence mode**
 A section's score is the **lowest** score of its pages. The **Class Confidence** column of
 the Document Pages table shows each page's score, and selecting the score shows the
 model's reasoning and the other document classes it considered. In Pipeline mode the
-class score has no threshold and does not send a document to review. In BDA mode, a
+class score has no threshold and does not send a document to review. In Blueprint mode, a
 matched blueprint whose confidence is below `hitl.confidence_threshold` does. See
 [Classification Confidence](../classification.md#classification-confidence).
 

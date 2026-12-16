@@ -4,9 +4,9 @@ managed: true
 test_set: "RealKIE-FCC-Verified"
 description: "Managed config for RealKIE-FCC-Verified test set"
 
-use_bda: false
+use_aws_blueprints: false
 
-notes: "RealKIE-FCC-Verified dataset settings for pipeline mode (Bedrock LLM). Set use_bda: true for BDA mode. Assessment and summarization disabled by default."
+notes: "RealKIE-FCC-Verified dataset settings for pipeline mode (Bedrock LLM). Set use_aws_blueprints: true for Blueprint mode. Assessment and summarization disabled by default."
 
 classification:
   document_shape:

@@ -1,2 +1,8 @@
 # idp_common provided by Lambda Layer 1 (base)
 # Layer 1 includes: core + docs_service + image
+# The Lambda runtime's boto3 predates the Amazon Textract Insights operations
+# (blueprint_service: textract-insights), which need botocore 1.44.8 or later, and
+# Layer 1 carries no boto3 of its own. Bundled here so this function's copy is
+# imported first.
+boto3>=1.44.8,<2.0.0
+botocore>=1.44.8,<2.0.0

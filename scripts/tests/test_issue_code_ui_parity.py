@@ -117,7 +117,7 @@ DOCUMENT_LEVEL_CODE_SITES = {
         "ISSUE_BDA_PROJECT_NOT_LINKED",
     ): (
         1,
-        "bda_fallback_issue, the warning that a profile selecting BDA mode has no "
+        "bda_fallback_issue, the warning that a profile selecting Blueprint mode has no "
         "BDA project linked so the run took pipeline mode; the queue processor puts "
         "it in the Document's processing_issues through record_mode_issue, never a "
         "section's.",

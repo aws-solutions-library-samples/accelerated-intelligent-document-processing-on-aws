@@ -63,7 +63,7 @@ def service(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     svc = MagicMock()
     svc.orphaned_blueprint_arns = []
-    with patch.object(index, "BdaBlueprintService", return_value=svc) as cls:
+    with patch.object(index, "BlueprintService", return_value=svc) as cls:
         yield cls, svc
 
 

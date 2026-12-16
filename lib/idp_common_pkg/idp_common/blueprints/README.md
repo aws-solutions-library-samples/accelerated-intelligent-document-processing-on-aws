@@ -1,37 +1,58 @@
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 SPDX-License-Identifier: MIT-0
 
-# IDP Bedrock Data Automation (BDA) Module
+# IDP Blueprints Module
 
-This module provides functionality for interacting with Amazon Bedrock Data Automation (BDA) for document processing and information extraction.
-
-## Overview
-
-The BDA module enables seamless integration with Amazon Bedrock Data Automation services, allowing you to:
-
-- Invoke BDA jobs asynchronously
-- Monitor job status and retrieve results
-- Process extracted data from BDA outputs
-- Work with BDA projects and blueprints
+Blueprint mode hands OCR, splitting, classification and extraction to an AWS
+managed service that runs a project of blueprints built from a configuration
+profile's document classes. Two services can do this, chosen per profile with
+`blueprint_service`: Amazon Bedrock Data Automation (the default) and Amazon
+Textract Insights. This package serves both.
 
 ## Components
 
-- **BdaService**: Main service class for interacting with BDA
-- **BdaInvocation**: Data class for handling BDA job results
-- **BdaBlueprintService**: Blueprint lifecycle management, schema conversion, and project synchronization
-- **BDABlueprintCreator**: Blueprint CRUD operations (create, update, version, delete)
-- **BlueprintOptimizer**: Orchestrates BDA blueprint optimization using ground truth data to improve extraction accuracy
-- **CloudFormation Templates**: Templates for creating BDA projects and blueprints
+| Module | Holds |
+|---|---|
+| `backend.py` | `BlueprintBackend`, the interface a service implements; the backend identifiers; `backend_for_project_arn`; each service's result layout (`ResultLayout`); `linked_project_for_sync` |
+| `bda_backend.py` | `BDABlueprintCreator`, the Bedrock Data Automation backend |
+| `textract_insights.py` | `TextractInsightsBlueprintCreator`, the Textract Insights backend, and its blueprint dialect (`to_textract_schema`, `from_textract_schema`) |
+| `service.py` | `BlueprintService`: syncs a profile's classes to blueprints on either backend and reads blueprints back into classes |
+| `runtime.py` | `BlueprintRuntime`: starts a job on the service the project belongs to |
+| `results.py` | `BlueprintJobResults`: reads a finished job's results from S3 |
+| `optimizer.py` | `BlueprintOptimizer`: blueprint optimization from ground truth, which uses a Bedrock Data Automation API |
+| `blueprint_class.py`, `schema_converter.py` | Class-name escaping and schema helpers shared by both backends |
+
+Bedrock Data Automation used as an OCR backend in Pipeline mode is not Blueprint
+mode, and lives in `idp_common/ocr/bda_ocr.py`.
+
+### Compatibility with `idp_common.bda`
+
+`idp_common.bda` was this package's name when Blueprint mode ran only on
+Bedrock Data Automation. It remains importable: each old module name
+(`idp_common.bda.bda_blueprint_service`, `.bda_service`, `.bda_invocation`,
+`.bda_blueprint_creator`, `.blueprint_class`, `.blueprint_optimizer`,
+`.schema_converter`, `.bda_ocr`) resolves to the **same
+module object** as its new home, so `mock.patch` on an old path still patches
+the running code, and the old class names `BdaBlueprintService`, `BdaService`
+and `BdaInvocation` are aliases of `BlueprintService`, `BlueprintRuntime` and
+`BlueprintJobResults`. Imports through `idp_common.bda` emit a
+`DeprecationWarning` naming the new module. The mapping is
+`idp_common.bda.MOVED_MODULES`.
+
+The `BlueprintBackend` method names are Bedrock Data Automation's operation names
+(`create_data_automation_project`, `bulk_update_data_automation_project`), kept
+because the sync service and its tests are written against them; each backend
+implements them with its own service's calls.
 
 ## Usage
 
 ### Basic BDA Job Invocation
 
 ```python
-from idp_common.bda.bda_service import BdaService
+from idp_common.blueprints.runtime import BlueprintRuntime
 
 # Initialize the service with output location
-bda_service = BdaService(
+bda_service = BlueprintRuntime(
     output_s3_uri="s3://your-bucket/output-path"
 )
 
@@ -70,13 +91,13 @@ result = bda_service.get_data_automation_invocation(invocationArn=invocation_arn
 
 ### Processing BDA Results
 
-The `BdaInvocation` class simplifies working with BDA output:
+The `BlueprintJobResults` class simplifies working with BDA output:
 
 ```python
-from idp_common.bda.bda_invocation import BdaInvocation
+from idp_common.blueprints.results import BlueprintJobResults
 
 # Create from S3 output location
-bda_invocation = BdaInvocation.from_s3(s3_url=result["output_location"])
+bda_invocation = BlueprintJobResults.from_s3(s3_url=result["output_location"])
 
 # Get the custom output (extracted data)
 custom_output = bda_invocation.get_custom_output()
@@ -87,11 +108,45 @@ if "PatientName" in custom_output:
     print(f"Patient Name: {patient_name}")
 ```
 
+## Amazon Textract Insights (`textract_insights.py`)
+
+Blueprint mode can run on Amazon Textract Insights instead of Bedrock Data
+Automation, chosen per profile with `blueprint_service: textract-insights`. The two services have
+the same model (a project of blueprints, an asynchronous job that splits,
+classifies and extracts, a `job_metadata.json` with per-segment results, and an
+EventBridge completion event whose `detail` has the same shape), so the rest of
+this module serves both. `textract_insights.py` holds what differs:
+
+- `backend_for_project_arn(arn)`: the service a project ARN belongs to. The
+  per-document path needs nothing else: `BlueprintRuntime` calls
+  `StartDocumentInsights` for a `textract` project ARN and BDA for any other.
+- `to_textract_schema` / `from_textract_schema`: the blueprint dialect. Textract
+  uses `$defs` and `description` where BDA uses `definitions` and `instruction`,
+  and rejects `integer`, `format`, inline objects and field descriptions over
+  600 characters. The translation is deterministic, so the sync's update check
+  (`BlueprintService._check_for_updates`) compares in the service's dialect
+  and an unchanged class is not re-versioned.
+- `TextractInsightsBlueprintCreator`: the `BDABlueprintCreator` interface over
+  the Textract project and blueprint operations. `BlueprintService(backend=...)`
+  picks it, or reads the backend from the project ARN it is given. Projects it
+  creates are recorded under `TextractInsightsProject#<version>` in the
+  configuration table, beside BDA's `BdaProject#<version>`.
+- `ResultLayout` and `layout_for_job_metadata`: Textract writes `custom/` and
+  `extraction/` where BDA writes `custom_output/` and `standard_output/`, and
+  names the segment keys `custom_path`, `custom_status` and `extraction_path`.
+  The BDA results function reads the layout from `job_metadata.json`.
+- `linked_project_for_sync`: the project a sync should write, which is a new one
+  when the profile now selects the other service.
+
+The insights operations need botocore 1.44.8 or later; `textract_client()` raises
+a `RuntimeError` naming that version on an older one. See
+[Amazon Textract Insights](../../../../docs/textract-insights.md).
+
 ## Configuration
 
-### BdaService Configuration
+### BlueprintRuntime Configuration
 
-The BdaService can be configured with:
+The BlueprintRuntime can be configured with:
 
 - `output_s3_uri`: S3 URI where BDA job results will be stored
 - `dataAutomationProjectArn`: Optional ARN of a BDA project
@@ -100,7 +155,7 @@ The BdaService can be configured with:
 The default profile's geo prefix is derived from the stack region, including `us.` / `eu.` / `apac.` for those geos and `na.` for Canada (Central) — AWS names the Canada profile `na.data-automation-v1`, not `ca.`.
 
 ```python
-bda_service = BdaService(
+bda_service = BlueprintRuntime(
     output_s3_uri="s3://your-bucket/output-path",
     dataAutomationProjectArn="arn:aws:bedrock:region:account:data-automation-project/project-id"
 )
@@ -163,11 +218,11 @@ For optimal performance with BDA:
 
 The BDA service is designed to be thread-safe, supporting concurrent processing of multiple documents in parallel workloads.
 
-## Blueprint Synchronization (`BdaBlueprintService`)
+## Blueprint Synchronization (`BlueprintService`)
 
 `create_blueprints_from_custom_configuration` aligns a configuration profile's IDP document
 classes with the blueprints its BDA project associates. A blueprint *is* the extraction
-contract in BDA mode — the project's `customOutputConfiguration.blueprints` list decides
+contract in Blueprint mode — the project's `customOutputConfiguration.blueprints` list decides
 which document types are recognised and which fields come back — so the error contracts
 below are what stop a sync from quietly changing what the next document extracts.
 
@@ -339,14 +394,14 @@ read a previous sync's orphans as this one's. Each of its three callers surfaces
 `syncBdaIdp` resolver appends it to the response `message` (with the literal `WARNING`,
 which is what stops the UI auto-dismissing the message), and the SDK returns it as
 `ConfigSyncBdaResult.orphaned_blueprint_arns` and
-`ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-bda` and
+`ConfigActivateResult.bda_orphaned_blueprint_arns`, which `idp-cli config-sync-blueprints` and
 `config-activate` print.
 
 ⚠️ **`cleanup_orphaned_blueprints` is reached by a direction that is not a sync, and it
 has two callers now rather than one.** `ConfigOperation.sync_bda` takes
 `direction="cleanup_orphaned"` and branches to it *in process*, the same way it reaches
 the three sync directions — it does not invoke the `syncBdaIdp` resolver, which has its
-own branch to the same method. `idp-cli config-sync-bda --direction cleanup-orphaned` is
+own branch to the same method. `idp-cli config-sync-blueprints --direction cleanup-orphaned` is
 not a third caller: it goes through the SDK. So a change to this method's return shape
 has to be read against both.
 
@@ -400,13 +455,13 @@ The `BlueprintOptimizer` class uses the BDA `InvokeBlueprintOptimizationAsync` A
 ### Usage
 
 ```python
-from idp_common.bda.blueprint_optimizer import BlueprintOptimizer, OptimizationStatus
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
-from idp_common.bda.bda_blueprint_creator import BDABlueprintCreator
+from idp_common.blueprints.optimizer import BlueprintOptimizer, OptimizationStatus
+from idp_common.blueprints.service import BlueprintService
+from idp_common.blueprints.bda_backend import BDABlueprintCreator
 from idp_common.config.configuration_manager import ConfigurationManager
 
 optimizer = BlueprintOptimizer(
-    blueprint_service=BdaBlueprintService(),
+    blueprint_service=BlueprintService(),
     blueprint_creator=BDABlueprintCreator(),
     config_manager=ConfigurationManager(),
 )

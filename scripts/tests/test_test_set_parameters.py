@@ -4,20 +4,21 @@
 
 A pre-deployed test set is two things: a dataset deployer in ``template.yaml``
 (a ``Custom::*Deployer`` resource, its function and the function's log group),
-and a managed configuration profile that the pattern stack's
-``UpdateDefaultConfig`` loads from ``config_library/managed_config/``. A stack
-parameter ``EnableTestSet<Name>`` in the "Test Sets (Test Studio)" group turns
-both off together.
+and the managed configuration profile Test Studio selects for it, which the
+pattern stack's ``UpdateDefaultConfig`` loads from ``config_library/managed_config/``.
+A stack parameter ``EnableTestSet<Name>`` in the "Test Sets (Test Studio)" group
+turns both off together.
 
-The universes are derived rather than listed, so a deployer or managed profile
-added later without its switch fails here:
-
-- every ``Custom::*Deployer`` resource in the parent template, and
-- every ``UpdateDefaultConfig`` property naming a ``managed_config/`` file.
+The deployers are derived from the template (every ``Custom::*Deployer``), and
+each deployer's profiles from its own Lambda source: the ids it assigns to
+``TEST_SET_ID`` or ``CONFIG_PROFILE``. A managed profile no deployer names, such
+as the lending-package mode-comparison profiles, has no test set and is loaded
+unconditionally; this test does not govern it.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,10 @@ PARENT = REPO_ROOT / "template.yaml"
 PATTERN = REPO_ROOT / "patterns/unified/template.yaml"
 GROUP_LABEL = "Test Sets (Test Studio)"
 PARAM_PREFIX = "EnableTestSet"
+# The names a deployer gives the test set ids or profile it writes.
+_PROFILE_NAME = re.compile(
+    r"""^(?:TEST_SET_ID|CONFIG_PROFILE)\s*=\s*['"]([^'"]+)['"]""", re.M
+)
 
 
 class _CfnLoader(yaml.SafeLoader):
@@ -71,6 +76,20 @@ def _deployers() -> list[str]:
     )
 
 
+def _function_of(deployer: str) -> str:
+    token = PARENT_T["Resources"][deployer]["Properties"]["ServiceToken"]
+    return token["Fn::GetAtt"].split(".")[0]
+
+
+def _profiles_of(deployer: str) -> set[str]:
+    """The profile names a deployer's Lambda source assigns."""
+    function = PARENT_T["Resources"][_function_of(deployer)]
+    source = REPO_ROOT / function["Properties"]["CodeUri"] / "index.py"
+    names = set(_PROFILE_NAME.findall(source.read_text()))
+    profiles = _managed_profiles()
+    return {n for n in names if n in profiles}
+
+
 def _managed_profiles() -> dict[str, Any]:
     props = PATTERN_T["Resources"]["UpdateDefaultConfig"]["Properties"]
     return {k: v for k, v in props.items() if "managed_config/" in str(v)}
@@ -84,6 +103,12 @@ def _test_set_group() -> list[str]:
     pytest.fail(f"no '{GROUP_LABEL}' parameter group in template.yaml")
 
 
+def _deployer_param(deployer: str) -> str:
+    condition = PARENT_T["Resources"][deployer].get("Condition")
+    assert condition, f"{deployer} has no Condition, so it cannot be turned off"
+    return _condition_param(PARENT_T, condition)
+
+
 def test_the_universes_are_not_empty():
     assert _deployers(), "found no Custom::*Deployer resources; discovery is broken"
     assert _managed_profiles(), "found no managed profiles; discovery is broken"
@@ -92,16 +117,13 @@ def test_the_universes_are_not_empty():
 @pytest.mark.parametrize("deployer", _deployers())
 def test_each_deployer_is_switched_with_its_function_and_log_group(deployer):
     resources = PARENT_T["Resources"]
-    res = resources[deployer]
-    condition = res.get("Condition")
-    assert condition, f"{deployer} has no Condition, so it cannot be turned off"
-    param = _condition_param(PARENT_T, condition)
+    condition = resources[deployer].get("Condition")
+    param = _deployer_param(deployer)
     assert param.startswith(PARAM_PREFIX), f"{condition} reads {param}"
     assert param in _test_set_group(), f"{param} is not in the '{GROUP_LABEL}' group"
-    spec = PARENT_T["Parameters"][param]
-    assert spec["AllowedValues"] == ["true", "false"]
+    assert PARENT_T["Parameters"][param]["AllowedValues"] == ["true", "false"]
 
-    function = res["Properties"]["ServiceToken"]["Fn::GetAtt"].split(".")[0]
+    function = _function_of(deployer)
     assert resources[function].get("Condition") == condition, (
         f"{function} must share {deployer}'s condition {condition}"
     )
@@ -113,18 +135,14 @@ def test_each_deployer_is_switched_with_its_function_and_log_group(deployer):
     )
 
 
-@pytest.mark.parametrize("profile", sorted(_managed_profiles()))
-def test_each_managed_profile_is_switched_by_a_test_set_parameter(profile):
-    value = _managed_profiles()[profile]
-    assert isinstance(value, dict) and "Fn::If" in value, (
-        f"managed profile {profile} is loaded unconditionally"
+@pytest.mark.parametrize("deployer", _deployers())
+def test_each_deployers_profile_is_switched_by_the_same_parameter(deployer):
+    profiles = _profiles_of(deployer)
+    assert profiles, (
+        f"{deployer}'s Lambda names no managed profile (TEST_SET_ID or "
+        f"CONFIG_PROFILE matching an UpdateDefaultConfig property)"
     )
-    condition, when_on, when_off = value["Fn::If"]
-    assert when_off == {"Fn::Ref": "AWS::NoValue"}
-    assert "managed_config/" in str(when_on)
-    param = _condition_param(PATTERN_T, condition)
-    assert param.startswith(PARAM_PREFIX)
-
+    param = _deployer_param(deployer)
     passed = PARENT_T["Resources"]["PATTERNSTACK"]["Properties"]["Parameters"]
     assert passed.get(param) == {"Fn::Ref": param}, (
         f"the parent must pass its {param} to the pattern stack"
@@ -133,18 +151,20 @@ def test_each_managed_profile_is_switched_by_a_test_set_parameter(profile):
         PATTERN_T["Parameters"][param]["Default"]
         == (PARENT_T["Parameters"][param]["Default"])
     ), f"{param} defaults differ between the parent and the pattern stack"
+    for profile in profiles:
+        value = _managed_profiles()[profile]
+        assert isinstance(value, dict) and "Fn::If" in value, (
+            f"managed profile {profile} is loaded whether {deployer} is on or not"
+        )
+        condition, when_on, when_off = value["Fn::If"]
+        assert when_off == {"Fn::Ref": "AWS::NoValue"}
+        assert f"managed_config/{profile}/" in str(when_on)
+        assert _condition_param(PATTERN_T, condition) == param, (
+            f"profile {profile} is switched by a different parameter than {deployer}"
+        )
 
 
-def test_every_test_set_parameter_switches_a_deployer_and_a_profile():
+def test_every_test_set_parameter_switches_a_deployer():
     params = [p for p in PARENT_T["Parameters"] if p.startswith(PARAM_PREFIX)]
     assert sorted(params) == sorted(_test_set_group())
-    deployer_params = {
-        _condition_param(PARENT_T, PARENT_T["Resources"][d]["Condition"])
-        for d in _deployers()
-    }
-    profile_params = {
-        _condition_param(PATTERN_T, v["Fn::If"][0])
-        for v in _managed_profiles().values()
-    }
-    assert set(params) == deployer_params, "a parameter switches no deployer"
-    assert set(params) == profile_params, "a parameter switches no managed profile"
+    assert set(params) == {_deployer_param(d) for d in _deployers()}

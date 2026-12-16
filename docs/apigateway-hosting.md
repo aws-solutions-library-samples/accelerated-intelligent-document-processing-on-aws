@@ -165,6 +165,13 @@ URLs on the Cognito client via a post-deploy custom resource
 no action is required — but note that if you use an **External IdP**, the OAuth
 redirect URL is `https://<api-id>.execute-api.<region>.amazonaws.com/api/`.
 
+The [Terraform module](terraform.md) gives those URL lists one writer. The Cognito
+client ignores later changes to its callback and logout URLs, and
+`WebUIClientOAuthUrls` writes them in every hosting mode: the URLs the template
+declares, plus the API Gateway URLs in this mode. It runs again whenever the
+declared URLs change, so a changed `CustomDomainUrl` still reaches the client, and
+a second `terraform apply` leaves the client as it is.
+
 If you front the app with a **custom domain**, set `CustomDomainUrl`; the Web UI
 then uses `window.location.origin` for OAuth redirects so both the API Gateway
 URL and the custom domain work.

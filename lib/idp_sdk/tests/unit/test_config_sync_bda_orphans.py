@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """A blueprint the BDA sync could not delete has to reach the SDK's caller.
 
-`BdaBlueprintService._synchronize_deletes` takes a blueprint out of the BDA project
+`BlueprintService._synchronize_deletes` takes a blueprint out of the BDA project
 before deleting it — BDA refuses to delete one a project still associates — so a delete
 that fails leaves a blueprint no project-scoped read can see, still counted against the
 account's blueprint limit, removable only by the account-wide cleanup. Both SDK entry
@@ -41,7 +41,7 @@ def ops():
         yield operation
 
 
-def _doubles(*, statuses, orphans, use_bda=True):
+def _doubles(*, statuses, orphans, use_aws_blueprints=True):
     """Patch the two collaborators `sync_bda` and `activate` import at call time."""
     service = MagicMock()
     service.create_blueprints_from_custom_configuration.return_value = statuses
@@ -50,15 +50,15 @@ def _doubles(*, statuses, orphans, use_bda=True):
     manager = MagicMock()
     manager.get_bda_project_arn.return_value = PROJECT_ARN
     config = MagicMock()
-    config.use_bda = use_bda
+    config.use_aws_blueprints = use_aws_blueprints
     manager.get_configuration.return_value = config
 
     return (
         service,
         manager,
         patch.multiple(
-            "idp_common.bda.bda_blueprint_service",
-            BdaBlueprintService=MagicMock(return_value=service),
+            "idp_common.blueprints.service",
+            BlueprintService=MagicMock(return_value=service),
         ),
         patch(
             "idp_common.config.configuration_manager.ConfigurationManager",
@@ -231,7 +231,7 @@ class TestActivateReportsOrphans:
 
     def test_a_non_bda_profile_reports_no_orphans_and_runs_no_sync(self, ops):
         service, _manager, p_service, p_manager = _doubles(
-            statuses=[], orphans=[ORPHAN], use_bda=False
+            statuses=[], orphans=[ORPHAN], use_aws_blueprints=False
         )
         with p_service, p_manager:
             result = ops.activate(config_version="v1")

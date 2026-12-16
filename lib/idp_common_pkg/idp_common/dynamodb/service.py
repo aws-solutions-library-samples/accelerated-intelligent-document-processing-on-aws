@@ -356,7 +356,7 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
     (``_sibling_ocr_output``), which ``get_document`` derives. That is every page
     the standard OCR path writes, so those items stay byte-identical to what
     older code wrote. What is stored is what the derivation cannot reach: a
-    location in another layout, such as BDA mode's raw ``result.json`` beside
+    location in another layout, such as Blueprint mode's raw ``result.json`` beside
     ``parsedResult.json``, or a confidence location replaced after OCR.
     ``RawTextUri`` is also omitted when it equals ``TextUri``; for a ``TextUri``
     in the OCR layout the reader then returns the derived ``rawText.json``, not
@@ -379,6 +379,10 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
         and page.raw_text_uri != _sibling_ocr_output(text_uri, page_id, "rawText.json")
     ):
         locations["RawTextUri"] = page.raw_text_uri
+    # The image reviewers see in place of ImageUri, when a hook set one; omitted
+    # otherwise, so every other page's item is unchanged.
+    if getattr(page, "review_image_uri", None):
+        locations["ReviewImageUri"] = page.review_image_uri
     return locations
 
 
@@ -398,7 +402,7 @@ def _sibling_ocr_output(text_uri: Any, page_id: str, filename: str) -> Optional[
     stores neither when they are these siblings, so removing this derivation
     would leave every such page without them again (#2258). Derived only when
     ``text_uri`` has the OCR step's own layout for this page id, so a location
-    written by anything else (BDA mode stores ``parsedResult.json``) is never
+    written by anything else (Blueprint mode stores ``parsedResult.json``) is never
     guessed at.
     """
     if not isinstance(text_uri, str):
@@ -1400,6 +1404,7 @@ class DocumentDynamoDBService:
                     parsed_text_uri=text_uri,
                     text_confidence_uri=text_confidence_uri,
                     ocr_page_data_uri=page_data.get("OcrPageDataUri") or None,
+                    review_image_uri=page_data.get("ReviewImageUri") or None,
                     classification=page_data.get("Class"),
                     # Stored as a DynamoDB Decimal; back to float for the model.
                     # Absent => not scored (None), never a presumed 1.0.

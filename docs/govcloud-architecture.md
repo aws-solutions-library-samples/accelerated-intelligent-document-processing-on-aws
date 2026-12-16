@@ -266,7 +266,7 @@ All core document-processing functionality is retained in both variants:
   - **Pipeline mode** (Textract OCR + Bedrock classification/extraction) —
     the GovCloud default, via the `lending-package-sample-govcloud`
     configuration preset (pins GovCloud-available Bedrock models)
-  - **BDA mode** (`use_bda: true`) — Amazon Bedrock Data Automation is
+  - **Blueprint mode** (`use_aws_blueprints: true`) — Amazon Bedrock Data Automation is
     available in `us-gov-west-1` (planned for `us-gov-east-1`)
 - ✅ Complete pipeline (OCR, Classification, Extraction, Assessment,
   Summarization, Evaluation)

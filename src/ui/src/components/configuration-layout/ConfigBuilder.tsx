@@ -31,8 +31,27 @@ import type { RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import useUserRole from '../../hooks/use-user-role';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
+import { blueprintService, blueprintServiceName, isBlueprintModeFlagPath, usesAwsBlueprints } from '../../utils/blueprint-mode';
 
-const messages = defineMessages<{ routingTab: NoMessageValues; generateWritersOnly: NoMessageValues }>({
+const messages = defineMessages<{
+  routingTab: NoMessageValues;
+  generateWritersOnly: NoMessageValues;
+  blueprintModeOn: { readonly service: string };
+  blueprintModeOff: NoMessageValues;
+}>({
+  blueprintModeOn: {
+    id: 'configuration.builder.blueprintModeOn',
+    defaultMessage:
+      'Switching to Blueprint mode replaces the OCR / Classification / Extraction steps with {service}. Those sections are hidden and the Blueprint mode settings apply instead. Save to keep this change.',
+    description:
+      'Warning under the Blueprint mode toggle of the configuration form after it was turned on and not yet saved. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
+  },
+  blueprintModeOff: {
+    id: 'configuration.builder.blueprintModeOff',
+    defaultMessage:
+      'Switching off Blueprint mode restores the OCR / Classification / Extraction pipeline and hides the Blueprint mode settings. Save to keep this change.',
+    description: 'Warning under the Blueprint mode toggle of the configuration form after it was turned off and not yet saved.',
+  },
   routingTab: {
     id: 'configuration.builder.routingTab',
     defaultMessage: 'Routing Rules',
@@ -52,6 +71,22 @@ const GenerateTestSetButton = ({ canWrite, onClick }: { canWrite: boolean; onCli
     <Button iconName="add-plus" onClick={onClick} disabled={!canWrite} disabledReason={intl.formatMessage(messages.generateWritersOnly)}>
       Generate test set
     </Button>
+  );
+};
+
+// Its own component so that `useIntl` runs only once the Blueprint-mode toggle has changed.
+const BlueprintModeChangeWarning = ({
+  turnedOn,
+  formValues,
+}: {
+  turnedOn: boolean;
+  formValues: Record<string, unknown>;
+}): React.JSX.Element => {
+  const intl = useIntl();
+  return turnedOn ? (
+    <FormattedMessage {...messages.blueprintModeOn} values={{ service: blueprintServiceName(blueprintService(formValues), intl) }} />
+  ) : (
+    <FormattedMessage {...messages.blueprintModeOff} />
   );
 };
 
@@ -1057,7 +1092,7 @@ const ConfigBuilder = ({
         if (getValueAtPath(formValues, siblingPath) !== undefined) {
           dependencyPath = siblingPath;
         } else {
-          // Fall back to top-level field (e.g., use_bda is at root, not inside assessment)
+          // Fall back to top-level field (e.g., use_aws_blueprints is at root, not inside assessment)
           dependencyPath = dependencyField;
         }
       }
@@ -1913,21 +1948,19 @@ const ConfigBuilder = ({
         </SpaceBetween>
       );
     } else if (property.type === 'boolean') {
-      // The use_bda toggle changes the entire pipeline shape (Textract-based
-      // OCR/Classification/Extraction vs. Bedrock Data Automation). Surface an
-      // inline warning (S4) when the pending value differs from what's saved, so
-      // the large section swap isn't a silent surprise.
-      const isUseBda = path === 'use_bda';
-      const savedUseBda = isUseBda && mergedConfig ? !!getValueAtPath(mergedConfig, 'use_bda') : undefined;
+      // The Blueprint-mode toggle (use_aws_blueprints, use_bda before it) changes the
+      // entire pipeline shape (step-by-step OCR/Classification/Extraction vs. one AWS
+      // managed blueprint service). Surface an inline warning (S4) when the pending
+      // value differs from what's saved, so the large section swap isn't a silent surprise.
+      const isUseBda = isBlueprintModeFlagPath(path);
+      const savedUseBda = isUseBda && mergedConfig ? usesAwsBlueprints(mergedConfig) : undefined;
       const useBdaChanged = isUseBda && savedUseBda !== undefined && savedUseBda !== !!displayValue;
       const toggle = <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} />;
       input = useBdaChanged ? (
         <SpaceBetween size="xs">
           {toggle}
           <Alert type="warning">
-            {displayValue
-              ? 'Switching to BDA mode replaces the Textract OCR / Classification / Extraction steps with Bedrock Data Automation. Those sections are hidden and BDA settings apply instead. Save to keep this change.'
-              : 'Switching off BDA mode restores the Textract-based OCR / Classification / Extraction pipeline and hides the BDA settings. Save to keep this change.'}
+            <BlueprintModeChangeWarning turnedOn={!!displayValue} formValues={formValues} />
           </Alert>
         </SpaceBetween>
       ) : (

@@ -99,7 +99,7 @@ schema is
 |---|---|
 | `solution.version` | The stack's solution version, from its CloudFormation description |
 | `solution.profile_version` | The [Solution Profile](./solution-profile.md) version that release publishes (a PEP 440 suffix is written with a hyphen) |
-| `stack.mode` | `bda` when the profile sets `use_bda`, otherwise `pipeline` |
+| `stack.mode` | `bda` when the profile sets `use_aws_blueprints`, otherwise `pipeline` |
 | `configuration.generated_by` | `discovery`, `quick-start`, or `existing-profile` for `--config-profile` |
 | `configuration.classes` | The class ids in the profile |
 | `documents[].status` | `succeeded` (completed, or finished and waiting in a review queue), `failed`, or `refused` (never uploaded) |
@@ -130,7 +130,7 @@ observation is the condition the limitation describes:
 | `limitation:simple-extraction-row-limit` | In simple extraction mode, the OCR text of a section holds a table larger than the size the profile records as extracted completely with the default model (the threshold depends on the model), or extraction reported a list shorter than its schema's `minItems`. The table's row count and the length of the longest extracted list are always in `warnings` |
 | `limitation:simple-extraction-page-limit` | Simple extraction refused a section as too large for one request. Page count alone triggers nothing, because no page cap was measured |
 | `limitation:packet-classification-long-context` | Packet-granularity classification refused a request as too long |
-| `limitation:language-script-support` | Text in a non-Latin script is seen in the PDF's text layer or the OCR text, and the profile processes it with OCR that reads Latin-script languages only: BDA mode, or the Textract backend with no features, `QUERIES` or `FORMS`. The warning names the script and the OCR configuration; no language is inferred |
+| `limitation:language-script-support` | Text in a non-Latin script is seen in the PDF's text layer or the OCR text, and the profile processes it with OCR that reads Latin-script languages only: Blueprint mode, or the Textract backend with no features, `QUERIES` or `FORMS`. The warning names the script and the OCR configuration; no language is inferred |
 
 ### Costs
 

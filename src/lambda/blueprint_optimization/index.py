@@ -9,9 +9,9 @@ from datetime import datetime
 import boto3
 import requests
 from aws_requests_auth.aws_auth import AWSRequestsAuth
-from idp_common.bda.bda_blueprint_creator import BDABlueprintCreator
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
-from idp_common.bda.blueprint_optimizer import (
+from idp_common.blueprints.bda_backend import BDABlueprintCreator
+from idp_common.blueprints.service import BlueprintService
+from idp_common.blueprints.optimizer import (
     BlueprintOptimizer,
     OptimizationStatus,
 )
@@ -74,7 +74,7 @@ def handler(event, context):
 
     try:
         optimizer = BlueprintOptimizer(
-            blueprint_service=BdaBlueprintService(),
+            blueprint_service=BlueprintService(),
             blueprint_creator=BDABlueprintCreator(),
             config_manager=ConfigurationManager(),
         )

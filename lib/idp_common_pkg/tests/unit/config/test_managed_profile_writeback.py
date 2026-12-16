@@ -81,7 +81,11 @@ def _stack_shaped(preset: Path) -> Dict[str, Any]:
     body = yaml.safe_load(preset.read_text())
     body.pop("description", None)
     body.pop("pricing", None)
-    pattern = "pattern-1" if str(body.get("use_bda")).lower() == "true" else "pattern-2"
+    pattern = (
+        "pattern-1"
+        if str(body.get("use_aws_blueprints")).lower() == "true"
+        else "pattern-2"
+    )
     return merge_config_with_defaults(body, pattern=pattern, validate=False)
 
 

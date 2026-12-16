@@ -17,7 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from idp_common.config.configuration_manager import (
     ConfigurationManager,  # type: ignore[import-untyped]
 )
-from idp_common.config.flags import flag_is_true
+from idp_common.config.flags import blueprint_mode_value, flag_is_true
 from idp_common.config.merge_utils import merge_config_with_defaults
 from idp_common.config.migrations import migrate_config
 
@@ -56,7 +56,9 @@ def resolve_user_profiles_against_default(manager: Any, context: Any) -> int:
     which new documents then run (#1782). It is the only place that does: this
     function's role can write revisions, which a reader's in general cannot.
 
-    Skips `default`, stack-managed profiles (this deployment re-saves them) and
+    Skips `default`, stack-managed profiles (this deployment re-saves them; one
+    whose test set is turned off with its `EnableTestSet*` stack parameter is not
+    re-saved, and stays as it was last deployed, read-only) and
     profiles with no revision history (their documents run the head, and a read
     resolves it already). A profile the resolution does not change is only read,
     so a profile that has converged costs a read on later deployments. Best
@@ -513,7 +515,8 @@ def detect_pattern_from_config(config: Dict[str, Any]) -> str:
     Returns:
         Pattern name (pattern-1 or pattern-2)
     """
-    # BDA mode is `use_bda`, which is the flag the pipeline itself branches on.
+    # Blueprint mode is `use_aws_blueprints` (formerly `use_bda`), which is the
+    # flag the pipeline itself branches on.
     # This used to sniff `classification.classificationMethod == "bda"` — a THIRD
     # value that key never legitimately held (its enum was
     # multimodalPageLevel/textbasedHolistic) and that nothing in the product
@@ -524,7 +527,7 @@ def detect_pattern_from_config(config: Dict[str, Any]) -> str:
     # UI round-trip can deliver this flag as the string "false", which is truthy,
     # and the wrong answer here merges a pipeline configuration onto the BDA
     # defaults.
-    if flag_is_true(config.get("use_bda")):
+    if flag_is_true(blueprint_mode_value(config)):
         return "pattern-1"
     # Default to pattern-2 (most common - Textract + Bedrock LLM)
     return "pattern-2"
@@ -1021,6 +1024,23 @@ def _is_rollback_to_older_format() -> bool:
         return False
 
 
+def _blueprint_classes_changed(existing: Any, new_config: Any) -> bool:
+    """Whether a stack rewrite changed the classes of a Blueprint mode profile,
+    whose synced blueprints are then built from the classes it no longer has."""
+
+    def as_dict(value: Any) -> dict:
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        return value if isinstance(value, dict) else {}
+
+    old, new = as_dict(existing), as_dict(new_config)
+    if not flag_is_true(blueprint_mode_value(new)):
+        return False
+    return json.dumps(old.get("classes") or [], sort_keys=True, default=str) != (
+        json.dumps(new.get("classes") or [], sort_keys=True, default=str)
+    )
+
+
 def handler(event: Dict[str, Any], context: Any) -> None:
     """
     Handles CloudFormation Custom Resource events for configuration management
@@ -1274,6 +1294,23 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                                 created_by="stack-deployment",
                                 revision_notes="Updated by stack deployment",
                             )
+                            # A changed class list leaves the linked project's
+                            # blueprints built from the old classes; say so where
+                            # the UI looks. Advisory, so nothing here fails the stack.
+                            try:
+                                if _blueprint_classes_changed(
+                                    existing_config, config
+                                ) and manager.get_bda_project_arn(version):
+                                    manager.set_bda_sync_status(version, "needs-sync")
+                                    logger.info(
+                                        f"Set bdaSyncStatus=needs-sync on {version}: "
+                                        "its classes changed in Blueprint mode"
+                                    )
+                            except Exception as sync_err:
+                                logger.warning(
+                                    f"Could not check whether {version} needs sync: "
+                                    f"{sync_err}"
+                                )
                         else:  # new config
                             manager.save_configuration(
                                 "Config",
@@ -1335,6 +1372,11 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                     all_versions = manager.list_config_versions()
                     for ver in all_versions:
                         ver_name = ver.get("versionName", "")
+                        if ver.get("managed"):
+                            # A stack-managed profile's mode is the solution's
+                            # choice (lending-package-pipeline is Pipeline mode
+                            # by design), and the next deployment rewrites it.
+                            continue
                         try:
                             ver_config = manager.get_configuration("Config", ver_name)
                             if ver_config:
@@ -1345,13 +1387,16 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                                     ver_config_dict = ver_config
                                 else:
                                     ver_config_dict = dict(ver_config)
-                                if not ver_config_dict.get("use_bda"):
-                                    ver_config_dict["use_bda"] = True
+                                if not flag_is_true(
+                                    blueprint_mode_value(ver_config_dict)
+                                ):
+                                    ver_config_dict.pop("use_bda", None)
+                                    ver_config_dict["use_aws_blueprints"] = True
                                     manager.save_configuration(
                                         "Config", ver_config_dict, version=ver_name
                                     )
                                     logger.info(
-                                        f"Set use_bda=true on config version '{ver_name}'"
+                                        f"Set use_aws_blueprints=true on config version '{ver_name}'"
                                     )
                                 # Also set bdaSyncStatus to needs-sync.
                                 # `set_bda_sync_status` is the method that writes

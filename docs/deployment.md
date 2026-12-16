@@ -295,10 +295,10 @@ aws cloudformation update-stack \
 
 ### Processing Mode
 
-The solution deploys a **Unified Pattern** that supports both BDA and pipeline processing modes. The processing mode is controlled at runtime by the `use_bda` configuration flag (set via the UI), not at deployment time.
+The solution deploys a **Unified Pattern** that supports both Blueprint and pipeline processing modes. The processing mode is controlled at runtime by the `use_aws_blueprints` configuration flag (set via the UI), not at deployment time.
 
-- **Pipeline mode** (`use_bda: false`, default) — Textract OCR → Bedrock Classification → Bedrock Extraction → Assessment → Rule Validation → Review Routing → Summarization
-- **BDA mode** (`use_bda: true`) — Bedrock Data Automation for end-to-end processing → Rule Validation → Review Routing → Summarization
+- **Pipeline mode** (`use_aws_blueprints: false`, default) — Textract OCR → Bedrock Classification → Bedrock Extraction → Assessment → Rule Validation → Review Routing → Summarization
+- **Blueprint mode** (`use_aws_blueprints: true`) — an AWS managed blueprint service for end-to-end processing, Bedrock Data Automation or [Amazon Textract Insights](./textract-insights.md) as `blueprint_service` chooses → Rule Validation → Review Routing → Summarization
 
 After deployment, check the Outputs tab in the CloudFormation console to find links to dashboards, buckets, workflows, and other solution resources.
 

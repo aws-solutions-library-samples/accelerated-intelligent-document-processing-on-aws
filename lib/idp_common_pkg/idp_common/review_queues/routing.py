@@ -10,7 +10,7 @@ HITL marking through :func:`legacy_section_triggers` and
 :func:`bda_segment_triggers`. In queue mode it either recognises the finalize run
 of a disposed item, or (a fresh run) builds reasons from the sections'
 confidence alerts (each field's own threshold, otherwise
-``hitl.confidence_threshold``; in BDA mode also the blueprint confidence against
+``hitl.confidence_threshold``; in Blueprint mode also the blueprint confidence against
 ``hitl.confidence_threshold``), missing required fields and failed extractions
 (see ``reasons``), and writes a HOLDING item in the Default queue
 that the tracker activates when phase 1 succeeds.
@@ -192,7 +192,7 @@ def legacy_section_triggers(section: Any, *, hitl_enabled: bool) -> bool:
 def bda_segment_triggers(
     alerts: Any, bp_confidence: Any, threshold: float, *, hitl_enabled: bool
 ) -> Optional[bool]:
-    """BDA mode's trigger for a custom-output segment (``None`` when HITL is off).
+    """Blueprint mode's trigger for a custom-output segment (``None`` when HITL is off).
 
     The blueprint confidence is read by ``parse_blueprint_confidence``, the reader
     review-queue mode uses too. An unscored one (null, non-numeric, non-finite, a

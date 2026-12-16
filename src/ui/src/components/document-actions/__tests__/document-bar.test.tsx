@@ -437,7 +437,7 @@ describe('Troubleshoot', () => {
   });
 });
 
-describe('BDA mode, read from the document’s own configuration', () => {
+describe('Blueprint mode, read from the document’s own configuration', () => {
   const reasons = () =>
     Object.fromEntries(
       detailBar
@@ -446,19 +446,31 @@ describe('BDA mode, read from the document’s own configuration', () => {
         .map((i) => [i.text, i.disabledReason]),
     );
 
-  it.each([true, 'true'])('disables the structural and re-extraction actions when use_bda is %j', (useBda) => {
-    state.config = { mergedConfig: { use_bda: useBda }, loading: false };
-    renderPanel();
-    expect(reasons()).toEqual({
-      'Edit Page Grouping': BDA_REGROUP_REASON,
-      'Re-extract Sections': BDA_REPROCESS_REASON,
-      'Edit Page Text': BDA_REPROCESS_REASON,
-      'Reset Page Class': BDA_REPROCESS_REASON,
-    });
-  });
+  // use_aws_blueprints is the flag; use_bda is its earlier name, which an older stack's API can still return.
+  it.each([{ use_aws_blueprints: true }, { use_aws_blueprints: 'true' }, { use_bda: true }, { use_bda: 'true' }])(
+    'disables the structural and re-extraction actions in Blueprint mode (%j)',
+    (flag) => {
+      state.config = { mergedConfig: flag, loading: false };
+      renderPanel();
+      expect(reasons()).toEqual({
+        'Edit Page Grouping': BDA_REGROUP_REASON,
+        'Re-extract Sections': BDA_REPROCESS_REASON,
+        'Edit Page Text': BDA_REPROCESS_REASON,
+        'Reset Page Class': BDA_REPROCESS_REASON,
+      });
+    },
+  );
 
-  it.each([false, 'false', undefined])('offers them in pipeline mode (use_bda %j)', (useBda) => {
-    state.config = { mergedConfig: { use_bda: useBda }, loading: false };
+  it.each([
+    { use_aws_blueprints: false },
+    { use_aws_blueprints: 'false' },
+    { use_bda: false },
+    { use_bda: 'false' },
+    { use_bda: undefined },
+    // The current key decides when it is there, whatever the earlier one says.
+    { use_aws_blueprints: false, use_bda: true },
+  ])('offers them in pipeline mode (%j)', (flag) => {
+    state.config = { mergedConfig: flag, loading: false };
     renderPanel();
     expect(Object.values(reasons())).toEqual([null, null, null, null]);
   });

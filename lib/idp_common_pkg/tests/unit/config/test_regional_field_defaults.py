@@ -217,7 +217,7 @@ def test_a_default_configuration_names_no_us_profile_in_the_eu(region, aws_regio
 
 @pytest.mark.parametrize("aws_region", ["eu-west-1", "eu-central-1"])
 def test_bda_mode_defaults_absent_model_keys_are_translated(region, aws_region):
-    """BDA mode's system defaults leave out chat, classification and extraction.
+    """Blueprint mode's system defaults leave out chat, classification and extraction.
 
     So each of those model keys is absent from a BDA-mode configuration resolved
     against them, and every one of them was a ``us.`` profile in an EU stack. The

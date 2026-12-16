@@ -17,7 +17,7 @@ The web interface allows real-time configuration updates without stack redeploym
 
 - **Document Classes**: Define and modify document categories and their descriptions (using JSON Schema format). Choose from **35+ pre-built standard classes** (Invoice, Receipt, W-2, Bank Statement, etc.) or create custom classes from scratch.
 - **Extraction Attributes**: Configure fields to extract for each document class (defined as JSON Schema properties)
-- **Few Shot Examples**: Upload and configure example documents to improve accuracy (pipeline mode only — BDA mode does not run the LLM classification and extraction calls they feed)
+- **Few Shot Examples**: Upload and configure example documents to improve accuracy (pipeline mode only — Blueprint mode does not run the LLM classification and extraction calls they feed)
 - **Model Selection**: Choose between available Bedrock models for classification and extraction
   > **💡 Cost Attribution Tip:** You can replace standard model IDs with [Bedrock Application Inference Profile](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-create.html) ARNs to enable cost-allocation tagging (e.g., for MAP migration tracking). This is a configuration-only change — no code modifications required. See [Cost Attribution with Application Inference Profiles](./cost-calculator.md#cost-attribution-with-bedrock-application-inference-profiles) for step-by-step instructions.
   > **🤖 OpenAI GPT-6 Astra:** `us.openai.gpt-6-astra` (US regions) and `global.openai.gpt-6-astra` (every region, and cheaper) are selectable for OCR, classification, extraction — **including agentic extraction** — assessment, summarization, evaluation, and chat. Astra runs on the standard Converse API (**not** the bedrock-mantle path the GPT-5.x models use), has a 1.05M context window with automatic prompt caching, and is tuned via `reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`/`max`) instead of temperature/top_p, which it rejects. It is **not** supported for Discovery or Policy Discovery. Note input above 272K tokens bills at roughly double the rate recorded in `pricing.yaml`. See [OpenAI Models](./openai-models.md#gpt-6-astra-converse) for the full support matrix and caveats.
@@ -49,7 +49,19 @@ A pinned revision is filled from the current `default` profile exactly as the pr
 
 #### Managed Configuration Profiles
 
-The stack automatically deploys **managed configuration profiles** for each pre-deployed test set (`fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`). A test set turned off with its stack parameter (see [Choosing which test sets a stack deploys](test-studio.md#choosing-which-test-sets-a-stack-deploys)) has no managed profile loaded. These are marked with `managed: true` and have the following behavior:
+The stack automatically deploys **managed configuration profiles** for each pre-deployed test set (`fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`), and three for comparing the processing modes on the lending package sample (`samples/lending_package.pdf`):
+
+| Profile | Processing |
+|---|---|
+| `lending-package-pipeline` | Pipeline mode: Textract OCR, then classification and extraction with Bedrock models |
+| `lending-package-bda` | Blueprint mode on Amazon Bedrock Data Automation |
+| `lending-package-textract-insights` | Blueprint mode on [Amazon Textract Insights](./textract-insights.md), in the Regions it serves |
+
+The three have the same classes as the `lending-package-sample` preset; only the mode differs. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. Until it is synced, a document processed with it runs in Pipeline mode instead, and its details record why. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
+
+A test set turned off with its stack parameter (see [Choosing which test sets a stack deploys](test-studio.md#choosing-which-test-sets-a-stack-deploys)) has no managed profile loaded; the three lending profiles have no test set and are always loaded.
+
+Managed profiles are marked with `managed: true` and have the following behavior:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution (each update that changes one is recorded as a new revision)
 - **Save disabled** — the Save button is disabled and an info banner explains the config is stack-managed
@@ -109,7 +121,7 @@ CustomConfigPath: "s3://my-bucket/custom-config/config.yaml"
 - **Override Default Configuration**: When specified, your custom configuration completely replaces the default pattern configuration
 - **S3 URI Format**: Accepts standard S3 URI format (e.g., `s3://my-bucket/custom-config/config.yaml`)
 - **Least-Privilege Security**: IAM permissions are conditionally granted only to the specific S3 bucket and object you specify
-- **Both Processing Modes Supported**: Works whether the configuration selects BDA mode or pipeline mode (`use_bda`)
+- **Both Processing Modes Supported**: Works whether the configuration selects Blueprint mode or pipeline mode (`use_aws_blueprints`)
 
 **Security Benefits:**
 - Eliminates wildcard S3 permissions (`arn:aws:s3:::*/*`)
@@ -131,15 +143,22 @@ The GenAI IDP Accelerator uses a **system defaults** architecture where configur
 ### How It Works
 
 1. **System defaults** are loaded first from `lib/idp_common_pkg/idp_common/config/system_defaults/`:
-   - `pattern-1.yaml` - BDA mode defaults
+   - `pattern-1.yaml` - Blueprint mode defaults
    - `pattern-2.yaml` - Pipeline mode defaults
 
    Which of the two is used comes from the caller's explicit pattern argument. Where
    that is omitted, the tools that auto-detect it (the SDK's config download and
-   upload, and the `update_configuration` Lambda) read the top-level **`use_bda`**
+   upload, and the `update_configuration` Lambda) read the top-level **`use_aws_blueprints`**
    flag: `pattern-1.yaml` when it is set, `pattern-2.yaml` otherwise. That is the same
    flag that routes the workflow at run time, so the defaults merged underneath a
-   configuration match the branch it will actually take.
+   configuration match the branch it will actually take. In Blueprint mode,
+   **`blueprint_service`** chooses the managed service the profile runs on:
+   `bedrock-data-automation` (the default) or `textract-insights` (see
+   [Amazon Textract Insights](./textract-insights.md)).
+
+   > **Note**: `use_bda`, the flag's earlier name, is still accepted and is read as
+   > `use_aws_blueprints`, with a deprecation warning. Existing configuration files
+   > keep working unchanged.
 
 2. **User configurations** are merged on top, overriding only the specified values
 
@@ -181,7 +200,7 @@ yet. The authoritative enumeration is the `system_defaults/` directory itself:
 | `base-confidence.yaml` | assessment / confidence |
 | `base-routing.yaml` | Review Routing: the routing table and its built-in routing rules (see [Review Routing](./review-routing.md)) |
 | `base-evaluation.yaml`, `base-summarization.yaml`, `base-discovery.yaml`, `base-agents.yaml`, `base-chat.yaml`, `base-geometry.yaml`, `base-rule-validation.yaml`, `base-rule-discovery.yaml`, `base-classes.yaml`, `base-notes.yaml` | the remaining stages |
-| `pattern-1.yaml` / `pattern-2.yaml` | which of the above compose for BDA vs Pipeline mode |
+| `pattern-1.yaml` / `pattern-2.yaml` | which of the above compose for Blueprint vs Pipeline mode |
 
 Every key in those files carries its shipped default and an inline comment explaining
 what it does, when to change it, and — where it has been measured — the evidence. Reading
@@ -755,7 +774,7 @@ Key parameters that can be configured during CloudFormation deployment:
 - **Configuration Preset**: `ConfigurationPreset` — Select from available presets (lending-package-sample, bank-statement-sample, etc.)
 - **Custom Model ARNs**: Optional custom fine-tuned classification/extraction model ARNs
 
-> **Note**: The processing mode (BDA vs Pipeline) is controlled by the `use_bda` flag in the configuration, not by deployment parameters. See the [architecture docs](./architecture.md) for details.
+> **Note**: The processing mode (Blueprint vs Pipeline) is controlled by the `use_aws_blueprints` flag in the configuration, not by deployment parameters. See the [architecture docs](./architecture.md) for details.
 
 ### Optional Features
 - `EvaluationBaselineBucketName`: Optional existing bucket for ground truth data
@@ -1732,7 +1751,7 @@ For pricing details on cached tokens, see [cost-calculator.md](cost-calculator.m
 
 ## Regex-Based Classification (pipeline mode)
 
-Pipeline mode supports optional regex patterns in document class definitions for performance optimization and deterministic classification when patterns are known. BDA mode does not inherit the classification defaults these settings belong to, so they have no effect there.
+Pipeline mode supports optional regex patterns in document class definitions for performance optimization and deterministic classification when patterns are known. Blueprint mode does not inherit the classification defaults these settings belong to, so they have no effect there.
 
 ### Configuration
 
@@ -1772,12 +1791,12 @@ For examples and demonstrations, see the `step2_classification_with_regex.ipynb`
 
 ## OCR Backend Configuration (pipeline mode)
 
-Pipeline mode supports multiple OCR backend engines for flexible document processing. BDA mode runs its own integrated OCR and does not inherit the `ocr` defaults, so these settings apply only when `use_bda` is false:
+Pipeline mode supports multiple OCR backend engines for flexible document processing. Blueprint mode runs its own integrated OCR and does not inherit the `ocr` defaults, so these settings apply only when `use_aws_blueprints` is false:
 
 ### Available Backends
 
 - **Textract** (default): AWS Textract with advanced feature support (TABLES, FORMS, SIGNATURES, LAYOUT). Cheapest for raw text (~$1.50/1K pages); TABLES +$15/1K, FORMS +$50/1K.
-- **BDA**: Amazon Bedrock Data Automation "standard output" used as a pure OCR engine — reading-order markdown with **tables and layout** plus word-level confidence/bounding boxes in one call, flat **$10/1K pages**. Auto-enables the agentic extraction table tool. Best for table-heavy documents and predictable pricing without composing Textract features. (Distinct from the whole-pipeline BDA mode `use_bda`, which also does classification/extraction.)
+- **BDA**: Amazon Bedrock Data Automation "standard output" used as a pure OCR engine — reading-order markdown with **tables and layout** plus word-level confidence/bounding boxes in one call, flat **$10/1K pages**. Auto-enables the agentic extraction table tool. Best for table-heavy documents and predictable pricing without composing Textract features. (Distinct from the whole-pipeline Blueprint mode `use_aws_blueprints`, which also does classification/extraction.)
 - **Bedrock**: LLM-based OCR using Claude/Nova models with customizable prompts for better handling of complex documents
 - **None**: Image-only processing without OCR (useful for pure visual analysis)
 
@@ -2090,7 +2109,7 @@ For more details on OCR configuration and feature selection, see the pattern-spe
 
 ## Custom Prompt Lambda (pipeline mode)
 
-Pipeline mode supports injection of custom business logic into the extraction process through a Lambda function. The setting carries no mode guard of its own, but it is read only on the LLM extraction path, which BDA mode does not run — so setting it on a BDA-mode configuration has no effect.
+Pipeline mode supports injection of custom business logic into the extraction process through a Lambda function. The setting carries no mode guard of its own, but it is read only on the LLM extraction path, which Blueprint mode does not run — so setting it on a Blueprint-mode configuration has no effect.
 
 ### Configuration
 

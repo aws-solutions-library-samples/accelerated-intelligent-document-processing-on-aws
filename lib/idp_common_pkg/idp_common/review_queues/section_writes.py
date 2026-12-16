@@ -31,7 +31,7 @@ from .statuses import normalize_hitl_status
 logger = logging.getLogger(__name__)
 
 #: A page's text, relative to its document: ``pages/<id>/result.json`` from OCR,
-#: ``pages/<id>/parsedResult.json`` in BDA mode. The page's ``TextUri`` names one of
+#: ``pages/<id>/parsedResult.json`` in Blueprint mode. The page's ``TextUri`` names one of
 #: the two, and that is the object the Edit Page Text dialog writes.
 PAGE_TEXT = "page_text"
 #: A section's result, relative to its document: ``sections/<id>/result.json``.

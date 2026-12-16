@@ -152,10 +152,10 @@ axes:
     v067:
       classification.combined.page.task_prompt: "@file:classification_task_prompt_v067.txt"
   ocr:                                     # OCR backend / features
-    textract_layout:  {use_bda: false, ocr.backend: textract, ocr.features: [LAYOUT]}
-    textract_tables:  {use_bda: false, ocr.backend: textract, ocr.features: [TABLES, LAYOUT]}
-    bda:              {use_bda: true}
-    bedrock_llm:      {use_bda: false, ocr.backend: bedrock, ocr.task_prompt: "Extract all text from this document image: {DOCUMENT_IMAGE}. Preserve the layout, including paragraphs, tables (as markdown pipe-tables), and formatting."}   # LLM-based OCR (Nova)
+    textract_layout:  {use_aws_blueprints: false, ocr.backend: textract, ocr.features: [LAYOUT]}
+    textract_tables:  {use_aws_blueprints: false, ocr.backend: textract, ocr.features: [TABLES, LAYOUT]}
+    bda:              {use_aws_blueprints: true}
+    bedrock_llm:      {use_aws_blueprints: false, ocr.backend: bedrock, ocr.task_prompt: "Extract all text from this document image: {DOCUMENT_IMAGE}. Preserve the layout, including paragraphs, tables (as markdown pipe-tables), and formatting."}   # LLM-based OCR (Nova)
   extraction_mode:                         # extraction.mode (+ agentic.enabled derived)
     simple:   {extraction.mode: simple}
     advanced: {extraction.mode: advanced}  # agentic sharding + table tool
@@ -938,7 +938,7 @@ suites:
   # cell runs the BDA branch on a stack: run_matrix links a BDA project to each
   # cell's profile before launching, and aggregate.py reports every run that took
   # the pipeline instead under "NOT MEASURED AS LABELLED". Before that link existed
-  # no BDA cell ever ran BDA. In BDA mode BDA itself extracts, so the extraction
+  # no BDA cell ever ran BDA. In Blueprint mode BDA itself extracts, so the extraction
   # mode the two cells differ by is not read and they measure one configuration
   # (measured: identical cost per document in both cells on a v0.6.18 stack).
   bdacheck: {cells: [core-bda-simple-sep, core-bda-adv-sep], docs: "corefast", repeats: 1}

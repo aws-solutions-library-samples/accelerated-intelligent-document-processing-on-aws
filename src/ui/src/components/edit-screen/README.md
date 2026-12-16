@@ -127,7 +127,7 @@ none: the server decides where the run starts, and
   sends no start step. The model offers it (`sendBack`) to whoever may finish the
   item; the dialog shows the option when the model does (`canSendBack`). A refusal
   is shown inside the dialog.
-- **BDA mode.** `regroupDisabledReason` is `BDA_REGROUP_REASON`
+- **Blueprint mode.** `regroupDisabledReason` is `BDA_REGROUP_REASON`
   (`document-edit-status.ts`) for an item whose `processingMode` is `bda`: a BDA run
   cannot extract a section again, and the server refuses the regroup.
 - **Reports.** `EditDocumentHeader.ruleValidation` (`reportUri`, or

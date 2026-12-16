@@ -136,7 +136,7 @@ Short key-value strings logged as MLflow params. These are filterable in the MLf
 | `summarization.model` | `us.amazon.nova-pro-v1:0` | Summarization model ID |
 | `evaluation.model` | `us.amazon.nova-2-lite-v1:0` | Evaluation model ID |
 | `ocr.backend` | `textract` | OCR backend |
-| `use_bda` | `False` | BDA mode flag |
+| `use_aws_blueprints` | `False` | Blueprint mode flag (read from `use_bda` in an earlier configuration) |
 
 Only parameters that exist in the configuration are logged — missing values are omitted, not set to empty strings. The exception is the two `classification.modality.*` flags, which log `infer` when unset, because an unset flag is a setting rather than an absent one. The classification parameter names are the same under either strategy, so runs can be compared on one axis; `classification.strategy` says which call they describe.
 
@@ -197,7 +197,7 @@ summarization.top_k             = "5.0"
 summarization.enabled           = "True"
 evaluation.model                = "us.amazon.nova-2-lite-v1:0"
 ocr.backend                     = "textract"
-use_bda                         = "False"
+use_aws_blueprints              = "False"
 
 ── Metrics (35+) ────────────────────────────────────
 overall_accuracy                = 0.92

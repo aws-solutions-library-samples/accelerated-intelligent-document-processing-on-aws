@@ -3,7 +3,7 @@
 """`ConfigOperation.sync_bda(direction="cleanup_orphaned")` — the SDK's cleanup branch.
 
 Before #1207 the method had no such branch: every direction fell through to
-`BdaBlueprintService.create_blueprints_from_custom_configuration`, so asking for
+`BlueprintService.create_blueprints_from_custom_configuration`, so asking for
 `cleanup_orphaned` ran a *sync* under that name. The cleanup existed only inside the
 `syncBdaIdp` resolver, which the SDK never invokes.
 
@@ -64,8 +64,8 @@ def _doubles(*, cleanup, orphans=()):
         service,
         manager,
         patch.multiple(
-            "idp_common.bda.bda_blueprint_service",
-            BdaBlueprintService=MagicMock(return_value=service),
+            "idp_common.blueprints.service",
+            BlueprintService=MagicMock(return_value=service),
         ),
         patch(
             "idp_common.config.configuration_manager.ConfigurationManager",
@@ -133,8 +133,8 @@ class TestTheCleanupBranchExists:
         manager.get_bda_project_arn.return_value = PROJECT_ARN
         with (
             patch.multiple(
-                "idp_common.bda.bda_blueprint_service",
-                BdaBlueprintService=MagicMock(return_value=service),
+                "idp_common.blueprints.service",
+                BlueprintService=MagicMock(return_value=service),
             ),
             patch(
                 "idp_common.config.configuration_manager.ConfigurationManager",
@@ -274,8 +274,8 @@ class TestTheCountsAreReportedAsBlueprints:
         manager.get_bda_project_arn.return_value = PROJECT_ARN
         with (
             patch.multiple(
-                "idp_common.bda.bda_blueprint_service",
-                BdaBlueprintService=MagicMock(return_value=service),
+                "idp_common.blueprints.service",
+                BlueprintService=MagicMock(return_value=service),
             ),
             patch(
                 "idp_common.config.configuration_manager.ConfigurationManager",
@@ -303,7 +303,7 @@ class TestTheCountsAreReportedAsBlueprints:
 class TestTheProfileMustExist:
     """The profile name is the only thing standing between this and a mass deletion.
 
-    These tests drive the **real** `BdaBlueprintService.cleanup_orphaned_blueprints`
+    These tests drive the **real** `BlueprintService.cleanup_orphaned_blueprints`
     through `sync_bda`, with the blueprint creator and the configuration manager
     doubled. The manager being a double is a real limit and is stated rather than
     glossed: the key construction the guard's own docstring reasons about —
@@ -391,9 +391,9 @@ class TestTheProfileMustExist:
 
         manager.get_configuration.side_effect = _get_configuration
 
-        from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+        from idp_common.blueprints.service import BlueprintService
 
-        service = BdaBlueprintService.__new__(BdaBlueprintService)
+        service = BlueprintService.__new__(BlueprintService)
         service.blueprint_creator = creator
         service.config_manager = manager
         service.blueprint_name_prefix = "idp-stack"
@@ -403,8 +403,8 @@ class TestTheProfileMustExist:
 
         with (
             patch.multiple(
-                "idp_common.bda.bda_blueprint_service",
-                BdaBlueprintService=MagicMock(return_value=service),
+                "idp_common.blueprints.service",
+                BlueprintService=MagicMock(return_value=service),
             ),
             patch(
                 "idp_common.config.configuration_manager.ConfigurationManager",
@@ -534,9 +534,9 @@ class TestTheProfileMustExist:
         manager.get_bda_project_arn.return_value = PROJECT_ARN
         manager.get_configuration.return_value = empty
 
-        from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+        from idp_common.blueprints.service import BlueprintService
 
-        service = BdaBlueprintService.__new__(BdaBlueprintService)
+        service = BlueprintService.__new__(BlueprintService)
         service.blueprint_creator = creator
         service.config_manager = manager
         service.blueprint_name_prefix = "idp-stack"
@@ -546,8 +546,8 @@ class TestTheProfileMustExist:
 
         with (
             patch.multiple(
-                "idp_common.bda.bda_blueprint_service",
-                BdaBlueprintService=MagicMock(return_value=service),
+                "idp_common.blueprints.service",
+                BlueprintService=MagicMock(return_value=service),
             ),
             patch(
                 "idp_common.config.configuration_manager.ConfigurationManager",

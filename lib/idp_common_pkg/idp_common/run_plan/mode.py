@@ -1,11 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""The processing mode a document runs in: Pipeline mode or BDA mode.
+"""The processing mode a document runs in: Pipeline mode or Blueprint mode.
 
-``use_bda`` in the document's configuration selects the mode, read at the revision
-the document is pinned to. A profile that selects BDA mode but has no BDA project
-linked runs in Pipeline mode instead. The queue processor uses the answer to
+``use_aws_blueprints`` in the document's configuration selects the mode, read at
+the revision the document is pinned to. A profile that selects Blueprint mode but
+has no blueprint project linked (a Bedrock Data Automation or a Textract Insights
+project; both are stored in the same attribute) runs in Pipeline mode instead.
+The mode value is still ``"bda"``, because it is a wire value other components read. The queue processor uses the answer to
 route the run and to map the run plan's start step; reprocess eligibility uses it
 to say which start steps exist for a document.
 """
@@ -37,15 +39,15 @@ class ProcessingMode:
     #: The configuration at the pinned revision, or ``None`` when it could not
     #: be read.
     config: Any
-    #: ``use_bda`` was true but no BDA project is linked to the profile, so the
-    #: run takes Pipeline mode.
+    #: ``use_aws_blueprints`` was true but no blueprint project is linked to the
+    #: profile, so the run takes Pipeline mode.
     fell_back: bool
 
 
 def routing_configuration(
     manager: Any, config_version: str, config_revision: Optional[int]
 ) -> Any:
-    """The configuration ``use_bda`` routing is read from.
+    """The configuration ``use_aws_blueprints`` routing is read from.
 
     The document's pinned revision when it has one, so that a save made while
     the document was queued cannot send it down a branch its own configuration
@@ -87,14 +89,14 @@ def resolve_processing_mode(
     configuration, and a WARNING. ``manager`` is a ``ConfigurationManager``.
     """
     try:
-        # Read use_bda from the full config (properly decompresses gzip
+        # Read use_aws_blueprints from the full config (properly decompresses gzip
         # storage), at the revision the document is pinned to, so routing
         # agrees with every later step (#1619).
         config = routing_configuration(manager, version, revision)
-        use_bda = getattr(config, "use_bda", False) if config else False
+        use_bda = getattr(config, "use_aws_blueprints", False) if config else False
         if not use_bda:
             logger.info(
-                f"Config version '{version}': use_bda=False, using pipeline mode"
+                f"Config version '{version}': use_aws_blueprints=False, using pipeline mode"
             )
             return ProcessingMode(PIPELINE, None, config, False)
 
@@ -102,14 +104,14 @@ def resolve_processing_mode(
         bda_project_arn = manager.get_bda_project_arn(version)
         if bda_project_arn:
             logger.info(
-                f"Config version '{version}': use_bda=True, "
+                f"Config version '{version}': use_aws_blueprints=True, "
                 f"bda_project_arn={bda_project_arn}"
             )
             return ProcessingMode(BDA, bda_project_arn, config, False)
 
         # No BDA project linked — fall back to pipeline to avoid errors
         logger.warning(
-            f"Config version '{version}' has use_bda=True but no BDA project ARN "
+            f"Config version '{version}' has use_aws_blueprints=True but no BDA project ARN "
             f"linked. Falling back to pipeline mode. Please sync the config "
             f"version to a BDA project."
         )
@@ -126,8 +128,8 @@ def resolve_processing_mode(
 def bda_fallback_issue(version: str) -> ProcessingIssue:
     """The document-level warning for a run that fell back to Pipeline mode.
 
-    Recorded when the profile ``version`` sets ``use_bda: true`` and no BDA project
-    is linked to it. The run still completes, through Pipeline mode, so without
+    Recorded when the profile ``version`` sets ``use_aws_blueprints: true`` and no
+    blueprint project is linked to it. The run still completes, through Pipeline mode, so without
     this nothing on the document says it was not processed the way its
     configuration asks. The code is ``ISSUE_BDA_PROJECT_NOT_LINKED``.
     """
@@ -136,11 +138,11 @@ def bda_fallback_issue(version: str) -> ProcessingIssue:
         severity="warning",
         code=ISSUE_BDA_PROJECT_NOT_LINKED,
         message=(
-            f"The configuration profile '{version}' selects BDA mode, but no BDA "
-            "project is linked to it, so this document was processed in Pipeline "
-            "mode. Sync the profile to BDA (Sync to BDA on the Configuration page, "
-            "or idp-cli config-sync-bda) and reprocess the document to process it "
-            "with BDA."
+            f"The configuration profile '{version}' selects Blueprint mode, but no "
+            "blueprint project is linked to it, so this document was processed in "
+            "Pipeline mode. Sync the profile's blueprints (Sync blueprints on the "
+            "Configuration page, or idp-cli config-sync-blueprints) and reprocess "
+            "the document to process it in Blueprint mode."
         ),
         details={"config_version": version},
     )

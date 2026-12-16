@@ -85,8 +85,12 @@ class PageResult:
     #: boxes (normalised 0-1 {left, top, width, height}) of tokenized words
     pii_boxes: List[Dict[str, float]] = field(default_factory=list)
     #: Tokenized words with no box to mask: neither the word nor its line carries
-    #: a BoundingBox. Masked mode refuses the page rather than leave one visible.
+    #: a BoundingBox. Masked mode refuses the page rather than leave one visible;
+    #: text-only mode skips the page's review image.
     unboxed_words: int = 0
+    #: One region per run of words a token replaced on a line: its box (the union
+    #: of the words' boxes) and the text the words now read, to draw on the image.
+    pii_regions: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def token_count(self) -> int:
@@ -113,6 +117,20 @@ def _child_words(
             if child and child.get("BlockType") == "WORD":
                 words.append(child)
     return words
+
+
+def _union(a: Dict[str, float], b: Dict[str, float]) -> Dict[str, float]:
+    left = min(a["Left"], b["Left"])
+    top = min(a["Top"], b["Top"])
+    right = max(a["Left"] + a["Width"], b["Left"] + b["Width"])
+    bottom = max(a["Top"] + a["Height"], b["Top"] + b["Height"])
+    return {"Left": left, "Top": top, "Width": right - left, "Height": bottom - top}
+
+
+def _region_label(texts: Sequence[str]) -> str:
+    """The words' new text joined, with no space before trailing punctuation."""
+    label = " ".join(t for t in texts if t)
+    return regex.sub(r"\s+([,.;:!?)])", r"\1", label).strip()
 
 
 def _word_ranges(
@@ -352,6 +370,7 @@ def tokenize_page(
             page_surfaces[token].append(value)
 
     pii_boxes: List[Dict[str, float]] = []
+    pii_regions: List[Dict[str, Any]] = []
     unboxed_words = 0
     tokenized_line_text: Dict[str, str] = {}
     tokenized_words: Dict[str, List[str]] = {}
@@ -361,6 +380,7 @@ def tokenize_page(
         ranges = _word_ranges(original, [str(w.get("Text", "")) for w in words])
         new_words: List[str] = []
         line_box = ((block.get("Geometry") or {}).get("BoundingBox")) or None
+        region: Optional[Dict[str, Any]] = None
         for word, rng in zip(words, ranges):
             if rng is None:
                 new_text = surfaces.apply(str(word.get("Text", "")))
@@ -369,16 +389,30 @@ def tokenize_page(
             if new_text != word.get("Text"):
                 # Every tokenized word gets a box, however its text was rewritten:
                 # its own, else its line's (covering more, never less), and a
-                # count when there is neither, so masked mode can refuse the page.
+                # count when there is neither, so no image is drawn with a value
+                # left showing (masked mode refuses the page; text-only mode
+                # skips its review image).
                 box = ((word.get("Geometry") or {}).get("BoundingBox")) or line_box
                 if box:
                     # A box missing a side fails here, loudly, rather than as a
                     # KeyError in masking or as a word left unmasked.
-                    pii_boxes.append(
-                        {k: float(box[k]) for k in ("Left", "Top", "Width", "Height")}
-                    )
+                    sides = {
+                        k: float(box[k]) for k in ("Left", "Top", "Width", "Height")
+                    }
+                    pii_boxes.append(sides)
+                    if TOKEN_RE.search(new_text) or region is None:
+                        # A word carrying a token starts a region; the words after
+                        # it that the same value covered (their text is now gone or
+                        # only punctuation) widen it.
+                        region = {"box": dict(sides), "texts": [new_text]}
+                        pii_regions.append(region)
+                    else:
+                        region["box"] = _union(region["box"], sides)
+                        region["texts"].append(new_text)
                 else:
                     unboxed_words += 1
+            else:
+                region = None
             word["Text"] = new_text
             new_words.append(new_text)
         new_line = _collapse(_apply_edits(original, start, edits))
@@ -445,6 +479,9 @@ def tokenize_page(
         parsed_text=new_parsed,
         surfaces=page_surfaces,
         pii_boxes=pii_boxes,
+        pii_regions=[
+            {"box": r["box"], "label": _region_label(r["texts"])} for r in pii_regions
+        ],
         unboxed_words=unboxed_words,
     )
     assert_no_residual(result, surfaces)

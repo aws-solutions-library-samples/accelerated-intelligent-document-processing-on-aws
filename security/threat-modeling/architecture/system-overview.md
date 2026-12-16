@@ -26,7 +26,7 @@
 > `scripts/api_rbac_expectations.yaml`, the dispatcher / queue-processor /
 > review-queue / MCP interceptor source, the Terraform translator
 > (`terraform/translator`) and `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`. The
-> main user pool has **five** role groups and one capability group; **245** operations are declared for the
+> main user pool has **five** role groups and one capability group; **246** operations are declared for the
 > dispatcher, 42 of them the Workflow API's and routable only with
 > `EnableWorkflows=true`, with the group distribution in §5 taken from
 > `scripts/api_rbac_expectations.yaml`; §5 names what each layer does *not* cover;
@@ -324,16 +324,16 @@ table.
 | In-process handlers (`ddb_direct`, 11 ops) | **Enforces `cognito:groups`** from its own `_REQUIRED_GROUPS` table before touching DynamoDB — the only group check at dispatcher level | Returns without denying for any field absent from that table, so the check is opt-in per field |
 | **Resolver Lambda** (about 45 functions, including the Workflow API function when workflows are on) | **Enforces `allowedConfigVersions` and `allowedTestSets` scope, per-object ownership and review-queue eligibility**, and repeats the group check | Nothing forces a per-object check to exist or to match the right object (AUTH.T16) |
 
-**245 operations** are declared — 46 mapped directly by the
+**246 operations** are declared — 46 mapped directly by the
 `FIELD_FUNCTION_MAP` published to SSM at
-`/${StackName}/http-api/field-function-map`, **189** aliased onto shared
+`/${StackName}/http-api/field-function-map`, **190** aliased onto shared
 resolvers by `FIELD_ALIASES`, and 11 served in process by `ddb_direct`. Those
-three sets sum to 246, not 245, because one field (`getCircuitBreakerStatus`)
+three sets sum to 247, not 246, because one field (`getCircuitBreakerStatus`)
 appears in both `FIELD_FUNCTION_MAP` and `ddb_direct._HANDLED`; the distinct
-union is 245, which is exactly the number of entries in
+union is 246, which is exactly the number of entries in
 `scripts/api_rbac_expectations.yaml`. 42 of them are the Workflow API's
 (`listWorkflows` and the 41 aliases onto it, `conditional: workflows`); with
-`EnableWorkflows=false` they answer 404 `NotFound`, so 203 are routable. Their
+`EnableWorkflows=false` they answer 404 `NotFound`, so 204 are routable. Their
 required-group distribution:
 
 | Required groups | Without workflows | Workflow API only | Total |
@@ -407,7 +407,7 @@ page tokens sealed with the stack key (`idp_common.page_tokens`), bound to the
 operation, the verified caller and the listing's arguments, and accepted for one
 hour.
 
-Beyond the group check, **70** operations verify config-version scope, **11** filter
+Beyond the group check, **71** operations verify config-version scope, **11** filter
 their result rows by it, and **23** verify per-object ownership; no Workflow API
 operation carries any of the three.
 [`scripts/api_rbac_expectations.yaml`](../../../scripts/api_rbac_expectations.yaml)

@@ -8,9 +8,9 @@
  * extraction (`ExtractionService._build_wire_schema` and
  * `ExtractionService._agentic_probe_model`), so its panel must be reachable in
  * both modes. It was gated on `extraction.mode == simple`, which hid a setting
- * that works in Advanced mode from every Advanced-mode user (#1925). BDA mode
+ * that works in Advanced mode from every Advanced-mode user (#1925). Blueprint mode
  * runs no extraction step, and the whole Extraction section is hidden there by
- * its own `use_bda` gate. These tests read the real schema rather than a copy,
+ * its own `use_aws_blueprints` gate. These tests read the real schema rather than a copy,
  * because the defect was a value in that schema.
  *
  * Every group is rendered expanded: a collapsed section omits its children from
@@ -57,7 +57,7 @@ const expandAll = (node: unknown): unknown => {
   return out;
 };
 
-// The extraction section keeps its own `use_bda` gate, so BDA mode is tested
+// The extraction section keeps its own `use_aws_blueprints` gate, so Blueprint mode is tested
 // through the schema as shipped rather than by assumption.
 const extractionSchema = (() => {
   const doc = yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
@@ -73,7 +73,7 @@ const renderExtraction = (extraction: Record<string, unknown>, useBda = false) =
     <MemoryRouter>
       <ConfigBuilder
         schema={{ type: 'object', properties: { extraction: extractionSchema } }}
-        formValues={{ use_bda: useBda, extraction }}
+        formValues={{ use_aws_blueprints: useBda, extraction }}
       />
     </MemoryRouter>,
   );
@@ -91,7 +91,7 @@ describe('the shipped extraction schema: Multi-instance Section Detection', () =
     expect(visible(PANEL)).toBe(true);
   });
 
-  it('is not shown in BDA mode, which runs no extraction step', () => {
+  it('is not shown in Blueprint mode, which runs no extraction step', () => {
     renderExtraction({ mode: 'simple', multi_instance_detection: { enabled: false } }, true);
     expect(visible(PANEL)).toBe(false);
   });

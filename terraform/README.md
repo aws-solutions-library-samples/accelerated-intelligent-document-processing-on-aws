@@ -51,6 +51,11 @@ tier of the Terraform documentation; the user guide is
    - `awscc` for everything else in the comparison modes, generated from the `awscc`
      schema.
    Resources whose `DeletionPolicy` is anything but `Delete` are recorded as retained.
+   Before planning, `oauth_urls.custom_resource_writes_oauth_urls` rewrites the
+   translator's copy of a template holding the `WebUIClientOAuthUrls` custom
+   resource, so that one writer owns the Cognito client's OAuth URL lists (see
+   `LIFECYCLE_OVERRIDES` below). It fails the translation with `OAuthUrlsShapeError`
+   when the template no longer has the shape it expects.
 4. **Render.** Each plan is emitted as HCL, and conditions, mappings, parameters and
    outputs become `locals.tf`, `variables.tf` and `outputs.tf`. Intrinsic functions are
    translated to Terraform expressions.
@@ -280,8 +285,8 @@ upgrade from losing data, and the plan guard in `idp-cli` backs them up.
 `idp_tf/safety.py` declares `STATEFUL_TYPES`, every type whose replacement or
 deletion loses something the template cannot recreate, each with what is lost,
 and `NOT_STATEFUL`, the types a reader might expect there with the reason each is
-not. An `AWS::SSM::Parameter` with a `LIFECYCLE_OVERRIDES` entry is stateful too,
-because a second writer owns its value. The translator computes
+not. A resource with a `LIFECYCLE_OVERRIDES` entry is stateful too, because a
+second writer owns part of its value. The translator computes
 `statefulAddresses` from those lists; nothing is listed by hand.
 `idp-cli deploy --terraform` refuses a plan that deletes or replaces any address in
 `statefulAddresses` or `retainedAddresses`, of the installed module or the new one
@@ -554,8 +559,14 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
 - **`LIFECYCLE_OVERRIDES`**, keyed by `(type, logical ID)`. CloudFormation never
   notices that a resource has a second writer; Terraform does, and reverts it. Each
   entry gives the attributes for `lifecycle { ignore_changes = [...] }` and the reason.
-  The one entry today is `SettingsParameter`, whose value the `UpdateSettings` custom
-  resource rewrites at deploy time. An entry naming a resource the standard template
+  `SettingsParameter` is one: the `UpdateSettings` custom resource rewrites its value
+  at deploy time. `UserPoolClient` is another: under Terraform the
+  `WebUIClientOAuthUrls` custom resource writes its `callback_urls` and
+  `logout_urls` in every hosting mode, adding the API Gateway Web UI's URL, which the
+  client cannot reference because the API resolvers module waits for the feature
+  platform module that uses the client (`idp_tf/oauth_urls.py`). An entry also makes
+  its resource a stateful address (`safety.stateful_reason`), so a plan that would
+  replace it is refused. An entry naming a resource the standard template
   no longer has is reported, and `tests/test_upgrade_safety.py` fails on it, so an
   override cannot outlive what it described.
 - **`UPDATED_BY_REPLACEMENT`**, keyed by type. Cloud Control applies an update's
@@ -581,8 +592,9 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   replaces a user whose attributes change, Terraform leaves it. Both let an existing
   pool be adopted with an `import {}` block instead of being replaced.
 - **`TERRAFORM_DIRECTORY_READERS`**, keyed by function logical ID. These functions walk
-  the stack tree at run time through CloudFormation; today that is
-  `DataMartRollupFunction` alone. In the root module each gets
+  the stack tree at run time through CloudFormation: `DataMartRollupFunction`, and
+  `AgentCoreMCPHandlerFunction`, whose MCP batch tools read the stack's resources
+  through the IDP SDK. In the root module each gets
   `IDP_TF_RESOURCE_DIRECTORY` (the S3 URL of the resource directory) and an inline
   policy allowing `s3:GetObject` on that one object.
   `idp_common.utils.terraform_stack.install_if_terraform()` installs the lookup hook
@@ -866,8 +878,8 @@ Terraform invokes it synchronously), `CKV_AWS_117` (not in a VPC), `CKV_AWS_173`
 name), and its bucket's `CKV_AWS_21` (no versioning, as every object is regenerated
 or consumed once). The baseline gives each reason in full.
 
-The one softer entry is `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole`.
-It is not a translation difference: checkov evaluates the CloudFormation policy's
+The two softer entries are `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole` and
+on `PATTERNSTACK/TextractInsightsOCRProjectFunctionRole`. Neither is a translation difference: checkov evaluates the CloudFormation policy's
 `!If [DeployInVPC, ...]` at its default and drops the statement, while the Terraform
 side holds the same statement in a policy whose `count` checkov does not evaluate.
 

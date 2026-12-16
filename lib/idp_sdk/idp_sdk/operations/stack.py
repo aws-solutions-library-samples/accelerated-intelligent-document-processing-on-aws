@@ -351,7 +351,15 @@ class StackOperation:
                 no CloudFormation call, and ``idp-cli`` and the SDK can no longer
                 address it by ``--stack-name``. ``True`` creates it. ``None`` (the
                 default) keeps the choice this directory's ``main.tf`` records, and
-                creates the label for a new directory.
+                creates the label for a new directory. When the label is already
+                off (this directory's ``main.tf`` records it off and
+                ``cfn_stack_label`` is not ``True``) or this is a new directory
+                deployed with ``False``, this method makes no CloudFormation call
+                either: it does not check for a CloudFormation stack of the same
+                name, keeps parameters from the directory's
+                ``idp-cli-parameters.json`` rather than from a label, and returns
+                no outputs. Turning an existing label off reads it once more
+                before the apply, for the parameters it records, and not after.
             terraform_state: ``"local"`` (the default) keeps the state in
                 ``terraform.tfstate`` in ``terraform_dir``, as before this option
                 existed. ``"s3"`` keeps it in an S3 bucket named
@@ -390,8 +398,31 @@ class StackOperation:
         runner = tf.TerraformRunner(terraform_bin, directory)
         tf.check_backend_switch(directory, state_choice)
 
+        # A deploy whose label is already off reads no label and makes no
+        # CloudFormation call at all, so it runs where every cloudformation:
+        # action is denied without a single refused request. The same-name stack
+        # check and the label's recorded parameters come from the label stack, so
+        # both are skipped together. "Already off" means this directory's main.tf
+        # records it off (and this deploy does not turn it back on), or there is
+        # no main.tf yet and this deploy turns it off: a brand-new deployment,
+        # which has no label to read. A deploy that turns an existing label off
+        # still reads it first, because the label is where the parameters in
+        # effect and the creation-fixed values it is held to are recorded.
+        main_tf = directory / "main.tf"
+        skip_label_read = (
+            tf.label_disabled_in(main_tf) and cfn_stack_label is not True
+        ) or (not main_tf.exists() and cfn_stack_label is False)
         deployer = StackDeployer(region=region)
-        stack = self._describe_stack(deployer, name)
+        if skip_label_read:
+            logger.info(
+                "The CloudFormation label stack is off for %s, so no label is read: "
+                "parameters are kept from %s and no outputs are reported",
+                name,
+                directory / tf.PARAMETERS_FILE,
+            )
+            stack = None
+        else:
+            stack = self._describe_stack(deployer, name)
         if stack is not None and not is_terraform_label(stack):
             raise IDPConfigurationError(
                 f"{name} is a CloudFormation stack. A Terraform deployment creates "
@@ -508,7 +539,13 @@ class StackOperation:
             tf.warn_role_policy_check_undecided(directory)
 
         outputs: Dict[str, str] = {}
-        stack = self._describe_stack(deployer, name)
+        # With the label off after this apply there is no label to report: it was
+        # never created, or this apply deleted it.
+        stack = (
+            None
+            if tf.label_disabled_in(main_tf)
+            else self._describe_stack(deployer, name)
+        )
         if stack is not None:
             outputs = deployer._get_stack_outputs(stack)
         return StackDeploymentResult(
@@ -619,9 +656,11 @@ class StackOperation:
 
         A Terraform deployment may run where a service control policy denies
         every ``cloudformation:`` action (with ``enable_cfn_stack_label = false``,
-        the module makes no CloudFormation call at all). There no CloudFormation
-        stack can exist either, so a refused read is treated as no stack: the
-        deploy then keeps its parameters from the directory's parameters file
+        the module makes no CloudFormation call at all). ``deploy_terraform``
+        does not call this when the label is off, so such a deploy makes no
+        refused request. A deployment whose label is on but whose caller may not
+        read it is the case left: there a refused read is treated as no stack,
+        the deploy keeps its parameters from the directory's parameters file
         instead of the label, and reports no outputs.
         """
         try:

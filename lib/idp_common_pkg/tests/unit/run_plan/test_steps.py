@@ -143,7 +143,7 @@ class TestResolveStart:
         assert resolve_start(start, BDA) == "beginning"
 
     def test_assessment_does_not_exist_in_bda_mode(self):
-        with pytest.raises(StepNotInMode, match="BDA mode"):
+        with pytest.raises(StepNotInMode, match="Blueprint mode"):
             resolve_start("assessment", BDA)
 
     @pytest.mark.parametrize(

@@ -263,6 +263,7 @@ RUN_ROOTS = [
     # `crhelper` is a Lambda-layer dependency and is stubbed by the suite.
     "src/lambda/start_codebuild",
     "src/lambda/test_file_copier",
+    "src/lambda/textract_insights_ocr_project/tests",
     # The US<->EU model swap table. Its reverse direction decides which model a
     # stack redeployed across regions ends up on, and it silently answered with
     # two end-of-life models until this suite existed.

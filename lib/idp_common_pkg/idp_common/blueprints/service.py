@@ -37,13 +37,21 @@ from typing import Iterator, Optional
 from botocore.exceptions import ClientError
 from deepdiff import DeepDiff
 
-from idp_common.bda.bda_blueprint_creator import BDABlueprintCreator
-from idp_common.bda.blueprint_class import (
+from idp_common.blueprints.backend import (
+    BACKEND_BDA,
+    BACKEND_TEXTRACT_INSIGHTS,
+    backend_for_project_arn,
+    normalize_backend,
+    service_label,
+)
+from idp_common.blueprints.bda_backend import BDABlueprintCreator
+from idp_common.blueprints.blueprint_class import (
     BDA_CLASS_MAX_LENGTH,
     BDA_TEXT_CHARS,
     from_blueprint_class,
     to_blueprint_class,
 )
+from idp_common.blueprints.textract_insights import TextractInsightsBlueprintCreator
 from idp_common.config.class_names import sanitize_class_name
 from idp_common.config.configuration_manager import ConfigurationManager
 from idp_common.config.schema_constants import (
@@ -60,6 +68,9 @@ from idp_common.config.schema_constants import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: The ``BlueprintBackend`` implementations, for the dialect checks below.
+_BACKEND_CLASSES = (BDABlueprintCreator, TextractInsightsBlueprintCreator)
 
 # The characters CreateBlueprint takes in a blueprint's text values; defined,
 # with its measurements, in blueprint_class because the blueprint ``class``
@@ -98,7 +109,7 @@ _BDA_TEXT_REPLACEMENTS = {
 
 
 # Item types of an array CreateBlueprint was measured to accept inside a
-# definition (see BdaBlueprintService._is_primitive_array). ``integer`` is listed
+# definition (see BlueprintService._is_primitive_array). ``integer`` is listed
 # because it reaches BDA as ``number`` (see _convert_integer_types).
 _PRIMITIVE_ARRAY_ITEM_TYPES = ("string", "number", "integer")
 
@@ -147,7 +158,7 @@ def _has_visible_text(text: str) -> bool:
 class _DropRecording:
     """One class's collection of properties the transform dropped.
 
-    Created by ``BdaBlueprintService._recording_drops_for`` and reachable only from
+    Created by ``BlueprintService._recording_drops_for`` and reachable only from
     the thread that entered it, which is what makes the ``class_name`` label
     trustworthy: the transform is a deep call tree and the recorder sits at the
     bottom of it, so the label has to be ambient rather than passed, but an ambient
@@ -176,19 +187,46 @@ _drop_recording: contextvars.ContextVar[Optional[_DropRecording]] = (
 )
 
 
-class BdaBlueprintService:
+class BlueprintService:
+    """Syncs a configuration profile's document classes to a blueprint service.
+
+    Drives a ``BlueprintBackend`` (``idp_common.blueprints.backend``): Amazon
+    Bedrock Data Automation or Amazon Textract Insights, chosen by ``backend``
+    or read from the project ARN. ``BdaBlueprintService`` is the name this class
+    had before Blueprint mode served two services, and remains an alias.
+    """
+
     def __init__(
         self,
         dataAutomationProjectArn: Optional[str] = None,
         region: Optional[str] = None,
+        backend: Optional[str] = None,
     ):
+        """
+        Args:
+            dataAutomationProjectArn: The project to sync, when known.
+            region: See ``BDABlueprintCreator``.
+            backend: ``bedrock-data-automation`` or ``textract-insights``
+                (``blueprint_service`` in the configuration). When omitted it is read
+                from ``dataAutomationProjectArn``, and with neither it is BDA,
+                so every existing caller is unchanged.
+        """
         self.dataAutomationProjectArn = dataAutomationProjectArn
         self.region = region
-        self.blueprint_creator = BDABlueprintCreator(region=region)
+        self.backend = (
+            normalize_backend(backend)
+            if backend
+            else backend_for_project_arn(dataAutomationProjectArn)
+        )
+        self.blueprint_creator = (
+            TextractInsightsBlueprintCreator(region=region)
+            if self.backend == BACKEND_TEXTRACT_INSIGHTS
+            else BDABlueprintCreator(region=region)
+        )
         self.blueprint_name_prefix = os.environ.get("STACK_NAME", "")
         # This service WRITES the BDA-derived document classes back to the
         # configuration table, so the region matters as much here as on the read:
-        # `idp-cli config-sync-bda --region eu-west-1` resolved the table name in
+        # `idp-cli config-sync-blueprints --region eu-west-1` resolved the table name in
         # eu-west-1 and used to write the classes to the ambient region.
         self.config_manager = ConfigurationManager(region=region)
         self.max_workers = int(os.environ.get("BDA_SYNC_MAX_WORKERS", "5"))
@@ -212,6 +250,40 @@ class BdaBlueprintService:
         self.orphaned_blueprint_arns: list = []
 
         return
+
+    @property
+    def is_textract_insights(self) -> bool:
+        return getattr(self, "backend", BACKEND_BDA) == BACKEND_TEXTRACT_INSIGHTS
+
+    @property
+    def _service_label(self) -> str:
+        return service_label(getattr(self, "backend", BACKEND_BDA))
+
+    def _tracking_prefix(self) -> str:
+        """The ConfigurationTable key prefix recording the projects this
+        deployment created, one per backend, so a profile switched between the
+        two services never reuses the other service's project."""
+        return (
+            "TextractInsightsProject#" if self.is_textract_insights else "BdaProject#"
+        )
+
+    def _to_service_schema(self, schema: dict) -> dict:
+        """``schema`` (BDA's dialect) as the service stores it."""
+        # A concrete-class check, not the runtime-checkable protocol: a test's
+        # MagicMock satisfies any protocol and would hand back a mock schema.
+        if isinstance(self.blueprint_creator, _BACKEND_CLASSES):
+            return self.blueprint_creator.to_service_schema(schema)
+        return schema
+
+    def _from_service_schema(self, schema: dict) -> dict:
+        """A stored schema in BDA's dialect, which the readers below expect."""
+        if isinstance(self.blueprint_creator, _BACKEND_CLASSES):
+            return self.blueprint_creator.from_service_schema(schema)
+        return schema
+
+    def _get_project(self, project_arn: str) -> None:
+        """Raise ``ClientError`` unless ``project_arn`` exists on this service."""
+        self.blueprint_creator.get_project(project_arn)
 
     @property
     def _project_arn(self) -> str:
@@ -238,7 +310,7 @@ class BdaBlueprintService:
         """
         if not self.dataAutomationProjectArn:
             raise RuntimeError(
-                "This BdaBlueprintService has no BDA project ARN, so it cannot "
+                "This BlueprintService has no BDA project ARN, so it cannot "
                 "read or write a project's blueprints. Construct it with "
                 "dataAutomationProjectArn=…, or call "
                 "get_or_create_project_for_version() and assign the result."
@@ -324,13 +396,18 @@ class BdaBlueprintService:
         # self.region, not boto3's default. This reads the ConfigurationTable
         # DIRECTLY rather than through ConfigurationManager, so it needs the region
         # threaded for the same reason: the table name is not region-qualified, and
-        # `idp-cli config-sync-bda --region` resolved that name in the requested
+        # `idp-cli config-sync-blueprints --region` resolved that name in the requested
         # region.
         dynamodb = boto3.resource("dynamodb", region_name=self.region)
         table = dynamodb.Table(table_name)
 
         # Look up stored project ARN for this version
+        # Spelled out rather than built from _tracking_prefix(), so the literal
+        # row-key prefix is visible to scripts/tests/test_config_head_writers.py,
+        # which tells this row family from a profile head by it.
         db_key = f"BdaProject#{version_name}"
+        if self.is_textract_insights:
+            db_key = f"TextractInsightsProject#{version_name}"
         item = None
         try:
             response = table.get_item(Key={"Configuration": db_key})
@@ -352,12 +429,11 @@ class BdaBlueprintService:
         if item and item.get("ProjectArn"):
             project_arn = item["ProjectArn"]
             logger.info(
-                f"Found existing BDA project for version '{version_name}': {project_arn}"
+                f"Found existing {self._service_label} project for version "
+                f"'{version_name}': {project_arn}"
             )
             try:
-                self.blueprint_creator.bedrock_client.get_data_automation_project(
-                    projectArn=project_arn, projectStage="LIVE"
-                )
+                self._get_project(project_arn)
                 return project_arn
             except ClientError as e:
                 if e.response["Error"]["Code"] != "ResourceNotFoundException":
@@ -369,51 +445,61 @@ class BdaBlueprintService:
         # Create a new project for this version
         sanitized_version = self._sanitize_project_name(version_name)
         project_name = f"{self.blueprint_name_prefix}-{sanitized_version}"
-        project_description = f"BDA project for config version '{version_name}' in stack {self.blueprint_name_prefix}"
-
-        logger.info(
-            f"Creating new BDA project for version '{version_name}': {project_name}"
+        project_description = (
+            f"{self._service_label} project for config version '{version_name}' "
+            f"in stack {self.blueprint_name_prefix}"
         )
 
-        # Create a minimal blueprint to bootstrap the project
-        # (BDA requires at least one blueprint for project creation)
-        bootstrap_schema = json.dumps(
-            {
-                "$schema": "http://json-schema.org/draft-07/schema#",
-                "class": "Bootstrap",
-                "description": "Temporary bootstrap blueprint for project creation",
-                "type": "object",
-                "properties": {
-                    "placeholder": {
-                        "type": "string",
-                        "inferenceType": "explicit",
-                        "instruction": "Temporary placeholder field",
-                    }
-                },
-            }
-        )
-        bootstrap_blueprint = self.blueprint_creator.create_blueprint(
-            document_type="DOCUMENT",
-            blueprint_name=f"{project_name}-bootstrap-{uuid.uuid4().hex[:8]}",
-            schema=bootstrap_schema,
-        )
-
-        if not bootstrap_blueprint:
-            raise RuntimeError(
-                f"Failed to create bootstrap blueprint for project {project_name}"
+        bootstrap_arn = None
+        if self.is_textract_insights:
+            # A Textract Insights project may be created with no blueprints, so it
+            # needs none of the bootstrap blueprint below.
+            result = self.blueprint_creator.create_data_automation_project(
+                project_name=project_name,
+                description=project_description,
+                blueprint_arn=None,
+            )
+        else:
+            # Create a minimal blueprint to bootstrap the project
+            # (BDA requires at least one blueprint for project creation)
+            bootstrap_schema = json.dumps(
+                {
+                    "$schema": "http://json-schema.org/draft-07/schema#",
+                    "class": "Bootstrap",
+                    "description": "Temporary bootstrap blueprint for project creation",
+                    "type": "object",
+                    "properties": {
+                        "placeholder": {
+                            "type": "string",
+                            "inferenceType": "explicit",
+                            "instruction": "Temporary placeholder field",
+                        }
+                    },
+                }
+            )
+            bootstrap_blueprint = self.blueprint_creator.create_blueprint(
+                document_type="DOCUMENT",
+                blueprint_name=f"{project_name}-bootstrap-{uuid.uuid4().hex[:8]}",
+                schema=bootstrap_schema,
             )
 
-        bootstrap_arn = bootstrap_blueprint.get("blueprint", {}).get("blueprintArn")
+            if not bootstrap_blueprint:
+                raise RuntimeError(
+                    f"Failed to create bootstrap blueprint for project {project_name}"
+                )
 
-        result = self.blueprint_creator.create_data_automation_project(
-            project_name=project_name,
-            description=project_description,
-            blueprint_arn=bootstrap_arn,
-        )
+            bootstrap_arn = bootstrap_blueprint.get("blueprint", {}).get("blueprintArn")
+
+            result = self.blueprint_creator.create_data_automation_project(
+                project_name=project_name,
+                description=project_description,
+                blueprint_arn=bootstrap_arn,
+            )
 
         if not result:
             raise RuntimeError(
-                f"Failed to create BDA project for version '{version_name}'"
+                f"Failed to create {self._service_label} project for version "
+                f"'{version_name}'"
             )
 
         project_arn = result.get("projectArn")
@@ -442,9 +528,7 @@ class BdaBlueprintService:
         # Clean up bootstrap blueprint (it will be replaced by real ones during sync)
         if bootstrap_arn:
             try:
-                self.blueprint_creator.bedrock_client.delete_blueprint(
-                    blueprintArn=bootstrap_arn
-                )
+                self.blueprint_creator.delete_blueprint(bootstrap_arn)
                 logger.info(f"Cleaned up bootstrap blueprint: {bootstrap_arn}")
             except Exception as e:
                 logger.warning(f"Failed to clean up bootstrap blueprint: {e}")
@@ -468,7 +552,11 @@ class BdaBlueprintService:
         Returns:
             Normalized schema with fixes applied
         """
-        schema = deepcopy(blueprint_schema)
+        # A Textract Insights schema is read in BDA's dialect first: the fixes
+        # below look for `definitions` and `instruction`, and on Textract's
+        # `$defs` and `description` they would add an `instruction: "-"` over
+        # the field's real description.
+        schema = deepcopy(self._from_service_schema(blueprint_schema))
 
         # Add $schema if missing (BDA uses draft-07)
         if "$schema" not in schema:
@@ -541,9 +629,16 @@ class BdaBlueprintService:
             if prop_value.get("type") == "array" and "items" in prop_value:
                 items = prop_value["items"]
                 if isinstance(items, dict):
-                    # Remove BDA fields from array items - keep only type
-                    type_str = items.get("type", "string")
-                    prop_value["items"] = {"type": type_str}
+                    # Remove BDA fields from array items - keep only the type, or
+                    # the reference for an array of objects. Replacing a `$ref`
+                    # with `{"type": "string"}` turned every array of objects in
+                    # a profile into an array of strings on a bda_to_idp sync,
+                    # and the next sync to BDA wrote that back to the blueprint.
+                    if isinstance(items.get("$ref"), str):
+                        prop_value["items"] = {"$ref": items["$ref"]}
+                    else:
+                        type_str = items.get("type", "string")
+                        prop_value["items"] = {"type": type_str}
                     # Ensure the array itself has instruction and inferenceType fields
                     if "instruction" not in prop_value:
                         prop_value["instruction"] = "-"
@@ -595,8 +690,9 @@ class BdaBlueprintService:
         if not isinstance(blueprint_schema, dict):
             raise ValueError("Blueprint schema must be a dictionary")
 
-        # Work on a copy to avoid mutating the input
-        schema_copy = deepcopy(blueprint_schema)
+        # Work on a copy to avoid mutating the input. A Textract Insights schema
+        # is read in BDA's dialect, which is what everything below expects.
+        schema_copy = deepcopy(self._from_service_schema(blueprint_schema))
 
         # Validate that array properties have instruction field
         self._validate_bda_array_instruction_requirements(schema_copy)
@@ -720,9 +816,12 @@ class BdaBlueprintService:
 
         result = deepcopy(property_schema)
 
-        # Handle $ref properties - convert definitions to $defs
+        # Handle $ref properties - convert definitions to $defs, and carry the
+        # field's instruction as its description as for every other field.
         if "$ref" in result:
             result["$ref"] = result["$ref"].replace("/definitions/", "/$defs/")
+            if "instruction" in result:
+                result["description"] = result.pop("instruction")
             return result
 
         # Convert BDA-specific fields to IDP format
@@ -1659,7 +1758,7 @@ class BdaBlueprintService:
         """
         if (
             not isinstance(schema, dict)
-            or BdaBlueprintService._schema_type(schema) != TYPE_ARRAY
+            or BlueprintService._schema_type(schema) != TYPE_ARRAY
         ):
             return False
         items = schema.get(SCHEMA_ITEMS)
@@ -1667,7 +1766,7 @@ class BdaBlueprintService:
             isinstance(items, dict)
             and REF_FIELD not in items
             and SCHEMA_PROPERTIES not in items
-            and (BdaBlueprintService._schema_type(items) or "string")
+            and (BlueprintService._schema_type(items) or "string")
             in _PRIMITIVE_ARRAY_ITEM_TYPES
         )
 
@@ -2012,6 +2111,10 @@ class BdaBlueprintService:
         transformed_custom = self._transform_json_schema_to_bedrock_blueprint(
             sanitized_class
         )
+
+        # Compare in the service's own dialect: the stored schema is what the
+        # service holds, which for Textract Insights is not BDA's dialect.
+        transformed_custom = self._to_service_schema(transformed_custom)
 
         # Use DeepDiff to compare the schemas
         diff = DeepDiff(blueprint_schema, transformed_custom, ignore_order=True)
@@ -2982,10 +3085,17 @@ class BdaBlueprintService:
         try:
             logger.info(f"Deleting BDA project: {project_arn}")
 
-            # Delete the BDA project from AWS
-            self.blueprint_creator.bedrock_client.delete_data_automation_project(
-                projectArn=project_arn
-            )
+            # Delete the project from the service that owns it, which is read
+            # from the ARN rather than assumed to be this service's.
+            owner = backend_for_project_arn(project_arn)
+            if owner != getattr(self, "backend", None):
+                self.backend = owner
+                self.blueprint_creator = (
+                    TextractInsightsBlueprintCreator(region=self.region)
+                    if owner == BACKEND_TEXTRACT_INSIGHTS
+                    else BDABlueprintCreator(region=self.region)
+                )
+            self.blueprint_creator.delete_project(project_arn)
             logger.info(f"Successfully deleted BDA project from AWS: {project_arn}")
 
             # Clean up DynamoDB tracking entry
@@ -3004,7 +3114,9 @@ class BdaBlueprintService:
                     # orphaned tracking row pointing at a deleted BDA project.
                     scan_kwargs = {
                         "FilterExpression": "begins_with(Configuration, :prefix)",
-                        "ExpressionAttributeValues": {":prefix": "BdaProject#"},
+                        "ExpressionAttributeValues": {
+                            ":prefix": self._tracking_prefix()
+                        },
                     }
                     while True:
                         response = table.scan(**scan_kwargs)
@@ -3310,3 +3422,7 @@ class BdaBlueprintService:
                 )
 
         return failed_arns
+
+
+#: The name ``BlueprintService`` had before Blueprint mode served two services.
+BdaBlueprintService = BlueprintService
