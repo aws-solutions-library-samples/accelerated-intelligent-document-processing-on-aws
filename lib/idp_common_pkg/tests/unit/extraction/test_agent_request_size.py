@@ -33,11 +33,11 @@ from pydantic import BaseModel
 
 from idp_common import image
 from idp_common.extraction.agent_deadline import install_agent_deadline_guard
-from idp_common.extraction.agent_request_size import (
+from idp_common.image import base64_encoded_size, request_image_encoded_bytes
+from idp_common.utils.agent_request_size import (
     fit_agent_request_messages,
     install_agent_request_size_guard,
 )
-from idp_common.image import base64_encoded_size, request_image_encoded_bytes
 from idp_common.utils.bedrock_utils import (
     RequestImagePayloadTooLarge,
     find_request_image_payload_too_large,
@@ -431,3 +431,12 @@ def test_a_wrapped_refusal_is_raised_under_its_own_name():
             )
         )
     assert raised.value is refusal
+
+
+def test_the_old_module_path_re_exports_the_shared_guard():
+    """The guard moved to ``idp_common.utils`` so discovery can use it without
+    loading the extraction package; the old path stays importable."""
+    from idp_common.extraction import agent_request_size as old_path
+
+    assert old_path.install_agent_request_size_guard is install_agent_request_size_guard
+    assert old_path.fit_agent_request_messages is fit_agent_request_messages

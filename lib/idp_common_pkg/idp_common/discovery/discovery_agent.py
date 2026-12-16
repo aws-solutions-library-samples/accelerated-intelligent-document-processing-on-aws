@@ -36,6 +36,8 @@ from idp_common.discovery.discovered_text import (
     clean_text,
 )
 from idp_common.discovery.regional_defaults import default_analysis_model_id
+from idp_common.utils.agent_request_size import install_agent_request_size_guard
+from idp_common.utils.bedrock_utils import find_request_image_payload_too_large
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +210,11 @@ class DocumentVisualTool:
         self.max_views = max_views
         self._viewed: Set[int] = set()
         self._lock = threading.Lock()
+        # One compressed copy per document, returned on every view of it. Each
+        # view still adds an image block to the conversation, but the blocks
+        # share one bytes object, which the request-size guard's re-encode
+        # ladder encodes once per rung rather than once per view.
+        self._compressed: Dict[int, bytes] = {}
 
     def _refusal(self, doc_id: int) -> Optional[str]:
         """Why ``doc_id`` may not be returned, or None; records the view if it may."""
@@ -243,10 +250,12 @@ class DocumentVisualTool:
         if refusal:
             return {"status": "error", "content": [{"text": refusal}]}
 
-        image_bytes = self.images[doc_id]
-
-        # Always compress to JPEG (ensures consistent format for Claude)
-        compressed = self._compress_image(image_bytes, force_jpeg=True)
+        compressed = self._compressed.get(doc_id)
+        if compressed is None:
+            # Always compress to JPEG (ensures consistent format for Claude)
+            compressed = self._compress_image(self.images[doc_id], force_jpeg=True)
+            if compressed is not None:
+                self._compressed[doc_id] = compressed
         if compressed is None:
             return {
                 "status": "error",
@@ -474,7 +483,14 @@ class DiscoveryAgent:
 
         agent_kwargs["model"] = create_strands_bedrock_model(self.analysis_model_id)
 
-        return Agent(**agent_kwargs)
+        agent = Agent(**agent_kwargs)
+        # #2601: the conversation is never trimmed (NullConversationManager), so
+        # every get_document_image call, a re-view included, adds another image
+        # that every later request re-sends. Hold each request under Bedrock's
+        # request size, re-encoding the outgoing copy, or refuse it before it is
+        # sent with RequestImagePayloadTooLarge (reported in analyze_cluster).
+        install_agent_request_size_guard(agent)
+        return agent
 
     def analyze_cluster(
         self,
@@ -539,14 +555,46 @@ class DiscoveryAgent:
 
         except Exception as e:
             logger.error(f"Failed to analyze cluster {cluster_id}: {e}", exc_info=True)
+            message = self._failure_message(e)
             return DiscoveredClass(
                 cluster_id=cluster_id,
                 classification=f"Error_Cluster_{cluster_id}",
-                json_schema={"error": clean_text(str(e))},
+                json_schema={"error": clean_text(message)},
                 document_count=cluster_size,
                 sample_doc_ids=[],
-                error=str(e),
+                error=message,
             )
+
+    def _failure_message(self, exc: BaseException) -> str:
+        """The error a failed cluster records, naming the request size when it binds.
+
+        A request the size guard refused reaches here wrapped (Strands raises a
+        model-call failure after a tool call as ``EventLoopException``), and its
+        own text names the extraction stage's image settings, which discovery
+        does not have. So it is found on the cause chain by type and replaced
+        with the figures and the remedy that apply here.
+        """
+        refusal = find_request_image_payload_too_large(exc)
+        if refusal is None:
+            return str(exc)
+        images = refusal.images
+        return (
+            f"The {images} image{'' if images == 1 else 's'} in the discovery "
+            "agent's request (one per document view, a repeated view of the same "
+            f"document included) came to {refusal.encoded_bytes:,} bytes "
+            f"base64-encoded, over the {refusal.max_encoded_bytes:,}-byte budget "
+            "for the images in one Bedrock request, and re-encoding them at lower "
+            "quality and size could not bring them under it. Every image the agent "
+            "views stays in its conversation and is sent again with each request. "
+            "Bedrock limits a request's total size separately from its token "
+            "count, so a model with a larger context window does not help. "
+            "max_sample_size limits how many different documents the agent views "
+            f"(it is {self.max_sample_size}), not how often it views one again, so "
+            "lowering it helps when the documents' images are large; when the "
+            f"request held many more than {self.max_sample_size} images, the agent "
+            "was viewing the same documents repeatedly, and running discovery again "
+            "may succeed."
+        )
 
     def analyze_clusters(
         self,
