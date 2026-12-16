@@ -44,7 +44,7 @@ export const SIZES = {
   sectionInset: 14,
   step: { w: 140, h: 64 },
   wide: { w: 220, h: 64 },
-  terminal: { w: 104, h: 52 },
+  terminal: { w: 124, h: 52 },
   hook: { w: 116, h: 48 },
   row: { w: 330, h: 54 },
   queue: { w: 160, h: 54 },
