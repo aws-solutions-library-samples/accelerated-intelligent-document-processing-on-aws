@@ -77,6 +77,8 @@ def test_a_stale_file_is_reported(tmp_path, monkeypatch):
         'notes: "x"\n',
         'use_aws_blueprints: false\nnotes: "two\n  lines"\n',
         'notes: "x"\nclasses:\n  use_aws_blueprints: false\n',
+        "use_aws_blueprints: false\n",
+        'notes: "x"\nuse_aws_blueprints: false',
     ],
     ids=[
         "block-scalar-notes",
@@ -84,6 +86,8 @@ def test_a_stale_file_is_reported(tmp_path, monkeypatch):
         "no-mode-line",
         "multi-line-quoted",
         "nested-mode-line-only",
+        "no-notes",
+        "mode-line-without-newline",
     ],
 )
 def test_a_preset_the_generator_cannot_rewrite_safely_is_refused(preset):
