@@ -10,10 +10,10 @@ both. The state machine ends the run there, the way a review hold ends it, and
 puts what the tracker needs to queue the next run in the execution output under
 ``rerun`` (:class:`RerunRequest`): the step, the profile, the overrides, the run
 kind, the resubmit token and where the routing record is. The overrides are
-model ids and numbers, which are not personal data; logs name their keys only. The workflow
-tracker reads it when the run has ended and queues the run that follows
-(:class:`RoutingRerunSender`), after its own write of the tracking row, so
-nothing the old run writes can overwrite the queued document.
+model ids and numbers, which are not personal data; logs name their keys only.
+The workflow tracker reads it when the run has ended and queues the run that
+follows (:class:`RoutingRerunSender`), after its own write of the tracking row,
+so nothing the old run writes can overwrite the queued document.
 
 The routing record (``review_queues.models.RoutedBy``) holds the values the
 routing rule read, which can be extracted values. It never travels through the

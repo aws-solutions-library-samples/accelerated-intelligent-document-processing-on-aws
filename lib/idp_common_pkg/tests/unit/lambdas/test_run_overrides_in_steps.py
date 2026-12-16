@@ -183,7 +183,7 @@ class TestTheExtractionStep:
 
 
 class TestSummarizationSwitchedOff:
-    """``summarization.enabled: false`` makes the step skip, as a profile with it off."""
+    """``summarization.enabled: false`` makes the step skip, as with it off."""
 
     @pytest.fixture
     def summarization(self, profile, monkeypatch):

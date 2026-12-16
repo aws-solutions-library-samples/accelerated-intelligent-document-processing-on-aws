@@ -164,7 +164,10 @@ def _owner(key: str) -> tuple[Any, str]:
 
 
 def _value_problem(entry: OverrideKey, value: Any) -> str:
-    """Why ``value`` cannot be ``entry``'s, as the end of a sentence; ``""`` if it can."""
+    """Why ``value`` cannot be ``entry``'s, as the end of a sentence.
+
+    ``""`` when it can.
+    """
     if entry.kind == KIND_MODEL:
         if not isinstance(value, str) or not value.strip():
             return "takes a model id"
@@ -213,7 +216,7 @@ def override_problem(
     *,
     model_choices: Optional[ModelChoices] = None,
 ) -> str:
-    """Why ``overrides`` cannot be applied to a run from ``start_at``; ``""`` if they can.
+    """Why ``overrides`` cannot apply to a run from ``start_at``; ``""`` if they can.
 
     Checked, in this order: that they map keys to values, at most
     :data:`MAX_OVERRIDES` of them; that each key is on the allowlist; that it

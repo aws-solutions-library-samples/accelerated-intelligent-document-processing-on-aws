@@ -740,11 +740,11 @@ def decide(
        live review a run of the same document left behind.
     6a. A ``run_from`` outcome answers ``rerun`` with the step, the profile and
        the overrides, and the record of the decision (``RoutedBy``), withdrawing
-       a live review the same way: the run ends, and the run that follows routes the document
-       again. On that run (kind ``routing_rerun``) and on the run after a review,
-       ``run_from`` outcomes are skipped (``without_run_from``). An outcome
-       ``rerun_check`` refuses places the document in the Default queue, with
-       the refusal in its reason (``rerun_unavailable``).
+       a live review the same way: the run ends, and the run that follows routes
+       the document again. On that run (kind ``routing_rerun``) and on the run
+       after a review, ``run_from`` outcomes are skipped (``without_run_from``).
+       An outcome ``rerun_check`` refuses places the document in the Default
+       queue, with the refusal in its reason (``rerun_unavailable``).
     7. A queue outcome places the document: in the named queue, or in the Default
        queue when that one is missing or disabled. A document whose review was
        just completed can be placed again, up to

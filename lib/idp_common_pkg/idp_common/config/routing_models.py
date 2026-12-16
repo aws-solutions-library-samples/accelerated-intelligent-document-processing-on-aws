@@ -6,8 +6,9 @@
 A routing table is an ordered list of routing rules. Each rule has conditions over
 routing inputs, a list of actions (send the document to a review queue, or run it
 again from a step under another profile, with settings overridden, or both; an
-empty list means no review) and a reason the reviewer reads. The table is evaluated once per run, after policy rule
-validation, and the first rule that matches wins.
+empty list means no review) and a reason the reviewer reads. The table is
+evaluated once per run, after policy rule validation, and the first rule that
+matches wins.
 
 **These models accept more than a saved profile may hold, on purpose.** A document
 is processed with the revision it is pinned to, and that revision must always
