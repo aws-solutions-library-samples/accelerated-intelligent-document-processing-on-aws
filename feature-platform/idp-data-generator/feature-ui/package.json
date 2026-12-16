@@ -22,6 +22,7 @@
     "vite": "^7.3.6"
   },
   "overrides": {
-    "fast-xml-parser@^5.0.0": "5.12.1"
+    "fast-xml-parser@^5.0.0": "5.12.1",
+    "semver@^6.0.0": "6.3.2"
   }
 }
