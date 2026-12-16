@@ -105,6 +105,9 @@ EXPECTED_HOST_SOURCES = {
     "nested/api-resolvers/template.yaml",
     "nested/bedrockkb/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
+    # The DMN engine, created whether workflows are on or off. It exports nothing:
+    # the workflows stack keeps the engine's export (WORKFLOWS_EXPORTS).
+    "nested/dmn-engine/template.yaml",
     # Created only when EnableWorkflows is true; discovered either way.
     "nested/workflows/template.yaml",
     NESTED_PLATFORM_TEMPLATE,

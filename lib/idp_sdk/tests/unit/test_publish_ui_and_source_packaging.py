@@ -1229,7 +1229,7 @@ def test_dmn_engine_zip_members_exclusions_and_upload(
 ):
     """The exact member list, under repository paths, and the bytes uploaded.
 
-    The workflows buildspec builds from ``nested/workflows/src/dmn_engine`` inside
+    The engine stack's buildspec builds from ``nested/workflows/src/dmn_engine`` inside
     the unpacked zip, so the archive names must keep the repository path; and a
     local ``mvn package`` leaves ``target/`` behind, which must not ship.
     """

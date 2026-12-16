@@ -56,7 +56,11 @@ import pytest
 from rich.console import Console
 
 from idp_sdk._core import publish as publish_mod
-from idp_sdk._core.publish import MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP, IDPPublisher
+from idp_sdk._core.publish import (
+    MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP,
+    WORKFLOWS_DMN_ENGINE_INPUTS_DEP,
+    IDPPublisher,
+)
 
 _BUCKET = "artifacts-bucket"
 _PREFIX = "idp"
@@ -71,6 +75,7 @@ _ALL_COMPONENTS = {
     "nested/api-resolvers",
     "nested/bedrockkb",
     "nested/multi-doc-discovery",
+    "nested/dmn-engine",
     "nested/workflows",
     "patterns/unified",
     "feature-platform/main-stack-extensions",
@@ -198,6 +203,7 @@ def _build_repo_tree(root):
         "nested/multi-doc-discovery/Dockerfile": "FROM scratch\n",
         "nested/multi-doc-discovery/requirements.txt": "boto3==1.40.0\n",
         "src/lambda/start_codebuild/index.py": "def h(): pass\n",
+        "nested/dmn-engine/template.yaml": "Resources: {}\n",
         "nested/workflows/template.yaml": "Resources: {}\n",
         "nested/workflows/src/engine_build/index.py": "def handler(e, c): pass\n",
         "nested/workflows/src/workflows_api/index.py": "def handler(e, c): pass\n",
@@ -807,6 +813,36 @@ def test_a_changed_container_build_input_rebuilds_multi_doc_discovery(
         "nested/multi-doc-discovery/requirements.txt",
         MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP,
     ]
+
+
+def test_a_changed_dmn_engine_source_rebuilds_the_engine_stack_alone(
+    monkeypatch, tmp_path
+):
+    """The engine's Maven source and its build handler belong to the engine stack.
+
+    Both stay in ``nested/workflows/src``, but the workflows stack only receives the
+    engine's ARN, so an edit to either rebuilds ``nested/dmn-engine`` and leaves
+    ``nested/workflows`` alone. The source edit moves the jar's BuildHash, which is
+    recorded as its own dependency so the source checksum need not see Java files.
+    """
+    monkeypatch.chdir(tmp_path)
+    _build_repo_tree(tmp_path)
+    seed = _publisher(capture=True)
+    seed.update_component_checksum(seed.get_components_needing_rebuild())
+
+    _write(tmp_path, "nested/workflows/src/dmn_engine/pom.xml", "<project></project>\n")
+    items = _publisher(capture=True).get_components_needing_rebuild()
+    assert {i["component"] for i in items} == {"nested/dmn-engine"}
+    assert items[0]["changed_dependencies"] == [WORKFLOWS_DMN_ENGINE_INPUTS_DEP]
+
+    seed.update_component_checksum(items)
+    _write(
+        tmp_path,
+        "nested/workflows/src/engine_build/index.py",
+        "def handler(e, c): return None\n",
+    )
+    items = _publisher(capture=True).get_components_needing_rebuild()
+    assert {i["component"] for i in items} == {"nested/dmn-engine"}
 
 
 def test_deleting_a_dependency_file_is_detected_as_a_change(monkeypatch, tmp_path):

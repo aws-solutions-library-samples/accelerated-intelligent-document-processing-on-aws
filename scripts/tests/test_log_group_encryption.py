@@ -146,7 +146,8 @@ CMK_TEMPLATES = [
     "patterns/unified/template.yaml",
     "nested/api-resolvers/template.yaml",
     "nested/multi-doc-discovery/template.yaml",
-    # Takes the main stack's key ARN as a mandatory parameter.
+    # Each takes the main stack's key ARN as a mandatory parameter.
+    "nested/dmn-engine/template.yaml",
     "nested/workflows/template.yaml",
 ]
 
