@@ -14,7 +14,7 @@
 // finalizing that item would overwrite edits made here. So does a document still
 // processing. Save needs the Admin or Author role, or a Reviewer holding the document's
 // legacy review; Process Changes needs an Admin, or the Reviewer who holds the document's
-// open review. A document processed in BDA mode keeps its page grouping. The server
+// open review. A document processed in Blueprint mode keeps its page grouping. The server
 // enforces all of these.
 import React, { useCallback } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
@@ -322,7 +322,7 @@ export const useDirectEditModel = ({ objectKey, initialSectionId = null, seed }:
   if (!processReason && saving) processReason = savingChanges;
 
   // From the document's own configuration, not the stack's `IDPPattern` (which names
-  // the one unified pattern for every document). In BDA mode the page grouping is not
+  // the one unified pattern for every document). In Blueprint mode the page grouping is not
   // offered: a BDA reprocess keeps the sections a document already has.
   const bdaMode = usesAwsBlueprints(mergedConfig);
 

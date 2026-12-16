@@ -54,7 +54,7 @@ describe('readRunPlan', () => {
   it('knows each skip flag by the step it skips', () => {
     expect([...plan({ skipAssessment: true }).skipped]).toEqual(['assessment']);
     expect([...plan({ skipPolicyRuleValidation: true }).skipped]).toEqual(['policy_rule_validation']);
-    // BDA mode has no assessment step: its flag skips nothing there.
+    // Blueprint mode has no assessment step: its flag skips nothing there.
     expect([...plan({ mode: 'bda', skipAssessment: true }).skipped]).toEqual([]);
     // Only true skips: a flag that is absent or not a boolean does not.
     expect([...plan({ skipSummarization: 'true', skipEvaluation: 1 }).skipped]).toEqual([]);
@@ -179,7 +179,7 @@ describe('skippedStepIds', () => {
     ]);
   });
 
-  it('uses the steps of BDA mode for a BDA run', () => {
+  it('uses the steps of Blueprint mode for a BDA run', () => {
     const started = plan({ mode: 'bda', startStep: 'summarization', skipPolicyRuleValidation: true });
 
     expect(skippedStepIds(started, entered('SummarizationStep'))).toEqual(['beginning', 'policy_rule_validation']);
@@ -202,7 +202,7 @@ describe('where a skipped step is shown', () => {
     expect(stepIndexOfState('ExtractionMergeStep', 'pipeline')).toBe(2);
     expect(stepIndexOfState('SummarizationStep', 'bda')).toBe(2);
     expect(stepIndexOfState('CheckRunPlan', 'pipeline')).toBe(-1);
-    // A Pipeline state is of no step of BDA mode.
+    // A Pipeline state is of no step of Blueprint mode.
     expect(stepIndexOfState('OCRStep', 'bda')).toBe(-1);
   });
 

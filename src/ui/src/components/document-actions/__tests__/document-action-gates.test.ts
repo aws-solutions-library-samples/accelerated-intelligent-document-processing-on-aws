@@ -4,7 +4,7 @@
 /**
  * When an offered document page action applies. What has to hold: each action is
  * disabled with the reason that applies first, in the order past version, review queue,
- * still processing, configuration loading, BDA mode, then its own availability; Summary
+ * still processing, configuration loading, Blueprint mode, then its own availability; Summary
  * on a past version ignores what the live document is doing; Edit Page Grouping is refused
  * for a legacy review in progress, and only it is; a Reviewer-only user may not change a
  * section's class once the review is finished, while it is processing, or on an
@@ -129,14 +129,14 @@ describe('the situational reasons, first match wins', () => {
     },
   );
 
-  it('the reprocessing dialogs: processing wins over configuration, which wins over BDA mode', () => {
+  it('the reprocessing dialogs: processing wins over configuration, which wins over Blueprint mode', () => {
     for (const action of ['reextract', 'page-text', 'reset-class'] as DocumentActionId[]) {
       expect(reason(action, { doc: { objectStatus: 'RUNNING' }, configLoading: true, bdaMode: true })).toBe(PROCESSING_REASON);
       expect(reason(action, { configLoading: true, bdaMode: true })).toBe(CONFIG_LOADING_REASON);
     }
   });
 
-  it('refuses Edit Page Grouping in BDA mode with its own reason, after configuration loading', () => {
+  it('refuses Edit Page Grouping in Blueprint mode with its own reason, after configuration loading', () => {
     expect(reason('regroup', B)).toBe(BDA_REGROUP_REASON);
     expect(reason('regroup', { configLoading: true, bdaMode: true })).toBe(CONFIG_LOADING_REASON);
   });
@@ -283,7 +283,7 @@ describe('the processChanges actions for a caller who is not an Admin (the serve
     for (const action of PROCESS_ACTIONS) expect(reason(action, { doc: { ...open, hitlReviewOwner: 'someone' } }), action).toBeUndefined();
   });
 
-  it('comes after BDA mode, and does not touch Edit Page Grouping, which is not processChanges', () => {
+  it('comes after Blueprint mode, and does not touch Edit Page Grouping, which is not processChanges', () => {
     expect(reason('reextract', { roles: REVIEWER, ...B })).toBe(BDA_REPROCESS_REASON);
     expect(reason('regroup', { roles: REVIEWER })).toBeUndefined();
   });

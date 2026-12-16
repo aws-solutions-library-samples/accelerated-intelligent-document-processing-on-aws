@@ -687,12 +687,13 @@ class TestRuntimeOnTextractInsights:
 
         client = MagicMock()
         client.get_document_insights.side_effect = [
+            {"Status": "QUEUED"},
             {"Status": "IN_PROGRESS"},
             {"Status": "SUCCEEDED"},
         ]
         monkeypatch.setattr(runtime.time, "sleep", lambda s: None)
         self._runtime(monkeypatch, client).wait_data_automation_invocation("arn:job")
-        assert client.get_document_insights.call_count == 2
+        assert client.get_document_insights.call_count == 3
 
     def test_a_finished_job_reports_its_output_folder(self, monkeypatch):
         client = MagicMock()

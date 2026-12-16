@@ -2186,7 +2186,7 @@ def _validate_page_order(validated: Any, result: Dict[str, Any]) -> None:
 
     The page numbers are read from the OCR text classification already has, so the
     setting does nothing with no OCR text (``ocr.backend: none``) and nothing in
-    BDA mode, where the pipeline's classification step does not run. Neither is
+    Blueprint mode, where the pipeline's classification step does not run. Neither is
     an error: the documents are still classified, in scan order. The first case
     also records a ``classification_page_order_not_applied`` warning on every
     multi-page document, which is the cost worth knowing before saving it.

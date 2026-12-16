@@ -11,7 +11,7 @@ export type ConfigurationActionId = 'activate' | 'delete' | 'bda-sync' | 'genera
 
 export const CONFIGURATION_ACTIONS: Record<ConfigurationActionId, { operations: readonly string[]; flag: 'canWrite' | 'canDeleteConfig' }> =
   {
-    // Activate on the Configuration Profiles list; a profile in BDA mode is synced to BDA first.
+    // Activate on the Configuration Profiles list; a profile in Blueprint mode is synced to BDA first.
     activate: { operations: ['setActiveVersion', 'syncBlueprints'], flag: 'canWrite' },
     // Delete Selected on the Configuration Profiles list.
     delete: { operations: ['deleteConfigVersion'], flag: 'canDeleteConfig' },

@@ -117,7 +117,11 @@ as `OCR/textract-insights/documents-extraction`, priced at the Extraction rate.
 
 The stack creates the project when it deploys. Where Textract Insights is not
 available to the account in the stack's Region, the stack still deploys, and a
-profile that selects this backend fails its pages with a message saying so. The
+profile that selects this backend fails its pages with a message saying so. Once the
+account has access, a stack update does not create the project by itself, because
+the resource runs again only when its properties change: set
+`ocr.textract_insights_project_arn` to a project you create, or deploy a release
+that changes the resource. The
 module README, [`idp_common/ocr`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/ocr/README.md),
 describes how a page is processed.
 

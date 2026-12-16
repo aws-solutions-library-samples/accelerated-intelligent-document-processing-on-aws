@@ -2949,7 +2949,7 @@ def reprocess(
     optional step out: its existing output is kept.
 
     Not every step exists in both processing modes: 'assessment' is a Pipeline
-    mode step, and in BDA mode 'classification' and 'extraction' mean the
+    mode step, and in Blueprint mode 'classification' and 'extraction' mean the
     beginning.
 
     Document ID Format: Use the S3 key format (e.g., "batch-id/document.pdf")
@@ -3178,7 +3178,7 @@ def rerun_inference(
 
 
 def _mode_name(mode: str) -> str:
-    return "BDA mode" if mode == run_steps.BDA else "Pipeline mode"
+    return "Blueprint mode" if mode == run_steps.BDA else "Pipeline mode"
 
 
 def _print_cleared_and_kept(

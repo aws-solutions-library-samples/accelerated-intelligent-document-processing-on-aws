@@ -455,7 +455,7 @@ def _send_back(c, args):
     authorised the reviewer, who need not be allowed to reprocess documents.
 
     The call names no step. The reprocess service starts a sent-back run at
-    classification (the beginning in BDA mode).
+    classification (the beginning in Blueprint mode).
     """
     a = SendBackArgs.model_validate(args)
     item = _SERVICE.authorize_send_back(c, a.object_key, a.cycle_id)

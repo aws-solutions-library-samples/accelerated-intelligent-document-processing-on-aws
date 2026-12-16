@@ -1876,7 +1876,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
-      Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
+      Sends a document in review back to be processed again, starting at classification (the beginning in Blueprint mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
   skipReviewItem:
     groups: [Admin]
     kind: mutation

@@ -590,7 +590,7 @@ _BDA_MODE_MESSAGE = (
 
 
 def _assert_not_a_bda_structural_edit(document, modified_sections, modified_pages):
-    """Refuse a section or page change to a document that would reprocess in BDA mode.
+    """Refuse a section or page change to a document that would reprocess in Blueprint mode.
 
     A BDA run keeps the sections a document already has (the workflow skips Bedrock
     Data Automation when any section exists), and this handler clears each changed
@@ -598,7 +598,7 @@ def _assert_not_a_bda_structural_edit(document, modified_sections, modified_page
     regenerates it, so the change would lose those values. Applies to every caller,
     Admin included: it is about what the run can do, not who asked.
 
-    Stated as a capability rather than a list of edit kinds: in BDA mode this
+    Stated as a capability rather than a list of edit kinds: in Blueprint mode this
     operation changes no section and no page. Any entry in either list is refused,
     and an empty request — field values already saved, reprocessed for evaluation
     and summarization — is unaffected.
@@ -852,7 +852,7 @@ def update_document_sections(event):
 
     In a review, the run that follows its completion extracts again the sections the
     regroup added or whose pages it changed. A BDA run cannot, so a document that is
-    processed in BDA mode is not regrouped in a review. The drafts of the sections a
+    processed in Blueprint mode is not regrouped in a review. The drafts of the sections a
     regroup removes are deleted once the grouping is saved, so a section that is later
     given one of their ids starts with no corrections.
     """

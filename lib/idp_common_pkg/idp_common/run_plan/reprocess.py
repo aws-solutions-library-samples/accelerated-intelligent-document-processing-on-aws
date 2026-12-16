@@ -354,7 +354,7 @@ class ReprocessService:
         a restart of a failed run keep the revision the document is pinned to.
 
         A send-back has one start, whatever ``start`` says: classification
-        (``SEND_BACK_START``), which is the beginning in BDA mode. A document
+        (``SEND_BACK_START``), which is the beginning in Blueprint mode. A document
         that lacks what that start reads is sent back to the beginning.
 
         Raises:

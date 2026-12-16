@@ -106,7 +106,7 @@ _SECTION_CHANGES = [
     ),
     pytest.param(
         # An entry naming no change at all is still refused: the rule is that this
-        # operation changes no section and no page in BDA mode, not a list of kinds.
+        # operation changes no section and no page in Blueprint mode, not a list of kinds.
         {"modifiedSections": [], "modifiedPages": [{"pageId": 1}]},
         id="page-entry-without-a-flag",
     ),

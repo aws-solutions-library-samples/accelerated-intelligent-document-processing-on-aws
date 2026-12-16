@@ -1852,7 +1852,7 @@ def test_postprocessing_hook_sees_hitl_status(monkeypatch):
 # Hooks registered at a point the chosen processing branch never reaches (#982).
 #
 # `postOcr`, `postClassification` and `postExtraction` are states on the Pipeline
-# branch only, so in BDA mode the dispatcher is never invoked for them: the hook
+# branch only, so in Blueprint mode the dispatcher is never invoked for them: the hook
 # does not run, its `onError: fail` policy does not gate, and NOTHING appears in
 # the execution history, because the component that would report it was never
 # called. The `preprocessing` invocation runs ahead of the routing Choice in both

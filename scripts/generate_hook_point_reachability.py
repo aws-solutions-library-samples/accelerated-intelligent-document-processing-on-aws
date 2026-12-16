@@ -193,7 +193,7 @@ def _is_bda_rule(choice: dict[str, Any]) -> bool:
     The COMPARATOR and its value are part of the match, not just the variable.
     Matching on the variable alone would read an inverted router
     (`BooleanEquals: false -> OCRStep`) as "this rule is the BDA branch", label the
-    Pipeline branch "bda", and hand the BDA mode all seven hook points — silently
+    Pipeline branch "bda", and hand the Blueprint mode all seven hook points — silently
     reopening #982 with a green generator.
     """
     return (
@@ -206,9 +206,9 @@ def find_router(states: dict[str, Any]) -> str:
     """The one Choice state that routes on `use_aws_blueprints` being true.
 
     Uniqueness is asserted, not assumed. Taking the first match would let a SECOND
-    such Choice — "run this extra step only in BDA mode" is a plausible edit — be
+    such Choice — "run this extra step only in Blueprint mode" is a plausible edit — be
     adopted as the router if it happened to be ordered first, and its two sides are
-    not the processing-mode branches: the table would then hand BDA mode the three
+    not the processing-mode branches: the table would then hand Blueprint mode the three
     step-specific points and reopen #982 by a different door than the comparator
     check closes.
     """

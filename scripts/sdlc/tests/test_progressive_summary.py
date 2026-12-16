@@ -64,7 +64,7 @@ def _stub_suite(
         "PARALLEL_TEST_STEPS",
         [
             (mk(parallel_ok), "Step 3", "Default config", "d"),
-            (mk(parallel_ok), "Step 4", "BDA mode", "b"),
+            (mk(parallel_ok), "Step 4", "Blueprint mode", "b"),
         ],
     )
     monkeypatch.setattr(
@@ -100,10 +100,10 @@ def test_progress_cb_fires_progressively(cbd, monkeypatch):
         snap
         for snap in snapshots
         if snap["Step 3: Default config"] != "cancelled"
-        and snap["Step 4: BDA mode"] != "cancelled"
+        and snap["Step 4: Blueprint mode"] != "cancelled"
     )
     assert first["Step 3: Default config"] == "passed"
-    assert first["Step 4: BDA mode"] == "passed"
+    assert first["Step 4: Blueprint mode"] == "passed"
     assert first["Step 11: test-compare"] == "cancelled"
     assert first["Step 12: API RBAC"] == "cancelled"
     # Last snapshot: everything passed.
@@ -153,7 +153,7 @@ def test_a_parallel_failure_does_not_stop_the_other_steps(cbd, monkeypatch):
         "PARALLEL_TEST_STEPS",
         [
             (lambda s: {"success": False, "error": "boom"}, "Step 3", "Default config", "d"),
-            (lambda s: {"success": True}, "Step 4", "BDA mode", "b"),
+            (lambda s: {"success": True}, "Step 4", "Blueprint mode", "b"),
         ],
     )
 
@@ -163,7 +163,7 @@ def test_a_parallel_failure_does_not_stop_the_other_steps(cbd, monkeypatch):
     assert result["success"] is False
     assert result["failure_type"] == "test"
     assert statuses["Step 3: Default config"] == "failed"
-    assert statuses["Step 4: BDA mode"] == "passed"
+    assert statuses["Step 4: Blueprint mode"] == "passed"
     assert statuses["Step 11: test-compare"] == "passed"
     assert statuses["Step 12: API RBAC"] == "passed"
     assert not cbd.ABORT_TESTS.is_set()
@@ -189,7 +189,7 @@ def test_every_failure_is_named_in_the_error(cbd, monkeypatch):
     statuses = {k: v["status"] for k, v in result["step_results"].items()}
     for key in (
         "Step 3: Default config",
-        "Step 4: BDA mode",
+        "Step 4: Blueprint mode",
         "Step 11: test-compare",
         "Step 12: API RBAC",
     ):
@@ -370,7 +370,7 @@ def test_a_wedged_step_is_failed_at_the_deadline_and_the_suite_aborts(
             (
                 lambda s: release.wait(30) or {"success": True},
                 "Step 4",
-                "BDA mode",
+                "Blueprint mode",
                 "b",
             ),
         ],
@@ -393,8 +393,8 @@ def test_a_wedged_step_is_failed_at_the_deadline_and_the_suite_aborts(
         statuses = {k: v["status"] for k, v in result["step_results"].items()}
         assert result["success"] is False
         assert statuses["Step 3: Default config"] == "passed"
-        assert statuses["Step 4: BDA mode"] == "failed"
-        assert "deadline" in result["step_results"]["Step 4: BDA mode"]["error"]
+        assert statuses["Step 4: Blueprint mode"] == "failed"
+        assert "deadline" in result["step_results"]["Step 4: Blueprint mode"]["error"]
         assert cbd.ABORT_TESTS.is_set() and killed
         # The pool's abandoned thread may still be on the stack.
         assert sequential_ran == []
@@ -485,7 +485,7 @@ def test_a_verdict_finished_at_the_deadline_is_kept(cbd, monkeypatch):
         "PARALLEL_TEST_STEPS",
         [
             (lambda s: {"success": False, "error": "real"}, "Step 3", "Default", "d"),
-            (lambda s: {"success": True}, "Step 4", "BDA mode", "b"),
+            (lambda s: {"success": True}, "Step 4", "Blueprint mode", "b"),
         ],
     )
 
@@ -499,7 +499,7 @@ def test_a_verdict_finished_at_the_deadline_is_kept(cbd, monkeypatch):
 
     rows = result["step_results"]
     assert rows["Step 3: Default"] == {"status": "failed", "error": "real"}
-    assert rows["Step 4: BDA mode"]["status"] == "passed"
+    assert rows["Step 4: Blueprint mode"]["status"] == "passed"
     assert "Step 3: Default failed: real" in result["error"]
 
 
@@ -514,7 +514,7 @@ def test_each_parallel_verdict_is_published_as_it_lands(cbd, monkeypatch):
 
     cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t", progress_cb=cb)
 
-    pool = ("Step 3: Default config", "Step 4: BDA mode")
+    pool = ("Step 3: Default config", "Step 4: Blueprint mode")
     # One snapshot with exactly one pool step recorded, before the second lands.
     assert any(
         sum(snap[name] != "cancelled" for name in pool) == 1 for snap in snapshots

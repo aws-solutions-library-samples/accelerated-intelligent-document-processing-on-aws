@@ -1284,7 +1284,7 @@ const CapacityPlanningLayout = () => {
 
   // Capacity planning sizes the pipeline (Textract + Bedrock) only. Every stack
   // deploys the unified pattern, and the calculator's API names the pipeline
-  // `PATTERN-2`; BDA mode is not supported (see the BDA alert below).
+  // `PATTERN-2`; Blueprint mode is not supported (see the BDA alert below).
   const getDeployedPattern = () => {
     if (deploymentSettings?.IDPPattern && String(deploymentSettings.IDPPattern).split(' ')[0].toLowerCase() === 'unified') {
       return 'PATTERN-2';

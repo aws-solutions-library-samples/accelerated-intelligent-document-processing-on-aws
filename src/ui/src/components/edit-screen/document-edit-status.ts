@@ -63,7 +63,7 @@ export const NO_SUMMARY_REASON = String(documentEditStatusMessages.noSummary.def
 export const NO_SECTIONS_REASON = String(documentEditStatusMessages.noSections.defaultMessage);
 
 /**
- * Why Edit Page Grouping is not offered in BDA mode. A BDA reprocess keeps the sections a
+ * Why Edit Page Grouping is not offered in Blueprint mode. A BDA reprocess keeps the sections a
  * document already has, so a structural change is not carried through it.
  */
 export const BDA_REGROUP_REASON = String(documentEditStatusMessages.bdaRegroup.defaultMessage);

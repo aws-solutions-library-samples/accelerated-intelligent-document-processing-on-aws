@@ -57,7 +57,7 @@ const PIPELINE: PlannedRun = {
   ],
 };
 
-/** A send-back in BDA mode: everything runs again, and no section is named. */
+/** A send-back in Blueprint mode: everything runs again, and no section is named. */
 const BDA: PlannedRun = {
   mode: 'bda',
   startStep: 'beginning',
@@ -172,7 +172,7 @@ describe('a plan', () => {
     );
   });
 
-  it('names the first step for its mode: OCR in Pipeline mode, the beginning in BDA mode', () => {
+  it('names the first step for its mode: OCR in Pipeline mode, the beginning in Blueprint mode', () => {
     const pipeline = show({ plan: { ...PIPELINE, startStep: 'beginning' } });
     expect(pipeline.container.textContent).toContain('Starts at OCR (beginning)');
     expect(rows(pipeline.wrapper)[0][0]).toBe('OCR (beginning)');

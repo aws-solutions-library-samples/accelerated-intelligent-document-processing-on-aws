@@ -5,7 +5,7 @@
 Unit tests for `BDABlueprintCreator`, the client wrapper that creates and maintains
 the Bedrock Data Automation blueprints a BDA-mode deployment extracts against.
 
-A blueprint *is* the extraction contract in BDA mode: the project's
+A blueprint *is* the extraction contract in Blueprint mode: the project's
 `customOutputConfiguration.blueprints` list decides which document types are
 recognised and what fields come back. So the failures that matter here are not crashes
 but **quiet wrong writes to that list** — a blueprint dropped from it, a stage or

@@ -7,7 +7,7 @@
 ``nan < threshold`` is False, so a NaN score compared directly raised no alert
 and never routed to review. Every fixture here is produced by the reader the
 production path uses on that input — ``json.loads`` of the model's response in
-Pipeline mode, ``download_json`` of the BDA result in BDA mode — rather than by
+Pipeline mode, ``download_json`` of the BDA result in Blueprint mode — rather than by
 writing ``float("nan")`` into a dict, so the tests also pin that the value
 actually survives the reader.
 """

@@ -256,7 +256,7 @@ def default_extraction_configuration() -> Dict[str, Any]:
     """The standard output an IDP project asks for.
 
     The same as the BDA projects IDP creates: page and element granularity with
-    Markdown text, which is what BDA mode's results step reads to build page
+    Markdown text, which is what Blueprint mode's results step reads to build page
     text, and no bounding boxes on the standard output. Field geometry and
     confidence in the custom output do not depend on these settings. Asking for
     words, lines and bounding boxes as well made each page's standard output

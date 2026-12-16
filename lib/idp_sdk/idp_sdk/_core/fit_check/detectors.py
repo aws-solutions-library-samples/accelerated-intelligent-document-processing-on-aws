@@ -185,7 +185,7 @@ def _latin_only_ocr(config: Dict[str, Any]) -> Optional[str]:
     """A description of the OCR configuration when it reads Latin script only."""
     if _blueprint_mode(config):
         return (
-            "BDA mode, whose listed languages are all written in the Latin script "
+            "Blueprint mode, whose listed languages are all written in the Latin script "
             "and which does not read vertical text"
         )
     if (config.get("ocr_backend") or "textract") != "textract":

@@ -1474,7 +1474,7 @@ def start_workflow(
         )
         mode = ProcessingMode(PIPELINE, None, None, False)
 
-    # A profile that selects BDA mode with no BDA project linked runs in pipeline
+    # A profile that selects Blueprint mode with no BDA project linked runs in pipeline
     # mode and completes normally, so record that on the document, where the
     # Document Details panel shows it, rather than only in this function's log.
     # Before serializing, so the steps that write the document carry it.

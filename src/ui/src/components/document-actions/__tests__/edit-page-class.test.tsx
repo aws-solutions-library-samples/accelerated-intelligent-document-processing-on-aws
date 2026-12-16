@@ -12,7 +12,7 @@
  * sends updateDocumentSections before processChanges with exactly those sections; a
  * re-extract that fails after the save is reported with Re-extract again, which sends
  * processChanges only; and it is unavailable, with its reason, for a pure reorder, for a
- * changed section with no class, in BDA mode, and for a document in a review queue.
+ * changed section with no class, in Blueprint mode, and for a document in a review queue.
  */
 
 import React from 'react';
@@ -337,7 +337,7 @@ describe('Edit Page Grouping › Save and Re-extract', () => {
     expect(board().secondarySave.disabledReason(withNew)).toBe(reextractNoClassReason(['3']));
   });
 
-  it('is not reachable in BDA mode: Edit Page Grouping itself is disabled there', () => {
+  it('is not reachable in Blueprint mode: Edit Page Grouping itself is disabled there', () => {
     state.config = { mergedConfig: { use_bda: 'true', classes: [] }, loading: false };
     renderPanel();
     expect(moreItem('Edit Page Grouping')).toEqual({ text: 'Edit Page Grouping', disabled: true, disabledReason: BDA_REGROUP_REASON });

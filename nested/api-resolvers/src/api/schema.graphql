@@ -3209,7 +3209,7 @@ type Mutation {
       cognito_groups: ["Admin", "Annotator", "Reviewer"]
     )
   # Sends a document in review back to be processed again. The run starts at
-  # classification (the beginning in BDA mode). The review is withdrawn and its
+  # classification (the beginning in Blueprint mode). The review is withdrawn and its
   # corrections are not kept. For the holder of the item, and for an Admin on an
   # item that is open or assigned.
   sendBackReviewItem(objectKey: String!, cycleId: String!, reviewNote: String): ReprocessDocumentResult!

@@ -4,7 +4,7 @@
 /**
  * The configuration page used to hide the Policy Schema tab, and switch on the BDA
  * actions, for a deployment whose pattern setting named the first of the three separate
- * patterns. Those patterns are gone (processing is one pattern, in BDA mode or Pipeline
+ * patterns. Those patterns are gone (processing is one pattern, in Blueprint mode or Pipeline
  * mode), so the check could never be true and was removed. This guards the removal: the
  * page's source names that pattern nowhere.
  */

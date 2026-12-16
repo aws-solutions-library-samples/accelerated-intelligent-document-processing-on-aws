@@ -92,7 +92,7 @@ Parameters:
     MaxValue: 86400
     Description: >-
       Maximum seconds the BDA step waits for its asynchronous completion
-      callback before failing the execution. Only affects BDA mode
+      callback before failing the execution. Only affects Blueprint mode
       (use_aws_blueprints: true). The BDA step uses waitForTaskToken, so it blocks until an
       external SendTaskSuccess/SendTaskFailure arrives; without a bound, any
       break in that path (BDA job stuck, task token lost, a dropped EventBridge

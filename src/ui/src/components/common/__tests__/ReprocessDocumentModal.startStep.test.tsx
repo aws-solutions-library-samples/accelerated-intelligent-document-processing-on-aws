@@ -117,7 +117,7 @@ describe('the steps offered', () => {
     expect(step('beginning').findLabel().getElement().textContent).toBe('OCR (beginning)');
   });
 
-  it('are BDA mode’s when every document is in BDA mode', async () => {
+  it('are Blueprint mode’s when every document is in Blueprint mode', async () => {
     getReprocessOptions.mockImplementation(async (keys: string[]) => keys.map((key) => answer(key, 'bda')));
     open(TWO);
     await loaded();

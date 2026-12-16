@@ -67,7 +67,7 @@ _FIRST_STEP = [
     ("evaluation", PIPELINE, "evaluation"),
     ("beginning", BDA, "beginning"),
     ("ocr", BDA, "beginning"),
-    # One call does these in BDA mode, so they are the beginning.
+    # One call does these in Blueprint mode, so they are the beginning.
     ("classification", BDA, "beginning"),
     ("extraction", BDA, "beginning"),
     ("policy_rule_validation", BDA, "policy_rule_validation"),
@@ -639,7 +639,7 @@ class TestDescribeStart:
         assert description.left_out == []
 
     def test_a_step_the_mode_does_not_have_is_refused(self):
-        with pytest.raises(StepNotInMode, match="BDA mode"):
+        with pytest.raises(StepNotInMode, match="Blueprint mode"):
             describe_start("assessment", BDA)
 
     @pytest.mark.parametrize(

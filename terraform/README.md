@@ -878,8 +878,8 @@ Terraform invokes it synchronously), `CKV_AWS_117` (not in a VPC), `CKV_AWS_173`
 name), and its bucket's `CKV_AWS_21` (no versioning, as every object is regenerated
 or consumed once). The baseline gives each reason in full.
 
-The one softer entry is `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole`.
-It is not a translation difference: checkov evaluates the CloudFormation policy's
+The two softer entries are `CKV_AWS_290` on `PATTERNSTACK/BDAOCRProjectFunctionRole` and
+on `PATTERNSTACK/TextractInsightsOCRProjectFunctionRole`. Neither is a translation difference: checkov evaluates the CloudFormation policy's
 `!If [DeployInVPC, ...]` at its default and drops the statement, while the Terraform
 side holds the same statement in a policy whose `count` checkov does not evaluate.
 

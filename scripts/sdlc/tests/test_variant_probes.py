@@ -1137,7 +1137,7 @@ def test_consolidated_summary_pass(cbd):
         "success": True,
         "step_results": {
             "Step 3: Default config": {"status": "passed", "error": ""},
-            "Step 4: BDA mode": {"status": "passed", "error": ""},
+            "Step 4: Blueprint mode": {"status": "passed", "error": ""},
         },
     }
     probes = [

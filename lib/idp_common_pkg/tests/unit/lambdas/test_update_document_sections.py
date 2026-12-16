@@ -991,7 +991,7 @@ class TestRegroupInReview:
         store.get_item.assert_not_called()
         service.update_document.assert_not_called()
 
-    # ----- a document processed in BDA mode ------------------------------------
+    # ----- a document processed in Blueprint mode ------------------------------------
 
     def test_a_bda_document_in_review_is_refused_with_the_bda_message(
         self, resolver, routing

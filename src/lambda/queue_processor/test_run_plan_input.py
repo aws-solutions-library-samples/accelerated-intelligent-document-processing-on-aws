@@ -244,7 +244,7 @@ class TestTheModeTheRunTakes:
         index_module,  # noqa: F811
         monkeypatch,
     ):
-        """The plan was built for pipeline mode and the run takes BDA mode, which
+        """The plan was built for pipeline mode and the run takes Blueprint mode, which
         has no assessment step. The run starts at the beginning, with a WARNING
         and a metric an operator can alarm on."""
         _configuration(index_module, monkeypatch, use_aws_blueprints=True)
@@ -313,7 +313,7 @@ class TestTheModeTheRunTakes:
         monkeypatch,
     ):
         """A document resubmitted after its profile was synced to BDA arrives
-        carrying the previous run's warning; this run took BDA mode, so it goes."""
+        carrying the previous run's warning; this run took Blueprint mode, so it goes."""
         _configuration(index_module, monkeypatch, use_aws_blueprints=True)
         index_module._doc.processing_issues = [bda_fallback_issue("default")]
 

@@ -1935,7 +1935,7 @@ def test_step3_default_config(stack_name):
 
 def test_step4_bda_mode(stack_name):
     """Step 4: Upload and test BDA config (sync without activation for parallel execution)"""
-    print("Step 4: Testing with BDA mode...")
+    print("Step 4: Testing with Blueprint mode...")
     config_version = "test-bda"
     config_path = "config_library/unified/lending-package-sample/config.yaml"
 
@@ -5069,7 +5069,12 @@ PARALLEL_TEST_STEPS = [
         "Default config",
         "Default config inference (Pipeline mode)",
     ),
-    (test_step4_bda_mode, "Step 4", "BDA mode", "BDA mode config and inference"),
+    (
+        test_step4_bda_mode,
+        "Step 4",
+        "Blueprint mode",
+        "Blueprint mode config and inference",
+    ),
     (
         test_step18_textract_insights_blueprint_mode,
         "Step 18",

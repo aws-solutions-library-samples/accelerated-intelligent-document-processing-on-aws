@@ -27,16 +27,16 @@ use_aws_blueprints: true
 # project belongs to.
 blueprint_service: bedrock-data-automation
 
-# Only inherit modules relevant to BDA mode
+# Only inherit modules relevant to Blueprint mode
 # Note: base-ocr, base-classification, base-extraction are NOT inherited.
 # base-confidence.yaml + base-geometry.yaml are the v0.6 homes of what was formerly
 # one assessment module: per-field confidence moved to `extraction.confidence`,
 # bounding-box geometry to `extraction.geometry`, and the HITL knobs to top-level
-# `hitl`. Both are inherited here — as they are in base.yaml — so BDA mode keeps
+# `hitl`. Both are inherited here — as they are in base.yaml — so Blueprint mode keeps
 # the confidence/geometry/HITL defaults it carried before that split. They
 # contribute only the `confidence` and `geometry` sub-sections of `extraction`,
 # never the LLM extraction settings BDA does not use.
-# base-routing.yaml is the review routing table, which is evaluated in BDA mode
+# base-routing.yaml is the review routing table, which is evaluated in Blueprint mode
 # as it is in Pipeline mode.
 _inherits:
   - base-notes.yaml

@@ -43,7 +43,7 @@ A registration is also checked against the hook points the target
 configuration's processing mode actually reaches — see :func:`_check_reachability`
 and hook_point_reachability.py, which is generated from the state machine
 definition. `postOcr`, `postClassification` and `postExtraction` do not exist in
-BDA mode, and a hook registered there with `onError: fail` is refused rather than
+Blueprint mode, and a hook registered there with `onError: fail` is refused rather than
 accepted as a gate that cannot gate (#982).
 """
 

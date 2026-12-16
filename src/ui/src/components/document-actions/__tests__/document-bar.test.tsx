@@ -437,7 +437,7 @@ describe('Troubleshoot', () => {
   });
 });
 
-describe('BDA mode, read from the document’s own configuration', () => {
+describe('Blueprint mode, read from the document’s own configuration', () => {
   const reasons = () =>
     Object.fromEntries(
       detailBar

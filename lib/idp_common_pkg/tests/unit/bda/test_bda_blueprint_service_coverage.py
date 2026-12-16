@@ -6,7 +6,7 @@ Unit tests for the parts of `BlueprintService` that decide what a BDA-mode
 deployment can extract: project lifecycle, blueprint retrieval, the IDP↔BDA schema
 transforms, and the three write paths that add, replace or delete blueprints.
 
-A blueprint *is* the extraction contract in BDA mode — the project's
+A blueprint *is* the extraction contract in Blueprint mode — the project's
 `customOutputConfiguration.blueprints` list decides which document types are
 recognised and which fields come back — and this service is what writes that list. So
 almost nothing here fails loudly. A definition dropped from a schema, a `$ref` left

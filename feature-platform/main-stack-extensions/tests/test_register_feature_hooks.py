@@ -457,7 +457,7 @@ _OCR_POINT_HOOK = {
 
 
 def _seed_bda_active(version: str = "zz-bda-v1", use_aws_blueprints=True) -> None:
-    """An ACTIVE config row in BDA mode.
+    """An ACTIVE config row in Blueprint mode.
 
     `use_aws_blueprints` is parameterised because config values are written STRINGIFIED into
     DynamoDB, so `"true"` is as ordinary as `True` and both must be understood.

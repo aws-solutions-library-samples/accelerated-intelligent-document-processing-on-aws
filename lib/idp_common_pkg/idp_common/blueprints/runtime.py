@@ -21,6 +21,12 @@ from idp_common.ocr.bda_ocr import build_profile_arn
 
 logger = logging.getLogger(__name__)
 
+#: Textract Insights job statuses that are not final, the same set the Blueprint mode
+#: completion function ignores (patterns/unified/src/bda_completion_function).
+_TEXTRACT_NON_TERMINAL_STATUSES = frozenset(
+    {"IN_PROGRESS", "STARTED", "CREATED", "QUEUED"}
+)
+
 
 class BlueprintRuntime:
     def __init__(
@@ -119,11 +125,14 @@ class BlueprintRuntime:
     def wait_data_automation_invocation(self, invocationArn: str, sleep_seconds=10):
         # Poll for job status until completion
         if self._is_textract_insights:
+            # The statuses the completion function also treats as not yet final.
             while (
-                self._textract_client.get_document_insights(JobArn=invocationArn)[
-                    "Status"
-                ]
-                == "IN_PROGRESS"
+                str(
+                    self._textract_client.get_document_insights(JobArn=invocationArn)[
+                        "Status"
+                    ]
+                ).upper()
+                in _TEXTRACT_NON_TERMINAL_STATUSES
             ):
                 time.sleep(sleep_seconds)
             return

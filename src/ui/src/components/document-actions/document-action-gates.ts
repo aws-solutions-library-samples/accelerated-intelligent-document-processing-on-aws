@@ -13,7 +13,7 @@
 // An action that is offered but does not apply now is disabled with its reason. The
 // reasons are checked in one order and the first that applies wins: a past version is
 // being viewed (H), the document is in a review queue (Q), it is still processing (P),
-// its configuration is loading (C), it is in BDA mode (B), then the action's own
+// its configuration is loading (C), it is in Blueprint mode (B), then the action's own
 // availability. The actions that call processChanges are, for a caller who is not an
 // Admin, also refused unless the caller holds the document's open review (O), as the
 // server refuses them.
@@ -172,7 +172,7 @@ export type DocumentActionGates = Record<DocumentActionId, ActionGate> & {
   editInQueue: boolean;
   /** Whether Edit Page Grouping may change a section's class (a Reviewer-only user's lock). */
   canChangeClass: boolean;
-  /** Why Save and Re-extract can't run now (configuration, BDA mode, the review owner rule), for the board. */
+  /** Why Save and Re-extract can't run now (configuration, Blueprint mode, the review owner rule), for the board. */
   reextractBlockedReason?: string;
 };
 

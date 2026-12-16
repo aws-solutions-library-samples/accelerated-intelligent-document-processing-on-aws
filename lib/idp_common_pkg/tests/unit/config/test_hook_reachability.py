@@ -175,7 +175,7 @@ def test_update_mutation_saves_a_reachable_gating_registration():
 # `handle_update_custom_configuration` merges a DELTA onto the stored config, and
 # three of its five callers are BDA blueprint↔class synchronisation
 # (`idp_common.blueprints.service`), which sends `{"classes": [...]}`, runs
-# only in BDA mode, and swallows exceptions. An unscoped check would refuse those
+# only in Blueprint mode, and swallows exceptions. An unscoped check would refuse those
 # over a hook they never mentioned and the classes would silently not sync — the
 # same fail-open shape one layer up. It would also refuse an operator's unrelated
 # save because of a hook that was already stored.
@@ -201,7 +201,7 @@ def test_a_delta_that_writes_the_hook_is_refused():
 
 
 def test_a_delta_that_flips_the_mode_is_refused():
-    """Turning BDA mode on is what makes an already-stored hook inert, so the
+    """Turning Blueprint mode on is what makes an already-stored hook inert, so the
     write that does it is exactly the one that must be told."""
     with pytest.raises(InertGatingHookError):
         ConfigurationManager._reject_inert_gating_hooks(

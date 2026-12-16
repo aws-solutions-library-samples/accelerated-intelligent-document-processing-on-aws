@@ -288,9 +288,9 @@ class TestSchemaAwareEnrichment:
 class TestBDASectionClassConfidence:
     """BDA's matched-blueprint confidence is the section's class confidence.
 
-    In BDA mode the matched blueprint is what decides the section's class, and
+    In Blueprint mode the matched blueprint is what decides the section's class, and
     its confidence was already being read for the HITL decision — it was simply
-    never stored, so every section carried a hardcoded 1.0. This means BDA mode
+    never stored, so every section carried a hardcoded 1.0. This means Blueprint mode
     is scored with no extra inference and no prompt change.
     """
 

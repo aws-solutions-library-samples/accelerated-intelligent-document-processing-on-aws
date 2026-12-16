@@ -219,10 +219,10 @@ def test_pattern_1_resolves_to_the_key_set_the_v06_split_implies():
     expected = (PRE_V06_PATTERN_1_TOP_LEVEL_KEYS - {"assessment"}) | {
         "extraction",
         "hitl",
-        # Added after the split: the review routing table, which BDA mode
+        # Added after the split: the review routing table, which Blueprint mode
         # evaluates as pipeline mode does (base-routing.yaml).
         "routing",
-        # Added after the split: the service BDA mode runs on (Bedrock Data
+        # Added after the split: the service Blueprint mode runs on (Bedrock Data
         # Automation or Amazon Textract Insights), set in pattern-1.yaml itself.
         "blueprint_service",
     }
@@ -276,7 +276,7 @@ def test_each_relocated_key_has_a_populated_home_in_pattern_1(
 
 @pytest.mark.parametrize("path", REQUIRED_PATTERN_1_PATHS)
 def test_the_keys_a_bda_deployment_needs_are_present(path: str):
-    """The confidence pass and the review thresholds are what BDA mode still uses."""
+    """The confidence pass and the review thresholds are what Blueprint mode still uses."""
     assert _lookup(load_system_defaults("pattern-1"), path) is not None
 
 

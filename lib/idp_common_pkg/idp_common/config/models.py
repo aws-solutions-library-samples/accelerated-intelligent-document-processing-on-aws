@@ -2118,7 +2118,7 @@ class ClassificationClassConfidenceConfig(BaseModel):
     two-level flag, a mid-tier one a graded distribution. Measure the calibration
     on your own documents before routing work on the score.
 
-    Independent of BDA mode, which always has a real score (BDA's matched
+    Independent of Blueprint mode, which always has a real score (BDA's matched
     blueprint confidence) at no extra cost.
     """
 

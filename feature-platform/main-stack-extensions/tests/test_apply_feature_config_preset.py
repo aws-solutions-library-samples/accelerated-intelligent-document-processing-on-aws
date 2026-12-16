@@ -450,7 +450,7 @@ _HOOK_ARN = "arn:aws:lambda:us-east-1:123456789012:function:redact-hook"
 
 
 def _seed_bda_default(with_stored_hook: bool = False) -> None:
-    """A readable full `Config#default` in BDA mode.
+    """A readable full `Config#default` in Blueprint mode.
 
     Without a parseable default, `_merge_over_default` falls back to a sparse write
     and no IDPConfig is ever built — so this row is what puts the install on the

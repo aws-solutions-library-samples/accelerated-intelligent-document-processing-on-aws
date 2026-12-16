@@ -4,7 +4,7 @@
 """What the tokenizer Lambda does at each hook point.
 
 ``preprocessing`` — refuse a document this mode cannot protect (see
-:func:`check_configuration` for the list): BDA mode and a non-Textract OCR backend
+:func:`check_configuration` for the list): Blueprint mode and a non-Textract OCR backend
 send page content to a model before there is any point at which to tokenize it, and
 a profile whose ``preprocessing``, ``ocr.postHook`` or ``postprocessing`` entry does
 not run the tokenizer with ``onError: fail`` would let a refusal, a tokenizer failure

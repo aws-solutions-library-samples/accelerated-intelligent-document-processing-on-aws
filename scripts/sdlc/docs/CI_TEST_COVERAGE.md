@@ -300,7 +300,7 @@ another run. A queued run waits for the group without its job timeout running.
 ⚠️ **BDA as an OCR backend is unavailable in `ca-central-1`**
 ([Canada region model support](../../../docs/canada-region-model-support.md#bedrock-data-automation)).
 No suite step selects `ocr.backend: bda`, so the suite runs unchanged there. The
-stack logs one expected ERROR line when BDA refuses its OCR project. BDA mode
+stack logs one expected ERROR line when BDA refuses its OCR project. Blueprint mode
 (`use_bda`, Step 4) works in both regions.
 
 **Standing up a region.** See [`scripts/sdlc/cfn/README.md`](../cfn/README.md#a-second-ci-region).

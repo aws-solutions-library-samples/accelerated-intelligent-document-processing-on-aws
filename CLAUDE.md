@@ -1035,7 +1035,7 @@ The solution uses a modular architecture with the main template (`template.yaml`
 
 The unified architecture supports two processing modes, controlled by the `use_aws_blueprints` configuration flag (`use_bda` is still accepted and read as it):
 
-1. **Blueprint Mode** (formerly BDA mode, and before that Pattern 1)
+1. **Blueprint Mode** (formerly Blueprint mode, and before that Pattern 1)
    - Hands OCR, splitting, classification and extraction to an AWS managed blueprint service, chosen by `blueprint_service`: Amazon Bedrock Data Automation (`bedrock-data-automation`, the default) or Amazon Textract Insights (`textract-insights`). See [docs/textract-insights.md](docs/textract-insights.md)
    - Code lives in `idp_common.blueprints` (`idp_common.bda` is a compatibility alias). The `bda` OCR backend in Pipeline mode is not Blueprint mode
    - Handles packet or media documents with integrated OCR, classification, and extraction

@@ -160,7 +160,7 @@ class _Manager:
     """A ConfigurationManager: the mode of a revision, and what is published."""
 
     def __init__(self, *, bda=(), hooks=(), published=None, active="default"):
-        self._bda = set(bda)  # (profile, revision) pairs in BDA mode
+        self._bda = set(bda)  # (profile, revision) pairs in Blueprint mode
         self._hooks = set(hooks)  # (profile, revision) pairs with a hook
         self._published = published or {}
         self._active = active
@@ -1906,7 +1906,7 @@ class TestOrigins:
         ]
 
     def test_a_send_back_to_the_beginning_keeps_the_pins_too(self, harness):
-        """In BDA mode a send-back starts at the beginning, where the row is
+        """In Blueprint mode a send-back starts at the beginning, where the row is
         created again."""
         harness.manager = _Manager(bda={("tenant-a", 3)}, published={"tenant-a": 5})
         harness.documents.add(_document(revision=3, status=Status.HITL_IN_PROGRESS))

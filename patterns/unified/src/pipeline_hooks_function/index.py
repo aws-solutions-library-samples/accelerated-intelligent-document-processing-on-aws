@@ -73,7 +73,7 @@ The `Literal` on `PipelineHook.onError` stops a bad value being WRITTEN through
 `IDPConfig`; it cannot retro-validate a record already in the table.
 
 `onError: fail` also cannot gate at a hook point the active processing mode never
-reaches: in BDA mode the state machine has no postOcr/postClassification/
+reaches: in Blueprint mode the state machine has no postOcr/postClassification/
 postExtraction state, so the dispatcher is never invoked there at all (#982).
 Because nothing runs at those points, nothing there can report the problem
 either — so the `preprocessing` invocation, which happens ahead of the routing

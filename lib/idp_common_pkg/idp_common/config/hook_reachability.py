@@ -81,7 +81,7 @@ def delta_touches_hook_registration(delta: Dict[str, Any], point: str) -> bool:
     pre-existing inert hook would otherwise fail every later save of an unrelated
     field. Worse, three of that function's five callers are BDA blueprint↔class
     synchronisation (`idp_common.blueprints.service`), which sends
-    ``{"classes": [...]}``, runs only in BDA mode — precisely the population that
+    ``{"classes": [...]}``, runs only in Blueprint mode — precisely the population that
     can hold an inert gating hook — and swallows exceptions, so a refusal there
     would silently skip the class sync and leave a log line as the only evidence.
     That is the failure shape this check exists to remove, one layer up.
