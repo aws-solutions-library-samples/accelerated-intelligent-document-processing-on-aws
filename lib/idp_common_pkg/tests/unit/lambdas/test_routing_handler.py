@@ -528,3 +528,190 @@ class _nothing:
 
     def __exit__(self, *exc):
         return False
+
+
+#: A value an OCR scoring hook returned, read by a table after OCR. It can be
+#: personal data, as an extracted value can.
+_HOOK_VALUE = "LOW-SCAN-4111"
+
+HOOK_RESPONSE_KEYS = {"decision", "reason", "rule_id", "table_id", "stage"}
+
+
+def _post_ocr_config(test=f'"{_HOOK_VALUE}"'):
+    """A profile whose table after OCR reruns a poor scan from classification."""
+    return IDPConfig.model_validate(
+        {
+            "hitl": {"enabled": True, "confidence_threshold": 0.8},
+            "classes": [INVOICE],
+            "routing": {
+                "tables": [
+                    {"id": "review-routing"},
+                    {
+                        "id": "ocr-quality",
+                        "stage": "post_ocr",
+                        "order": 20,
+                        "rules": [
+                            {
+                                "id": "poor-scan",
+                                "conditions": [
+                                    {
+                                        "input": "hook_result",
+                                        "path": "ocr-scorer.ocr_quality",
+                                        "test": test,
+                                    }
+                                ],
+                                "actions": [
+                                    {
+                                        "type": "run_from",
+                                        "start_at": "classification",
+                                        "profile": "careful",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ]
+            },
+        }
+    )
+
+
+def _hook_event(doc, *, value=_HOOK_VALUE, **over):
+    event = {
+        "hook_stage": "post_ocr",
+        "table_id": "ocr-quality",
+        "execution_arn": EXEC,
+        "execution_input": {"runPlan": PLAN},
+        "document": doc.to_dict(),
+        "hook_results": [
+            {
+                "hookPoint": "postOcr",
+                "featureId": "ocr-scorer",
+                "ok": True,
+                "result": {"ocr_quality": value},
+            }
+        ],
+    }
+    event.update(over)
+    return event
+
+
+class TestAtAHookPoint:
+    """An event with ``hook_stage``: the dispatcher's table, or the tables after
+    the section map."""
+
+    @pytest.fixture(autouse=True)
+    def no_configuration_table(self, monkeypatch):
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+
+    def _call(self, review_env, event, *, cfg=None, documents=None, check=""):
+        documents = documents or MagicMock()
+        with swapped(
+            routing_index,
+            get_config=lambda **kwargs: cfg or _post_ocr_config(),
+            create_document_service=lambda *a, **kw: documents,
+            _REVIEW_STORE=review_env.store,
+            rerun_check=lambda document, manager: lambda start_at, profile: check,
+        ):
+            return routing_index.handler(event, LAMBDA_CONTEXT), documents
+
+    def test_a_poor_scan_answers_rerun_and_the_record_goes_to_the_row(
+        self, review_env, caplog
+    ):
+        from idp_common.run_plan.routing_rerun import rerun_token
+
+        caplog.set_level(logging.INFO)
+
+        response, documents = self._call(review_env, _hook_event(document()))
+
+        assert set(response) == HOOK_RESPONSE_KEYS | {"rerun", "document"}
+        assert (response["decision"], response["stage"], response["table_id"]) == (
+            "rerun",
+            "post_ocr",
+            "ocr-quality",
+        )
+        assert response["rerun"] == {
+            "start_at": "classification",
+            "profile": "careful",
+            "run_kind": "routing_rerun",
+            "token": rerun_token(EXEC),
+            "record": "RoutingRerun",
+        }
+        ((key, attributes), _kwargs) = documents.update_review_attributes.call_args
+        stored = attributes["RoutingRerun"]["routed_by"]
+        assert key == KEY
+        assert (stored["stage"], stored["table_id"]) == ("post_ocr", "ocr-quality")
+        # The value is on the row, and in neither the answer nor the log.
+        assert _HOOK_VALUE in json.dumps(stored)
+        assert _HOOK_VALUE not in json.dumps(response, default=str)
+        assert _HOOK_VALUE not in caplog.text
+
+    def test_a_good_scan_continues_and_returns_no_document(self, review_env):
+        response, documents = self._call(
+            review_env, _hook_event(document(), value="HIGH")
+        )
+
+        assert set(response) == HOOK_RESPONSE_KEYS
+        assert response["decision"] == "continue"
+        documents.update_review_attributes.assert_not_called()
+
+    def test_the_review_routing_step_is_not_asked(self, review_env, monkeypatch):
+        monkeypatch.setattr(routing_index, "decide", None)  # never called
+
+        response, _ = self._call(review_env, _hook_event(document(), value="HIGH"))
+
+        assert response["decision"] == "continue"
+
+    def test_the_tables_after_the_section_map_read_the_state_machines_results(
+        self, review_env
+    ):
+        """No table id: every table at the stage, with $.HookResults as it is."""
+        cfg = _post_ocr_config()
+        cfg.routing.tables[1].stage = "post_extraction"
+        event = _hook_event(
+            document(),
+            hook_stage="post_extraction",
+            hook_results={
+                "postOcr": {
+                    "Payload": {
+                        "results": [
+                            {
+                                "featureId": "ocr-scorer",
+                                "ok": True,
+                                "result": {"ocr_quality": _HOOK_VALUE},
+                            }
+                        ]
+                    }
+                }
+            },
+        )
+        del event["table_id"]
+
+        response, _ = self._call(review_env, event, cfg=cfg)
+
+        assert (response["decision"], response["stage"]) == ("rerun", "post_extraction")
+
+    def test_a_table_that_cannot_be_evaluated_fails_the_invocation(
+        self, review_env, caplog
+    ):
+        from idp_common.review_queues.routing_step import RoutingTableError
+
+        caplog.set_level(logging.INFO)
+        cfg = _post_ocr_config(test='"a" and > 1')
+
+        with pytest.raises(RoutingTableError) as raised:
+            self._call(review_env, _hook_event(document()), cfg=cfg)
+
+        assert "Routing table 'ocr-quality' at post_ocr could not be evaluated" in str(
+            raised.value
+        )
+        assert _HOOK_VALUE not in caplog.text
+
+    def test_a_profile_it_cannot_run_again_under_fails_the_invocation(self, review_env):
+        from idp_common.review_queues.routing_step import RoutingTableError
+
+        with pytest.raises(RoutingTableError, match="and it cannot: gone"):
+            self._call(review_env, _hook_event(document()), check="gone")

@@ -195,6 +195,9 @@ class RoutedBy(_Record):
     #: stored as before.
     start_at: Optional[str] = None
     to_profile: Optional[str] = None
+    #: The stage of the table that decided, for a table at a hook point
+    #: (``post_ocr`` and the others). ``None`` at the Review Routing step.
+    stage: Optional[str] = None
 
 
 class ReviewResultEntry(_Record):
