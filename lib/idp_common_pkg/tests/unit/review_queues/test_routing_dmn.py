@@ -37,6 +37,7 @@ from idp_common.decision_tables.models import (
 from idp_common.review_queues.routing_dmn import (
     KIND_NO_REVIEW,
     KIND_QUEUE,
+    KIND_RUN_FROM,
     OUTPUT_OUTCOME,
     OUTPUT_QUEUE,
     OUTPUT_REASON,
@@ -650,6 +651,169 @@ class TestRoundTrip:
             export_xml(RoutingConfig(tables=[]))
 
 
+def _run_from_table() -> RoutingConfig:
+    """A table whose first routing rule and default outcome run a document again."""
+    return RoutingConfig(
+        tables=[
+            RoutingTable(
+                rules=[
+                    RoutingRule(
+                        id="low-quality-scans",
+                        label="Low quality scans",
+                        conditions=[
+                            RoutingCondition(input="page_count", test="> 20"),
+                        ],
+                        actions=[
+                            RoutingAction(
+                                type="run_from",
+                                start_at="extraction",
+                                profile="careful",
+                            )
+                        ],
+                    ),
+                    RoutingRule(
+                        id="alerts",
+                        conditions=[
+                            RoutingCondition(input="confidence_alert_count", test="> 0")
+                        ],
+                        actions=queue_actions("default"),
+                        reason="Alerts: {confidence_alert_count}.",
+                    ),
+                    RoutingRule(id="quiet", enabled=False, actions=[]),
+                ],
+                default_outcome=RoutingDefaultOutcome(
+                    actions=[
+                        RoutingAction(
+                            type="run_from",
+                            start_at="policy_rule_validation",
+                            profile="strict",
+                        )
+                    ]
+                ),
+            )
+        ]
+    )
+
+
+class TestRunFrom:
+    """A run_from outcome in the decision table, and through DMN XML and back."""
+
+    def test_a_table_with_run_from_has_two_more_outputs(self):
+        decision = to_decision_table(_run_from_table().tables[0])
+
+        assert [output.name for output in decision.outputs] == [
+            "outcome",
+            "queue",
+            "reason",
+            "start_at",
+            "profile",
+        ]
+        assert [rule.output_entries for rule in decision.rules] == [
+            ['"run_from"', '""', '""', '"extraction"', '"careful"'],
+            ['"queue"', '"default"', '"Alerts: {confidence_alert_count}."', '""', '""'],
+        ]
+        assert [output.default for output in decision.outputs] == [
+            '"run_from"',
+            '""',
+            '""',
+            '"policy_rule_validation"',
+            '"strict"',
+        ]
+
+    def test_a_table_without_run_from_keeps_three_outputs(self):
+        decision = to_decision_table(RoutingTable())
+
+        assert [output.name for output in decision.outputs] == [
+            "outcome",
+            "queue",
+            "reason",
+        ]
+
+    def test_a_disabled_run_from_rule_adds_the_outputs_only_to_an_export(self):
+        table = RoutingTable(
+            rules=[
+                RoutingRule(
+                    id="off",
+                    enabled=False,
+                    actions=[
+                        RoutingAction(
+                            type="run_from", start_at="extraction", profile="b"
+                        )
+                    ],
+                )
+            ]
+        )
+
+        assert len(to_decision_table(table).outputs) == 3
+        assert len(to_decision_table(table, include_disabled=True).outputs) == 5
+
+    def test_evaluation_answers_the_start_and_the_profile(self):
+        decision = to_decision_table(_run_from_table().tables[0])
+
+        matched = evaluate(decision, {"page_count": 30, "confidence_alert_count": 0})
+        unmatched = evaluate(decision, {"page_count": 2, "confidence_alert_count": 0})
+
+        assert matched.matched_rule_id == "low-quality-scans"
+        assert matched.outputs == {
+            "outcome": KIND_RUN_FROM,
+            "queue": "",
+            "reason": "",
+            "start_at": "extraction",
+            "profile": "careful",
+        }
+        assert unmatched.outputs["outcome"] == KIND_RUN_FROM
+        assert unmatched.outputs["start_at"] == "policy_rule_validation"
+        assert unmatched.outputs["profile"] == "strict"
+
+    @pytest.mark.parametrize("dmn_version", ["1.5", "1.3"])
+    def test_it_round_trips(self, dmn_version):
+        routing = _run_from_table()
+
+        back = import_xml(export_xml(routing, dmn_version=dmn_version))
+
+        assert back.tables == routing.tables
+
+    def test_overrides_are_refused_by_the_export(self):
+        routing = _run_from_table()
+        routing.tables[0].rules[0].actions[0].overrides = {"extraction.model": "m"}
+
+        with pytest.raises(DecisionTableError, match="overrides cannot be written"):
+            export_xml(routing)
+
+    def test_a_run_from_row_needs_the_start_and_profile_outputs(self):
+        decision = _decision()
+        decision.rules[0].output_entries = ['"run_from"', '""']
+
+        with pytest.raises(DmnImportError, match="needs the 'start_at' and 'profile'"):
+            from_decision_table(decision)
+
+    def test_a_run_from_row_names_no_queue(self):
+        decision = to_decision_table(_run_from_table().tables[0])
+        decision.rules[0].output_entries[1] = '"default"'
+
+        with pytest.raises(DmnImportError, match="outcome names no queue"):
+            from_decision_table(decision)
+
+    def test_a_queue_row_with_a_profile_is_refused(self):
+        decision = to_decision_table(_run_from_table().tables[0])
+        decision.rules[1].output_entries[4] = '"careful"'
+
+        with pytest.raises(
+            DmnImportError, match='outputs are for a "run_from" outcome only'
+        ):
+            from_decision_table(decision)
+
+    def test_an_empty_start_comes_back_for_the_save_to_refuse(self):
+        decision = to_decision_table(_run_from_table().tables[0])
+        decision.rules[0].output_entries[3] = ""
+
+        table = from_decision_table(decision)
+
+        assert table.rules[0].actions == [
+            RoutingAction(type="run_from", start_at="", profile="careful")
+        ]
+
+
 def _decision(**changes) -> DecisionTable:
     table = DecisionTable(
         id="Decision_1",
@@ -854,8 +1018,8 @@ class TestRoutingRefusals:
 
         assert error.construct == "outputEntry"
         assert str(error) == (
-            "Rule 'DecisionRule_0bqji8h': the outcome output must be \"queue\" or "
-            '"no_review"'
+            "Rule 'DecisionRule_0bqji8h': the outcome output must be \"queue\", "
+            '"no_review" or "run_from"'
         )
 
     def test_a_default_outcome_that_is_neither(self):
