@@ -776,3 +776,104 @@ storyboards:
     docs: docs/human-review.md#2-review-process
     category: Web User Interface
     last_recorded: null
+
+  - id: pii-tokenize-and-restore
+    title: Tokenize PII, restore real values
+    source: 'Feature docs/extensions/pii-anonymizer.md — Tokenize and restore mode (#2503; PRs #2546, #2547, #2548, #2549)'
+    audience: Teams in regulated settings that cannot send original document content to a generative model
+    hook: >-
+      We'll process a document without its personal data ever reaching a model. Then
+      we'll show a reviewer the real values, and only the reviewer.
+    persona: Admin
+    duration_target: '2:15'
+    fixtures:
+      - A synthetic two-page bank statement letter processed to COMPLETED under a
+        tokenize-and-restore profile with value_protection set (its fields hold
+        tokens such as [PII_CITY_0001]), processed after the tokenized review
+        image shipped so its pages show tokens rather than the blank placeholder.
+        Hard-reload the tab first so it runs the current web UI.
+      - The demo user in the PiiRevealer group plus Admin (ux_test_session.py
+        setup --group Admin, then add PiiRevealer).
+      - A base profile with no existing <base>__pii_tokens profile
+        (lending-package-sample). Delete the profile the demo creates afterwards.
+      - Start on Extensions → PII Anonymization → Config Pairing, side navigation
+        closed.
+    chapters:
+      - label: A tokenize profile from an existing one
+        say: >-
+          We start in the PII Anonymization extension. We pick the profile we
+          already process with, and choose the mode Tokenize and restore.
+        do:
+          - Base configuration profile → lending-package-sample.
+          - Mode → Tokenize and restore.
+      - label: Detection without a generative model
+        say: >-
+          Personal data is found after OCR with Amazon Comprehend and regular
+          expressions, so no model is needed to find it. Page images are replaced
+          by a placeholder, which means no page pixels reach a model either.
+        do:
+          - Leave Comprehend and Regex selected, and Text only page images. Scroll
+            so the fields are on screen.
+      - label: Custom patterns are checked as you type
+        say: >-
+          We can add our own patterns for identifiers the built-in methods don't
+          know. A pattern that could hang the tokenizer is caught before it's
+          saved.
+        do:
+          - Type a nested-quantifier pattern; the error appears and Save is
+            disabled.
+          - Replace it with a loan-number pattern (LN- followed by 8 digits).
+      - label: One profile, ready to use
+        say: >-
+          Saving creates one new profile, which stays inactive until we choose it.
+          The wizard also tells us what it changed in the copy, such as sending
+          text only to classification.
+        do:
+          - Save tokenize profile; let the "Saved, with warnings" panel settle.
+      - label: What the pipeline sees
+        say: >-
+          Here is a statement that was processed under a profile like this one. On
+          the page and in the fields, each personal value is replaced by its token,
+          and the rest of the statement stays readable. The models received only a
+          blank placeholder.
+        do:
+          - pause; open the document's Edit view; wait for the tokenized page image
+            (review-image.jpg) and the fields; resume.
+      - label: Show real values
+        say: >-
+          A reviewer in the PiiRevealer group gets one extra switch. Turning it on
+          shows the real values and the original page. Each opening is recorded in
+          an audit table.
+        do:
+          - Turn on Show real values; wait for the original page and the
+            "Real values are shown" notice.
+      - label: Corrections go back as tokens
+        say: >-
+          The reviewer can correct a value while seeing the real data. When the
+          edit is applied, it's turned back into a token, so a real value is never
+          saved in the results.
+        do:
+          - Change ZIP Code to 62704-1234 → Apply edits.
+          - Turn Show real values off; the ZIP field now reads [PII_ZIP_0002].
+    closing: >-
+      That's tokenize and restore. Models see tokens, and the real values stay with
+      the people allowed to see them. Read more in the PII
+      Anonymization guide, under Tokenize and restore mode.
+    takeaways:
+      - Personal data is found after OCR with Comprehend and regex, so no model is needed
+      - Models get tokens and a blank page; reviewers see each value's token in place on the page
+      - Restored results with the real values are written at the end of processing
+      - PiiRevealer reviewers can see real values on demand, and each view is audited
+      - Corrections made with real values are saved back as tokens
+    not_shown:
+      - The restored result files in the extension's restricted bucket (not
+        browsable in the web UI)
+      - Retention, and what the toggle shows after it expires
+      - The masked page-image mode, and LLM detection
+      - Activating the profile and processing a document (minutes of waiting);
+        the demo uses a document processed beforehand
+    docs: docs/extensions/pii-anonymizer.md#tokenize-and-restore-mode
+    category: Access Control & Tenant Isolation
+    last_recorded:
+      date: '2026-12-15'
+      version: 0.6.19.dev1

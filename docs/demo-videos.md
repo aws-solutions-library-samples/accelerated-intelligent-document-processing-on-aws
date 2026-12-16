@@ -282,6 +282,15 @@ https://github.com/user-attachments/assets/27e12b5d-0595-4c24-a4f3-ab5eaff6d6f7
 
 **Related Documentation**: [Multi-Tenant Isolation](./multi-tenancy.md)
 
+### Tokenize PII, restore real values
+Tokenize and restore is a PII Anonymization mode for deployments where original document content must not reach a generative model. This demo builds a tokenize profile with the Config Pairing wizard: detection with Amazon Comprehend and regular expressions, text-only page images, and custom patterns checked as you type. It then opens a document processed that way. The models received only a blank placeholder page, while reviewers see the page with each value replaced by its token and the rest of the statement readable. A reviewer in the PiiRevealer group turns on Show real values to see the real values and the original page, and each opening is audited. A correction made in that view is saved back as a token.
+
+**Duration**: ~2 minutes
+
+https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
+
+**Related Documentation**: [PII Anonymization — Tokenize and restore mode](./extensions/pii-anonymizer.md#tokenize-and-restore-mode)
+
 ---
 
 ## Configuration & Management

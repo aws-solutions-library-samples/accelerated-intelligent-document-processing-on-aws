@@ -123,6 +123,12 @@ redaction modes in three ways:
   written with the original values put back. Summaries, reporting tables, chat and
   the review screens keep the tokens.
 
+The demo below builds a tokenize profile with the Config Pairing wizard, then
+reviews a tokenized document, first as tokens and then with real values
+(about two minutes):
+
+https://github.com/user-attachments/assets/5a960ce9-ec3d-4cdf-a452-ca84321c8618
+
 ### What runs where
 
 | Hook point | What the tokenizer does |
