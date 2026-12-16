@@ -549,6 +549,31 @@ class TestCallerAttributesAreCarriedForward:
         (updated,) = harness.documents.updated
         assert updated.attributes == self.ATTRIBUTES
 
+    @pytest.mark.parametrize("start", ["extraction", "summarization"])
+    def test_a_later_start_runs_without_a_routing_rules_overrides(self, harness, start):
+        """The overrides were for the run a routing rule asked for; a reprocess
+        removes them from the row (``{}``) and its plan carries none."""
+        harness.documents.add(
+            _document(config_overrides={"extraction.model": "a-larger-model"})
+        )
+
+        (outcome,) = harness.service.reprocess([KEY], start=start)
+
+        assert outcome.status == QUEUED
+        (updated,) = harness.documents.updated
+        assert updated.config_overrides == {}
+        assert harness.queue.plan().overrides == {}
+
+    def test_a_start_over_writes_a_row_without_them(self, harness):
+        harness.documents.add(
+            _document(config_overrides={"extraction.model": "a-larger-model"})
+        )
+
+        harness.service.reprocess([KEY])
+
+        ((created, _expires),) = harness.documents.created
+        assert created.config_overrides is None
+
 
 # ----- the review is withdrawn first (moved) ---------------------------------
 

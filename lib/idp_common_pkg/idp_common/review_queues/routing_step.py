@@ -6,7 +6,8 @@
 ``decide`` evaluates the profile's routing table against the document and answers
 one of four things: hold the document in a review queue, let the run continue,
 end it as rejected, or end it so the document runs again from a step under
-another profile (``rerun``, a ``run_from`` outcome). It is the routing step of the
+another profile, with settings overridden, or both (``rerun``, a ``run_from``
+outcome). It is the routing step of the
 state machine, for both processing modes.
 
 The table is a decision table (``idp_common.decision_tables``) whose inputs come
@@ -80,11 +81,13 @@ from .routing_dmn import (
     KIND_QUEUE,
     KIND_RUN_FROM,
     OUTPUT_OUTCOME,
+    OUTPUT_OVERRIDES,
     OUTPUT_PROFILE,
     OUTPUT_QUEUE,
     OUTPUT_REASON,
     OUTPUT_START_AT,
     expression_for,
+    overrides_of,
     to_decision_table,
 )
 from .routing_inputs import MAX_WORKERS, InputReader, build_inputs
@@ -111,11 +114,11 @@ CONTINUE: Literal["continue"] = "continue"
 REJECTED: Literal["rejected"] = "rejected"
 RERUN: Literal["rerun"] = "rerun"
 
-#: ``check(start_at, profile)``: why the document cannot run again from
-#: ``start_at`` under ``profile``, or ``""`` when it can. The routing Lambda
-#: builds it on the reprocess eligibility rules
-#: (``idp_common.run_plan.routing_rerun.rerun_check``).
-RerunCheck = Callable[[str, str], str]
+#: ``check(start_at, profile, overrides)``: why the document cannot run again
+#: from ``start_at`` under ``profile`` (``""`` keeps its own) with ``overrides``,
+#: or ``""`` when it can. The routing Lambda builds it on the reprocess
+#: eligibility rules (``idp_common.run_plan.routing_rerun.rerun_check``).
+RerunCheck = Callable[[str, str, Mapping[str, Any]], str]
 
 # Why a decision was made (``RoutingDecision.reason``).
 REASON_RULE = "rule"
@@ -184,9 +187,11 @@ class RoutingDecision(BaseModel):
     cycle_id: str = ""
     #: The rule that matched; empty when none did.
     rule_id: str = ""
-    #: For ``rerun``: the step the document runs again from, and the profile.
+    #: For ``rerun``: the step the document runs again from, the profile (``""``
+    #: keeps the document's) and the settings changed for that run.
     start_at: str = ""
     profile: str = ""
+    overrides: Dict[str, Any] = Field(default_factory=dict)
     #: For ``rerun``: the routing decision, for the run left behind to record.
     #: Its ``inputs`` can hold extracted values, so it is left out of a dump of
     #: the decision and the handler does not log it.
@@ -619,6 +624,11 @@ def test_table(
         outcome_kind=outcome_kind,
         start_at=str(result.outputs.get(OUTPUT_START_AT) or "") if reruns else None,
         profile=str(result.outputs.get(OUTPUT_PROFILE) or "") if reruns else None,
+        overrides=(
+            overrides_of(result.outputs.get(OUTPUT_OVERRIDES)) or None
+            if reruns
+            else None
+        ),
         outcome_queue=(outcome_queue or DEFAULT_QUEUE_ID) if holds else None,
         placed_queue=placed,
         fallback_reason=fallback_reason,
@@ -653,13 +663,19 @@ def _done(
     reason_source: str = "",
     start_at: str = "",
     profile: str = "",
+    overrides: Optional[Dict[str, Any]] = None,
     routed_by: Optional[RoutedBy] = None,
 ) -> RoutingDecision:
     # ``reason`` is why the decision was made (a ``REASON_*`` value) and
     # ``reason_source`` where the reviewer's reason came from. The reviewer's
     # reason itself is not logged: it can hold extracted values.
-    # A rerun also names where and under which profile the document runs again.
-    rerun = f" start_at={start_at} profile={profile}" if decision == RERUN else ""
+    # A rerun also names where and under which profile the document runs again,
+    # and the keys of the settings it changes (not their values).
+    rerun = (
+        f" start_at={start_at} profile={profile or '-'}" if decision == RERUN else ""
+    )
+    if decision == RERUN and overrides:
+        rerun += f" overrides={','.join(sorted(overrides))}"
     logger.info(
         "event=routing_decision decision=%s reason=%s rule=%s queue=%s "
         "reason_source=%s%s",
@@ -679,6 +695,7 @@ def _done(
         rule_id=rule_id,
         start_at=start_at,
         profile=profile,
+        overrides=dict(overrides or {}),
         routed_by=routed_by,
     )
 
@@ -721,9 +738,9 @@ def decide(
        retries.
     6. The routing table is evaluated. ``no_review`` continues, withdrawing a
        live review a run of the same document left behind.
-    6a. A ``run_from`` outcome answers ``rerun`` with the step and the profile,
-       and the record of the decision (``RoutedBy``), withdrawing a live review
-       the same way: the run ends, and the run that follows routes the document
+    6a. A ``run_from`` outcome answers ``rerun`` with the step, the profile and
+       the overrides, and the record of the decision (``RoutedBy``), withdrawing
+       a live review the same way: the run ends, and the run that follows routes the document
        again. On that run (kind ``routing_rerun``) and on the run after a review,
        ``run_from`` outcomes are skipped (``without_run_from``). An outcome
        ``rerun_check`` refuses places the document in the Default queue, with
@@ -793,6 +810,7 @@ def decide(
     fallback_reason = ""
     reason_template = ""
     start_at = target = unavailable = ""
+    overrides: Dict[str, Any] = {}
     try:
         values = build_inputs(document, config, table, mode=mode, reader=reader).values
         result = evaluate_table(table, values)
@@ -802,6 +820,7 @@ def decide(
         reason_template = str(result.outputs.get(OUTPUT_REASON) or "")
         start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
         target = str(result.outputs.get(OUTPUT_PROFILE) or "")
+        overrides = overrides_of(result.outputs.get(OUTPUT_OVERRIDES))
     except Exception as error:  # noqa: BLE001 — a table or a document it cannot read
         logger.error(
             "event=routing_evaluation_failed table=%s error=%s",
@@ -828,7 +847,7 @@ def decide(
     live = item is not None and item.state in {s.value for s in LIVE_ITEM_STATES}
 
     if outcome_kind == KIND_RUN_FROM:
-        unavailable = _rerun_refusal(rerun_check, start_at, target)
+        unavailable = _rerun_refusal(rerun_check, start_at, target, overrides)
         if unavailable:
             # The safe side, as for a table that cannot be evaluated: a person
             # looks at the document. The reason says why it is there.
@@ -853,7 +872,8 @@ def decide(
                 inputs=_bounded_inputs(values, used),
                 evaluated_at=_iso(now),
                 start_at=start_at,
-                to_profile=target,
+                to_profile=target or None,
+                overrides=overrides or None,
             )
             return _done(
                 RERUN,
@@ -861,6 +881,7 @@ def decide(
                 rule_id=rule_id,
                 start_at=start_at,
                 profile=target,
+                overrides=overrides,
                 routed_by=routed_by,
             )
 
@@ -953,7 +974,8 @@ def decide(
         policy_failures=failures,
         policy_failure_count=failure_count,
         start_at=start_at if unavailable else None,
-        to_profile=target if unavailable else None,
+        to_profile=(target or None) if unavailable else None,
+        overrides=(overrides or None) if unavailable else None,
     )
     placed = place_for_review(
         document,
@@ -994,15 +1016,21 @@ def decide(
 _ROUTING_RERUN = "routing_rerun"
 
 
-def _rerun_refusal(check: Optional[RerunCheck], start_at: str, profile: str) -> str:
-    """Why the document cannot run again from ``start_at`` under ``profile``.
+def _rerun_refusal(
+    check: Optional[RerunCheck],
+    start_at: str,
+    profile: str,
+    overrides: Mapping[str, Any],
+) -> str:
+    """Why the document cannot run again from ``start_at`` under ``profile`` with
+    ``overrides``.
 
     ``""`` when it can, or when there is no check. A check that raises is
     re-raised: a refusal is a decision, and a read that failed for a moment is
     retried by the state.
     """
-    if not start_at or not profile:
-        return "the outcome names no step or no profile."
+    if not start_at or not (profile or overrides):
+        return "the outcome names no step, or neither a profile nor overrides."
     if check is None:
         return ""
-    return check(start_at, profile)
+    return check(start_at, profile, overrides)

@@ -215,9 +215,8 @@ def queue_routing_rerun(
         )
     except RerunRefused as refusal:
         logger.error(
-            f"A routing rule could not run {object_key} again from "
-            f"{request.start_at} under '{request.profile}' ({refusal.code}); "
-            "failing the document"
+            f"A routing rule could not run {object_key} again "
+            f"{request.describe()} ({refusal.code}); failing the document"
         )
         _emit_event_metric("RoutingRerunRefused")
         from idp_common.models import ProcessingIssue  # type: ignore[import-untyped]
@@ -233,9 +232,9 @@ def queue_routing_rerun(
                 severity="error",
                 code="routing_rerun_refused",
                 message=(
-                    f"A routing rule asked to run the document again from "
-                    f"{request.start_at} under the profile '{request.profile}', "
-                    f"and it cannot: {refusal.message} Reprocess the document."
+                    f"A routing rule asked to run the document again "
+                    f"{request.describe()}, and it cannot: {refusal.message} "
+                    f"Reprocess the document."
                 ),
                 details={"reason": refusal.code},
             ),
