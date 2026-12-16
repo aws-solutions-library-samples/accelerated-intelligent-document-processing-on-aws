@@ -69,11 +69,14 @@ def test_bda_ocr_project_is_gated_on_the_commercial_partition():
         f"{GATE_CONDITION} is missing — without it BDAOCRProject is created "
         "unconditionally and every GovCloud deployment rolls back (issue #676)."
     )
-    # Fn::Equals[AWS::Partition, "aws"]: true only in the commercial partition.
-    equals = condition.get("Fn::Equals")
-    assert equals is not None, f"{GATE_CONDITION} must be an Fn::Equals"
-    assert {"Ref": "AWS::Partition"} in equals
-    assert "aws" in equals
+    # Fn::Equals[AWS::Partition, "aws"], on its own or as a term of an Fn::And
+    # (EnableBDAOCRProject is the other term, issue #2575): either way the
+    # condition is false outside the commercial partition, whatever else it says.
+    partition_check = {"Fn::Equals": [{"Ref": "AWS::Partition"}, "aws"]}
+    terms = condition.get("Fn::And", [condition])
+    assert partition_check in terms, (
+        f"{GATE_CONDITION} must be, or AND in, Fn::Equals[AWS::Partition, aws]"
+    )
 
 
 def test_every_bda_ocr_resource_carries_the_gate():
