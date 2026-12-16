@@ -165,6 +165,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
     # steps of a sync, both of which can raise, so "the sync raised" does not mean
     # "nothing was removed from the project".
     bda_service = None
+    # Named once the project is resolved; before that a failure says "blueprint".
+    service = "blueprint"
 
     try:
         logger.info("Starting BDA/IDP sync")
@@ -385,6 +387,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 "direction": sync_direction,
             }
 
+        # The service the project belongs to, as every message below names it.
+        service = service_label(backend_for_project_arn(bda_project_arn))
+
         # Initialize BDA service with the resolved project ARN
         bda_service = BlueprintService(dataAutomationProjectArn=bda_project_arn)
         bda_service.dataAutomationProjectArn = bda_project_arn
@@ -443,7 +448,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 listed += f", and {len(orphaned_arns) - len(shown)} more (see the logs)"
             orphan_detail = (
                 f". WARNING: {len(orphaned_arns)} blueprint(s) were removed from the "
-                f"BDA project but could not be deleted, so they remain in the account, "
+                f"{service} project but could not be deleted, so they remain in the "
+                f"account, "
                 f"count against the blueprint limit and can still be matched by name "
                 f"prefix. They are removed by the orphaned-blueprint cleanup — this "
                 f"same operation with direction 'cleanup_orphaned'. Affected: "
@@ -465,8 +471,8 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         unsent_classes = classes_not_sent(result)
         unsent_detail = (
             f". WARNING: {len(unsent_classes)} document class(es) were not sent "
-            f"to BDA because they have no field a BDA blueprint can hold, and BDA "
-            f"rejects a blueprint with none: {', '.join(unsent_classes)}"
+            f"to {service} because they have no field a blueprint can hold, and "
+            f"{service} rejects a blueprint with none: {', '.join(unsent_classes)}"
             if unsent_classes
             else ""
         )
@@ -554,9 +560,9 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
         else:
             # Complete success
             direction_label = {
-                "bda_to_idp": "from BDA to IDP",
-                "idp_to_bda": "from IDP to BDA",
-                "bidirectional": "bidirectionally",
+                "bda_to_idp": f"from the {service} project",
+                "idp_to_bda": f"to the {service} project",
+                "bidirectional": f"in both directions with the {service} project",
             }.get(sync_direction, sync_direction)
 
             # Build message with warning info if any
@@ -587,7 +593,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
                 # also dropped and are also reported here.
                 message += (
                     f". WARNING: Some properties were skipped and are not part of "
-                    f"the extraction contract. Most are a current BDA limitation - "
+                    f"the extraction contract. Most are a current blueprint limitation - "
                     f"objects and arrays nested inside objects are not yet "
                     f"supported - and can be included by flattening the schema so "
                     f"the nested structures sit in top-level $defs. See the "
@@ -635,7 +641,7 @@ def handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             )
             orphan_note = (
                 f" WARNING: it also left {len(failed_orphans)} blueprint(s) removed "
-                f"from the BDA project but not deleted. Run this operation with "
+                f"from the {service} project but not deleted. Run this operation with "
                 f"direction 'cleanup_orphaned' to remove them."
             )
         return {

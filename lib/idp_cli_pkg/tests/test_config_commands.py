@@ -1954,7 +1954,7 @@ def test_activate_reports_a_full_bda_sync():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 0, result.output
-    assert "Successfully synced 3 classes to BDA" in result.output
+    assert "Successfully synced 3 classes to the blueprint project" in result.output
     assert client.config.activate.call_args.kwargs["config_version"] == "bda-v2"
 
 
@@ -1977,7 +1977,7 @@ def test_activate_reports_a_partial_bda_sync_as_a_warning_but_still_activates():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 0, result.output
-    assert "BDA sync partial: 2 succeeded, 1 failed" in result.output
+    assert "Blueprint sync partial: 2 succeeded, 1 failed" in result.output
     assert "Successfully activated configuration profile: bda-v2" in result.output
 
 
@@ -1997,7 +1997,7 @@ def test_activate_names_a_class_the_bda_sync_did_not_send():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 0, result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert "• Notice" in result.output
 
 
@@ -2017,7 +2017,7 @@ def test_an_aborted_activation_still_names_a_class_the_bda_sync_did_not_send():
             ["config-activate", "--stack-name", STACK, "--config-profile", "bda-v2"]
         )
     assert result.exit_code == 1, result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert "• Notice" in result.output
 
 
@@ -2588,7 +2588,7 @@ def test_sync_bda_names_a_class_it_did_not_send_and_does_not_count_it():
     assert result.exit_code == 0, result.output
     assert "Classes synced: 1" in result.output
     assert "• invoice" in result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert result.output.count("• notice") == 1
 
 
@@ -2610,7 +2610,7 @@ def test_a_failed_sync_bda_still_names_a_class_it_did_not_send():
             result = invoke(["config-sync-bda", "--stack-name", STACK])
 
     assert result.exit_code == 1, result.output
-    assert "1 class(es) not sent to BDA" in result.output
+    assert "1 class(es) not sent to the blueprint service" in result.output
     assert "• notice" in result.output
 
 
