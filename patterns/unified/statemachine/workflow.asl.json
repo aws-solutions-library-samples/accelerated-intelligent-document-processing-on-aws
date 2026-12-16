@@ -1289,7 +1289,73 @@
                 "BackoffRate": 2
               },
               {
-                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the document needs more work than the function has time for, so every retry burns another full timeout and fails the same way. Sharing the transient ladder below multiplied that by its attempt count and its backoff, holding a concurrency slot for hours before failing (#917). One attempt, then fail - the policy EvaluationStep already carried, now applied to every Lambda task. Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other, and neither is fixed by trying again.",
+                "Comment": "A Lambda timeout is DETERMINISTIC, not transient: the section needs more confidence work than the function has time for (#917). Lambda.Unknown is Step Functions' report for an unhandled Lambda fault: a function timeout is one cause and an out-of-memory kill is the other. NOT retried at all here (MaxAttempts 0), unlike the one retry the other Lambda tasks allow: assessment persists nothing until its pass completes, so a second attempt repeats the first one's whole run and its model calls and ends the same way (#2568). The Catch below takes all three codes to RecordAssessmentTimeoutStep, which keeps the extraction. The retrier is kept, rather than the codes dropped, so the decision not to retry is written where a reader of the Retry list looks for it.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 0,
+                "BackoffRate": 1.0
+              },
+              {
+                "ErrorEquals": [
+                  "TransientError",
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException",
+                  "ServiceQuotaExceededException",
+                  "ThrottlingException",
+                  "ProvisionedThroughputExceededException",
+                  "RequestLimitExceeded",
+                  "ServiceUnavailableException"
+                ],
+                "IntervalSeconds": 10,
+                "MaxAttempts": 8,
+                "BackoffRate": 2.5
+              }
+            ],
+            "Catch": [
+              {
+                "Comment": "A Lambda timeout or crash must not fail a document whose extraction succeeded and was saved (#2568). These are exactly the codes the retrier above declines to retry. The handler's own two bounds (the dispatch guard in idp_common.assessment.batching, and the hard stop in the Assessment function that stops waiting on the pass before the function's own timeout) mean a timeout should not reach here; this is what still keeps the document when one does. ResultPath files the error beside the state input, so $.document and $.section_id survive for the next state. Every other error keeps failing the section as before.",
+                "ErrorEquals": [
+                  "States.Timeout",
+                  "Lambda.Unknown",
+                  "Sandbox.Timedout"
+                ],
+                "ResultPath": "$.AssessmentTimeoutError",
+                "Next": "RecordAssessmentTimeoutStep"
+              }
+            ],
+            "Next": "SectionComplete"
+          },
+          "RecordAssessmentTimeoutStep": {
+            "Type": "Task",
+            "Comment": "Reached only from AssessmentStep's Catch. Runs the Assessment function with assessment_timed_out set, which makes no model call: it records the error-severity assessment_failed_confidence_unavailable issue on the section (the #901 degrade, with a remedy naming the time limit), marks the section's extraction result as having no confidence scores, and returns the section document in the shape AssessmentStep returns, so the section completes with its extraction. A section whose extraction result already holds confidence scores (the timed-out invocation wrote them before it was killed) takes the handler's ordinary skip instead. No Catch of its own: if recording fails after its retries the section fails, as it did before, rather than completing with no trace of why it has no confidence.",
+            "Resource": "${AssessmentFunctionArn}",
+            "Parameters": {
+              "execution_arn.$": "$$.Execution.Id",
+              "document.$": "$.document",
+              "section_id.$": "$.section_id",
+              "execution_input.$": "$$.Execution.Input",
+              "assessment_timed_out": true,
+              "timeout_error.$": "$.AssessmentTimeoutError"
+            },
+            "ResultPath": "$",
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.CodeArtifactUserPendingException",
+                  "Lambda.CodeArtifactUserDeletedException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 5,
+                "BackoffRate": 2
+              },
+              {
+                "Comment": "This branch does no model work, so a timeout here is an S3 or DynamoDB stall: one retry, then the section fails (#917's ceiling).",
                 "ErrorEquals": [
                   "States.Timeout",
                   "Lambda.Unknown",
