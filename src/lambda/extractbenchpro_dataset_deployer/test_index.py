@@ -431,7 +431,7 @@ def test_running_out_of_time_still_answers_cloudformation():
         patch.object(mod.cfnresponse, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod, "held_by_another_set", return_value=False),
-        patch.object(mod, "claim_row", return_value=True),
+        patch.object(mod, "claim_all", return_value=[]),
         patch.object(mod, "load_cases", return_value=[{"id": "a/b", "pdf": "x"}]),
         patch.object(mod, "create_failed_testset_record") as failed,
     ):
@@ -450,7 +450,7 @@ def test_a_failed_deployment_writes_failed_rows_and_still_succeeds():
         patch.object(mod.cfnresponse, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod, "held_by_another_set", return_value=False),
-        patch.object(mod, "claim_row", return_value=True),
+        patch.object(mod, "claim_all", return_value=[]),
         patch.object(mod, "deploy_dataset", side_effect=RuntimeError("HF is down")),
         patch.object(mod, "create_failed_testset_record") as failed,
     ):

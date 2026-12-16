@@ -57,7 +57,7 @@ notes: >-
   Every file is one document (sectionSplitting disabled). Extraction uses Claude Sonnet
   5.5. Summarization and rule validation are disabled. Source: HuggingFace
   llamaindex/ExtractBenchPro (Apache-2.0).
-use_bda: false
+use_aws_blueprints: false
 # Sonnet 5.5 has a 1M-token window by default, so a long document fits in one
 # simple-mode request. The default extraction id, us.anthropic.claude-sonnet-5, is
 # held to 200,000 tokens. The deploy-time swap maps this id to eu. for EU stacks.

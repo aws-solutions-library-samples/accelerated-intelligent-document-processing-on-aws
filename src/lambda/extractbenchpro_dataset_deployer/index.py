@@ -126,7 +126,7 @@ def handler(event, context):
         # half-claimed row behind for the other.
         refused = [tid for tid in TEST_SETS if held_by_another_set(tid)]
         if not refused:
-            refused = [tid for tid in TEST_SETS if not claim_row(tid, version)]
+            refused = claim_all(version)
         if refused:
             message = (
                 f"Test sets {', '.join(refused)} already exist and were not created "
@@ -437,6 +437,44 @@ def claim_row(test_set_id: str, version: str) -> bool:
             return False
         raise
     return True
+
+
+def _own_row(test_set_id: str) -> Optional[dict]:
+    table = dynamodb.Table(TRACKING_TABLE)  # type: ignore[attr-defined]
+    return table.get_item(Key={"PK": f"testset#{test_set_id}", "SK": "metadata"}).get(
+        "Item"
+    )
+
+
+def claim_all(version: str) -> List[str]:
+    """Claim every id, or none: return the ids another set holds.
+
+    A set can be created under the second id after the first is claimed. The
+    first claim has then replaced this deployer's own row (on an update, a
+    COMPLETED set) with UPDATING, so it is put back as it was, or removed if
+    there was none, rather than left claimed by a deployment that never runs.
+    """
+    table = dynamodb.Table(TRACKING_TABLE)  # type: ignore[attr-defined]
+    claimed: List[tuple] = []
+    for test_set_id in TEST_SETS:
+        before = _own_row(test_set_id)
+        if not claim_row(test_set_id, version):
+            for tid, previous in claimed:
+                try:
+                    if previous:
+                        _put_own_row(table, previous)
+                    else:
+                        table.delete_item(
+                            Key={"PK": f"testset#{tid}", "SK": "metadata"},
+                            ConditionExpression="#source = :source",
+                            ExpressionAttributeNames={"#source": "source"},
+                            ExpressionAttributeValues={":source": DATASET_SOURCE},
+                        )
+                except ClientError as e:
+                    logger.error(f"Could not release the claim on {tid}: {e}")
+            return [test_set_id]
+        claimed.append((test_set_id, before))
+    return []
 
 
 def check_existing_version(test_set_id: str, version: str) -> bool:

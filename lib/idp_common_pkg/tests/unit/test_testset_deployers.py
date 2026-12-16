@@ -608,6 +608,35 @@ class TestMultiSetDeployerLeavesUserSetsAlone:
         deploy.assert_not_called()
         assert _multi_row(d, user_id) == _multi_user_row(user_id)
 
+    def test_a_lost_race_puts_the_claimed_rows_back(self, multi_set_deployer):
+        # An update finds both of its own sets, claims the first, and then loses
+        # the second id to a user's set. The first set must be left as it was,
+        # COMPLETED, not UPDATING under a deployment that never runs.
+        d = multi_set_deployer
+        for test_set_id in d.ids:
+            d.module.create_testset_record(test_set_id, "1.0", "old", 1)
+        before = {tid: _multi_row(d, tid) for tid in d.ids}
+        first, last = list(d.module.TEST_SETS)[0], list(d.module.TEST_SETS)[-1]
+        real_claim = d.module.claim_row
+
+        def race_then_claim(test_set_id, version):
+            if test_set_id == last:
+                d.table.put_item(Item=_multi_user_row(last))
+            return real_claim(test_set_id, version)
+
+        deploy = MagicMock()
+        with (
+            patch.object(d.module, "claim_row", race_then_claim),
+            patch.object(d.module, "deploy_dataset", deploy),
+        ):
+            d.module.handler(_multi_event("2.0"), None)
+
+        status, data = d.responses[-1]
+        assert status == "SUCCESS" and data["Status"] == "ID_IN_USE"
+        deploy.assert_not_called()
+        assert _multi_row(d, first) == before[first]
+        assert _multi_row(d, last) == _multi_user_row(last)
+
     def test_its_own_rows_are_refreshed_on_an_update(self, multi_set_deployer):
         d = multi_set_deployer
         for test_set_id in d.ids:
