@@ -2264,6 +2264,7 @@ export type Page = {
   Id?: Maybe<Scalars['Int']['output']>;
   ImageUri?: Maybe<Scalars['String']['output']>;
   OcrPageDataUri?: Maybe<Scalars['String']['output']>;
+  ReviewImageUri?: Maybe<Scalars['String']['output']>;
   TextConfidenceUri?: Maybe<Scalars['String']['output']>;
   TextUri?: Maybe<Scalars['String']['output']>;
 };

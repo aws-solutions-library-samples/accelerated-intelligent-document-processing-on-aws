@@ -159,6 +159,7 @@ def _shape_version(item: Dict[str, Any]) -> Dict[str, Any]:
             "Id": p.get("Id"),
             "Class": p.get("Class"),
             "ImageUri": p.get("ImageUri"),
+            "ReviewImageUri": p.get("ReviewImageUri") or None,
             "TextUri": p.get("TextUri"),
             "OcrPageDataUri": p.get("OcrPageDataUri"),
             # Classification signals snapshotted by create_document_run. Like the

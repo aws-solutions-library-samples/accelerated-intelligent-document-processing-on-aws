@@ -245,3 +245,62 @@ def test_delete_never_blocks_teardown_on_error():
     mod.handler({"RequestType": "Delete", "ResourceProperties": _props()}, None)
     # Delete must still report SUCCESS so stack teardown is not blocked.
     assert sent["status"] == "SUCCESS"
+
+
+# Under Terraform the client ignores later changes to its URL lists and the
+# module passes the client's declared lists as DeclaredOAuthUrls, which this
+# resource then writes exactly, plus the API Gateway URLs in that hosting mode
+# (terraform/translator/idp_tf/oauth_urls.py).
+CUSTOM_DOMAIN = "https://idp.example.com"
+
+
+def test_declared_lists_replace_what_the_client_holds():
+    # A URL the declared lists no longer name (a custom domain that was removed)
+    # leaves the client, which the merge alone would never do.
+    fake = _FakeCognito(callback=[BASE_URL, CUSTOM_DOMAIN], logout=[CUSTOM_DOMAIN])
+    mod, sent = _load_handler_module(fake)
+    props = {**_props(), "DeclaredOAuthUrls": {"CallbackURLs": [PLACEHOLDER]}}
+    mod.handler({"RequestType": "Update", "ResourceProperties": props}, None)
+    assert sent["status"] == "SUCCESS"
+    assert set(fake.updated_with["CallbackURLs"]) == {BASE_URL, BASE_URL + "/"}
+    assert set(fake.updated_with["LogoutURLs"]) == {BASE_URL, BASE_URL + "/"}
+
+
+def test_declared_lists_are_written_in_cloudfront_hosting():
+    # CloudFront hosting passes no base URL, and the resource still writes the
+    # declared lists: there it is the only writer of them.
+    cloudfront = "https://d111111abcdef8.cloudfront.net"
+    fake = _FakeCognito(callback=[cloudfront])
+    mod, sent = _load_handler_module(fake)
+    props = {
+        **_props(),
+        "WebUIBaseUrl": "",
+        "DeclaredOAuthUrls": {
+            "CallbackURLs": [cloudfront, CUSTOM_DOMAIN],
+            "LogoutURLs": [CUSTOM_DOMAIN],
+        },
+    }
+    mod.handler({"RequestType": "Create", "ResourceProperties": props}, None)
+    assert sent["status"] == "SUCCESS"
+    assert set(fake.updated_with["CallbackURLs"]) == {cloudfront, CUSTOM_DOMAIN}
+    assert set(fake.updated_with["LogoutURLs"]) == {CUSTOM_DOMAIN}
+
+
+def test_without_declared_lists_cloudfront_hosting_writes_nothing():
+    # The CloudFormation stack never passes DeclaredOAuthUrls, and in CloudFront
+    # hosting it never creates this resource; with neither input there is
+    # nothing to write.
+    fake = _FakeCognito(callback=["https://d111111abcdef8.cloudfront.net"])
+    mod, sent = _load_handler_module(fake)
+    props = {**_props(), "WebUIBaseUrl": ""}
+    mod.handler({"RequestType": "Update", "ResourceProperties": props}, None)
+    assert sent["status"] == "SUCCESS"
+    assert fake.updated_with is None
+
+
+def test_delete_with_declared_lists_removes_only_the_api_gateway_urls():
+    fake = _FakeCognito(callback=[BASE_URL, BASE_URL + "/", CUSTOM_DOMAIN])
+    mod, _ = _load_handler_module(fake)
+    props = {**_props(), "DeclaredOAuthUrls": {"CallbackURLs": [CUSTOM_DOMAIN]}}
+    mod.handler({"RequestType": "Delete", "ResourceProperties": props}, None)
+    assert set(fake.updated_with["CallbackURLs"]) == {CUSTOM_DOMAIN}

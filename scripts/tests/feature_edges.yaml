@@ -458,26 +458,43 @@ edges:
       The section editor's "Show real values" view and the value-protection
       resolver call the provider a profile names in its value_protection section
       (the PII tokenizer), through a grant on functions tagged idp:feature-id, to
-      reveal tokens and to turn a reviewer's edits back into tokens.
+      reveal tokens and to turn a reviewer's edits back into tokens. The tokenizer
+      also sets a page's review_image_uri to the tokenized page image it writes in
+      text-only mode, and the review screens, thumbnails, page text editor, page
+      grouping boards and document export show that image in place of ImageUri,
+      which the pipeline and its models go on reading.
     contract:
       - kind: iam-grant
         detail: lambda:InvokeFunction on functions tagged idp:feature-id
       - kind: host-api
         detail: the reveal and tokenize actions and their responses
+      - kind: shared-record
+        detail: review_image_uri on a document page, stored as ReviewImageUri on the tracking record
     sides:
       review-queues:
         - nested/api-resolvers/src/lambda/value_protection_resolver/**
         - src/ui/src/components/edit-screen/protected-values.tsx
+        - src/ui/src/components/common/page-image-uri.ts
+        - src/ui/src/components/common/PageImageViewer.tsx
+        - src/ui/src/hooks/use-page-thumbnails.ts
+        - src/ui/src/components/document-panel/document-export.ts
+        - lib/idp_common_pkg/idp_common/dynamodb/service.py
       pii-anonymizer:
         - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/review.py
         - feature-platform/pii-anonymizer/tokenizer/handler.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/masking.py
     sites:
       - grant:nested/api-resolvers/template.yaml:ValueProtectionResolverFunction:lambda:InvokeFunction
     docs:
       - docs/extensions/pii-anonymizer.md#reviewing-with-real-values
+      - docs/extensions/pii-anonymizer.md#page-images
     tests:
       - nested/api-resolvers/src/lambda/value_protection_resolver/test_index.py
       - feature-platform/pii-anonymizer/tokenizer/tests/test_review.py
+      - feature-platform/pii-anonymizer/tokenizer/tests/test_service.py
+      - lib/idp_common_pkg/tests/unit/dynamodb/test_page_list_storage.py
+      - src/ui/src/components/common/__tests__/page-image-uri.test.ts
     stories:
       - see-real-values
 

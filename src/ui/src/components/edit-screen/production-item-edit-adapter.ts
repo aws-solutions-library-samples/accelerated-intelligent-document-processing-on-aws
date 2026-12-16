@@ -21,6 +21,7 @@ import { EditPageError, failedActionMessages } from './edit-messages';
 import { fetchSectionResult } from './section-result';
 import type { LoadedSection, ReviewPage, ReviewSectionRef } from './types';
 import type { RawDocument } from './use-edit-mode';
+import { displayImageUri } from '../common/page-image-uri';
 
 const client = generateClient();
 const logger = new ConsoleLogger('ProductionItemEditAdapter');
@@ -76,8 +77,8 @@ export interface ProductionItemEditModel {
 /** The page images of a document read. */
 const pagesOf = (doc: RawDocument | null | undefined): ReviewPage[] =>
   (doc?.Pages ?? [])
-    .filter((p): p is NonNullable<typeof p> => !!p && p.Id != null && !!p.ImageUri)
-    .map((p) => ({ Id: String(p.Id), ImageUri: p.ImageUri as string }));
+    .filter((p): p is NonNullable<typeof p> => !!p && p.Id != null && !!displayImageUri(p))
+    .map((p) => ({ Id: String(p.Id), ImageUri: displayImageUri(p) as string }));
 
 /** Every section of a document read. */
 const sectionsOf = (doc: RawDocument | null | undefined): ReviewSectionRef[] =>

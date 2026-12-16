@@ -589,6 +589,12 @@ Three things to know:
 - **Make mutations idempotent.** The workflow retries a hook dispatch on
   transient Lambda faults, so a mutation that *appends* can apply twice while
   one that *sets* is safe.
+- **A page can carry a separate image for reviewers.** Set a page's
+  `review_image_uri` to an image in the Output bucket, and the review screens show
+  it, and export it, in place of `image_uri`, which every pipeline step and model
+  goes on reading. The PII Anonymization extension uses this to send models a
+  placeholder while reviewers see the page with tokens drawn in. Nothing in the
+  pipeline reads `review_image_uri`, so it can never change what a model receives.
 
 The dispatcher refuses an update that changes the document's identity, breaks
 the `sections` list the Map iterates, or exceeds 5 MB inline — keeping the

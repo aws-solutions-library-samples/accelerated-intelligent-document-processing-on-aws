@@ -1125,6 +1125,7 @@ export const getDocument = /* GraphQL */ `
           Probability
         }
         ImageUri
+        ReviewImageUri
         TextUri
         TextConfidenceUri
         OcrPageDataUri
@@ -1226,6 +1227,7 @@ export const getDocumentVersion = /* GraphQL */ `
           Probability
         }
         ImageUri
+        ReviewImageUri
         TextUri
         OcrPageDataUri
       }

@@ -273,6 +273,10 @@ type Page @aws_cognito_user_pools @aws_iam {
   Id: Int
   Class: String
   ImageUri: String
+  # The page image to show reviewers when a pipeline hook set one that differs
+  # from ImageUri, the image the pipeline and its models read (the PII
+  # extension's tokenized page in text-only mode). Null means show ImageUri.
+  ReviewImageUri: String
   TextUri: String
   TextConfidenceUri: String
   OcrPageDataUri: String

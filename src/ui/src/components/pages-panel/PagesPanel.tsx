@@ -25,6 +25,7 @@ interface PageItem {
   /** Ranked alternatives from the classification call's confidence.mode: topk. */
   ClassCandidates?: ({ Class?: string | null; Probability?: number | null } | null)[] | null;
   ImageUri?: string;
+  ReviewImageUri?: string | null;
   TextUri?: string;
   TextConfidenceUri?: string;
   OcrPageDataUri?: string;
