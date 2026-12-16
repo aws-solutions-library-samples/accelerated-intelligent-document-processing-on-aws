@@ -49,6 +49,7 @@ from idp_common.review_queues.routing_dmn import (
     import_xml,
     parse_expression,
     to_decision_table,
+    with_table,
 )
 
 pytestmark = pytest.mark.unit
@@ -646,8 +647,8 @@ class TestRoundTrip:
 
         assert back.tables[0].rules[0].id == "rule_1"
 
-    def test_exactly_one_table_is_exported(self):
-        with pytest.raises(DecisionTableError, match="exactly one table"):
+    def test_a_section_with_no_table_at_the_step_needs_a_table_id(self):
+        with pytest.raises(DecisionTableError, match="no table at the Review Routing"):
             export_xml(RoutingConfig(tables=[]))
 
 
@@ -1106,3 +1107,115 @@ class TestRoutingRefusals:
             import_xml('<?xml version="1.0"?><!DOCTYPE x SYSTEM "x.dtd"><x/>')
 
         assert raised.value.construct == "DTD"
+
+
+def _hook_table(**over) -> RoutingTable:
+    """A table after OCR that reads a hook's result."""
+    fields = dict(
+        id="ocr-quality",
+        label="Poor scans",
+        stage="post_ocr",
+        order=20,
+        rules=[
+            RoutingRule(
+                id="poor-scan",
+                conditions=[
+                    RoutingCondition(
+                        input="hook_result",
+                        path="ocr-scorer.ocr_quality",
+                        test='"LOW"',
+                    )
+                ],
+                actions=[
+                    RoutingAction(
+                        type="run_from", start_at="classification", profile="careful"
+                    )
+                ],
+            )
+        ],
+    )
+    fields.update(over)
+    return RoutingTable(**fields)
+
+
+class TestOneTableOfSeveral:
+    """A routing section holds up to 20 tables, and a DMN file holds one."""
+
+    def test_the_review_routing_table_is_exported_by_default(self):
+        routing = RoutingConfig(tables=[_hook_table(), RoutingTable()])
+
+        assert import_xml(export_xml(routing)).tables == [RoutingTable()]
+
+    def test_the_enabled_one_at_the_step_is_the_default(self):
+        spare = RoutingTable(id="spare", enabled=False, rules=[])
+        routing = RoutingConfig(tables=[spare, RoutingTable()])
+
+        assert import_xml(export_xml(routing)).tables[0].id == "review-routing"
+
+    def test_a_table_is_exported_by_id_with_its_settings(self):
+        routing = RoutingConfig(tables=[RoutingTable(), _hook_table()])
+
+        xml = export_xml(routing, table_id="ocr-quality")
+
+        assert import_xml(xml).tables == [_hook_table()]
+        assert 'idp:label="Poor scans"' in xml and 'idp:order="20"' in xml
+        assert 'idp:stage="post_ocr"' in xml
+
+    def test_a_table_that_is_off_is_exported_off(self):
+        routing = RoutingConfig(tables=[_hook_table(enabled=False)])
+
+        (table,) = import_xml(export_xml(routing, table_id="ocr-quality")).tables
+
+        assert table.enabled is False
+
+    def test_the_defaults_are_not_written(self):
+        xml = export_xml(RoutingConfig())
+
+        assert "idp:label" not in xml and "idp:order" not in xml
+        assert 'idp:enabled="false"' not in xml
+
+    def test_a_table_that_is_not_there_is_named_with_the_ids(self):
+        routing = RoutingConfig(tables=[RoutingTable(), _hook_table()])
+
+        with pytest.raises(DecisionTableError) as raised:
+            export_xml(routing, table_id="gone")
+
+        assert str(raised.value) == (
+            "The routing section has no table 'gone' (tables: review-routing, "
+            "ocr-quality)"
+        )
+
+    def test_a_section_with_only_one_hook_table_exports_it(self):
+        routing = RoutingConfig(tables=[_hook_table()])
+
+        assert import_xml(export_xml(routing)).tables == [_hook_table()]
+
+    def test_an_import_takes_the_id_it_is_given(self):
+        xml = export_xml(RoutingConfig())
+
+        assert import_xml(xml, table_id="spare").tables[0].id == "spare"
+
+    def test_an_order_that_is_no_number_is_refused(self):
+        xml = export_xml(RoutingConfig(tables=[_hook_table()]))
+
+        with pytest.raises(DmnImportError, match="idp:order 'soon'"):
+            import_xml(xml.replace('idp:order="20"', 'idp:order="soon"'))
+
+
+class TestWithTable:
+    def test_it_replaces_the_table_with_its_id_and_keeps_the_others(self):
+        routing = RoutingConfig(tables=[_hook_table(), RoutingTable()])
+        edited = _hook_table(order=5)
+
+        result = with_table(routing, edited)
+
+        assert [t.order for t in result.tables] == [5, 100]
+        assert result.tables[1] == RoutingTable()
+
+    def test_a_new_id_is_added_after_the_others(self):
+        routing = RoutingConfig()
+
+        result = with_table(routing, _hook_table())
+
+        assert [t.id for t in result.tables] == ["review-routing", "ocr-quality"]
+        assert routing.tables == [RoutingTable()]

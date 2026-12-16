@@ -428,8 +428,10 @@ class ConfigOperation:
         classes = user_config.get("classes")
         return len(classes) if isinstance(classes, list) else 0
 
-    def routing_to_dmn(self, config: Any, dmn_version: str = "1.5") -> str:
-        """Write a configuration's review routing table as DMN XML.
+    def routing_to_dmn(
+        self, config: Any, dmn_version: str = "1.5", table_id: Optional[str] = None
+    ) -> str:
+        """Write one routing table of a configuration as DMN XML.
 
         The conversion is local: it reads no stack and calls no AWS service. The
         DMN file holds the routing table (its rules, conditions and outcomes) and
@@ -441,6 +443,7 @@ class ConfigOperation:
                 that is a routing section itself (it has ``tables``) is accepted
                 too
             dmn_version: The DMN version to write: "1.5" or "1.3"
+            table_id: The table to write; by default the Review Routing step's
 
         Returns:
             The DMN XML
@@ -466,7 +469,9 @@ class ConfigOperation:
             raise IDPValidationError("The configuration has no routing section")
         try:
             routing = RoutingConfig.model_validate(section)
-            return routing_dmn.export_xml(routing, dmn_version=dmn_version)
+            return routing_dmn.export_xml(
+                routing, dmn_version=dmn_version, table_id=table_id
+            )
         except ValidationError as e:
             raise IDPValidationError(
                 f"The routing section is not valid: {e.error_count()} problem(s), "
@@ -478,8 +483,10 @@ class ConfigOperation:
                 f"The routing section cannot be written: {e}"
             ) from e
 
-    def routing_from_dmn(self, xml: Any) -> dict:
-        """Read a DMN decision table as a review routing section.
+    def routing_from_dmn(
+        self, xml: Any, table_id: Optional[str] = None, into: Any = None
+    ) -> dict:
+        """Read a DMN decision table as a routing section.
 
         The conversion is local: it reads no stack and calls no AWS service, so
         the queues the rules name are not checked here. They are checked when a
@@ -487,6 +494,13 @@ class ConfigOperation:
 
         Args:
             xml: The DMN XML, as text or bytes
+            table_id: The id the table gets; by default the id the file carries,
+                which is the Review Routing table's for a file exported from it
+            into: A configuration (a dict, or the path of a YAML or JSON file)
+                whose routing section the table goes into: it replaces the table
+                with its id, or is added, and the other tables are kept. An
+                upload replaces a profile's whole routing section, so pass the
+                profile's configuration here to keep its other tables
 
         Returns:
             ``{"routing": {...}}``: the section under its configuration key, ready
@@ -494,17 +508,37 @@ class ConfigOperation:
 
         Raises:
             IDPValidationError: the XML is not a decision table this product can
-                read. The message names what is wrong
+                read, or ``into`` has no readable routing section. The message
+                names what is wrong
         """
+        from pydantic import ValidationError
+
+        from idp_common.config.routing_models import RoutingConfig
         from idp_common.decision_tables.models import DecisionTableError
         from idp_common.review_queues import routing_dmn
 
         if not isinstance(xml, (str, bytes)) or not xml.strip():
             raise IDPValidationError("The DMN XML is empty")
         try:
-            routing = routing_dmn.import_xml(xml)
+            routing = routing_dmn.import_xml(xml, table_id=table_id)
         except DecisionTableError as e:
             raise IDPValidationError(f"The DMN file cannot be read: {e}") from e
+        if into is not None:
+            if isinstance(into, str):
+                into = self._load_config_file(into)
+            section = into.get("routing") if isinstance(into, dict) else None
+            if not isinstance(section, dict):
+                raise IDPValidationError(
+                    "The configuration to put the table into has no routing section"
+                )
+            try:
+                base = RoutingConfig.model_validate(section)
+            except ValidationError as e:
+                raise IDPValidationError(
+                    f"The routing section to put the table into is not valid: "
+                    f"{e.error_count()} problem(s)"
+                ) from e
+            routing = routing_dmn.with_table(base, routing.tables[0])
         return {"routing": routing.model_dump()}
 
     def _routing_queue_lookup(self, stack_name: str, user_config: Any):

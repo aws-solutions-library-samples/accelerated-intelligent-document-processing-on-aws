@@ -6252,18 +6252,29 @@ def _print_config_warnings(warnings: list[str]) -> None:
     show_default=True,
     help="DMN version to write",
 )
-def config_routing_export(config_file: str, output: str, dmn_version: str):
+@click.option(
+    "--table-id",
+    default=None,
+    help="The routing table to export (default: the Review Routing step's table)",
+)
+def config_routing_export(
+    config_file: str, output: str, dmn_version: str, table_id: Optional[str]
+):
     """
-    Write a configuration's review routing table as a DMN file
+    Write one routing table of a configuration as a DMN file
 
-    Reads the routing section of a configuration file and writes it as a DMN
-    decision table, which a DMN editor can open. The conversion is local: no
-    stack is read and no AWS call is made.
+    Reads the routing section of a configuration file and writes one of its
+    tables as a DMN decision table, which a DMN editor can open. The conversion
+    is local: no stack is read and no AWS call is made.
 
     Examples:
 
-      # Export the routing table of a configuration file
+      # Export the Review Routing table of a configuration file
       idp-cli config-routing-export --config-file ./config.yaml --output routing.dmn
+
+      # Export the table a profile runs after OCR
+      idp-cli config-routing-export -f ./config.yaml -o after-ocr.dmn \\
+          --table-id ocr-quality
 
       # Write DMN 1.3, for a tool that does not read 1.5
       idp-cli config-routing-export -f ./config.yaml -o routing.dmn --dmn-version 1.3
@@ -6271,7 +6282,9 @@ def config_routing_export(config_file: str, output: str, dmn_version: str):
     try:
         from idp_sdk import IDPClient
 
-        xml = IDPClient().config.routing_to_dmn(config_file, dmn_version=dmn_version)
+        xml = IDPClient().config.routing_to_dmn(
+            config_file, dmn_version=dmn_version, table_id=table_id
+        )
         if output == "-":
             emit_raw(xml)
             return
@@ -6300,14 +6313,36 @@ def config_routing_export(config_file: str, output: str, dmn_version: str):
         "the name ends in .json ('-' writes YAML to stdout)"
     ),
 )
-def config_routing_import(dmn_file: str, output: str):
+@click.option(
+    "--table-id",
+    default=None,
+    help=(
+        "The id the table gets (default: the id in the file, the Review Routing "
+        "table's for a file exported from it)"
+    ),
+)
+@click.option(
+    "--config-file",
+    "-f",
+    default=None,
+    type=click.Path(exists=True),
+    help=(
+        "Configuration file whose routing section the table goes into: it "
+        "replaces the table with its id, and the other tables are kept"
+    ),
+)
+def config_routing_import(
+    dmn_file: str, output: str, table_id: Optional[str], config_file: Optional[str]
+):
     """
-    Read a DMN file as a review routing section
+    Read a DMN file as a routing section
 
     Writes a configuration file that holds only the routing section. Upload it
-    with config-upload to replace a profile's routing table; the queues its rules
-    name are checked against the stack then. The conversion is local: no stack is
-    read and no AWS call is made.
+    with config-upload, which replaces the profile's routing section: the
+    queues its rules name are checked against the stack then. Without
+    --config-file the section holds the one table, so pass the profile's
+    configuration to keep its other tables. The conversion is local: no stack
+    is read and no AWS call is made.
 
     Examples:
 
@@ -6315,6 +6350,10 @@ def config_routing_import(dmn_file: str, output: str):
       idp-cli config-routing-import --dmn-file routing.dmn --output routing.yaml
       idp-cli config-upload --stack-name my-stack \\
           --config-file routing.yaml --config-profile claims
+
+      # Replace one table of a profile and keep its other tables
+      idp-cli config-routing-import --dmn-file after-ocr.dmn \\
+          --config-file ./claims.yaml --output routing.yaml
     """
     try:
         import yaml
@@ -6322,7 +6361,9 @@ def config_routing_import(dmn_file: str, output: str):
         from idp_sdk import IDPClient
 
         section = IDPClient().config.routing_from_dmn(
-            Path(dmn_file).read_text(encoding="utf-8")
+            Path(dmn_file).read_text(encoding="utf-8"),
+            table_id=table_id,
+            into=config_file,
         )
         if output.endswith(".json"):
             text = json.dumps(section, indent=2) + "\n"
@@ -6332,9 +6373,10 @@ def config_routing_import(dmn_file: str, output: str):
             emit_raw(text)
             return
         Path(output).write_text(text, encoding="utf-8")
-        rules = len(section["routing"]["tables"][0]["rules"])
+        tables = len(section["routing"]["tables"])
         console.print(
-            f"[green]✓ Wrote the routing section ({rules} rule(s)) to {output}[/green]"
+            f"[green]✓ Wrote the routing section ({tables} table(s)) to "
+            f"{output}[/green]"
         )
     except Exception as e:
         logger.error(f"Error importing the routing table: {e}", exc_info=True)
