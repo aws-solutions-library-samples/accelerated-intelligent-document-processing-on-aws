@@ -768,7 +768,7 @@ fails the workflow):
 |---|---|
 | `id` / `input_key` / `input_bucket` / `output_bucket` are immutable | The tracking-table row and output S3 prefixes are keyed off them. A hook that needs a *different* document should spawn one and `halt`. |
 | `sections` in a compressed reference must be a list of section-id strings | The workflow's `ProcessSections` Map iterates it directly, so a malformed value would fail the whole execution. |
-| `config_version` (the document's configuration profile) is preserved | It resolves hooks for the rest of the pipeline; a changed value is restored (the content change is still honored). |
+| `config_version`, `config_revision`, `config_source` and `config_mapping_prefix` (the document's configuration profile, the revision it is pinned to, and where that pin came from) are preserved | Later steps load the configuration they name, and `config_version` resolves hooks for the rest of the pipeline. A changed value is restored, on the returned wrapper and in the stored body of an inline update, and `Document.decompress()` takes these fields from the wrapper rather than from the body, so a compressed reference to a body the hook wrote itself cannot change them either. The content change is still honored. |
 | A compressed reference's `s3_uri` must be under `compressed_documents/` in the stack's working bucket | Downstream, `Document.decompress()` parses the URI but *discards its bucket*, reading the key against the consumer's own working bucket — so an unconstrained URI is a key-injection vector, not just a cross-bucket read. |
 | Inline documents are capped at 5 MB | Bounded by Lambda's own 6 MB synchronous response limit. Return a compressed reference instead. |
 
