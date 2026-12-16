@@ -85,7 +85,8 @@ class PageResult:
     #: boxes (normalised 0-1 {left, top, width, height}) of tokenized words
     pii_boxes: List[Dict[str, float]] = field(default_factory=list)
     #: Tokenized words with no box to mask: neither the word nor its line carries
-    #: a BoundingBox. The page is refused rather than leave one visible.
+    #: a BoundingBox. Masked mode refuses the page rather than leave one visible;
+    #: text-only mode skips the page's review image.
     unboxed_words: int = 0
     #: One region per run of words a token replaced on a line: its box (the union
     #: of the words' boxes) and the text the words now read, to draw on the image.
@@ -388,8 +389,9 @@ def tokenize_page(
             if new_text != word.get("Text"):
                 # Every tokenized word gets a box, however its text was rewritten:
                 # its own, else its line's (covering more, never less), and a
-                # count when there is neither, so the page is refused in both
-                # modes rather than drawn with a value left showing.
+                # count when there is neither, so no image is drawn with a value
+                # left showing (masked mode refuses the page; text-only mode
+                # skips its review image).
                 box = ((word.get("Geometry") or {}).get("BoundingBox")) or line_box
                 if box:
                     # A box missing a side fails here, loudly, rather than as a

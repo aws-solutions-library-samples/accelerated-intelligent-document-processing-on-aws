@@ -181,7 +181,7 @@ tokenized value whited out and its token, such as `[PII_NAME_0001]`, drawn in it
 place, and every Textract signature and layout figure blacked out, placed with the
 OCR geometry. A value spanning several words gets one box. A word with no box of its
 own is covered by its line's box, and a page with a tokenized word that has neither
-fails the document rather than show it. Signatures and figures are covered only
+is never drawn with it showing (see the end of this section). Signatures and figures are covered only
 where Textract reports them, which needs the `SIGNATURES` and `LAYOUT` OCR features.
 The Config Pairing wizard turns them on in both modes, and they add Textract's
 per-page charge for those features; a profile written by hand without them leaves
