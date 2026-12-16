@@ -149,6 +149,40 @@ class TestDocumentCompression:
         )
 
     @mock_aws
+    def test_decompress_takes_the_config_pin_from_the_wrapper(self):
+        """The pipeline-hooks dispatcher holds a run's profile and revision on
+        the wrapper, while a hook's compressed reference points at a body the hook
+        wrote. So the wrapper's values win, a revision of None included."""
+        s3_client = boto3.client("s3", region_name="us-east-1")
+        s3_client.create_bucket(Bucket=self.bucket)
+        self.document.config_revision = 3
+        self.document.config_version = "hook-profile"
+        compressed_data = self.document.compress(self.bucket, "hook")
+
+        restored = Document.decompress(
+            self.bucket,
+            {**compressed_data, "config_version": "lending", "config_revision": None},
+        )
+
+        assert restored.config_version == "lending"
+        assert restored.config_revision is None
+
+    @mock_aws
+    def test_decompress_keeps_the_body_config_pin_without_wrapper_keys(self):
+        """A hand-rolled wrapper that carries neither field leaves the body's."""
+        s3_client = boto3.client("s3", region_name="us-east-1")
+        s3_client.create_bucket(Bucket=self.bucket)
+        self.document.config_revision = 3
+        compressed_data = self.document.compress(self.bucket, "hook")
+        del compressed_data["config_version"]
+        del compressed_data["config_revision"]
+
+        restored = Document.decompress(self.bucket, compressed_data)
+
+        assert restored.config_version == "sample-health-insurance-review-v0.1.0"
+        assert restored.config_revision == 3
+
+    @mock_aws
     def test_round_trip_compression(self):
         """Test that compress -> decompress preserves all document data."""
         # Create S3 bucket
