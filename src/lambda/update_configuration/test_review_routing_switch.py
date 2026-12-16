@@ -154,6 +154,42 @@ def test_a_former_pattern_1_stack_leaves_managed_profiles_in_their_own_mode(
     assert managed_profile.use_aws_blueprints is False
 
 
+@pytest.mark.unit
+def test_a_rewrite_that_changes_a_blueprint_profiles_classes_marks_it_for_sync(
+    manager, monkeypatch
+):
+    """A stack-managed Blueprint mode profile keeps its synced project across a
+    rewrite, so a rewrite that changes its classes says the project is stale."""
+    first = [{"$id": "A", "type": "object", "properties": {}}]
+    second = first + [{"$id": "B", "type": "object", "properties": {}}]
+
+    def deploy(classes):
+        _deploy(
+            monkeypatch,
+            "Update",
+            managed={
+                "bp": {"managed": True, "use_aws_blueprints": True, "classes": classes},
+                "pipe": {
+                    "managed": True,
+                    "use_aws_blueprints": False,
+                    "classes": classes,
+                },
+            },
+        )
+
+    def status(name):
+        item = manager.table.get_item(Key={"Configuration": f"Config#{name}"})["Item"]
+        return item.get("BdaSyncStatus")
+
+    deploy(first)
+    manager.set_bda_sync_status("bp", "synced")
+    deploy(first)
+    assert status("bp") == "synced"
+    deploy(second)
+    assert status("bp") == "needs-sync"
+    assert status("pipe") is None
+
+
 def _switch(manager, name: str) -> bool:
     stored = manager.get_configuration("Config", name)
     assert stored is not None, f"profile {name} was not saved"

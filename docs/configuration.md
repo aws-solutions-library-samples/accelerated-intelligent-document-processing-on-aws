@@ -57,7 +57,7 @@ The stack automatically deploys **managed configuration profiles** for each pre-
 | `lending-package-bda` | Blueprint mode on Amazon Bedrock Data Automation |
 | `lending-package-textract-insights` | Blueprint mode on [Amazon Textract Insights](./textract-insights.md), in the Regions it serves |
 
-The three have the same classes as the `lending-package-sample` preset; only the mode differs. Before processing with either Blueprint mode profile, an Admin or Author chooses **Sync blueprints** on it once, which creates its blueprint project; a user whose access is limited to particular configuration versions cannot sync. Processing the same document under each and comparing the results shows how the modes differ in accuracy, confidence, speed and cost.
+The three have the same classes as the `lending-package-sample` preset; only the mode differs. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
 
 Managed profiles are marked with `managed: true` and have the following behavior:
 

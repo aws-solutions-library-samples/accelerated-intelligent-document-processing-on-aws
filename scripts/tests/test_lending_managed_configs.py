@@ -76,12 +76,14 @@ def test_a_stale_file_is_reported(tmp_path, monkeypatch):
         'use_aws_blueprints: false\nnotes: "x"\ndescription: "y"\n',
         'notes: "x"\n',
         'use_aws_blueprints: false\nnotes: "two\n  lines"\n',
+        'notes: "x"\nclasses:\n  use_aws_blueprints: false\n',
     ],
     ids=[
         "block-scalar-notes",
         "preset-description",
         "no-mode-line",
         "multi-line-quoted",
+        "nested-mode-line-only",
     ],
 )
 def test_a_preset_the_generator_cannot_rewrite_safely_is_refused(preset):

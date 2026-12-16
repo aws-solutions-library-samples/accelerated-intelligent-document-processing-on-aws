@@ -20,6 +20,7 @@ one differs from what this script would write (``scripts/tests`` runs the check)
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -77,7 +78,7 @@ def _quoted(text: str) -> str:
 def render(name: str, preset_text: str) -> str:
     """The managed file for ``name``, built from the preset's text."""
     mode, description, notes = PROFILES[name]
-    if preset_text.count(PRESET_MODE_LINE) != 1:
+    if len(re.findall(r"^use_aws_blueprints: false$", preset_text, re.MULTILINE)) != 1:
         raise ValueError(f"{PRESET} must set {PRESET_MODE_LINE.strip()!r} exactly once")
     if any(line.startswith("description:") for line in preset_text.splitlines()):
         raise ValueError(f"{PRESET} has a description; it would override the profile's")
@@ -91,7 +92,13 @@ def render(name: str, preset_text: str) -> str:
     if not (len(value) >= 2 and value.startswith('"') and value.endswith('"')):
         raise ValueError(f"{PRESET} notes must be one double-quoted line")
     lines[notes_lines[0]] = f"notes: {_quoted(notes)}\n"
-    body = "".join(lines).replace(PRESET_MODE_LINE, mode, 1)
+    body = re.sub(
+        r"^use_aws_blueprints: false\n",
+        mode,
+        "".join(lines),
+        count=1,
+        flags=re.MULTILINE,
+    )
     # The licence header stays first, as in every other file.
     licence = ""
     while body.startswith(("# Copyright", "# SPDX-License-Identifier")):

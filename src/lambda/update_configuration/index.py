@@ -1022,6 +1022,23 @@ def _is_rollback_to_older_format() -> bool:
         return False
 
 
+def _blueprint_classes_changed(existing: Any, new_config: Any) -> bool:
+    """Whether a stack rewrite changed the classes of a Blueprint mode profile,
+    whose synced blueprints are then built from the classes it no longer has."""
+
+    def as_dict(value: Any) -> dict:
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        return value if isinstance(value, dict) else {}
+
+    old, new = as_dict(existing), as_dict(new_config)
+    if not flag_is_true(blueprint_mode_value(new)):
+        return False
+    return json.dumps(old.get("classes") or [], sort_keys=True, default=str) != (
+        json.dumps(new.get("classes") or [], sort_keys=True, default=str)
+    )
+
+
 def handler(event: Dict[str, Any], context: Any) -> None:
     """
     Handles CloudFormation Custom Resource events for configuration management
@@ -1275,6 +1292,14 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                                 created_by="stack-deployment",
                                 revision_notes="Updated by stack deployment",
                             )
+                            if _blueprint_classes_changed(existing_config, config):
+                                # The linked project still holds blueprints built
+                                # from the old classes; say so where the UI looks.
+                                manager.set_bda_sync_status(version, "needs-sync")
+                                logger.info(
+                                    f"Set bdaSyncStatus=needs-sync on {version}: "
+                                    "its classes changed in Blueprint mode"
+                                )
                         else:  # new config
                             manager.save_configuration(
                                 "Config",
