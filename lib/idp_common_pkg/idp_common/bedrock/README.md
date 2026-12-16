@@ -837,9 +837,14 @@ factory must attach the guardrail with one of these helpers.
 `scripts/tests/test_model_call_guardrail.py` enforces that. It finds every
 `BedrockModel(`, `converse(`, `converse_stream(`, `invoke_model(` and
 `invoke_model_with_response_stream(` in `lib/`, `src/lambda/`, `nested/*/src/` and
-`patterns/*/src/` by AST. Each call
-must go through one of the paths above, attach the guardrail itself, or be listed
-with its own reason.
+`patterns/*/src/` by AST, including a `getattr` that names the method through a
+loop over a tuple of names. Each call must go through one of the paths above,
+attach the guardrail itself, or be listed with its own reason. A wrapper that
+replaces a client's `converse_stream` or `converse` (the agent deadline and
+request-size guards) passes when its `__call__(self, **request)` forwards
+`request` unchanged apart from rebinding other keys, because the model call is
+then made by the code that calls the client, and that code is checked where it
+builds the request.
 
 Two paths do not send the guardrail:
 

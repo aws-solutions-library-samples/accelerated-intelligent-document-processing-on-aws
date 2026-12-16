@@ -19,8 +19,14 @@ Two halves, both derived rather than listed:
    :func:`route_only_keywords`), or a model call *inside* a guardrail route
    (:data:`GUARDRAIL_ROUTES`), whose behaviour
    ``lib/idp_common_pkg/tests/unit/bedrock/test_guardrail_routes.py`` measures;
-2. a call that attaches the guardrail itself, in its API's shape; or
-3. listed in :data:`MODEL_CALL_GUARDRAIL_EXEMPT` with its own reason and a pinned
+2. a call that attaches the guardrail itself, in its API's shape;
+3. a client method read only so that it can be replaced, on the same client, by
+   an instance of a wrapper class in the same module that forwards the caller's
+   request unchanged (:func:`is_forwarding_wrapper`). No request starts there:
+   the model call is made by whoever calls the replaced method, with the
+   arguments that caller built, and that caller is judged at its own site (for
+   the Strands agent guards, the ``BedrockModel`` construction); or
+4. listed in :data:`MODEL_CALL_GUARDRAIL_EXEMPT` with its own reason and a pinned
    site count.
 
 Anything else is unaccounted and fails.
@@ -35,7 +41,9 @@ What this does not establish, so a green run is not over-read:
 
 * It reads the five callee names ``BedrockModel``, ``converse``,
   ``converse_stream``, ``invoke_model`` and ``invoke_model_with_response_stream``,
-  plus ``getattr`` with one of them as a literal. The OpenAI Responses route
+  plus ``getattr`` naming one of them as a literal, as a loop variable over a
+  literal sequence of names (or a module constant holding one), or as a
+  module-level string constant. The OpenAI Responses route
   (``idp_common.bedrock.openai_responses``) posts to the bedrock-mantle endpoint
   over HTTP and carries no guardrail; it logs a warning when one is configured,
   and is outside this universe.
@@ -47,12 +55,19 @@ What this does not establish, so a green run is not over-read:
   the parent template and the nested stacks it deploys, not separately deployed
   feature stacks.
 * Other Bedrock APIs (``retrieve_and_generate``, ``invoke_agent``,
-  ``start_async_invoke``), a ``getattr`` whose name is a variable,
+  ``start_async_invoke``), a ``getattr`` whose name is any other variable,
   ``_make_api_call`` and ``operator.methodcaller`` are not read. The knowledge
   base resolver's ``retrieve_and_generate`` applies the guardrail with its own
   parser.
 * A guardrail key stored before the call and then removed (``kw.pop(...)``), or
   stored in a branch that never runs, is still read as attached.
+* The forwarding-wrapper rule reads the wrapper class's own body and the function
+  that installs it. It cannot see the wrapped method being reached and replaced
+  from outside the class, a forwarded value being mutated by code the request was
+  never handed to (the wrapper may pass ``request.get("messages")`` to a helper,
+  which can change that list but not the guardrail key), or what the wrapper does
+  to the *response* -- so a wrapper that hid a guardrail intervention from its
+  caller would pass. It checks that the guardrail the caller sent is still sent.
 * Route calls are recognised by their arguments. A third-party method that takes
   ``model_id=`` and calls Bedrock would be read as a ``BedrockClient`` call; only
   defs in this tree are checked to be routes (:func:`test_callee_named_defs_are_routes`).
@@ -304,6 +319,12 @@ class Site:
     via_route_module: bool = False
     #: Splat helpers this file imports from their real module.
     helpers: frozenset[str] = frozenset()
+    #: The object the method is read from: ``R`` in ``R.m``/``getattr(R, ...)``.
+    receiver: ast.AST | None = None
+    #: The name argument of a ``getattr`` site, as written.
+    name_arg: ast.AST | None = None
+    #: The parsed module the site is in.
+    module: ast.AST | None = None
 
     @property
     def key(self) -> str:
@@ -425,6 +446,70 @@ def _annotation_nodes(tree: ast.AST) -> set[int]:
     return {id(n) for root in roots for n in ast.walk(root)}
 
 
+def _parent_map(tree: ast.AST) -> dict[int, ast.AST]:
+    return {
+        id(child): parent
+        for parent in ast.walk(tree)
+        for child in ast.iter_child_nodes(parent)
+    }
+
+
+def _module_string_constants(tree: ast.AST) -> dict[str, str | tuple[str, ...]]:
+    """Module-level names bound once to a string, or to a tuple/list/set of them.
+
+    A name stored anywhere else in the module is not a constant and is left out.
+    """
+    stores = Counter(
+        n.id
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))
+    )
+    found: dict[str, str | tuple[str, ...]] = {}
+    for stmt in getattr(tree, "body", []):
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target, value = stmt.targets[0], stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            target, value = stmt.target, stmt.value
+        else:
+            continue
+        if not isinstance(target, ast.Name) or stores[target.id] != 1:
+            continue
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            found[target.id] = value.value
+        else:
+            literal = _literal_strings(value, {})
+            if literal:
+                found[target.id] = literal
+    return found
+
+
+def _literal_strings(
+    node: ast.AST, constants: dict[str, str | tuple[str, ...]]
+) -> tuple[str, ...]:
+    """The strings a literal sequence (or a module constant naming one) holds."""
+    if isinstance(node, ast.Name):
+        value = constants.get(node.id)
+        return value if isinstance(value, tuple) else ()
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)) and all(
+        isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts
+    ):
+        return tuple(str(e.value) for e in node.elts)  # pyright: ignore[reportAttributeAccessIssue]
+    return ()
+
+
+def _binds_locally(function: ast.AST, name: str) -> bool:
+    """Whether ``function`` binds ``name`` as a parameter or a local store."""
+    args = function.args  # pyright: ignore[reportAttributeAccessIssue]
+    params = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+    params += [a.arg for a in (args.vararg, args.kwarg) if a is not None]
+    if name in params:
+        return True
+    return any(
+        isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
+        for n in ast.walk(function)
+    )
+
+
 class _Collector(ast.NodeVisitor):
     def __init__(self, path: str, tree: ast.AST) -> None:
         self.path = path
@@ -436,12 +521,20 @@ class _Collector(ast.NodeVisitor):
         self.helpers = frozenset(_imported_helpers(tree))
         self.annotations = _annotation_nodes(tree)
         self.call_funcs: set[int] = set()
+        self.tree = tree
+        self.parents = _parent_map(tree)
+        self.constants = _module_string_constants(tree)
 
     def _qualname(self) -> str:
         return ".".join(self.scope) or "<module>"
 
     def _add(
-        self, callee: str, node: ast.AST, shape: str, receiver: ast.AST | None = None
+        self,
+        callee: str,
+        node: ast.AST,
+        shape: str,
+        receiver: ast.AST | None = None,
+        name_arg: ast.AST | None = None,
     ) -> None:
         via_route_module = (
             callee in RUNTIME_CALLEES
@@ -459,6 +552,9 @@ class _Collector(ast.NodeVisitor):
                 self.functions[-1] if self.functions else None,
                 via_route_module,
                 self.helpers,
+                receiver,
+                name_arg,
+                self.tree,
             )
         )
 
@@ -488,14 +584,52 @@ class _Collector(ast.NodeVisitor):
         elif isinstance(func, ast.Name) and func.id in self.aliases:
             self._add("BedrockModel", node, "call")
         elif (
-            isinstance(func, ast.Name)
-            and func.id == "getattr"
-            and len(node.args) >= 2
-            and isinstance(node.args[1], ast.Constant)
-            and node.args[1].value in CALLEES
+            isinstance(func, ast.Name) and func.id == "getattr" and len(node.args) >= 2
         ):
-            self._add(str(node.args[1].value), node, "getattr")
+            for name in self._getattr_names(node, node.args[1]):
+                if name in CALLEES:
+                    self._add(name, node, "getattr", node.args[0], node.args[1])
         self.generic_visit(node)
+
+    def _getattr_names(self, call: ast.Call, arg: ast.AST) -> tuple[str, ...]:
+        """The method names ``getattr``'s second argument can hold, or none.
+
+        A literal; a loop variable over a literal sequence of strings or over a
+        module constant holding one; or a module constant string. Anything else
+        (a parameter, a computed name) is not resolved.
+        """
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            return (arg.value,)
+        if not isinstance(arg, ast.Name):
+            return ()
+        node: ast.AST = call
+        while id(node) in self.parents:
+            node = self.parents[id(node)]
+            loops: list[tuple[ast.AST, ast.AST]] = []
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                loops = [(node.target, node.iter)]
+            elif isinstance(
+                node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+            ):
+                loops = [(g.target, g.iter) for g in node.generators]
+            for target, iterable in loops:
+                if isinstance(target, ast.Name) and target.id == arg.id:
+                    rebound = isinstance(node, (ast.For, ast.AsyncFor)) and any(
+                        isinstance(n, ast.Name)
+                        and n.id == arg.id
+                        and isinstance(n.ctx, (ast.Store, ast.Del))
+                        and n is not target
+                        for stmt in node.body
+                        for n in ast.walk(stmt)
+                    )
+                    if rebound:
+                        return ()
+                    return _literal_strings(iterable, self.constants)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                if _binds_locally(node, arg.id):
+                    return ()
+        value = self.constants.get(arg.id)
+        return (value,) if isinstance(value, str) else ()
 
     def visit_Attribute(self, node):
         if (
@@ -651,6 +785,299 @@ def passes_guardrail(site: Site) -> bool:
     )
 
 
+#: The methods a forwarding wrapper may call on the request it forwards. Each
+#: reads it; any other method (``pop``, ``update``, ``setdefault``) could remove or
+#: replace the guardrail key.
+REQUEST_READ_METHODS = frozenset({"get"})
+
+
+@functools.lru_cache(maxsize=None)
+def _parents_of(module: ast.AST) -> dict[int, ast.AST]:
+    return _parent_map(module)
+
+
+def _forwarding_attribute(cls: ast.ClassDef) -> str | None:
+    """The attribute ``cls.__init__`` stores its one argument in, if that is all.
+
+    ``__init__(self, x)`` with exactly one other parameter, holding
+    ``self.<attr> = x``; and ``self.<attr>`` is stored nowhere else in the class.
+    """
+    init = next(
+        (
+            n
+            for n in cls.body
+            if isinstance(n, ast.FunctionDef) and n.name == "__init__"
+        ),
+        None,
+    )
+    if init is None:
+        return None
+    a = init.args
+    if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg or len(a.args) != 2:
+        return None
+    param = a.args[1].arg
+    attrs = [
+        t.attr
+        for stmt in init.body
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+        for t in stmt.targets
+        if isinstance(t, ast.Attribute)
+        and isinstance(t.value, ast.Name)
+        and t.value.id == "self"
+        and isinstance(stmt.value, ast.Name)
+        and stmt.value.id == param
+    ]
+    if len(attrs) != 1:
+        return None
+    stores = [
+        n
+        for n in ast.walk(cls)
+        if isinstance(n, ast.Attribute)
+        and n.attr == attrs[0]
+        and isinstance(n.ctx, (ast.Store, ast.Del))
+    ]
+    return attrs[0] if len(stores) == 1 else None
+
+
+def forwards_request_unchanged(cls: ast.ClassDef, guardrail_key: str) -> bool:
+    """Whether calling an instance of ``cls`` forwards the caller's request.
+
+    ``__call__(self, **request)`` takes nothing else, and every use of the wrapped
+    method is ``self.<attr>(**request)``. ``request`` may be read with ``.get`` and
+    rebound only to ``{**request, "<key>": value, ...}`` with literal keys other
+    than ``guardrail_key``, so whatever guardrail the caller sent is still in it.
+    """
+    # A plain class: no base, decorator or metaclass could change what calling it
+    # or an instance does, and ``__init__``/``__call__`` are each bound once and
+    # ``__new__`` not at all.
+    if cls.bases or cls.keywords or cls.decorator_list:
+        return False
+    bound = Counter(
+        n.name
+        for n in cls.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    ) + Counter(
+        t.id
+        for n in cls.body
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+        for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
+        if isinstance(t, ast.Name)
+    )
+    if bound["__new__"] or bound["__init__"] != 1 or bound["__call__"] != 1:
+        return False
+    attr = _forwarding_attribute(cls)
+    call = next(
+        (
+            n
+            for n in cls.body
+            if isinstance(n, ast.FunctionDef) and n.name == "__call__"
+        ),
+        None,
+    )
+    if attr is None or call is None:
+        return False
+    a = call.args
+    if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg is None:
+        return False
+    if [x.arg for x in a.args] != ["self"]:
+        return False
+    request = a.kwarg.arg
+    parents = _parent_map(call)
+    forwards = 0
+    for node in ast.walk(call):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == attr
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+        ):
+            parent = parents.get(id(node))
+            if not (
+                isinstance(parent, ast.Call)
+                and parent.func is node
+                and not parent.args
+                and len(parent.keywords) == 1
+                and parent.keywords[0].arg is None
+                and isinstance(parent.keywords[0].value, ast.Name)
+                and parent.keywords[0].value.id == request
+            ):
+                return False
+            forwards += 1
+        elif isinstance(node, ast.Name) and node.id == request:
+            parent = parents.get(id(node))
+            if isinstance(node.ctx, ast.Store):
+                if not (
+                    isinstance(parent, ast.Assign)
+                    and len(parent.targets) == 1
+                    and _extends_request(parent.value, request, guardrail_key)
+                ):
+                    return False
+            elif isinstance(node.ctx, ast.Del):
+                return False
+            elif isinstance(parent, ast.keyword) and parent.arg is None:
+                continue  # the forward itself, checked above
+            elif isinstance(parent, ast.Dict) and parent.values[:1] == [node]:
+                continue  # ``{**request, ...}``, checked at its store
+            elif _reads_other_key(parent, parents, guardrail_key):
+                continue
+            else:
+                return False
+    return forwards > 0
+
+
+def _reads_other_key(
+    attribute: ast.AST | None, parents: dict[int, ast.AST], guardrail_key: str
+) -> bool:
+    """``request.get("<literal>", ...)`` for a key other than the guardrail's.
+
+    Reading the guardrail's own value would hand out the object the request
+    forwards, which can then be emptied in place.
+    """
+    call = parents.get(id(attribute)) if attribute is not None else None
+    return (
+        isinstance(attribute, ast.Attribute)
+        and attribute.attr in REQUEST_READ_METHODS
+        and isinstance(call, ast.Call)
+        and call.func is attribute
+        and bool(call.args)
+        and isinstance(call.args[0], ast.Constant)
+        and isinstance(call.args[0].value, str)
+        and call.args[0].value != guardrail_key
+    )
+
+
+def _extends_request(value: ast.AST, request: str, guardrail_key: str) -> bool:
+    return (
+        isinstance(value, ast.Dict)
+        and bool(value.keys)
+        and value.keys[0] is None
+        and isinstance(value.values[0], ast.Name)
+        and value.values[0].id == request
+        and all(
+            isinstance(k, ast.Constant)
+            and isinstance(k.value, str)
+            and k.value != guardrail_key
+            for k in value.keys[1:]
+        )
+    )
+
+
+def is_forwarding_wrapper(site: Site) -> bool:
+    """A client method read only to be replaced, on that client, by a forwarder.
+
+    The site is ``v = getattr(R, m[, default])`` or ``v = R.m`` in a function, and
+    every other use of ``v`` there is ``callable(v)``, ``isinstance(v, ...)``, or
+    ``W(v)`` assigned straight back to the same method of the same receiver
+    (``R.m = W(v)``, or ``setattr(R, <the same name>, W(v))``). ``W`` is a class
+    defined at the top of the same module for which
+    :func:`forwards_request_unchanged` holds. So no request originates here: the
+    model call is made by whoever calls ``R.m``, with the arguments that caller
+    built, and that caller is judged at its own site.
+    """
+    if site.shape not in ("getattr", "reference") or site.callee not in RUNTIME_CALLEES:
+        return False
+    if site.function is None or site.module is None or site.receiver is None:
+        return False
+    parents = _parents_of(site.module)
+    assign = parents.get(id(site.node))
+    if not (
+        isinstance(assign, ast.Assign)
+        and assign.value is site.node
+        and len(assign.targets) == 1
+        and isinstance(assign.targets[0], ast.Name)
+    ):
+        return False
+    var = assign.targets[0].id
+    receiver = ast.dump(site.receiver)
+    # The receiver must mean one object throughout: a plain name bound at most
+    # once in the function, or ``self``-style attribute chains of such a name.
+    root = site.receiver
+    while isinstance(root, ast.Attribute):
+        root = root.value
+    if not isinstance(root, ast.Name):
+        return False
+    if (
+        sum(
+            isinstance(n, ast.Name)
+            and n.id == root.id
+            and isinstance(n.ctx, (ast.Store, ast.Del))
+            for n in ast.walk(site.function)
+        )
+        > 1
+    ):
+        return False
+    classes = {
+        n.name: n
+        for n in getattr(site.module, "body", [])
+        if isinstance(n, ast.ClassDef)
+    }
+    module_stores = Counter(
+        n.id
+        for n in ast.walk(site.module)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))
+    ) + Counter(
+        n.name
+        for n in ast.walk(site.module)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    )
+    key = runtime_guardrail_keyword()[site.callee]
+    rebinds = 0
+    for node in ast.walk(site.function):
+        if not (isinstance(node, ast.Name) and node.id == var):
+            continue
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            if node is not assign.targets[0]:
+                return False
+            continue
+        parent = parents.get(id(node))
+        if not (
+            isinstance(parent, ast.Call)
+            and parent.args
+            and parent.args[0] is node
+            and not parent.keywords
+            and isinstance(parent.func, ast.Name)
+        ):
+            return False
+        if parent.func.id == "callable" and len(parent.args) == 1:
+            continue
+        if parent.func.id == "isinstance" and len(parent.args) == 2:
+            continue
+        wrapper = classes.get(parent.func.id)
+        if (
+            len(parent.args) != 1
+            or wrapper is None
+            or module_stores[wrapper.name] != 1
+            or not forwards_request_unchanged(wrapper, key)
+        ):
+            return False
+        holder = parents.get(id(parent))
+        if (
+            isinstance(holder, ast.Assign)
+            and holder.value is parent
+            and len(holder.targets) == 1
+            and isinstance(holder.targets[0], ast.Attribute)
+            and holder.targets[0].attr == site.callee
+            and ast.dump(holder.targets[0].value) == receiver
+        ):
+            rebinds += 1
+            continue
+        if (
+            isinstance(holder, ast.Call)
+            and isinstance(holder.func, ast.Name)
+            and holder.func.id == "setattr"
+            and len(holder.args) == 3
+            and not holder.keywords
+            and holder.args[2] is parent
+            and ast.dump(holder.args[0]) == receiver
+            and site.name_arg is not None
+            and ast.dump(holder.args[1]) == ast.dump(site.name_arg)
+        ):
+            rebinds += 1
+            continue
+        return False
+    return rebinds > 0
+
+
 def verdict(site: Site) -> str:
     if is_inside_route(site):
         return "inside-route"
@@ -658,6 +1085,8 @@ def verdict(site: Site) -> str:
         return "route-call"
     if passes_guardrail(site):
         return "passes-guardrail"
+    if is_forwarding_wrapper(site):
+        return "forwarding-wrapper"
     if site.key in MODEL_CALL_GUARDRAIL_EXEMPT:
         return "exempt"
     return "unaccounted"
@@ -693,7 +1122,13 @@ def test_every_model_call_is_accounted_for():
     verdicts = Counter(verdict(s) for s in sites)
     # Each route the gate relies on is exercised by at least one real site, so a
     # verdict class cannot be silently empty.
-    for kind in ("inside-route", "route-call", "passes-guardrail", "exempt"):
+    for kind in (
+        "inside-route",
+        "route-call",
+        "passes-guardrail",
+        "forwarding-wrapper",
+        "exempt",
+    ):
         assert verdicts[kind] > 0, (kind, verdicts)
 
     unaccounted = [str(s) for s in sites if verdict(s) == "unaccounted"]
@@ -733,7 +1168,10 @@ def test_exemptions_are_live_and_count_pinned():
     by_key = Counter(
         s.key
         for s in all_sites()
-        if not is_inside_route(s) and not is_route_call(s) and not passes_guardrail(s)
+        if not is_inside_route(s)
+        and not is_route_call(s)
+        and not passes_guardrail(s)
+        and not is_forwarding_wrapper(s)
     )
     problems = []
     for key, entry in MODEL_CALL_GUARDRAIL_EXEMPT.items():
@@ -819,6 +1257,85 @@ def test_routes_contain_a_model_call_and_have_their_test():
 # --------------------------------------------------------------------------- #
 # Collector self-checks: each shape the rule claims to read is read
 # --------------------------------------------------------------------------- #
+
+#: A client-method wrapper in the shape of ``extraction.agent_deadline``; each
+#: probe below varies one part of it.
+_LITERAL_INSTALL = (
+    "def install(agent):\n"
+    "    client = agent.model.client\n"
+    "    method = getattr(client, 'converse_stream', None)\n"
+    "    if not callable(method) or isinstance(method, Guard):\n"
+    "        return\n"
+    "    client.converse_stream = Guard(method)\n"
+)
+#: The same, in the shape of ``utils.agent_request_size``.
+_LOOP_INSTALL = (
+    "METHODS = ('converse_stream', 'converse')\n"
+    "def install(agent):\n"
+    "    client = agent.model.client\n"
+    "    for name in METHODS:\n"
+    "        method = getattr(client, name, None)\n"
+    "        if callable(method):\n"
+    "            setattr(client, name, Guard(method))\n"
+)
+_REFERENCE_INSTALL = (
+    "def install(client):\n"
+    "    method = client.converse\n"
+    "    client.converse = Guard(method)\n"
+)
+_OTHER_CLIENT_INSTALL = (
+    "def install(agent, other):\n"
+    "    method = getattr(agent.client, 'converse_stream', None)\n"
+    "    other.converse_stream = Guard(method)\n"
+)
+_REBOUND_INSTALL = (
+    "def install(agent, other):\n"
+    "    client = agent.client\n"
+    "    method = getattr(client, 'converse_stream', None)\n"
+    "    client = other\n"
+    "    client.converse_stream = Guard(method)\n"
+)
+_ALSO_CALLED_INSTALL = (
+    "def install(client):\n"
+    "    method = getattr(client, 'converse', None)\n"
+    "    client.converse = Guard(method)\n"
+    "    method(modelId='m', messages=[])\n"
+)
+
+
+_CALL_RECEIVER_INSTALL = (
+    "def install(make):\n"
+    "    method = getattr(make(), 'converse_stream', None)\n"
+    "    make().converse_stream = Guard(method)\n"
+)
+_METHOD_REBOUND_INSTALL = (
+    "def install(client, other):\n"
+    "    method = getattr(client, 'converse', None)\n"
+    "    method = other\n"
+    "    client.converse = Guard(method)\n"
+)
+
+
+def _wrapper(
+    body: str = "",
+    forward: str = "self._m(**request)",
+    install: str = _LITERAL_INSTALL,
+    extra: str = "",
+    bases: str = "",
+    define: bool = True,
+    params: str = "self, **request",
+) -> str:
+    cls = (
+        f"class Guard{bases}:\n"
+        "    def __init__(self, m):\n"
+        "        self._m = m\n"
+        f"{extra}"
+        f"    def __call__({params}):\n"
+        "        checked = request.get('messages')\n"
+        f"        {body}return {forward}\n"
+    )
+    return (cls if define else "") + install
+
 
 _PROBES = {
     "raw converse": ("c.converse(modelId='m', messages=[])", "unaccounted"),
@@ -909,6 +1426,110 @@ _PROBES = {
     "route module name shadowed by a parameter": (
         "from idp_common import bedrock\ndef f(bedrock):\n"
         "    bedrock.invoke_model(modelId='m', body='{}')",
+        "unaccounted",
+    ),
+    "forwarding wrapper, literal name": (_wrapper(), "forwarding-wrapper"),
+    "forwarding wrapper, tuple-loop name": (
+        _wrapper(install=_LOOP_INSTALL),
+        "forwarding-wrapper",
+    ),
+    "forwarding wrapper, attribute read": (
+        _wrapper(install=_REFERENCE_INSTALL),
+        "forwarding-wrapper",
+    ),
+    "forwarding wrapper that rebinds the request with another key": (
+        _wrapper(body="request = {**request, 'messages': []}\n        "),
+        "forwarding-wrapper",
+    ),
+    "wrapper that sets the guardrail key to None": (
+        _wrapper(body="request = {**request, 'guardrailConfig': None}\n        "),
+        "unaccounted",
+    ),
+    "wrapper that pops the guardrail key": (
+        _wrapper(body="request.pop('guardrailConfig', None)\n        "),
+        "unaccounted",
+    ),
+    "wrapper that deletes the guardrail key": (
+        _wrapper(body="del request['guardrailConfig']\n        "),
+        "unaccounted",
+    ),
+    "wrapper that splats a second dict over the request": (
+        _wrapper(body="request = {**request, **extra}\n        "),
+        "unaccounted",
+    ),
+    "wrapper that reads the guardrail value out of the request": (
+        _wrapper(body="request.get('guardrailConfig').clear()\n        "),
+        "unaccounted",
+    ),
+    "wrapper that reads the request with a computed key": (
+        _wrapper(body="request.get(key)\n        "),
+        "unaccounted",
+    ),
+    "wrapper that hands the request to a helper": (
+        _wrapper(body="scrub(request)\n        "),
+        "unaccounted",
+    ),
+    "wrapper that forwards a fresh request": (
+        _wrapper(forward="self._m(modelId=request['modelId'])"),
+        "unaccounted",
+    ),
+    "wrapper that forwards a request built from scratch": (
+        _wrapper(body="request = {'modelId': 'm'}\n        "),
+        "unaccounted",
+    ),
+    "wrapper that adds a keyword to the forward": (
+        _wrapper(forward="self._m(guardrailConfig=None, **request)"),
+        "unaccounted",
+    ),
+    "wrapper whose __new__ returns something else": (
+        _wrapper(extra="    def __new__(cls, m):\n        return other\n"),
+        "unaccounted",
+    ),
+    "wrapper with a base class": (_wrapper(bases="(Base)"), "unaccounted"),
+    "wrapper whose keyword-only parameter captures the guardrail": (
+        _wrapper(params="self, *, guardrailConfig=None, **request"),
+        "unaccounted",
+    ),
+    "wrapper whose parameter captures the guardrail": (
+        _wrapper(params="self, guardrailConfig=None, **request"),
+        "unaccounted",
+    ),
+    "wrapper installed on a receiver that is a call": (
+        _wrapper(install=_CALL_RECEIVER_INSTALL),
+        "unaccounted",
+    ),
+    "wrapper given a rebound method variable": (
+        _wrapper(install=_METHOD_REBOUND_INSTALL),
+        "unaccounted",
+    ),
+    "wrapper that swaps the wrapped method later": (
+        _wrapper(body="self._m = other\n        "),
+        "unaccounted",
+    ),
+    "wrapper installed on a different client": (
+        _wrapper(install=_OTHER_CLIENT_INSTALL),
+        "unaccounted",
+    ),
+    "wrapper installed after the receiver is rebound": (
+        _wrapper(install=_REBOUND_INSTALL),
+        "unaccounted",
+    ),
+    "method read and also called directly": (
+        _wrapper(install=_ALSO_CALLED_INSTALL),
+        "unaccounted",
+    ),
+    "wrapper class not defined in the module": (_wrapper(define=False), "unaccounted"),
+    "unguarded call through a tuple-loop name": (
+        "M = ('converse_stream', 'converse')\ndef f(c):\n    for n in M:\n"
+        "        getattr(c, n)(modelId='m', messages=[])",
+        "unaccounted",
+    ),
+    "unguarded call through a module constant name": (
+        "N = 'converse'\ndef f(c):\n    getattr(c, N)(modelId='m', messages=[])",
+        "unaccounted",
+    ),
+    "unguarded call through a comprehension name": (
+        "def f(c):\n    return [getattr(c, n)(modelId='m') for n in ['converse']]",
         "unaccounted",
     ),
     "other module reference": (
