@@ -27,7 +27,10 @@ import SchemaBuilder from '../json-schema-builder/SchemaBuilder';
 import type { PolicyRuleFindings } from '../json-schema-builder/utils/specificity';
 import FieldDescription, { stripInlineMarkdown } from './FieldDescription';
 import RoutingLayout from '../config-routing/RoutingLayout';
-import type { RoutingConfig } from '../config-routing/routing-types';
+import { AddHookMenu, AddRoutingTableModal, HookRunOrder, RoutingTableHookRow } from '../config-routing/RoutingTableHooks';
+import { hookStageOfPath } from '../config-routing/routing-stages';
+import { hookListOrder, placeTable, unplaceTable } from '../config-routing/routing-tables';
+import { readRouting, type RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import useUserRole from '../../hooks/use-user-role';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
@@ -693,6 +696,8 @@ interface ConfigBuilderProps {
   policyClasses?: unknown;
   /** What the server refused about the routing table on the last save. */
   routingServerError?: string | null;
+  /** The configuration profiles, by name: a routing rule can run a document again under one. */
+  profiles?: readonly string[];
 }
 
 const ConfigBuilder = ({
@@ -724,6 +729,7 @@ const ConfigBuilder = ({
   classes = null,
   policyClasses = null,
   routingServerError = null,
+  profiles = [],
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
@@ -753,10 +759,22 @@ const ConfigBuilder = ({
   // roomy full-height textarea instead of the cramped inline field.
   const [expandEditor, setExpandEditor] = useState<{ path: string; label: string } | null>(null);
 
+  // The hook stage whose hook list is adding a routing table, and the routing table a hook
+  // list asked the Routing Rules tab to show (`request` changes each time it is asked).
+  const [addingTableStage, setAddingTableStage] = useState<string | null>(null);
+  const [routingFocus, setRoutingFocus] = useState<{ tableId: string; request: number } | null>(null);
+
   // State for tab selection - use controlled props if provided, otherwise local state
   const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
   const activeTabId = onTabChange ? controlledActiveTabId : localActiveTabId;
   const setActiveTabId = onTabChange || setLocalActiveTabId;
+
+  // Routing tables are an Admin's to change, in the hook lists as in the Routing Rules tab.
+  const routingEditable = !routingReadOnly && !!onRoutingChange;
+  const openRoutingTable = (tableId: string): void => {
+    setRoutingFocus((current) => ({ tableId, request: (current?.request ?? 0) + 1 }));
+    setActiveTabId('routing');
+  };
 
   // Component-level function to add a new item with a name
   const addNewItem = (path: string, name: string): void => {
@@ -1362,6 +1380,48 @@ const ConfigBuilder = ({
 
     const values = (getValueAtPath(formValues, path) || []) as Record<string, unknown>[];
 
+    // The post-step hook list of OCR, Classification and Policy rule validation also lists
+    // the routing tables that run among its Lambda hooks, in run order.
+    const hookStage = key === 'postHook' ? hookStageOfPath(path) : undefined;
+    const hookRouting = hookStage ? readRouting(routing) : null;
+    const hookEntries = hookStage && hookRouting ? hookListOrder(values, hookRouting, hookStage) : null;
+    const listCount = hookEntries ? hookEntries.length : values.length;
+    const arrangeHookList = (lambdaItems: React.JSX.Element[]): React.ReactNode => {
+      if (!hookEntries || !hookRouting) return lambdaItems;
+      const entries = hookEntries.map((entry) => {
+        if (entry.kind === 'lambda') return { key: `lambda-${entry.index}`, content: lambdaItems[entry.index] };
+        const table = hookRouting.tables[entry.index];
+        return {
+          key: `table-${table.id}-${entry.index}`,
+          content: (
+            <RoutingTableHookRow
+              table={table}
+              onOpen={() => openRoutingTable(table.id)}
+              onRemove={routingEditable ? () => onRoutingChange?.(unplaceTable(hookRouting, entry.index)) : undefined}
+            />
+          ),
+        };
+      });
+      return <HookRunOrder entries={entries} />;
+    };
+
+    // Opens the dialog that adds an item to this list.
+    const openAddItem = (): void => {
+      setActiveAddModal(path);
+      setNewItemName('');
+      setNameError('');
+
+      // Check if name field has enum property for dropdown
+      const propertyDefinition = getPropertyFromPath(path);
+      const hasEnumForName = propertyDefinition?.items?.properties?.name?.enum !== undefined;
+      setShowNameAsDropdown(hasEnumForName);
+
+      // If it's a dropdown with enum values, set the default value to the first option
+      if (hasEnumForName && propertyDefinition?.items?.properties?.name?.enum && propertyDefinition.items.properties.name.enum.length > 0) {
+        setNewItemName(propertyDefinition.items.properties.name.enum[0]);
+      }
+    };
+
     // Add debug info
 
     // Get list item display settings from schema metadata
@@ -1423,7 +1483,7 @@ const ConfigBuilder = ({
               ariaLabel={isListExpanded ? 'Collapse list' : 'Expand list'}
             />
             <ExtBox fontWeight="bold" fontSize="body-m" marginLeft="xxs" display="inline-block">
-              {`${listLabel} (${values.length})`}
+              {`${listLabel} (${listCount})`}
               {hasCustomizedItems && (
                 <ExtBox as="span" color="text-status-info" fontSize="body-s" fontWeight="normal" marginLeft="xs">
                   (customized)
@@ -1439,300 +1499,302 @@ const ConfigBuilder = ({
     const itemsContent = isListExpanded && (
       <ExtBox padding={{ left: `${nestLevel * 50 + 200}px`, top: '0' }} className="list-content-indented">
         <SpaceBetween size="xs" {...({ size: 'none' } as Record<string, unknown>)}>
-          {values.length === 0 && (
+          {listCount === 0 && (
             <ExtBox fontStyle="italic" color="text-body-secondary" padding="xs">
               No items added yet
             </ExtBox>
           )}
 
-          {values.map((item, index) => {
-            const itemPath = `${path}[${index}]`;
-            const isLastItem = index === values.length - 1;
+          {arrangeHookList(
+            values.map((item, index) => {
+              const itemPath = `${path}[${index}]`;
+              const isLastItem = index === values.length - 1;
 
-            return (
-              <ExtBox
-                key={`${itemPath}-${index}`}
-                borderBottom="divider-light"
-                padding={{ bottom: 'none', top: '0' }}
-                style={{
-                  marginTop: '1px',
-                  marginBottom: isLastItem ? '8px' : '1px',
-                }}
-              >
-                {/* Item header showing the item name prominently */}
+              return (
                 <ExtBox
-                  padding={{ top: '0', bottom: '0', left: '4px', right: '4px' }}
-                  backgroundColor="background-paper-default"
+                  key={`${itemPath}-${index}`}
                   borderBottom="divider-light"
+                  padding={{ bottom: 'none', top: '0' }}
                   style={{
-                    marginBottom: '2px',
-                    borderTopLeftRadius: '4px',
-                    borderTopRightRadius: '4px',
-                    minHeight: '22px',
+                    marginTop: '1px',
+                    marginBottom: isLastItem ? '8px' : '1px',
                   }}
                 >
-                  <ExtBox display="flex" alignItems="center" style={{ padding: '1px 0' }}>
-                    <ExtBox display="flex" alignItems="center" className="awsui-box-inline">
-                      {/* Delete button - moved to the left of the label */}
-                      <Button
-                        variant="icon"
-                        iconName="remove"
-                        onClick={() => {
-                          const newValues = [...values];
-                          newValues.splice(index, 1);
-                          updateValue(path, newValues);
-                        }}
-                        ariaLabel="Remove item"
-                      />
+                  {/* Item header showing the item name prominently */}
+                  <ExtBox
+                    padding={{ top: '0', bottom: '0', left: '4px', right: '4px' }}
+                    backgroundColor="background-paper-default"
+                    borderBottom="divider-light"
+                    style={{
+                      marginBottom: '2px',
+                      borderTopLeftRadius: '4px',
+                      borderTopRightRadius: '4px',
+                      minHeight: '22px',
+                    }}
+                  >
+                    <ExtBox display="flex" alignItems="center" style={{ padding: '1px 0' }}>
+                      <ExtBox display="flex" alignItems="center" className="awsui-box-inline">
+                        {/* Delete button - moved to the left of the label */}
+                        <Button
+                          variant="icon"
+                          iconName="remove"
+                          onClick={() => {
+                            const newValues = [...values];
+                            newValues.splice(index, 1);
+                            updateValue(path, newValues);
+                          }}
+                          ariaLabel="Remove item"
+                        />
 
-                      <ExtBox
-                        fontWeight="bold"
-                        fontSize="body-m"
-                        color={isCustomized?.(`${itemPath}`) ? 'text-status-info' : 'text-body-default'}
-                        display="inline-block"
-                      >
-                        {String((item as Record<string, unknown>).name || `${itemLabel} ${index + 1}`)}
-                        {isCustomized?.(`${itemPath}`) && (
-                          <ExtBox as="span" fontSize="body-s" fontWeight="normal" marginLeft="xs" color="text-status-info">
-                            (customized)
-                          </ExtBox>
-                        )}
+                        <ExtBox
+                          fontWeight="bold"
+                          fontSize="body-m"
+                          color={isCustomized?.(`${itemPath}`) ? 'text-status-info' : 'text-body-default'}
+                          display="inline-block"
+                        >
+                          {String((item as Record<string, unknown>).name || `${itemLabel} ${index + 1}`)}
+                          {isCustomized?.(`${itemPath}`) && (
+                            <ExtBox as="span" fontSize="body-s" fontWeight="normal" marginLeft="xs" color="text-status-info">
+                              (customized)
+                            </ExtBox>
+                          )}
+                        </ExtBox>
                       </ExtBox>
                     </ExtBox>
                   </ExtBox>
-                </ExtBox>
 
-                {/* Content area with property fields and nested lists - no extra row for delete button */}
-                <ExtBox padding={{ top: 'none', bottom: 'none', left: '40px' }} className="property-content-indented">
-                  <ExtBox flex="1">
-                    {property.items?.type === 'object' ? (
-                      (() => {
-                        // First, get all property entries sorted by their order if available
-                        const propEntries = Object.entries((property.items?.properties || {}) as Record<string, SchemaProperty>)
-                          .map(([propKey, prop]) => ({
-                            propKey,
-                            prop,
-                            order: getOrderWeight(prop.order),
-                          }))
-                          .sort((a, b) => a.order - b.order);
+                  {/* Content area with property fields and nested lists - no extra row for delete button */}
+                  <ExtBox padding={{ top: 'none', bottom: 'none', left: '40px' }} className="property-content-indented">
+                    <ExtBox flex="1">
+                      {property.items?.type === 'object' ? (
+                        (() => {
+                          // First, get all property entries sorted by their order if available
+                          const propEntries = Object.entries((property.items?.properties || {}) as Record<string, SchemaProperty>)
+                            .map(([propKey, prop]) => ({
+                              propKey,
+                              prop,
+                              order: getOrderWeight(prop.order),
+                            }))
+                            .sort((a, b) => a.order - b.order);
 
-                        // Function to check if a field should be visible (not hidden by dependencies)
-                        const isFieldVisible = (propKey: string, propSchema: SchemaProperty) => {
-                          if (!showWhenPasses(propSchema, `${itemPath}.${propKey}`)) return false;
-                          if (!propSchema.dependsOn) return true;
+                          // Function to check if a field should be visible (not hidden by dependencies)
+                          const isFieldVisible = (propKey: string, propSchema: SchemaProperty) => {
+                            if (!showWhenPasses(propSchema, `${itemPath}.${propKey}`)) return false;
+                            if (!propSchema.dependsOn) return true;
 
-                          const dependencyField = propSchema.dependsOn.field;
-                          const dependencyValues = Array.isArray(propSchema.dependsOn.values)
-                            ? propSchema.dependsOn.values
-                            : [propSchema.dependsOn.value];
+                            const dependencyField = propSchema.dependsOn.field;
+                            const dependencyValues = Array.isArray(propSchema.dependsOn.values)
+                              ? propSchema.dependsOn.values
+                              : [propSchema.dependsOn.value];
 
-                          let dependencyPath;
-                          const fieldPath = `${itemPath}.${propKey}`;
+                            let dependencyPath;
+                            const fieldPath = `${itemPath}.${propKey}`;
 
-                          // Special handling for nested attributes looking for attributeType
-                          if (
-                            dependencyField === 'attributeType' &&
-                            (fieldPath.includes('groupAttributes[') || fieldPath.includes('listItemTemplate.itemAttributes['))
-                          ) {
-                            if (fieldPath.includes('groupAttributes[')) {
-                              const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.groupAttributes/);
-                              dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
-                            } else if (fieldPath.includes('listItemTemplate.itemAttributes[')) {
-                              const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.listItemTemplate\.itemAttributes/);
-                              dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                            // Special handling for nested attributes looking for attributeType
+                            if (
+                              dependencyField === 'attributeType' &&
+                              (fieldPath.includes('groupAttributes[') || fieldPath.includes('listItemTemplate.itemAttributes['))
+                            ) {
+                              if (fieldPath.includes('groupAttributes[')) {
+                                const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.groupAttributes/);
+                                dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                              } else if (fieldPath.includes('listItemTemplate.itemAttributes[')) {
+                                const attributeMatch = fieldPath.match(/^(.+\.attributes\[\d+\])\.listItemTemplate\.itemAttributes/);
+                                dependencyPath = attributeMatch ? `${attributeMatch[1]}.attributeType` : null;
+                              }
+                            } else {
+                              const parentPath = fieldPath.substring(0, fieldPath.lastIndexOf('.'));
+                              dependencyPath = parentPath.length > 0 ? `${parentPath}.${dependencyField}` : dependencyField;
                             }
-                          } else {
-                            const parentPath = fieldPath.substring(0, fieldPath.lastIndexOf('.'));
-                            dependencyPath = parentPath.length > 0 ? `${parentPath}.${dependencyField}` : dependencyField;
-                          }
 
-                          if (!dependencyPath) return false;
+                            if (!dependencyPath) return false;
 
-                          const dependencyValue = getValueAtPath(formValues, dependencyPath);
-                          return dependencyValue !== undefined && dependencyValues.includes(dependencyValue);
-                        };
+                            const dependencyValue = getValueAtPath(formValues, dependencyPath);
+                            return dependencyValue !== undefined && dependencyValues.includes(dependencyValue);
+                          };
 
-                        // Separate regular fields from special fields (lists, objects with dependencies)
-                        const regularProps: { propKey: string; propSchema: SchemaProperty }[] = [];
-                        const specialProps: { propKey: string; propSchema: SchemaProperty }[] = []; // For lists, objects with dependsOn, or objects with sectionLabel
+                          // Separate regular fields from special fields (lists, objects with dependencies)
+                          const regularProps: { propKey: string; propSchema: SchemaProperty }[] = [];
+                          const specialProps: { propKey: string; propSchema: SchemaProperty }[] = []; // For lists, objects with dependsOn, or objects with sectionLabel
 
-                        // Identify and separate the fields, filtering out hidden ones
-                        propEntries.forEach(({ propKey, prop: propSchema }: { propKey: string; prop: SchemaProperty }) => {
-                          if (
-                            propSchema.type === 'list' ||
-                            propSchema.type === 'array' ||
-                            (propSchema.type === 'object' && (propSchema.dependsOn || propSchema.sectionLabel))
-                          ) {
-                            specialProps.push({ propKey, propSchema });
-                          } else if (isFieldVisible(propKey, propSchema)) {
-                            // Only include regular fields that are actually visible
-                            regularProps.push({ propKey, propSchema });
-                          }
-                        });
-
-                        // Enhanced column distribution algorithm - only for visible fields
-                        const distributeFieldsToColumns = (
-                          fields: { propKey: string; propSchema: SchemaProperty }[],
-                          numColumns: number,
-                        ): {
-                          columns: { propKey: string; propSchema: SchemaProperty }[][];
-                          descriptionField: { propKey: string; propSchema: SchemaProperty } | undefined;
-                          actualColumnCount: number;
-                        } => {
-                          // Create columns array
-                          const columns: { propKey: string; propSchema: SchemaProperty }[][] = Array.from(
-                            { length: numColumns },
-                            (): { propKey: string; propSchema: SchemaProperty }[] => [],
-                          );
-
-                          // Special handling for description field - it should span full width if it exists
-                          const descriptionField = fields.find(({ propKey }) => propKey === 'description');
-                          const nonDescriptionFields = fields.filter(({ propKey }) => propKey !== 'description');
-
-                          // Calculate optimal column count based on actual field count
-                          const actualColumnCount = Math.min(numColumns, Math.max(1, nonDescriptionFields.length));
-
-                          // Distribute non-description fields evenly across columns using round-robin
-                          nonDescriptionFields.forEach((field, fieldIndex) => {
-                            const targetColumn = fieldIndex % actualColumnCount;
-                            columns[targetColumn].push(field);
+                          // Identify and separate the fields, filtering out hidden ones
+                          propEntries.forEach(({ propKey, prop: propSchema }: { propKey: string; prop: SchemaProperty }) => {
+                            if (
+                              propSchema.type === 'list' ||
+                              propSchema.type === 'array' ||
+                              (propSchema.type === 'object' && (propSchema.dependsOn || propSchema.sectionLabel))
+                            ) {
+                              specialProps.push({ propKey, propSchema });
+                            } else if (isFieldVisible(propKey, propSchema)) {
+                              // Only include regular fields that are actually visible
+                              regularProps.push({ propKey, propSchema });
+                            }
                           });
 
-                          // Return only the columns that have content
-                          const nonEmptyColumns = columns.slice(0, actualColumnCount);
+                          // Enhanced column distribution algorithm - only for visible fields
+                          const distributeFieldsToColumns = (
+                            fields: { propKey: string; propSchema: SchemaProperty }[],
+                            numColumns: number,
+                          ): {
+                            columns: { propKey: string; propSchema: SchemaProperty }[][];
+                            descriptionField: { propKey: string; propSchema: SchemaProperty } | undefined;
+                            actualColumnCount: number;
+                          } => {
+                            // Create columns array
+                            const columns: { propKey: string; propSchema: SchemaProperty }[][] = Array.from(
+                              { length: numColumns },
+                              (): { propKey: string; propSchema: SchemaProperty }[] => [],
+                            );
 
-                          return {
-                            columns: nonEmptyColumns,
+                            // Special handling for description field - it should span full width if it exists
+                            const descriptionField = fields.find(({ propKey }) => propKey === 'description');
+                            const nonDescriptionFields = fields.filter(({ propKey }) => propKey !== 'description');
+
+                            // Calculate optimal column count based on actual field count
+                            const actualColumnCount = Math.min(numColumns, Math.max(1, nonDescriptionFields.length));
+
+                            // Distribute non-description fields evenly across columns using round-robin
+                            nonDescriptionFields.forEach((field, fieldIndex) => {
+                              const targetColumn = fieldIndex % actualColumnCount;
+                              columns[targetColumn].push(field);
+                            });
+
+                            // Return only the columns that have content
+                            const nonEmptyColumns = columns.slice(0, actualColumnCount);
+
+                            return {
+                              columns: nonEmptyColumns,
+                              descriptionField,
+                              actualColumnCount,
+                            };
+                          };
+
+                          const {
+                            columns: fieldColumns,
                             descriptionField,
                             actualColumnCount,
-                          };
-                        };
+                          } = distributeFieldsToColumns(regularProps, columnCount);
 
-                        const {
-                          columns: fieldColumns,
-                          descriptionField,
-                          actualColumnCount,
-                        } = distributeFieldsToColumns(regularProps, columnCount);
+                          // Calculate maximum rows needed
+                          const maxRows = Math.max(...fieldColumns.map((col) => col.length));
 
-                        // Calculate maximum rows needed
-                        const maxRows = Math.max(...fieldColumns.map((col) => col.length));
+                          // Render the regular fields using HTML table for guaranteed columns
+                          const renderedRegularFields = (
+                            <ExtBox padding="0" style={{ margin: 0 }}>
+                              <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '4px 0', margin: 0 }}>
+                                <tbody style={{ margin: 0, padding: 0 }}>
+                                  {/* Render description field first if it exists, spanning full width */}
+                                  {descriptionField && (
+                                    <tr key="description-row">
+                                      <td colSpan={actualColumnCount} style={{ verticalAlign: 'top' }}>
+                                        <ExtBox padding="0">
+                                          {renderField(descriptionField.propKey, descriptionField.propSchema, itemPath)}
+                                        </ExtBox>
+                                      </td>
+                                    </tr>
+                                  )}
 
-                        // Render the regular fields using HTML table for guaranteed columns
-                        const renderedRegularFields = (
-                          <ExtBox padding="0" style={{ margin: 0 }}>
-                            <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '4px 0', margin: 0 }}>
-                              <tbody style={{ margin: 0, padding: 0 }}>
-                                {/* Render description field first if it exists, spanning full width */}
-                                {descriptionField && (
-                                  <tr key="description-row">
-                                    <td colSpan={actualColumnCount} style={{ verticalAlign: 'top' }}>
-                                      <ExtBox padding="0">
-                                        {renderField(descriptionField.propKey, descriptionField.propSchema, itemPath)}
-                                      </ExtBox>
-                                    </td>
-                                  </tr>
-                                )}
+                                  {/* Render fields in balanced columns - only create rows with content */}
+                                  {maxRows > 0 &&
+                                    Array.from({ length: maxRows })
+                                      .map((_, rowIndex) => {
+                                        // Check if this row has any actual content
+                                        const rowHasContent = fieldColumns.some((column) => {
+                                          const field = column[rowIndex];
+                                          return field && field.propKey !== 'name';
+                                        });
 
-                                {/* Render fields in balanced columns - only create rows with content */}
-                                {maxRows > 0 &&
-                                  Array.from({ length: maxRows })
-                                    .map((_, rowIndex) => {
-                                      // Check if this row has any actual content
-                                      const rowHasContent = fieldColumns.some((column) => {
-                                        const field = column[rowIndex];
-                                        return field && field.propKey !== 'name';
-                                      });
+                                        // Skip empty rows
+                                        if (!rowHasContent) {
+                                          return null;
+                                        }
 
-                                      // Skip empty rows
-                                      if (!rowHasContent) {
-                                        return null;
-                                      }
+                                        return (
+                                          <tr key={`row-${rowIndex}`}>
+                                            {fieldColumns
+                                              .map((column, colIndex) => {
+                                                const field = column[rowIndex];
 
-                                      return (
-                                        <tr key={`row-${rowIndex}`}>
-                                          {fieldColumns
-                                            .map((column, colIndex) => {
-                                              const field = column[rowIndex];
+                                                // Skip name field - already shown in header
+                                                if (field && field.propKey === 'name') {
+                                                  return null;
+                                                }
 
-                                              // Skip name field - already shown in header
-                                              if (field && field.propKey === 'name') {
-                                                return null;
-                                              }
+                                                // Only render cells that have actual content
+                                                if (!field) {
+                                                  return null;
+                                                }
 
-                                              // Only render cells that have actual content
-                                              if (!field) {
-                                                return null;
-                                              }
+                                                const { propKey, propSchema } = field;
 
-                                              const { propKey, propSchema } = field;
+                                                return (
+                                                  <td
+                                                    key={`${propKey}-${colIndex}-${rowIndex}`}
+                                                    style={{
+                                                      verticalAlign: 'top',
+                                                      width: `${100 / actualColumnCount}%`,
+                                                      padding: '0 4px',
+                                                    }}
+                                                  >
+                                                    <ExtBox padding="0">{renderField(propKey, propSchema, itemPath)}</ExtBox>
+                                                  </td>
+                                                );
+                                              })
+                                              .filter(Boolean)}
+                                          </tr>
+                                        );
+                                      })
+                                      .filter(Boolean)}
+                                </tbody>
+                              </table>
+                            </ExtBox>
+                          );
 
-                                              return (
-                                                <td
-                                                  key={`${propKey}-${colIndex}-${rowIndex}`}
-                                                  style={{
-                                                    verticalAlign: 'top',
-                                                    width: `${100 / actualColumnCount}%`,
-                                                    padding: '0 4px',
-                                                  }}
-                                                >
-                                                  <ExtBox padding="0">{renderField(propKey, propSchema, itemPath)}</ExtBox>
-                                                </td>
-                                              );
-                                            })
-                                            .filter(Boolean)}
-                                        </tr>
-                                      );
-                                    })
-                                    .filter(Boolean)}
-                              </tbody>
-                            </table>
-                          </ExtBox>
-                        );
+                          // Render any special fields (lists, objects with dependencies)
+                          const renderedSpecialFields = specialProps.map(
+                            ({ propKey, propSchema }: { propKey: string; propSchema: SchemaProperty }) => {
+                              // Configure nested field with proper indentation
+                              const nestedProps: SchemaProperty = {
+                                ...propSchema,
+                                // Add 1 to nestLevel for each nesting level with higher multiplier
+                                nestLevel: nextNestLevel + 1, // Increase nesting level for better visual distinction
+                                // Explicitly set columns for nested fields
+                                columns: propSchema.columns || 2,
+                              };
 
-                        // Render any special fields (lists, objects with dependencies)
-                        const renderedSpecialFields = specialProps.map(
-                          ({ propKey, propSchema }: { propKey: string; propSchema: SchemaProperty }) => {
-                            // Configure nested field with proper indentation
-                            const nestedProps: SchemaProperty = {
-                              ...propSchema,
-                              // Add 1 to nestLevel for each nesting level with higher multiplier
-                              nestLevel: nextNestLevel + 1, // Increase nesting level for better visual distinction
-                              // Explicitly set columns for nested fields
-                              columns: propSchema.columns || 2,
-                            };
+                              return (
+                                <ExtBox key={propKey} padding={{ top: '0', bottom: '8px' }} width="100%" margin={{ bottom: '4px' }}>
+                                  {renderField(propKey, nestedProps, itemPath)}
+                                </ExtBox>
+                              );
+                            },
+                          );
 
-                            return (
-                              <ExtBox key={propKey} padding={{ top: '0', bottom: '8px' }} width="100%" margin={{ bottom: '4px' }}>
-                                {renderField(propKey, nestedProps, itemPath)}
-                              </ExtBox>
-                            );
-                          },
-                        );
-
-                        // Return both the regular fields and any special fields
-                        return (
-                          <ExtBox style={{ margin: 0, padding: 0 }}>
-                            {renderedRegularFields}
-                            {renderedSpecialFields.length > 0 && (
-                              <>
-                                {regularProps.length > 0 && <ExtBox padding="4px 0" margin="4px 0" />}
-                                <ExtBox padding="0">{renderedSpecialFields}</ExtBox>
-                              </>
-                            )}
-                          </ExtBox>
-                        );
-                      })()
-                    ) : (
-                      // Simple list item (non-object)
-                      <ExtBox padding="xs">
-                        {renderInputField(`${key}[${index}]`, property.items as SchemaProperty, values[index], itemPath)}
-                      </ExtBox>
-                    )}
+                          // Return both the regular fields and any special fields
+                          return (
+                            <ExtBox style={{ margin: 0, padding: 0 }}>
+                              {renderedRegularFields}
+                              {renderedSpecialFields.length > 0 && (
+                                <>
+                                  {regularProps.length > 0 && <ExtBox padding="4px 0" margin="4px 0" />}
+                                  <ExtBox padding="0">{renderedSpecialFields}</ExtBox>
+                                </>
+                              )}
+                            </ExtBox>
+                          );
+                        })()
+                      ) : (
+                        // Simple list item (non-object)
+                        <ExtBox padding="xs">
+                          {renderInputField(`${key}[${index}]`, property.items as SchemaProperty, values[index], itemPath)}
+                        </ExtBox>
+                      )}
+                    </ExtBox>
                   </ExtBox>
                 </ExtBox>
-              </ExtBox>
-            );
-          })}
+              );
+            }),
+          )}
 
           {/* Space before add button - only use visual separator for top-level lists */}
           <ExtBox
@@ -1747,30 +1809,19 @@ const ConfigBuilder = ({
             <ExtBox style={{ width: '24px', display: 'inline-block' }}>
               {/* This empty box provides the same spacing as the delete button */}
             </ExtBox>
-            <Button
-              iconName="add-plus"
-              onClick={() => {
-                setActiveAddModal(path);
-                setNewItemName('');
-                setNameError('');
-
-                // Check if name field has enum property for dropdown
-                const propertyDefinition = getPropertyFromPath(path);
-                const hasEnumForName = propertyDefinition?.items?.properties?.name?.enum !== undefined;
-                setShowNameAsDropdown(hasEnumForName);
-
-                // If it's a dropdown with enum values, set the default value to the first option
-                if (
-                  hasEnumForName &&
-                  propertyDefinition?.items?.properties?.name?.enum &&
-                  propertyDefinition.items.properties.name.enum.length > 0
-                ) {
-                  setNewItemName(propertyDefinition.items.properties.name.enum[0]);
-                }
-              }}
-            >
-              Add {itemLabel}
-            </Button>
+            {hookStage && hookRouting ? (
+              <AddHookMenu
+                onAddLambda={openAddItem}
+                onAddTable={() => setAddingTableStage(hookStage)}
+                routing={hookRouting}
+                stage={hookStage}
+                readOnly={!routingEditable}
+              />
+            ) : (
+              <Button iconName="add-plus" onClick={openAddItem}>
+                Add {itemLabel}
+              </Button>
+            )}
           </ExtBox>
         </SpaceBetween>
       </ExtBox>
@@ -2239,12 +2290,16 @@ const ConfigBuilder = ({
                           Array.isArray(formValues.policy_classes) &&
                           formValues.policy_classes.length > 0
                         }
+                        blueprintMode={usesAwsBlueprints(formValues)}
                         onOpenProcessingSettings={() => setActiveTabId('configuration')}
                         classes={classes}
                         policyClasses={policyClasses}
                         defaults={defaultConfig?.routing}
                         profileName={currentVersionName || 'default'}
+                        profiles={profiles}
                         serverError={routingServerError}
+                        focusTableId={routingFocus?.tableId ?? null}
+                        focusRequest={routingFocus?.request ?? 0}
                       />
                     </ExtBox>
                   ),
@@ -2253,6 +2308,20 @@ const ConfigBuilder = ({
             : []),
         ]}
       />
+
+      {/* Adding a routing table to a step's hook list */}
+      {addingTableStage && (
+        <AddRoutingTableModal
+          visible
+          routing={readRouting(routing)}
+          stage={addingTableStage}
+          onDismiss={() => setAddingTableStage(null)}
+          onAdd={(index, order) => {
+            onRoutingChange?.(placeTable(readRouting(routing), index, addingTableStage, order));
+            setAddingTableStage(null);
+          }}
+        />
+      )}
 
       {/* Global modal for adding new items */}
       <Modal
