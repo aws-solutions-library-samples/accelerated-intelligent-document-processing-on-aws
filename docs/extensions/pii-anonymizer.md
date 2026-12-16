@@ -192,6 +192,13 @@ signatures and figures uncovered on the image reviewers see, in either mode. Wha
 | `text_only` (default) | A plain placeholder image. No page pixels reach any model. | The tokenized page image, written beside the page image as `review-image.jpg` and named on the page as its review image. |
 | `masked` | The tokenized page image. | The same image. |
 
+In `text_only` mode the review images reach the review screens through the
+document the hook hands back to the pipeline. The pipeline accepts that document
+only up to 5 MB, so for a larger one the tokenizer still writes every
+`review-image.jpg` but does not record them on the pages: reviewers then see the
+placeholder, and the hook's result carries `reviewImagesNotRecorded` with the
+reason, which its Lambda also logs as a warning.
+
 ⚠️ **Anything the tokenized image does not cover is visible.** That includes a value
 no detection method found, text inside a figure Textract did not report, and
 content OCR did not read, such as handwriting Textract missed or a stamp. In

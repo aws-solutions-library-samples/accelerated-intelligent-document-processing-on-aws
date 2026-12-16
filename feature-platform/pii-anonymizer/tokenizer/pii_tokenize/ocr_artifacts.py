@@ -388,7 +388,8 @@ def tokenize_page(
             if new_text != word.get("Text"):
                 # Every tokenized word gets a box, however its text was rewritten:
                 # its own, else its line's (covering more, never less), and a
-                # count when there is neither, so masked mode can refuse the page.
+                # count when there is neither, so the page is refused in both
+                # modes rather than drawn with a value left showing.
                 box = ((word.get("Geometry") or {}).get("BoundingBox")) or line_box
                 if box:
                     # A box missing a side fails here, loudly, rather than as a

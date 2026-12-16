@@ -278,6 +278,25 @@ def test_text_only_mode_shows_reviewers_the_tokenized_page(aws):
     assert page["image_uri"].endswith("/pages/1/image.jpg"), "models still read this"
 
 
+def test_a_document_over_the_inline_limit_reports_its_review_images_unrecorded(
+    aws, monkeypatch
+):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=_jpeg(size=(1000, 500))
+    )
+    import pii_tokenize.service as service
+
+    monkeypatch.setattr(service, "MAX_INLINE_DOCUMENT_BYTES", 10)
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+
+    assert "updatedDocument" not in out, "the dispatcher would drop it silently"
+    assert "inline limit" in out["reviewImagesNotRecorded"]
+    assert _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/review-image.jpg")
+
+
 def test_postprocessing_writes_the_restored_result_to_the_restricted_bucket(aws):
     s3, vault, _ = aws
     ref = _seed_document(s3, {"1": ["Dear Alex Jones,"]})

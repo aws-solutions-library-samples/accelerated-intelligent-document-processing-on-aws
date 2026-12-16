@@ -205,7 +205,7 @@ def test_every_artifact_holds_tokens_and_no_value():
     words = results["1"].page_data["lines"][0]["words"]
     assert [w["text"] for w in words] == ["Name:", "[PII_NAME_0001]", ""]
     assert words[1]["geometry"]["Left"] == pytest.approx(0.05)
-    assert results["1"].pii_boxes, "tokenized words must be reported for masking"
+    assert results["1"].pii_boxes, "every tokenized word must report its box"
 
 
 def test_text_confidence_keeps_the_host_format():

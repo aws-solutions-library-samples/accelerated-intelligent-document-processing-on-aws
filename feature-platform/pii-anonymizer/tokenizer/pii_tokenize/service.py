@@ -47,6 +47,10 @@ from .vault import DynamoVaultStore
 
 logger = logging.getLogger(__name__)
 
+# The pipeline-hooks dispatcher refuses an inline updatedDocument above this size
+# and keeps the previous document, so the pages' review images would go unrecorded.
+MAX_INLINE_DOCUMENT_BYTES = 5 * 1024 * 1024
+
 FEATURE_ID = "pii-anonymizer"
 TOKENIZED_METADATA_KEY = "pii-tokenized"
 #: The tokenized page image reviewers see in text-only mode, beside the page image.
@@ -579,7 +583,24 @@ def run_post_ocr(
     if document_changed:
         # The pages now name their review images; the dispatcher hands this
         # document to the next step, and the tracking record shows reviewers them.
-        summary["updatedDocument"] = document
+        size = len(json.dumps(document, default=str).encode("utf-8"))
+        if size > MAX_INLINE_DOCUMENT_BYTES:
+            # Tokenization is complete either way; only the reviewer's view of
+            # the page images is lost, so say so instead of returning a document
+            # the dispatcher would drop without telling anyone.
+            logger.warning(
+                "document %s is %d bytes, over the %d-byte inline limit; its "
+                "review images are written but not recorded on its pages",
+                document_id,
+                size,
+                MAX_INLINE_DOCUMENT_BYTES,
+            )
+            summary["reviewImagesNotRecorded"] = (
+                f"the document is {size} bytes, over the "
+                f"{MAX_INLINE_DOCUMENT_BYTES}-byte inline limit"
+            )
+        else:
+            summary["updatedDocument"] = document
     return summary
 
 
