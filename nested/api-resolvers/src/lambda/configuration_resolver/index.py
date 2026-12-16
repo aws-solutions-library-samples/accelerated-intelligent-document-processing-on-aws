@@ -1149,6 +1149,20 @@ def handle_get_configuration(manager, version: str):
         raise e
 
 
+#: Presets every stack already deploys as stack-managed profiles, so the library
+#: does not offer them for import as well. The preset stays in the library's
+#: bucket: it is the stack's default ConfigurationPreset and the source the
+#: managed copies are generated from (scripts/generate_lending_managed_configs.py).
+PRESETS_DEPLOYED_AS_MANAGED_PROFILES = {
+    "unified": {
+        "lending-package-sample": (
+            "lending-package-pipeline, lending-package-bda and "
+            "lending-package-textract-insights"
+        ),
+    },
+}
+
+
 def handle_list_config_library(args):
     """
     List available configurations from S3 config_library for a specific pattern
@@ -1181,6 +1195,8 @@ def handle_list_config_library(args):
         for common_prefix in response.get("CommonPrefixes", []):
             config_dir = common_prefix["Prefix"]
             config_name = config_dir.rstrip("/").split("/")[-1]
+            if config_name in PRESETS_DEPLOYED_AS_MANAGED_PROFILES.get(pattern, {}):
+                continue
 
             # Check if README.md exists in this config directory
             readme_key = f"{config_dir}README.md"
