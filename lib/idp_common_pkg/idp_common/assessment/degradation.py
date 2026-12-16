@@ -59,6 +59,20 @@ CONFIDENCE_FAILED_CODE = "assessment_failed_confidence_unavailable"
 CONFIDENCE_SKIPPED_CODE = "assessment_skipped_confidence_unavailable"
 
 
+class AssessmentTimedOut(Exception):
+    """The confidence pass did not finish inside the Assessment function's time.
+
+    Raised (or constructed) in two places, and both end in
+    :func:`degrade_section_to_no_confidence` rather than a failed document
+    (#2568): the Assessment Lambda's hard stop, which stops waiting on a pass that
+    is still running shortly before the function's own timeout, and the
+    ``RecordAssessmentTimeoutStep`` branch the state machine runs after the
+    function was killed on its timeout anyway. Either way no confidence scores were
+    saved for the section — a pass persists its scores only when it completes — and
+    retrying would take the same time, so the section is degraded, not retried.
+    """
+
+
 def record_confidence_unavailable(
     document: Document,
     section_id: str,
@@ -194,6 +208,14 @@ def degrade_section_to_no_confidence(
             "failure was not retried. The root cause names the error: check the "
             "function ARN (its name must start with GENAIIDP-), the pipeline's "
             "permission to invoke it, and the function's own logs."
+        )
+    elif isinstance(error, AssessmentTimedOut):
+        remedy = (
+            "The confidence pass did not finish within the Assessment function's "
+            "time limit, so no confidence scores were saved for this section, and a "
+            "retry would take as long. Use a faster confidence model, raise "
+            "extraction.agentic.max_concurrent_batches so more confidence batches "
+            "run at once, or process smaller sections."
         )
     elif _is_content_filter_block(error):
         from idp_common.utils.bedrock_utils import content_block_wording

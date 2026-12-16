@@ -138,6 +138,25 @@ _HITL_TABLE = os.environ.get("HITL_TABLE_NAME", "")
 # accidentally start mutating the pipeline.
 _UPDATED_DOC_KEY = "updatedDocument"
 
+# The identity a hook result is held to, beside `id` (`document_id` on a
+# compressed wrapper): where the input is read from, where the outputs go, the
+# execution the tracking row names, and the test set and submission source that
+# decide which document list the row appears in. Equal to
+# idp_common.models.DOCUMENT_IDENTITY_FIELDS, which this function does not import
+# (see the module docstring); a test asserts the two stay equal.
+#
+# These are held on the BODY a later step loads, not only on the wrapper this
+# dispatcher returns: a compressed reference points at a body the hook stored
+# itself, so its wrapper alone proves nothing (see _check_update_identity).
+_DOCUMENT_IDENTITY_FIELDS = (
+    "input_bucket",
+    "input_key",
+    "output_bucket",
+    "workflow_execution_arn",
+    "test_set_id",
+    "submission_source",
+)
+
 # Identity fields a hook may never change. Rewriting these mid-pipeline would
 # corrupt the tracking-table row and the output S3 prefixes (both keyed off the
 # document id / input key). A hook that needs a DIFFERENT document should spawn
@@ -805,6 +824,175 @@ def _identity_matches(previous: Any, candidate: Any) -> Optional[str]:
     return None
 
 
+def _identity_value(value: Any) -> Optional[str]:
+    """An identity value for comparison: unset (None or empty) is one value.
+
+    The normalisation Document.decompress() applies, so the dispatcher and every
+    later step agree on what "the same identity" means."""
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
+def _body_identity(doc: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """The identity a later step will see in a full document dict.
+
+    Read the way Document.from_dict reads it: `id` falls back to `input_key` only
+    when the key is absent, and an absent field is unset."""
+    identity = {"id": _identity_value(doc.get("id", doc.get("input_key")))}
+    identity.update(
+        {f: _identity_value(doc.get(f)) for f in _DOCUMENT_IDENTITY_FIELDS}
+    )
+    return identity
+
+
+def _read_document_body(
+    s3_uri: Any,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Read the stored body a compressed reference points at.
+
+    Document.decompress() reads the KEY against the consumer's working bucket.
+    A returned reference has already been held to that bucket by
+    _validate_compressed_ref, and an inbound one names it, so reading the URI's
+    own bucket reads the body a later step will load."""
+    if not isinstance(s3_uri, str) or not s3_uri.startswith("s3://"):
+        return None, f"compressed document reference has invalid s3_uri: {s3_uri!r}"
+    bucket, _, key = s3_uri[len("s3://") :].partition("/")
+    try:
+        response = _s3.get_object(Bucket=bucket, Key=key)
+        body = json.loads(response["Body"].read())
+    except Exception as exc:  # noqa: BLE001
+        return None, f"could not read the document stored at {s3_uri}: {exc}"
+    if not isinstance(body, dict):
+        return None, f"the document stored at {s3_uri} is not an object"
+    return body, None
+
+
+def _run_identity(
+    previous: Any,
+) -> Tuple[Optional[Dict[str, Optional[str]]], Optional[str]]:
+    """The identity of the document the run is processing, from the inbound one.
+
+    An inline inbound document carries it. A compressed wrapper from
+    Document.compress() (or from this dispatcher) carries it too; one written by
+    an older release carries only `document_id`, and then its stored body is
+    read. Returns (identity, None), or (None, reason) when it cannot be known, in
+    which case no update can be checked and so none is taken."""
+    if not isinstance(previous, dict):
+        return None, "the inbound document is not an object"
+    if previous.get("compressed") is not True:
+        return _body_identity(previous), None
+    if all(f in previous for f in _DOCUMENT_IDENTITY_FIELDS):
+        identity = {"id": _identity_value(previous.get("document_id"))}
+        identity.update(
+            {f: _identity_value(previous[f]) for f in _DOCUMENT_IDENTITY_FIELDS}
+        )
+        return identity, None
+    body, reason = _read_document_body(previous.get("s3_uri"))
+    if reason or body is None:
+        return None, reason or "could not read the inbound document"
+    return _body_identity(body), None
+
+
+def _identity_differs(
+    run: Dict[str, Optional[str]], seen: Dict[str, Optional[str]], where: str
+) -> Optional[str]:
+    """None if every field in `seen` equals the run's, else a reason string."""
+    for f, value in seen.items():
+        if value != run.get(f):
+            if f == "id":
+                return (
+                    f"document identity changed in the {where}: "
+                    f"{run.get(f)!r} -> {value!r}"
+                )
+            return (
+                f"immutable field {f!r} changed in the {where}: "
+                f"{run.get(f)!r} -> {value!r}"
+            )
+    return None
+
+
+def _check_update_identity(
+    previous: Any, candidate: Dict[str, Any]
+) -> Tuple[Optional[Dict[str, Optional[str]]], Optional[str]]:
+    """Hold a hook's returned document to the run's identity.
+
+    Returns (run_identity, None) when the update keeps it, else (None, reason).
+    The identity is checked on what a later step will LOAD: the document itself
+    when it is inline, and the body at its URI when it is a compressed
+    reference, because that body is the hook's and the wrapper only describes
+    it. The body is read only after _validate_compressed_ref has bounded which
+    objects may be read. The wrapper the dispatcher returns then carries the
+    run's identity, which Document.decompress() checks the body against at
+    every later step (see _stamp_identity).
+    """
+    reason = _identity_matches(previous, candidate)
+    if reason:
+        return None, reason
+    compressed = candidate.get("compressed") is True
+    if compressed:
+        # First, so a reference that may not be read is refused unread.
+        reason = _validate_compressed_ref(candidate)
+        if reason:
+            return None, reason
+    run, reason = _run_identity(previous)
+    if reason or run is None:
+        return None, reason or "the run's document identity is unknown"
+    if not compressed:
+        # An inline document that omits a field keeps the run's value: the
+        # dispatcher writes this body, and _fill_inline_identity puts it there.
+        # A field it SETS, empty included, must be the run's.
+        present = {
+            f: v for f, v in _body_identity(candidate).items() if f in candidate
+        }
+        reason = _identity_differs(run, present, "document")
+        return (None, reason) if reason else (run, None)
+    # The reference's own fields, where it carries them; the body decides the
+    # rest, and the wrapper returned carries the run's identity either way.
+    on_wrapper = (
+        {"id": _identity_value(candidate["document_id"])}
+        if "document_id" in candidate
+        else {}
+    )
+    on_wrapper.update(
+        {
+            f: _identity_value(candidate[f])
+            for f in _DOCUMENT_IDENTITY_FIELDS
+            if f in candidate
+        }
+    )
+    reason = _identity_differs(run, on_wrapper, "reference")
+    if reason:
+        return None, reason
+    body, reason = _read_document_body(candidate.get("s3_uri"))
+    if reason or body is None:
+        return None, reason or "could not read the referenced document"
+    reason = _identity_differs(run, _body_identity(body), "stored document")
+    return (None, reason) if reason else (run, None)
+
+
+def _fill_inline_identity(
+    doc: Dict[str, Any], run: Dict[str, Optional[str]]
+) -> Dict[str, Any]:
+    """A copy of an inline document with every identity field it omits set to
+    the run's, so the body the dispatcher stores is the run's document."""
+    filled = dict(doc)
+    for field in ("id",) + _DOCUMENT_IDENTITY_FIELDS:
+        if field not in filled:
+            filled[field] = run[field]
+    return filled
+
+
+def _stamp_identity(resolved: Dict[str, Any], run: Dict[str, Optional[str]]) -> None:
+    """Put the run's identity on the wrapper the dispatcher returns, in place.
+
+    The update was already proven to carry it; on the wrapper it is what
+    Document.decompress() holds the stored body to at every later step."""
+    resolved["document_id"] = run["id"]
+    for field in _DOCUMENT_IDENTITY_FIELDS:
+        resolved[field] = run[field]
+
+
 def _validate_compressed_ref(ref: Dict[str, Any]) -> Optional[str]:
     """None if `ref` is a usable compressed-document wrapper, else a reason.
 
@@ -816,8 +1004,8 @@ def _validate_compressed_ref(ref: Dict[str, Any]) -> Optional[str]:
        working bucket — so an unconstrained URI is a key-injection vector: a
        hook could point at any object in the working bucket (e.g. another
        document's `sections/N/result.json`) and have the next step deserialize
-       it as this document. The identity check can't catch that, because it
-       compares the wrapper's `document_id` field, not the content at the URI.
+       it as this document. The identity check reads the body at the URI, and
+       relies on this constraint to bound which objects it may read.
 
     2. `sections` must be a list of STRING section ids: the workflow's
        ProcessSections Map iterates that list directly (ItemsPath
@@ -907,6 +1095,9 @@ def _compress_inline_document(
     status = doc.get("status")
     return {
         "document_id": doc_id,
+        # The identity Document.compress() puts on its wrapper too, which
+        # Document.decompress() checks the stored body against.
+        **{f: doc.get(f) for f in _DOCUMENT_IDENTITY_FIELDS},
         "s3_uri": f"s3://{_WORKING_BUCKET}/{key}",
         "timestamp": timestamp,
         "status": status if isinstance(status, str) else str(status or ""),
@@ -948,9 +1139,11 @@ def _resolve_updated_document(
             f"{type(candidate).__name__}"
         )
 
-    reason = _identity_matches(previous, candidate)
-    if reason:
-        return None, reason
+    run_identity, reason = _check_update_identity(previous, candidate)
+    if reason or run_identity is None:
+        return None, reason or "the run's document identity is unknown"
+    if candidate.get("compressed") is not True:
+        candidate = _fill_inline_identity(candidate, run_identity)
 
     prev_version = (
         previous.get("config_version") if isinstance(previous, dict) else None
@@ -1019,6 +1212,7 @@ def _resolve_updated_document(
                     hook["featureId"],
                 )
                 resolved[field] = previous[field]
+    _stamp_identity(resolved, run_identity)
     return resolved, None
 
 

@@ -209,6 +209,25 @@ DRIVEN_PUBLISHERS: dict[str, Callable[..., Any]] = {
 }
 
 
+#: Seconds a publisher deliberately keeps back from the deadline it publishes. The
+#: Assessment handler gives its confidence pass (and the retry ladders) the
+#: function's deadline less its own hard-stop reserve, so the pass stops itself
+#: before the handler stops waiting for it (#2568).
+PUBLISHED_RESERVE: dict[str, float] = {
+    "patterns/unified/src/assessment_function/index.py": (
+        assessment_index._HARD_STOP_RESERVE_SECONDS
+    ),
+}
+
+
+def _expected_window(publisher, started, finished):
+    reserve = PUBLISHED_RESERVE.get(publisher, 0.0)
+    return (
+        started + REMAINING_SECONDS - reserve,
+        finished + REMAINING_SECONDS - reserve,
+    )
+
+
 @pytest.fixture(autouse=True)
 def _no_deadline_in_force():
     set_lambda_deadline_epoch(None)
@@ -245,7 +264,8 @@ def test_the_deadline_a_handler_publishes_ends_with_its_invocation(
     )
 
     assert published is not None, f"{publisher} no longer publishes its deadline"
-    assert started + REMAINING_SECONDS <= published <= finished + REMAINING_SECONDS
+    low, high = _expected_window(publisher, started, finished)
+    assert low <= published <= high
 
     assert get_lambda_deadline_epoch() is None, (
         f"{publisher} left its invocation's deadline in force after "
@@ -271,7 +291,8 @@ def test_a_deadline_already_in_force_is_back_after_the_handler(publisher, monkey
     )
 
     assert published is not None
-    assert started + REMAINING_SECONDS <= published <= finished + REMAINING_SECONDS
+    low, high = _expected_window(publisher, started, finished)
+    assert low <= published <= high
     assert get_lambda_deadline_epoch() == outer
     assert _read_from_a_worker() == outer
 

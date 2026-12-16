@@ -596,7 +596,8 @@ Three things to know:
   placeholder while reviewers see the page with tokens drawn in. Nothing in the
   pipeline reads `review_image_uri`, so it can never change what a model receives.
 
-The dispatcher refuses an update that changes the document's identity, breaks
+The dispatcher refuses an update that changes the document's identity (in an
+inline document, or in the stored body a compressed reference points at), breaks
 the `sections` list the Map iterates, or exceeds 5 MB inline — keeping the
 pre-hook document and recording the reason under
 `$.HookResults.<point>.Payload.results[].documentUpdateRejected` rather than

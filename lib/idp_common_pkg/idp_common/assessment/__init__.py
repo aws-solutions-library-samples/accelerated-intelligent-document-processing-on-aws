@@ -14,6 +14,7 @@ former "granular assessment" service has been retired.
 """
 
 import logging
+import threading
 from typing import Optional
 
 from idp_common.config.models import IDPConfig
@@ -50,15 +51,23 @@ class AssessmentService:
         self._service = create_assessment_service(region=region, config=config)
 
     def process_document_section(
-        self, document, section_id: str, deadline_epoch: Optional[float] = None
+        self,
+        document,
+        section_id: str,
+        deadline_epoch: Optional[float] = None,
+        abandon_event: Optional[threading.Event] = None,
     ):
         """Process a single section from a Document object to assess extraction confidence.
 
         ``deadline_epoch`` (absolute epoch seconds from the Lambda context) is
         forwarded to the self-healing ladder's wall-clock guard (1.5).
+        ``abandon_event`` is forwarded too; see the service method.
         """
         return self._service.process_document_section(
-            document, section_id, deadline_epoch=deadline_epoch
+            document,
+            section_id,
+            deadline_epoch=deadline_epoch,
+            abandon_event=abandon_event,
         )
 
     def assess_document(self, document):
