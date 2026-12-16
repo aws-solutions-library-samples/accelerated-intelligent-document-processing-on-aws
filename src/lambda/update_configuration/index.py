@@ -27,6 +27,7 @@ from idp_common.config.migrations import migrate_config
 # tests/unit/bedrock/test_region_prefix_parity.py, so a new geo prefix reaches
 # this handler too.
 from idp_common.config.retired_models import base_model_id as _base_model_id
+from idp_common.regional_models import callable_in_family
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -303,13 +304,6 @@ CA_UNAVAILABLE_MODELS = {
 }
 
 
-def _is_geo_scoped(model_id: str) -> bool:
-    """True for a geo inference-profile id (us., eu., ca., apac., ...); False for
-    global. and unprefixed ids. Uses the shared prefix rule, so a new geo prefix
-    reaches this filter too."""
-    return _base_model_id(model_id) != model_id and not model_id.startswith("global.")
-
-
 def get_current_region() -> str:
     """Get the current AWS region"""
     region = boto3.Session().region_name
@@ -375,6 +369,11 @@ def filter_models_by_region(data: Any, region_type: str) -> Any:
     """Filter out models that don't match the region type.
 
     Special model values like 'LambdaHook' are always preserved regardless of region.
+
+    Which geography prefixes each region type keeps is
+    ``idp_common.regional_models.CALLABLE_GEOGRAPHIES``, the same table
+    configuration validation refuses an uncallable model id by, so a stack is never
+    offered an id its own validation would refuse.
     """
     # Region-agnostic special model values that should always be included
     REGION_AGNOSTIC_MODELS = {"LambdaHook"}
@@ -424,25 +423,21 @@ def filter_models_by_region(data: Any, region_type: str) -> Any:
                         elif region_type == "us":
                             # Include US models and non-region-specific models, exclude other geo prefixes.
                             # GovCloud (us-gov-*) stacks resolve to this region type, so us-gov. ids stay.
-                            if item.startswith(
-                                ("us.", "us-gov.")
-                            ) or not _is_geo_scoped(item):
+                            if callable_in_family(item, "us-"):
                                 filtered_list.append(item)
                         elif region_type == "eu":
                             # Exclude US-only models (e.g., openai.gpt-5.*) that have no EU availability
                             if _is_us_only(item):
                                 continue
                             # Include EU models and non-region-specific models, exclude other geo prefixes
-                            if item.startswith("eu.") or not _is_geo_scoped(item):
+                            if callable_in_family(item, "eu-"):
                                 filtered_list.append(item)
                         elif region_type == "ca":
                             # Exclude US-only models and ids with no profile in ca-central-1
                             if _is_us_only(item) or item in CA_UNAVAILABLE_MODELS:
                                 continue
                             # Include US, Canada and non-region-specific models, exclude other geo prefixes
-                            if item.startswith(("us.", "ca.")) or not _is_geo_scoped(
-                                item
-                            ):
+                            if callable_in_family(item, "ca-"):
                                 filtered_list.append(item)
                         else:
                             # For other regions, include all models

@@ -136,3 +136,75 @@ def regional_shipped_model(model_id: str, region: Optional[str] = None) -> str:
     :func:`regional_default` call whose argument it cannot resolve.
     """
     return _translate(model_id, region)
+
+
+#: Region-name prefix -> the geography prefixes of the cross-Region inference
+#: profiles a stack in that family of Regions can call. A geography profile is
+#: callable only from its own source Regions, so an ``eu.`` id answers every call
+#: from ``us-east-1`` with ``ValidationException: The provided model identifier is
+#: invalid``. ``global.`` profiles and unprefixed ids are not geography-scoped and
+#: are never judged here.
+#:
+#: This is the rule the deploy-time picklist filter applies
+#: (``filter_models_by_region`` in ``src/lambda/update_configuration``, which reads
+#: this table), so a stack is never offered an id that configuration validation
+#: refuses. ``us-`` covers GovCloud too (``us-gov-*`` starts with it), as that
+#: filter has always treated it. The ``us.`` profiles are callable from
+#: ``ca-central-1``; see the Canada notes in that Lambda. A Region outside these
+#: families gets no verdict at all rather than a guess, because which geography
+#: profiles each of those Regions can call is not recorded in this repository.
+CALLABLE_GEOGRAPHIES: dict[str, tuple[str, ...]] = {
+    "us-": ("us.", "us-gov."),
+    "eu-": ("eu.",),
+    "ca-": ("us.", "ca."),
+}
+
+
+def geography_prefix(model_id: str) -> str:
+    """The geography prefix of a cross-Region inference profile id, or ``""``.
+
+    ``""`` for an unprefixed id and for a ``global.`` profile, neither of which is
+    scoped to a geography. The prefix list is ``config.retired_models``'s, imported
+    here lazily so this module stays importable from the standard library alone for
+    the fallback callers above; every caller of this function already has
+    ``idp_common.config``.
+    """
+    from idp_common.config.retired_models import base_model_id
+
+    if not isinstance(model_id, str) or model_id.startswith("global."):
+        return ""
+    base = base_model_id(model_id)
+    return model_id[: len(model_id) - len(base)] if base != model_id else ""
+
+
+def region_family(region: Optional[str]) -> Optional[str]:
+    """The key of :data:`CALLABLE_GEOGRAPHIES` ``region`` belongs to, or ``None``."""
+    for family in CALLABLE_GEOGRAPHIES:
+        if region and region.startswith(family):
+            return family
+    return None
+
+
+def callable_in_family(model_id: str, family: Optional[str]) -> bool:
+    """False only when ``model_id`` is a geography profile ``family`` cannot call.
+
+    True for an unprefixed id, a ``global.`` profile, and any id when ``family`` is
+    not one of :data:`CALLABLE_GEOGRAPHIES` (no verdict).
+    """
+    prefix = geography_prefix(model_id)
+    if not prefix or family not in CALLABLE_GEOGRAPHIES:
+        return True
+    return prefix in CALLABLE_GEOGRAPHIES[family]
+
+
+def uncallable_geography(model_id: str, region: Optional[str]) -> Optional[str]:
+    """The geography prefix of ``model_id`` when ``region`` cannot call it.
+
+    ``None`` when the id is callable from ``region``, when it carries no geography
+    prefix, and when ``region`` is empty or outside the families this module
+    records. The answer is about the prefix only: whether the model itself is
+    offered in that geography is a separate question this does not answer.
+    """
+    if callable_in_family(model_id, region_family(region)):
+        return None
+    return geography_prefix(model_id)

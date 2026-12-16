@@ -347,6 +347,29 @@ The `config_library/` directory contains example configurations demonstrating th
 
 See the [config_library README](../config_library/README.md) for available configurations and usage examples.
 
+### Model IDs a Region cannot call
+
+A cross-Region inference profile can be called only from its geography's Regions, so
+a configuration that names `eu.amazon.nova-2-lite-v1:0` for a stack in `us-east-1`
+fails every call with `ValidationException: The provided model identifier is
+invalid`. In a `us-` Region only `us.` and `us-gov.` profiles pass, in an `eu-`
+Region only `eu.` profiles, and in a `ca-` Region only `us.` and `ca.` profiles.
+`global.` profiles and unprefixed model IDs are never judged, and neither is any
+Region outside those three families. This is the same rule that decides which
+models a stack's picklists offer, so in a GovCloud Region (`us-gov-*`) a `us.`
+profile is not refused, although GovCloud cannot call one.
+
+- `idp-cli config-validate --region <region>` and `client.config.validate(region=...)`
+  report such an ID as an error. Without a Region the check does not run.
+- `idp-cli config-upload` and `client.config.upload()` run it against the Region the
+  stack is found in, so the file is refused before it is stored.
+- A save from the web UI, or any other save through the configuration API, is
+  accepted and returns a warning naming the field, because a Save as copies a whole
+  profile and refusing would block copying one that already holds such an ID.
+
+Only the model fields the file or save itself sets are checked, not the defaults
+it inherits.
+
 ### Retired and legacy Bedrock models
 
 Bedrock retires model versions over time. A retired model is removed from the
