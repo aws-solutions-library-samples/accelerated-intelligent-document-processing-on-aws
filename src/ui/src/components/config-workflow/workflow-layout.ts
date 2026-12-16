@@ -238,7 +238,9 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
       const [entryX, entryY] = entryFromBelow(to, columnOf.has(edge.to));
       const middle = (from.y + entryY) / 2;
       const points = path([centreX(from), from.y], [centreX(from), middle], [entryX, middle], [entryX, entryY]);
-      return { id: edge.id, points, label: edge.label ? { x: centreX(from) - 8, y: middle, align: 'end' } : undefined };
+      // The label sits just above Apply Review Changes, in the gap under the lowest row,
+      // where no routing table's rows reach.
+      return { id: edge.id, points, label: edge.label ? { x: centreX(from) - 8, y: from.y - 18, align: 'end' } : undefined };
     }
     const drop = bottom(from) + SIZES.loopDrop;
     let [entryX, entryY] = entryFromBelow(to, columnOf.has(edge.to));

@@ -6,6 +6,7 @@
  * overlap, the main line runs left to right, a routing table's rows hang under its
  * decision in order, and the queues stand right of the rows that send to them.
  */
+import { createIntl } from 'react-intl';
 import { describe, expect, it } from 'vitest';
 
 import { buildWorkflowGraph } from '../workflow-graph';
@@ -37,6 +38,13 @@ const CONFIG = {
         rules: [{ id: 'again', conditions: [], actions: [{ type: 'run_from', start_at: 'classification', profile: 'careful' }] }],
       },
       {
+        id: 'section-check',
+        stage: 'post_extraction',
+        rules: [
+          { id: 'retry', conditions: [], actions: [{ type: 'run_from', start_at: 'extraction', overrides: { 'extraction.model': 'x' } }] },
+        ],
+      },
+      {
         id: 'review-routing',
         rules: [rule('a', 'default'), rule('b', 'default'), rule('c', '', false), rule('d', 'ap'), rule('e', 'compliance')],
       },
@@ -44,10 +52,21 @@ const CONFIG = {
   },
 };
 
+/** A short Review Routing table, so the review comes up right under the other table's rows. */
+const SHORT = {
+  ...CONFIG,
+  routing: { tables: [CONFIG.routing.tables[1], { id: 'review-routing', rules: [rule('a', 'default')] }] },
+};
+
+const intl = createIntl({ locale: 'en', defaultLocale: 'en' });
 const overlap = (a: Box, b: Box): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-describe.each([[false], [true]])('the layout, with Show disabled %s', (showDisabled) => {
-  const graph = buildWorkflowGraph(CONFIG, { showDisabled });
+describe.each([
+  ['the profile', CONFIG, false],
+  ['the profile', CONFIG, true],
+  ['a short routing table', SHORT, false],
+])('the layout of %s, with Show disabled %s', (_name, config, showDisabled) => {
+  const graph = buildWorkflowGraph(config, { showDisabled });
   const layout = layoutWorkflow(graph);
 
   it('gives every node a box inside the canvas, and no two boxes overlap', () => {
@@ -79,6 +98,23 @@ describe.each([[false], [true]])('the layout, with Show disabled %s', (showDisab
       .forEach((edge) => expect(layout.boxes[edge.to].x).toBeGreaterThan(layout.boxes[edge.from].x + layout.boxes[edge.from].w));
     expect(layout.edges.map((edge) => edge.id)).toEqual(graph.edges.map((edge) => edge.id));
     layout.edges.forEach((edge) => expect(edge.points.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('puts no edge label on a box', () => {
+    // The label's extent, estimated from its English text at the 12px the diagram uses.
+    const texts = new Map(graph.edges.map((edge) => [edge.id, edge.label?.(intl) ?? '']));
+    layout.edges
+      .filter((edge) => edge.label)
+      .forEach((edge) => {
+        const { x, y, align } = edge.label!;
+        const w = (texts.get(edge.id) ?? '').length * 6.5 + 8;
+        const left = align === 'start' ? x : align === 'end' ? x - w : x - w / 2;
+        const label: Box = { x: left, y: y - 8, w, h: 16 };
+        const under = Object.entries(layout.boxes)
+          .filter(([, box]) => overlap(label, box))
+          .map(([id]) => id);
+        expect(under, `${edge.id} ${texts.get(edge.id)}`).toEqual([]);
+      });
   });
 
   it('boxes the nodes that run for each section', () => {

@@ -19,8 +19,10 @@
 // state machine runs it.
 //
 // Routing tables are read generically from `routing.tables`. The table at
-// `after_policy_rule_validation` is the Review Routing step. A table at another known
-// stage is drawn as a decision among that step's hooks, ordered by `order`. A table at a
+// `after_policy_rule_validation` is the Review Routing step. A table at `post_ocr`,
+// `post_classification` or `post_rule_validation` is drawn as a decision among that step's
+// hooks, ordered by `order`. A table at `post_extraction` runs once for the document, so
+// it is drawn after the per-section steps and before policy rule validation. A table at a
 // stage this view does not know is listed in `notDrawn`. A field this file does not read
 // is ignored, so a newer configuration still draws.
 import { defineMessages, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
@@ -438,12 +440,19 @@ const REJECTED = 'rejected';
 /** The stage of the routing table the Review Routing step evaluates. */
 export const REVIEW_ROUTING_STAGE = 'after_policy_rule_validation';
 
-/** The other stages, each with the configuration section whose `postHook` list it runs among. */
+/** The stages among a step's hooks, each with the configuration section whose `postHook` list it runs among. */
 const STAGE_SECTIONS: Readonly<Record<string, string>> = {
   post_ocr: 'ocr',
   post_classification: 'classification',
   post_rule_validation: 'rule_validation',
 };
+
+/**
+ * The stage that runs once for the document after the sections are extracted and assessed,
+ * before policy rule validation. It is not among the per-section `extraction.postHook`
+ * hooks, and its tables run in table order: `order` is ignored there.
+ */
+const POST_EXTRACTION_STAGE = 'post_extraction';
 
 /** The sections whose `postHook` hooks only Pipeline mode runs, with the step they follow. */
 const PIPELINE_ONLY_SECTIONS: Readonly<Record<string, string>> = {
@@ -728,6 +737,25 @@ const addTableRows = (
   });
 };
 
+/** Adds a routing table that runs at a hook stage to the main line, as a decision with its rows under it. */
+const addTableDecision = (builder: GraphBuilder, entry: TableEntry, inSection = false): void => {
+  const decision = `table:${entry.key}`;
+  const label = asString(entry.table.label) || entry.id;
+  const hitPolicy = asString(entry.table.hit_policy) || HIT_POLICY_FIRST;
+  const drawn = builder.step(
+    {
+      id: decision,
+      kind: 'decision',
+      title: raw(label),
+      details: [hitPolicy === HIT_POLICY_FIRST ? say(messages.firstMatch) : raw(hitPolicy), say(messages.routingTable)],
+      disabled: !entry.enabled,
+      target: { kind: 'routing', tableId: entry.id },
+    },
+    inSection,
+  );
+  if (drawn) addTableRows(builder, entry, decision, !entry.enabled, false, []);
+};
+
 /** Adds the hooks and routing tables of a hook point to the main line, in the order they run. */
 const addHookPoint = (builder: GraphBuilder, config: Rec, section: string, tables: TableEntry[], inSection = false): void => {
   type Item = { order: number; kind: 0 | 1; tie: string; add: () => void };
@@ -760,23 +788,7 @@ const addHookPoint = (builder: GraphBuilder, config: Rec, section: string, table
       order: orderOf(entry.table.order),
       kind: 1,
       tie: String(entry.index).padStart(4, '0'),
-      add: () => {
-        const decision = `table:${entry.key}`;
-        const label = asString(entry.table.label) || entry.id;
-        const hitPolicy = asString(entry.table.hit_policy) || HIT_POLICY_FIRST;
-        const drawn = builder.step(
-          {
-            id: decision,
-            kind: 'decision',
-            title: raw(label),
-            details: [hitPolicy === HIT_POLICY_FIRST ? say(messages.firstMatch) : raw(hitPolicy), say(messages.routingTable)],
-            disabled: !entry.enabled,
-            target: { kind: 'routing', tableId: entry.id },
-          },
-          inSection,
-        );
-        if (drawn) addTableRows(builder, entry, decision, !entry.enabled, false, []);
-      },
+      add: () => addTableDecision(builder, entry, inSection),
     });
   });
 
@@ -847,8 +859,9 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
 
   const tables = readTables(cfg.routing);
   const tablesAt = (section: string): TableEntry[] => tables.filter((entry) => STAGE_SECTIONS[entry.stage] === section);
+  const afterSections = tables.filter((entry) => entry.stage === POST_EXTRACTION_STAGE);
   tables
-    .filter((entry) => entry.stage !== REVIEW_ROUTING_STAGE && !STAGE_SECTIONS[entry.stage])
+    .filter((entry) => entry.stage !== REVIEW_ROUTING_STAGE && entry.stage !== POST_EXTRACTION_STAGE && !STAGE_SECTIONS[entry.stage])
     .forEach((entry) =>
       builder.notDrawn.push((intl) => intl.formatMessage(messages.unknownStage, { table: entry.id, stage: entry.stage })),
     );
@@ -874,7 +887,7 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
           .map(asRecord)
           .filter(hookRuns)
           .map(hookName),
-        ...tablesAt(section)
+        ...[...tablesAt(section), ...(section === 'extraction' ? afterSections : [])]
           .filter((entry) => entry.enabled)
           .map((entry) => entry.id),
       ];
@@ -924,6 +937,8 @@ export const buildWorkflowGraph = (config: unknown, { showDisabled }: WorkflowOp
       },
       true,
     );
+    // Once for the document, after its sections are extracted and assessed.
+    afterSections.forEach((entry) => addTableDecision(builder, entry));
   }
 
   const policyCount = asList(cfg.policy_classes).length;

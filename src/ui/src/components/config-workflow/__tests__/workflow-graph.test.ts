@@ -420,6 +420,92 @@ describe('routing tables at other stages', () => {
   });
 });
 
+describe('a routing table at post_extraction', () => {
+  const afterSections = (extra: Rec = {}, defaults: Rec = PIPELINE_DEFAULTS): Rec =>
+    profile(
+      {
+        policy_classes: [{ 'x-aws-idp-policy-type': 'invoice' }],
+        extraction: { postHook: [HOOK('pii-mask', { order: 500 })] },
+        routing: {
+          tables: [
+            {
+              id: 'section-check',
+              label: 'Section check',
+              stage: 'post_extraction',
+              // `order` is ignored at this stage: the table still runs after the sections.
+              order: 1,
+              rules: [
+                {
+                  id: 'failed-sections',
+                  label: 'Failed sections',
+                  conditions: [{ input: 'extraction_failed_count', path: '', aggregate: 'any', test: '> 0' }],
+                  actions: [
+                    { type: 'run_from', start_at: 'extraction', overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-5' } },
+                  ],
+                },
+              ],
+              default_outcome: { actions: [] },
+            },
+            { id: 'second-check', stage: 'post_extraction', rules: [], default_outcome: { actions: [] } },
+          ],
+        },
+        ...extra,
+      },
+      defaults,
+    );
+
+  it('runs once for the document: after the section box, before policy rule validation, in table order', () => {
+    const graph = buildWorkflowGraph(afterSections(), { showDisabled: false });
+    expect(graph.main).toEqual([
+      'upload',
+      'ocr',
+      'classification',
+      'extraction',
+      'hook:extraction:0',
+      'assessment',
+      'table:section-check',
+      'table:second-check',
+      'policy_rule_validation',
+      'summarization',
+      'evaluation',
+      'complete',
+    ]);
+    expect(graph.section).toEqual(['extraction', 'hook:extraction:0', 'assessment']);
+    expect(graph.columns.map((column) => column.decision)).toEqual(['table:section-check', 'table:second-check']);
+    expect(say(nodeOf(graph, 'table:section-check').title)).toBe('Section check');
+    expect(nodeOf(graph, 'table:section-check').target).toEqual({ kind: 'routing', tableId: 'section-check' });
+    expect(graph.notDrawn).toEqual([]);
+  });
+
+  it('draws run_from as an edge back to its start step, labelled with the overrides', () => {
+    const graph = buildWorkflowGraph(afterSections(), { showDisabled: false });
+    const rerun = graph.edges.find((candidate) => candidate.kind === 'rerun' && candidate.from === 'rule:section-check:0');
+    expect(rerun?.to).toBe('extraction');
+    expect(say(rerun?.label)).toBe('Overrides: extraction.model');
+    expect(say(nodeOf(graph, 'rule:section-check:0').outcome)).toBe('→ Run again from Extraction');
+  });
+
+  it('follows the section box when assessment is off, and assessment when it is shown disabled', () => {
+    const off = afterSections({ extraction: { postHook: [], confidence: { mode: 'off' } } });
+    const hidden = buildWorkflowGraph(off, { showDisabled: false });
+    expect(hidden.main.slice(3, 6)).toEqual(['extraction', 'table:section-check', 'table:second-check']);
+    expect(hidden.section).toEqual(['extraction']);
+    const shown = buildWorkflowGraph(off, { showDisabled: true });
+    expect(shown.main.slice(3, 6)).toEqual(['extraction', 'assessment', 'table:section-check']);
+    expect(shown.section).toEqual(['extraction', 'assessment']);
+  });
+
+  it('is not drawn in Blueprint mode, and is listed in the note', () => {
+    const graph = buildWorkflowGraph(afterSections({}, BLUEPRINT_DEFAULTS), { showDisabled: true });
+    expect(graph.main).not.toContain('table:section-check');
+    expect(graph.notDrawn.map(say)).toEqual([
+      'pii-mask follows Extraction, a step Blueprint mode does not have, so it does not run.',
+      'section-check follows Extraction, a step Blueprint mode does not have, so it does not run.',
+      'second-check follows Extraction, a step Blueprint mode does not have, so it does not run.',
+    ]);
+  });
+});
+
 describe('a configuration it cannot fully read', () => {
   it.each([[null], [undefined], [{}], [{ routing: 'x', ocr: 5, classification: [], summarization: { postHook: 'x' } }]])(
     'still draws the main line from %j',
