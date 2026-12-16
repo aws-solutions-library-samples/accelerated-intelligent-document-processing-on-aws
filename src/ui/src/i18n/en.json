@@ -14491,6 +14491,10 @@
     "defaultMessage": "Validate condition {position, number}",
     "description": "Accessible name of the Validate button of one routing condition. {position} is the number of the condition, from 1."
   },
+  "routing.conditions.validateNotHere": {
+    "defaultMessage": "Validate cannot check this input. Saving the profile checks it.",
+    "description": "Why the Validate button of a routing condition is disabled: the server checks a condition as the Review Routing step reads it, and that step has no value for this input (a hook result)."
+  },
   "routing.conditions.validating": {
     "defaultMessage": "Validating",
     "description": "Shown with a spinner while the server checks a routing condition after Validate."

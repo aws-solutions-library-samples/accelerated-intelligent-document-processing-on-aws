@@ -122,6 +122,14 @@ describe('the routing tables', () => {
     expect(within(widget('review-routing').getElement()).queryByText('Maximum placements in a row')).toBeTruthy();
     expect(within(widget('OCR quality').getElement()).queryByText('Maximum placements in a row')).toBeNull();
   });
+
+  it('offer a test on a document at the Review Routing step only, the table the server tests', async () => {
+    await renderTab();
+
+    expect(within(widget('review-routing').getElement()).queryByText('Test on a document')).toBeTruthy();
+    expect(within(widget('OCR quality').getElement()).queryByText('Test on a document')).toBeNull();
+    expect(within(widget('escalate').getElement()).queryByText('Test on a document')).toBeNull();
+  });
 });
 
 describe('a table after extraction', () => {

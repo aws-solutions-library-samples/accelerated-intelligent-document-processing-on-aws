@@ -1225,7 +1225,8 @@ const RoutingTableEditor = ({
             </FormField>
           )}
 
-          {!readOnly && <RoutingTestPanel routing={alone} queueName={queueName} onResult={setLastTest} />}
+          {/* The server's test runs the Review Routing step's table, so a table at a hook point has none. */}
+          {!readOnly && atReviewRouting && <RoutingTestPanel routing={alone} queueName={queueName} onResult={setLastTest} />}
         </SpaceBetween>
       </Container>
 

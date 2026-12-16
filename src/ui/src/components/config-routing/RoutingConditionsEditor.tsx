@@ -280,6 +280,7 @@ const validateMessages = defineMessages<{
   testsDocs: NoMessageValues;
   validate: NoMessageValues;
   validateAria: { readonly position: number };
+  validateNotHere: NoMessageValues;
   validating: NoMessageValues;
   valid: NoMessageValues;
   invalidHeader: NoMessageValues;
@@ -303,6 +304,12 @@ const validateMessages = defineMessages<{
     id: 'routing.conditions.validateAria',
     defaultMessage: 'Validate condition {position, number}',
     description: 'Accessible name of the Validate button of one routing condition. {position} is the number of the condition, from 1.',
+  },
+  validateNotHere: {
+    id: 'routing.conditions.validateNotHere',
+    defaultMessage: 'Validate cannot check this input. Saving the profile checks it.',
+    description:
+      'Why the Validate button of a routing condition is disabled: the server checks a condition as the Review Routing step reads it, and that step has no value for this input (a hook result).',
   },
   validating: {
     id: 'routing.conditions.validating',
@@ -366,6 +373,9 @@ const ConditionValidate = ({ condition, position, classes, policyClasses, tableI
   const asked = JSON.stringify(condition);
   const [answer, setAnswer] = useState<{ asked: string; answer: ValidateAnswer } | null>(null);
   const current = answer?.asked === asked ? answer.answer : null;
+  // The server checks a condition as the Review Routing step reads it, so it refuses an
+  // input that step has no value for, such as a hook result, wherever its table runs.
+  const serverChecks = routingInput(condition.input)?.stages.includes(REVIEW_ROUTING_STAGE) ?? true;
 
   const handleValidate = async (): Promise<void> => {
     setAnswer({ asked, answer: { kind: 'checking' } });
@@ -387,7 +397,8 @@ const ConditionValidate = ({ condition, position, classes, policyClasses, tableI
     <SpaceBetween size="xs">
       <SpaceBetween direction="horizontal" size="xs" alignItems="center">
         <Button
-          disabled={!condition.test.trim() || current?.kind === 'checking'}
+          disabled={!serverChecks || !condition.test.trim() || current?.kind === 'checking'}
+          disabledReason={serverChecks ? undefined : intl.formatMessage(validateMessages.validateNotHere)}
           ariaLabel={intl.formatMessage(validateMessages.validateAria, { position })}
           onClick={() => void handleValidate()}
         >
