@@ -256,10 +256,51 @@ def test_a_partial_download_registers_no_stratified_sample(tmp_path):
     assert result["FileCount"] == 7 and result["SkippedCount"] == 1
     assert result["StratifiedFileCount"] == 0
     s3.copy_object.assert_not_called()
-    assert [c.args[:4] for c in record.call_args_list] == [(mod.FULL_ID, "1.0", "f", 7)]
+    assert len(record.call_args_list) == 1
+    full = record.call_args_list[0]
+    assert full.args[0] == mod.FULL_ID and full.args[3] == 7
+    assert full.args[2].startswith("⚠️ Incomplete: 1 of 8 documents")
+    assert full.kwargs["missing"] == 1
     assert failed.call_count == 1
     assert failed.call_args.args[:2] == (mod.STRATIFIED_ID, "1.0")
     assert "1 of 8 documents" in failed.call_args.args[2]
+
+
+def test_a_failed_sample_copy_keeps_the_full_set(tmp_path):
+    # Every document deployed, then one copy into the stratified folder fails.
+    # The full set is published as complete; only the sample is marked FAILED.
+    cases = [
+        {
+            "id": f"charts_and_maps/doc_{i:02d}",
+            "category": "charts_and_maps",
+            "pdf": f"docs/charts_and_maps/doc_{i:02d}.pdf",
+            "expected_output": json.dumps({"v": list(range(i + 1))}),
+        }
+        for i in range(4)
+    ]
+    s3 = MagicMock()
+    s3.copy_object.side_effect = ClientError(
+        {"Error": {"Code": "SlowDown", "Message": "slow down"}}, "CopyObject"
+    )
+    with (
+        patch.object(mod, "s3_client", s3),
+        patch.object(mod, "load_cases", return_value=cases),
+        patch.object(
+            mod, "_download", side_effect=lambda p, d: Path(d).write_bytes(b"%PDF")
+        ),
+        patch.object(mod, "PdfReader", return_value=SimpleNamespace(pages=[1])),
+        patch.object(mod, "create_testset_record") as record,
+        patch.object(mod, "create_failed_testset_record") as failed,
+        patch.object(mod.tempfile, "mkdtemp", return_value=str(tmp_path)),
+    ):
+        result = mod.deploy_dataset("1.0", {mod.FULL_ID: "f", mod.STRATIFIED_ID: "s"})
+
+    assert result["FileCount"] == 4 and result["StratifiedFileCount"] == 0
+    assert [(c.args[:4], c.kwargs) for c in record.call_args_list] == [
+        ((mod.FULL_ID, "1.0", "f", 4), {"missing": 0})
+    ]
+    assert failed.call_args.args[:2] == (mod.STRATIFIED_ID, "1.0")
+    assert "copying the sample failed" in failed.call_args.args[2]
 
 
 # --- handler ----------------------------------------------------------------
@@ -444,4 +485,10 @@ def test_check_existing_version_needs_a_completed_row_and_files():
             "Item": {"datasetVersion": "1.0", "status": "COMPLETED"}
         }
         s3.list_objects_v2.return_value = {"KeyCount": 0}
+        assert mod.check_existing_version(mod.FULL_ID, "1.0") is False
+        # A published set that is missing documents is deployed again.
+        s3.list_objects_v2.return_value = {"KeyCount": 1}
+        table.get_item.return_value = {
+            "Item": {"datasetVersion": "1.0", "status": "COMPLETED", "missingCount": 3}
+        }
         assert mod.check_existing_version(mod.FULL_ID, "1.0") is False

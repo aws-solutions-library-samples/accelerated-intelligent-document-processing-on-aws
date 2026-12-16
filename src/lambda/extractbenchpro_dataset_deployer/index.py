@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional
 import boto3
 import cfnresponse
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from log_sanitizer import sanitize_event_for_logging
 from pypdf import PdfReader
 
@@ -305,32 +305,55 @@ def deploy_dataset(
             logger.error(f"Error deploying {case.get('id')}: {e}")
             skipped += 1
 
-    create_testset_record(FULL_ID, version, descriptions[FULL_ID], len(deployed))
-
     # The sample is drawn by rank within each subset, so one missing document
     # shifts every pick in its subset: a sample of a partial download would be a
     # different set under the same name, and its results would not compare with
     # another stack's. Draw it only from the complete set.
     sample: List[Dict[str, Any]] = []
+    stratified_error = ""
     if skipped:
-        create_failed_testset_record(
-            STRATIFIED_ID,
-            version,
+        stratified_error = (
             f"{skipped} of {len(cases)} documents could not be deployed, and the "
-            f"stratified sample is drawn only from the complete set",
+            f"stratified sample is drawn only from the complete set"
         )
     else:
         sample = stratified_sample(deployed)
-        for doc in sample:
-            for key in (
-                f"input/{doc['stem']}.pdf",
-                f"baseline/{doc['stem']}.pdf/sections/1/result.json",
-            ):
-                s3_client.copy_object(
-                    Bucket=TESTSET_BUCKET,
-                    Key=f"{STRATIFIED_ID}/{key}",
-                    CopySource={"Bucket": TESTSET_BUCKET, "Key": f"{FULL_ID}/{key}"},
-                )
+        try:
+            for doc in sample:
+                for key in (
+                    f"input/{doc['stem']}.pdf",
+                    f"baseline/{doc['stem']}.pdf/sections/1/result.json",
+                ):
+                    s3_client.copy_object(
+                        Bucket=TESTSET_BUCKET,
+                        Key=f"{STRATIFIED_ID}/{key}",
+                        CopySource={
+                            "Bucket": TESTSET_BUCKET,
+                            "Key": f"{FULL_ID}/{key}",
+                        },
+                    )
+        except (ClientError, BotoCoreError) as e:
+            # The full set is already in place; a failed copy costs only the sample.
+            logger.error(f"Copying the stratified sample failed: {e}", exc_info=True)
+            stratified_error = f"copying the sample failed: {e}"
+            sample = []
+
+    # A full set missing documents is still usable, so it is published, but its
+    # row says so and records the gap, which check_existing_version reads as not
+    # deployed: the next run of this deployer deploys it again.
+    full_description = descriptions[FULL_ID]
+    if skipped:
+        full_description = (
+            f"⚠️ Incomplete: {skipped} of {len(cases)} documents could not be "
+            f"deployed; the next stack update that runs the deployer tries again. "
+            f"{full_description}"
+        ).strip()
+    create_testset_record(
+        FULL_ID, version, full_description, len(deployed), missing=skipped
+    )
+    if stratified_error:
+        create_failed_testset_record(STRATIFIED_ID, version, stratified_error)
+    else:
         create_testset_record(
             STRATIFIED_ID, version, descriptions[STRATIFIED_ID], len(sample)
         )
@@ -344,7 +367,14 @@ def deploy_dataset(
     }
 
 
-def _row(test_set_id: str, version: str, status: str, description: str, count: int):
+def _row(
+    test_set_id: str,
+    version: str,
+    status: str,
+    description: str,
+    count: int,
+    missing: int = 0,
+):
     timestamp = datetime.utcnow().isoformat() + "Z"
     return {
         "PK": f"testset#{test_set_id}",
@@ -362,6 +392,8 @@ def _row(test_set_id: str, version: str, status: str, description: str, count: i
         "source": DATASET_SOURCE,
         "configVersion": CONFIG_PROFILE,
         "description": description,
+        # Documents that could not be deployed; 0 on a complete set.
+        "missingCount": missing,
     }
 
 
@@ -416,7 +448,7 @@ def check_existing_version(test_set_id: str, version: str) -> bool:
         ).get("Item")
         if not item or item.get("datasetVersion") != version:
             return False
-        if item.get("status") != "COMPLETED":
+        if item.get("status") != "COMPLETED" or item.get("missingCount"):
             return False
         listing = s3_client.list_objects_v2(
             Bucket=TESTSET_BUCKET, Prefix=f"{test_set_id}/input/", MaxKeys=1
@@ -448,7 +480,9 @@ def create_failed_testset_record(test_set_id: str, version: str, error_message: 
     _put_own_row(table, _row(test_set_id, version, "FAILED", description, 0))
 
 
-def create_testset_record(test_set_id: str, version: str, description: str, count: int):
+def create_testset_record(
+    test_set_id: str, version: str, description: str, count: int, missing: int = 0
+):
     table = dynamodb.Table(TRACKING_TABLE)  # type: ignore[attr-defined]
     _put_own_row(
         table,
@@ -458,6 +492,7 @@ def create_testset_record(test_set_id: str, version: str, description: str, coun
             "COMPLETED",
             description or f"{TEST_SETS[test_set_id]} from HuggingFace {REPO_ID}",
             count,
+            missing,
         ),
     )
     logger.info(f"Created test set record {test_set_id} with {count} files")

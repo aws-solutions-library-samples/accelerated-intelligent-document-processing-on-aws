@@ -375,7 +375,7 @@ When the parameter is `true`, stack deployment:
 1. **Downloads** the six JSONL files and the PDFs from HuggingFace at a pinned revision
 2. **Uploads PDFs** to `s3://TestSetBucket/extractbenchpro/input/<document>.pdf`
 3. **Uploads Baselines** to `s3://TestSetBucket/extractbenchpro/baseline/`, one section per document whose class is the document's file name
-4. **Copies** the stratified sample to `s3://TestSetBucket/extractbenchpro-stratified/`. The sample is drawn only when every document deployed: a document that fails to download would shift every choice in its subset, so in that case the stratified set is recorded as failed rather than filled with different documents
+4. **Copies** the stratified sample to `s3://TestSetBucket/extractbenchpro-stratified/`. The sample is drawn only when every document deployed: a document that fails to download would shift every choice in its subset, so in that case the stratified set is recorded as failed rather than filled with different documents. The full set is still registered when documents are missing, with a description that says how many, and the next stack update that runs the deployer deploys it again
 5. **Registers** both test sets in DynamoDB
 
 #### Corresponding Config
