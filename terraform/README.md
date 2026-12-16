@@ -285,8 +285,8 @@ upgrade from losing data, and the plan guard in `idp-cli` backs them up.
 `idp_tf/safety.py` declares `STATEFUL_TYPES`, every type whose replacement or
 deletion loses something the template cannot recreate, each with what is lost,
 and `NOT_STATEFUL`, the types a reader might expect there with the reason each is
-not. An `AWS::SSM::Parameter` with a `LIFECYCLE_OVERRIDES` entry is stateful too,
-because a second writer owns its value. The translator computes
+not. A resource with a `LIFECYCLE_OVERRIDES` entry is stateful too, because a
+second writer owns part of its value. The translator computes
 `statefulAddresses` from those lists; nothing is listed by hand.
 `idp-cli deploy --terraform` refuses a plan that deletes or replaces any address in
 `statefulAddresses` or `retainedAddresses`, of the installed module or the new one

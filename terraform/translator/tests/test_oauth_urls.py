@@ -93,8 +93,24 @@ def test_a_template_without_the_custom_resource_is_returned_unchanged():
         lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
             UserPoolClientId="someone-else"
         ),
+        lambda t: t["Conditions"].update(
+            {oauth_urls.ALWAYS: {"Fn::Equals": ["a", "a"]}}
+        ),
+        lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
+            DeclaredOAuthUrls={}
+        ),
+        lambda t: t["Resources"]["UserPoolClient"].update(Type="AWS::SQS::Queue"),
     ],
-    ids=["condition", "missing-resource", "no-callbacks", "base-url", "client-id"],
+    ids=[
+        "condition",
+        "missing-resource",
+        "no-callbacks",
+        "base-url",
+        "client-id",
+        "always-taken",
+        "declared-set",
+        "client-type",
+    ],
 )
 def test_a_template_of_another_shape_fails_the_translation(template, break_it):
     t = copy.deepcopy(template)

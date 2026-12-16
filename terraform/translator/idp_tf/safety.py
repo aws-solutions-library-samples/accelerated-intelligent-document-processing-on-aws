@@ -7,7 +7,9 @@ Two questions are answered over a whole translated tree (the root
 **Which addresses are stateful.** ``STATEFUL_TYPES`` names every resource type
 whose replacement or deletion loses something the template cannot recreate: the
 data in a bucket or table, the users of a user pool, what a key encrypted, an
-ingested knowledge base. The addresses are computed from that list at
+ingested knowledge base. Any resource with a ``LIFECYCLE_OVERRIDES`` entry is
+stateful too, whatever its type, because a second writer owns part of its value
+(the settings parameter, the Cognito app client). The addresses are computed from that list at
 translation time and written into ``idp-terraform.json`` as
 ``statefulAddresses``; ``idp-cli deploy --terraform`` refuses a plan that
 deletes or replaces any of them (and any ``retainedAddresses``) unless told

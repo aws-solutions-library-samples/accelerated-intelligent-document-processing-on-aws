@@ -706,6 +706,9 @@ It then runs, in that directory:
    table, user pool, KMS key, knowledge base and data source, OpenSearch Serverless
    collection, secret and vector-store resource, and `retainedAddresses` every
    resource with `DeletionPolicy: Retain`. Replacing one of these loses its data.
+   `statefulAddresses` also lists the two resources a deploy-time custom resource
+   writes part of, the settings parameter and the Cognito app client: replacing the
+   client would change the client id the Web UI is built with.
    The check is stricter than CloudFormation in one case: a parameter change that
    turns off a feature deletes that feature's tables or buckets under
    CloudFormation, and is refused here until you confirm it.

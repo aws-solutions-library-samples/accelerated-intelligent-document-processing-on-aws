@@ -34,6 +34,13 @@ So the module gives the lists one writer, the custom resource:
 The handler reads ``DeclaredOAuthUrls`` only when it is present, so the
 CloudFormation stack, which never passes it, keeps its merge behaviour.
 
+This widens where the handler's update runs: a full replace of the client,
+echoing back the fields the Lambda runtime's botocore models, now runs in every
+Terraform deployment, CloudFront-hosted ones included, once per release. A
+writable field that botocore does not model would be cleared by it; Terraform
+reads that as drift on the next plan and the following apply restores it, since
+``ignore_changes`` covers only the two URL lists.
+
 The rewrite applies to a template holding the ``WebUIClientOAuthUrls`` custom
 resource and fails the translation when that template no longer has the shape it
 expects, so a template change cannot silently bring the drift back.
