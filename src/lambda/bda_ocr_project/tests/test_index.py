@@ -17,7 +17,11 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -365,8 +369,6 @@ def test_the_client_gives_up_on_a_connection_well_inside_the_function_timeout():
 
 
 def test_a_connect_timeout_fails_the_stack_naming_the_endpoint_and_the_switch():
-    from botocore.exceptions import ConnectTimeoutError
-
     import index
 
     client = _mock_bda_client()

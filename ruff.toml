@@ -308,7 +308,6 @@ exclude = [
     "src/lambda/backfill_gsi_attributes/index.py",
     "src/lambda/batch_pre_processor/index.py",
     "src/lambda/batch_pre_processor/test_index.py",
-    "src/lambda/bda_ocr_project/tests/test_index.py",
     "src/lambda/calculate_capacity/index.py",
     "src/lambda/calculate_capacity/test_capacity_calculations.py",
     "src/lambda/calculate_capacity/test_validation.py",
