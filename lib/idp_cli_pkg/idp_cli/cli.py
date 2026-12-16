@@ -819,15 +819,16 @@ def _parse_tags(tags: Optional[str]) -> Dict[str, str]:
 
 
 def _print_unsent_classes(classes) -> None:
-    """Name the classes a BDA sync did not send, because none of their fields can
-    be represented in a blueprint (issue #1755). Prints nothing when there are none."""
+    """Name the classes a blueprint sync did not send, because none of their fields
+    can be represented in a blueprint (issue #1755). Prints nothing when there are none.
+    Worded for either blueprint service, since the result does not say which."""
     classes = list(classes or [])
     if not classes:
         return
     console.print(
-        f"[yellow]⚠ {len(classes)} class(es) not sent to BDA: none of their fields "
-        f"can be represented in a BDA blueprint, and BDA rejects a blueprint with "
-        f"no fields[/yellow]"
+        f"[yellow]⚠ {len(classes)} class(es) not sent to the blueprint service: "
+        f"none of their fields can be represented in a blueprint, and a blueprint "
+        f"with no fields is rejected[/yellow]"
     )
     for cls_name in classes:
         console.print(f"    • {cls_name}")
@@ -6669,12 +6670,12 @@ def config_activate(
         if result.bda_synced:
             if result.bda_classes_failed > 0:
                 console.print(
-                    f"[yellow]⚠ BDA sync partial: {result.bda_classes_synced} succeeded, "
+                    f"[yellow]⚠ Blueprint sync partial: {result.bda_classes_synced} succeeded, "
                     f"{result.bda_classes_failed} failed[/yellow]"
                 )
             else:
                 console.print(
-                    f"[green]✓ Successfully synced {result.bda_classes_synced} classes to BDA[/green]"
+                    f"[green]✓ Successfully synced {result.bda_classes_synced} classes to the blueprint project[/green]"
                 )
             _print_unsent_classes(result.bda_unsent_classes)
         _print_orphaned_blueprints(result.bda_orphaned_blueprint_arns)
