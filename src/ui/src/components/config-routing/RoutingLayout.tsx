@@ -47,14 +47,13 @@ import { reviewManagementHref } from '../../routes/constants';
 import { TableEmptyState } from '../common/table';
 import { listReviewQueues } from '../review-queues/reviewer-assignment';
 import ReasonField from './ReasonField';
-import { aggregateMessage, inputMessage } from './RoutingConditionsEditor';
+import { conditionText } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
 import RoutingRuleModal, { type QueueChoice } from './RoutingRuleModal';
 import RoutingTestPanel from './RoutingTestPanel';
 import { shadowedRules } from './routing-shadowing';
 import {
   BUILT_IN_PREFIX,
-  DEFAULT_AGGREGATE,
   DEFAULT_QUEUE_ID,
   MAX_PLACEMENTS,
   MAX_REASON_BYTES,
@@ -70,7 +69,6 @@ import {
   tableOf,
   withQueue,
   withRules,
-  type RoutingCondition,
   type RoutingConfig,
   type RoutingDefaultOutcome,
   type RoutingRule,
@@ -594,19 +592,6 @@ const RoutingLayout = ({
   const queueName = (queueId: string): string => queues?.find((queue) => queue.id === queueId)?.name || queueId;
   const queueKnown = (queueId: string): boolean => queueId === DEFAULT_QUEUE_ID || !queues || queues.some((queue) => queue.id === queueId);
 
-  const conditionText = (condition: RoutingCondition): string => {
-    const input = inputMessage(condition.input);
-    const aggregate = condition.aggregate && condition.aggregate !== DEFAULT_AGGREGATE ? aggregateMessage(condition.aggregate) : undefined;
-    return [
-      input ? intl.formatMessage(input) : condition.input,
-      condition.path,
-      aggregate ? `(${intl.formatMessage(aggregate)})` : '',
-      condition.test,
-    ]
-      .filter(Boolean)
-      .join(' ');
-  };
-
   const outcomeText = (rule: RoutingRule): string => {
     const queue = queueOf(rule.actions);
     return queue ? intl.formatMessage(messages.outcomeQueue, { queue: queueName(queue) }) : intl.formatMessage(messages.notReviewed);
@@ -683,7 +668,12 @@ const RoutingLayout = ({
           {row.rule.conditions.length === 0 ? (
             <Box color="text-body-secondary">{intl.formatMessage(messages.noConditions)}</Box>
           ) : (
-            <span>{intl.formatList(row.rule.conditions.map(conditionText), { type: 'conjunction' })}</span>
+            <span>
+              {intl.formatList(
+                row.rule.conditions.map((condition) => conditionText(condition, intl)),
+                { type: 'conjunction' },
+              )}
+            </span>
           )}
           {!policyRuleValidationEnabled && readsPolicyResult(row.rule) && (
             <StatusIndicator type="warning">{intl.formatMessage(warningMessages.policyOff)}</StatusIndicator>

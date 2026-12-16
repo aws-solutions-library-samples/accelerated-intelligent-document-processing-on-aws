@@ -39,7 +39,7 @@ import {
   type SelectProps,
 } from '@cloudscape-design/components';
 import { arrayMove } from '@dnd-kit/sortable';
-import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import { defineMessages, useIntl, type IntlShape, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
 import { DOCS_BASE_URL } from '../../constants/github';
 import { describeApiError } from '../../hooks/utils/graphql-error';
@@ -696,6 +696,24 @@ export const inputMessage = (name: string): MessageDescriptor | undefined =>
 
 export const aggregateMessage = (name: string): MessageDescriptor | undefined =>
   (aggregateMessages as Record<string, MessageDescriptor>)[name];
+
+/**
+ * A condition in one line, as the Routing Rules table and the Workflow tab show it: the
+ * input's name, what it reads, how a list is read when that is not the default, and the
+ * test. An input this screen has no name for shows as it is stored.
+ */
+export const conditionText = (condition: RoutingCondition, intl: IntlShape): string => {
+  const input = inputMessage(condition.input);
+  const aggregate = condition.aggregate && condition.aggregate !== DEFAULT_AGGREGATE ? aggregateMessage(condition.aggregate) : undefined;
+  return [
+    input ? intl.formatMessage(input) : condition.input,
+    condition.path,
+    aggregate ? `(${intl.formatMessage(aggregate)})` : '',
+    condition.test,
+  ]
+    .filter(Boolean)
+    .join(' ');
+};
 
 /** Two example tests for a type of value. They are DMN unary tests, not translated. */
 const TEST_EXAMPLES: Record<string, [string, string]> = {
