@@ -1087,8 +1087,10 @@ assertion.
 #### Sharded extraction: the shard Map, and the budget inside one shard
 
 Advanced (agentic) extraction splits a section into shards and runs each in its own
-Lambda invocation through a Distributed Map, `ExtractionShardMap`. Three things about
-how that Map handles failure, because they interact:
+Lambda invocation through a Distributed Map, `ExtractionShardMap`. The document shows
+`EXTRACTING` while its shards run, as it does on the single-request path: the plan
+step, `ExtractionPlanStep`, sets that status when it decides to shard a section. Three
+things about how that Map handles failure, because they interact:
 
 **No shard failure is tolerated, on purpose.** The Map sets neither
 `ToleratedFailurePercentage` nor `ToleratedFailureCount`, so Step Functions' default

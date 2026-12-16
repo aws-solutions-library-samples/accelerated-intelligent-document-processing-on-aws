@@ -3145,6 +3145,19 @@ estimated request size, the window, and "use Advanced extraction or split the do
 in the Step Functions cause and the extraction log, and it is deliberately not retried.
 The pre-flight estimate is logged before the call.
 
+Bedrock also refuses a request whose total **size** is too large, with the same
+*Input is too long* wording and whatever its token count. The accelerator therefore
+holds one request's page images under 25,000,000 base64 bytes, re-encoding them in a
+fixed number of steps (lower JPEG quality at full size first, then smaller) and
+recording each re-encoded page in the section's `metadata.image_downscale`. A section
+that still does not fit fails as `ExtractionInputTooLarge` naming that byte limit, and
+when Bedrock refuses a request whose token estimate is within the window and whose
+images come near that limit, the message also names the request's image bytes and
+says a larger window does not help. The
+figure comes from one measurement on one model in one Region (accepted at 31.1 MB of
+base64 image data, refused at 32.0 MB); see the image library's README for the
+detail.
+
 #### Advanced mode: an empty list is retried when the OCR proves there were rows
 
 In Advanced (agentic) mode, one case does **not** need `minItems` to be caught.
