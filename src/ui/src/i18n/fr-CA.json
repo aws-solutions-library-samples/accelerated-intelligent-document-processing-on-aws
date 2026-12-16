@@ -14423,6 +14423,18 @@
     "message": "Champ",
     "sourceHash": "f45fc1dfdc96db27"
   },
+  "routing.conditions.pathHookResult": {
+    "message": "Identifiant de fonctionnalité et clé",
+    "sourceHash": "f85dc296aff124c3"
+  },
+  "routing.conditions.pathHookResultInvalid": {
+    "message": "Entrez l’identifiant de fonctionnalité du point d’ancrage, un point, puis la clé de son résultat.",
+    "sourceHash": "02d0d3d1aa702e73"
+  },
+  "routing.conditions.pathHookResultPlaceholder": {
+    "message": "featureId.key",
+    "sourceHash": "4fa80bea3413d65b"
+  },
   "routing.conditions.pathPlaceholder": {
     "message": "Choisissez",
     "sourceHash": "c7f937836f5d82d5"
@@ -14663,6 +14675,106 @@
     "message": "Oui",
     "sourceHash": "85a39ab345d672ff"
   },
+  "routing.hooks.add": {
+    "message": "Ajouter",
+    "sourceHash": "9fd728c66c9a256b"
+  },
+  "routing.hooks.addHook": {
+    "message": "Ajouter un point d’ancrage",
+    "sourceHash": "6c27cd57b68758c9"
+  },
+  "routing.hooks.addLambda": {
+    "message": "Fonction Lambda",
+    "sourceHash": "1bf31abcae9b6b35"
+  },
+  "routing.hooks.addTable": {
+    "message": "Table d’acheminement",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "routing.hooks.adminsOnly": {
+    "message": "Seuls les administrateurs peuvent modifier les tables d’acheminement.",
+    "sourceHash": "ea52a54493347a4b"
+  },
+  "routing.hooks.afterSections": {
+    "message": "S’exécute une fois par document, après l’extraction des sections. Les points d’ancrage Lambda ci-dessus s’exécutent pour chaque section.",
+    "sourceHash": "6ba60f6e0acfc491"
+  },
+  "routing.hooks.badge": {
+    "message": "Table d’acheminement",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "routing.hooks.cancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "routing.hooks.modalHeader": {
+    "message": "Ajouter une table d’acheminement",
+    "sourceHash": "9c8443519e59a82e"
+  },
+  "routing.hooks.noTableToAdd": {
+    "message": "Aucune autre table d’acheminement à ajouter. Ajoutez-en une dans l’onglet Règles d’acheminement.",
+    "sourceHash": "a89733b67f507372"
+  },
+  "routing.hooks.off": {
+    "message": "Cette table est désactivée. L’ajouter ici l’active.",
+    "sourceHash": "ab5cc6adcaff66c5"
+  },
+  "routing.hooks.open": {
+    "message": "Ouvrir dans Règles d’acheminement",
+    "sourceHash": "db7f5dedbaca923c"
+  },
+  "routing.hooks.openAria": {
+    "message": "Ouvrir {label} dans Règles d’acheminement",
+    "sourceHash": "6e285cb251c9997f"
+  },
+  "routing.hooks.order": {
+    "message": "Ordre {order, number}",
+    "sourceHash": "6922d528412922a7"
+  },
+  "routing.hooks.orderDescription": {
+    "message": "La plus petite valeur s’exécute en premier, parmi les points d’ancrage Lambda de l’étape.",
+    "sourceHash": "0518a2178b14bb8b"
+  },
+  "routing.hooks.orderInvalid": {
+    "message": "Entrez un nombre entier.",
+    "sourceHash": "b0a800d6ab5e582d"
+  },
+  "routing.hooks.orderLabel": {
+    "message": "Ordre",
+    "sourceHash": "6be090825c997103"
+  },
+  "routing.hooks.remove": {
+    "message": "Retirer de cette étape",
+    "sourceHash": "0d35d7f3d46cac7f"
+  },
+  "routing.hooks.removeAria": {
+    "message": "Retirer {label} de cette étape",
+    "sourceHash": "6d467c45174f65ce"
+  },
+  "routing.hooks.rules": {
+    "message": "{count, plural, one {# règle d’acheminement} other {# règles d’acheminement}}",
+    "sourceHash": "1fa8ab6f6bac07fd"
+  },
+  "routing.hooks.runsAtReviewRouting": {
+    "message": "Cette table s’exécute à l’étape Acheminement des révisions. L’ajouter ici la déplace.",
+    "sourceHash": "00efaa8d3e34b4e1"
+  },
+  "routing.hooks.runsElsewhere": {
+    "message": "Cette table s’exécute après {stage}. L’ajouter ici la déplace.",
+    "sourceHash": "0b0d69e83cfc77f2"
+  },
+  "routing.hooks.tableDescription": {
+    "message": "Les tables se modifient dans l’onglet Règles d’acheminement. Une table s’exécute à un seul endroit.",
+    "sourceHash": "f3828435bde12d3c"
+  },
+  "routing.hooks.tableLabel": {
+    "message": "Table d’acheminement",
+    "sourceHash": "10f46d1a9dbc6e4c"
+  },
+  "routing.hooks.tablePlaceholder": {
+    "message": "Choisissez une table",
+    "sourceHash": "d04f05fbc30a36e7"
+  },
   "routing.input.classPresent": {
     "message": "La classe est présente",
     "sourceHash": "21be2fe7377aca1c"
@@ -14686,6 +14798,10 @@
   "routing.input.fieldValue": {
     "message": "Valeur du champ",
     "sourceHash": "ca3653fa9b7844f0"
+  },
+  "routing.input.hookResult": {
+    "message": "Résultat d’un point d’ancrage",
+    "sourceHash": "c7202874f6046c7f"
   },
   "routing.input.missingRequiredFieldCount": {
     "message": "Nombre de champs obligatoires manquants",
@@ -14739,6 +14855,10 @@
     "message": "Ajouter une règle d’acheminement",
     "sourceHash": "f0b5b553a838c5ce"
   },
+  "routing.layout.addTable": {
+    "message": "Ajouter une table d’acheminement",
+    "sourceHash": "992199425e9733a1"
+  },
   "routing.layout.builtIn": {
     "message": "Intégrée",
     "sourceHash": "1f43948106d1d47f"
@@ -14751,10 +14871,6 @@
     "message": "({count, number})",
     "sourceHash": "129bbf4d20671ba7"
   },
-  "routing.layout.defaultNoReview": {
-    "message": "Aucune révision",
-    "sourceHash": "61231fe7fa8d6690"
-  },
   "routing.layout.defaultOutcomeDescription": {
     "message": "Ce qu’il advient d’un document auquel aucune règle d’acheminement ne correspond.",
     "sourceHash": "a62f36aa4909daba"
@@ -14762,10 +14878,6 @@
   "routing.layout.defaultOutcomeLabel": {
     "message": "Résultat par défaut",
     "sourceHash": "0c9a76a100d19a0b"
-  },
-  "routing.layout.defaultQueue": {
-    "message": "Envoyer dans une file d’attente de révision",
-    "sourceHash": "8115e97dd1dcac47"
   },
   "routing.layout.defaultQueueLabel": {
     "message": "File d’attente pour le résultat par défaut",
@@ -14831,10 +14943,6 @@
     "message": "Exporter en DMN 1.5",
     "sourceHash": "512563342396382d"
   },
-  "routing.layout.header": {
-    "message": "Règles d’acheminement",
-    "sourceHash": "2cf589794a6f8d04"
-  },
   "routing.layout.idColumn": {
     "message": "Identifiant",
     "sourceHash": "12156e921bdb6085"
@@ -14895,10 +15003,6 @@
     "message": "Ordre",
     "sourceHash": "6be090825c997103"
   },
-  "routing.layout.queuePlaceholder": {
-    "message": "Choisissez une file d’attente",
-    "sourceHash": "99e06d779006690a"
-  },
   "routing.layout.queuesError": {
     "message": "Les files d’attente de révision n’ont pas pu être chargées : les files d’attente sont donc affichées par identifiant et ne peuvent pas être vérifiées.",
     "sourceHash": "1290536d42bc7186"
@@ -14931,6 +15035,10 @@
     "message": "Un tableau compte au plus {max, number} règles d’acheminement.",
     "sourceHash": "a76d30e10f366666"
   },
+  "routing.layout.sectionErrorHeader": {
+    "message": "La configuration n’a pas été enregistrée : la section d’acheminement a été refusée",
+    "sourceHash": "43562bd0a3b18357"
+  },
   "routing.layout.serverErrorHeader": {
     "message": "La configuration n’a pas été enregistrée : la table d’acheminement a été refusée",
     "sourceHash": "e3c6799716d861e0"
@@ -14943,6 +15051,18 @@
     "message": "{rule} ne s’applique jamais : chaque document qu’elle viserait est pris par {earlier}, qui la précède.",
     "sourceHash": "4d3a89a7518c6434"
   },
+  "routing.layout.tableLimit": {
+    "message": "Un profil compte au plus {max, number} tables d’acheminement.",
+    "sourceHash": "2e1aa526e4c5ba3c"
+  },
+  "routing.layout.tablesDescription": {
+    "message": "Les tables sont présentées dans l’ordre où elles s’exécutent. Définissez le moment où une table s’exécute ici, ou dans la liste des points d’ancrage d’une étape, dans les paramètres de traitement.",
+    "sourceHash": "70e1035d9e510e0f"
+  },
+  "routing.layout.tablesHeader": {
+    "message": "Tables d’acheminement",
+    "sourceHash": "c66695aa94f9aad3"
+  },
   "routing.layout.unknownDefaultQueue": {
     "message": "Le résultat par défaut envoie les documents vers {queue}, qui n’est pas une file d’attente de révision.",
     "sourceHash": "48ff9d744567aa47"
@@ -14954,6 +15074,170 @@
   "routing.layout.unknownQueueItem": {
     "message": "{rule} envoie les documents vers {queue}, qui n’est pas une file d’attente de révision. Créez la file d’attente dans Gestion des révisions, ou choisissez-en une autre.",
     "sourceHash": "d5ea77982aeb2532"
+  },
+  "routing.outcome.addOverride": {
+    "message": "Ajouter un paramètre",
+    "sourceHash": "09bf81a4c7f5a1ef"
+  },
+  "routing.outcome.iconNoAction": {
+    "message": "Aucune action",
+    "sourceHash": "d9c3df4862a6bba1"
+  },
+  "routing.outcome.iconNoReview": {
+    "message": "Aucune révision",
+    "sourceHash": "61231fe7fa8d6690"
+  },
+  "routing.outcome.iconOverride": {
+    "message": "Paramètres modifiés",
+    "sourceHash": "4a2681d6ee74bb80"
+  },
+  "routing.outcome.iconReview": {
+    "message": "Révision humaine",
+    "sourceHash": "c1f43b8fad7537eb"
+  },
+  "routing.outcome.iconRunFrom": {
+    "message": "Traité de nouveau",
+    "sourceHash": "198bb8fc646bc7b5"
+  },
+  "routing.outcome.keyDuplicate": {
+    "message": "Ce paramètre figure déjà dans la liste.",
+    "sourceHash": "489ed29f12834627"
+  },
+  "routing.outcome.keyNotAllowed": {
+    "message": "Ce paramètre ne peut pas être remplacé ici.",
+    "sourceHash": "759950a42cb53960"
+  },
+  "routing.outcome.keyRequired": {
+    "message": "Choisissez un paramètre.",
+    "sourceHash": "7b7ce5ae0abc2756"
+  },
+  "routing.outcome.kindNotHere": {
+    "message": "Une table qui s’exécute ici ne peut pas prendre ce résultat. Choisissez-en un autre, ou changez le moment où la table s’exécute.",
+    "sourceHash": "19ff43c81c223ccf"
+  },
+  "routing.outcome.noAction": {
+    "message": "Aucune action",
+    "sourceHash": "d9c3df4862a6bba1"
+  },
+  "routing.outcome.noActionDescription": {
+    "message": "Le traitement se poursuit.",
+    "sourceHash": "5c506eae0d5db7e5"
+  },
+  "routing.outcome.override": {
+    "message": "Remplacer des paramètres",
+    "sourceHash": "b1ee1e5460bd9b0d"
+  },
+  "routing.outcome.overrideDescription": {
+    "message": "Les étapes suivantes de cette exécution utilisent les paramètres que vous entrez.",
+    "sourceHash": "51f402d56b5c534e"
+  },
+  "routing.outcome.overridesDescription": {
+    "message": "Les paramètres proposés sont ceux des étapes qui ne se sont pas encore exécutées.",
+    "sourceHash": "bcbfb00e396ee0f5"
+  },
+  "routing.outcome.overridesEmpty": {
+    "message": "Aucun paramètre à remplacer.",
+    "sourceHash": "e7f7bf27619a8817"
+  },
+  "routing.outcome.overridesLabel": {
+    "message": "Paramètres à remplacer",
+    "sourceHash": "5704a87fca4995bb"
+  },
+  "routing.outcome.overridesRequired": {
+    "message": "Ajoutez un paramètre à remplacer.",
+    "sourceHash": "850041c6f98ee012"
+  },
+  "routing.outcome.overridesRunFromDescription": {
+    "message": "La nouvelle exécution utilise ces valeurs. Les paramètres proposés sont ceux des étapes qu’elle exécute.",
+    "sourceHash": "fa3939f18d8fe292"
+  },
+  "routing.outcome.profileDescription": {
+    "message": "Le profil de configuration sous lequel le document s’exécute de nouveau.",
+    "sourceHash": "9e04031c57cb3c6c"
+  },
+  "routing.outcome.profileLabel": {
+    "message": "Profil",
+    "sourceHash": "d696a35bdd1883da"
+  },
+  "routing.outcome.profileOrOverrides": {
+    "message": "Choisissez un autre profil, ou ajoutez un paramètre à remplacer.",
+    "sourceHash": "5166aa628aec4e0c"
+  },
+  "routing.outcome.profileSame": {
+    "message": "Ce profil",
+    "sourceHash": "dd074a217c09afb3"
+  },
+  "routing.outcome.removeOverride": {
+    "message": "Retirer",
+    "sourceHash": "c3812fc4acb861d5"
+  },
+  "routing.outcome.runFrom": {
+    "message": "Exécuter de nouveau à partir d’une étape",
+    "sourceHash": "4de4b353608d28f5"
+  },
+  "routing.outcome.runFromDescription": {
+    "message": "Cette exécution se termine. Le document s’exécute de nouveau à partir de l’étape que vous choisissez, sous un autre profil ou avec d’autres paramètres.",
+    "sourceHash": "f99c916d22761d52"
+  },
+  "routing.outcome.settingLabel": {
+    "message": "Paramètre",
+    "sourceHash": "818cd8d91aea3a16"
+  },
+  "routing.outcome.settingPlaceholder": {
+    "message": "Choisissez un paramètre",
+    "sourceHash": "696cba59b8361c29"
+  },
+  "routing.outcome.startAtDescription": {
+    "message": "Choisissez l’étape suivante ou une étape antérieure. Le document conserve son identifiant.",
+    "sourceHash": "3a69f0fc0f7276d9"
+  },
+  "routing.outcome.startAtLabel": {
+    "message": "Commencer à",
+    "sourceHash": "334c284f438cdc24"
+  },
+  "routing.outcome.startAtNotHere": {
+    "message": "Une table qui s’exécute ici ne peut pas commencer à cette étape. Choisissez l’étape suivante ou une étape antérieure.",
+    "sourceHash": "bd83511f9d80d3b6"
+  },
+  "routing.outcome.startAtPlaceholder": {
+    "message": "Choisissez une étape",
+    "sourceHash": "f1fb3b3ce71b8232"
+  },
+  "routing.outcome.startAtRequired": {
+    "message": "Choisissez l’étape à partir de laquelle le document s’exécute de nouveau.",
+    "sourceHash": "4f0bbc790a4166bf"
+  },
+  "routing.outcome.valueBoolean": {
+    "message": "Choisissez Activé ou Désactivé.",
+    "sourceHash": "7fd7f3fbe574b0d0"
+  },
+  "routing.outcome.valueCount": {
+    "message": "Entrez un nombre entier de 1 ou plus.",
+    "sourceHash": "0a42e91a0f8a9650"
+  },
+  "routing.outcome.valueLabel": {
+    "message": "Valeur",
+    "sourceHash": "8e37953d23daca5f"
+  },
+  "routing.outcome.valueNumber": {
+    "message": "Entrez un nombre de 0 ou plus.",
+    "sourceHash": "ec452aa648b7942f"
+  },
+  "routing.outcome.valueOff": {
+    "message": "Désactivé",
+    "sourceHash": "ca7981b46ecf2c17"
+  },
+  "routing.outcome.valueOn": {
+    "message": "Activé",
+    "sourceHash": "130011756125313c"
+  },
+  "routing.outcome.valueRatio": {
+    "message": "Entrez un nombre de 0 à 1.",
+    "sourceHash": "59ccb16b94e19dc5"
+  },
+  "routing.outcome.valueRequired": {
+    "message": "Entrez une valeur.",
+    "sourceHash": "8b347a23ecbb7b44"
   },
   "routing.reason.bytes": {
     "message": "{used, number} octets sur {max, number}",
@@ -15138,6 +15422,106 @@
   "routing.ruleModal.viewHeader": {
     "message": "Règle d’acheminement {id}",
     "sourceHash": "75157bfb4318b606"
+  },
+  "routing.runsAfter.label": {
+    "message": "S’exécute après",
+    "sourceHash": "13d3d5112ec584eb"
+  },
+  "routing.stage.postClassification": {
+    "message": "Classification",
+    "sourceHash": "72f049954fdd06c8"
+  },
+  "routing.stage.postExtraction": {
+    "message": "Extraction (après toutes les sections)",
+    "sourceHash": "266d998794adf517"
+  },
+  "routing.stage.postOcr": {
+    "message": "OCR",
+    "sourceHash": "5e5bea5354e3f22e"
+  },
+  "routing.stage.postRuleValidation": {
+    "message": "Validation des règles de politique",
+    "sourceHash": "758363bf8608c16c"
+  },
+  "routing.stage.reviewRouting": {
+    "message": "Étape Acheminement des révisions",
+    "sourceHash": "62db33a9acc5184d"
+  },
+  "routing.table.delete": {
+    "message": "Supprimer la table",
+    "sourceHash": "c34051351939891f"
+  },
+  "routing.table.deleteBody": {
+    "message": "La table et ses règles d’acheminement sont supprimées. Rien n’est enregistré tant que vous n’enregistrez pas la configuration.",
+    "sourceHash": "a7f7844826bb7421"
+  },
+  "routing.table.deleteHeader": {
+    "message": "Supprimer la table d’acheminement {label}?",
+    "sourceHash": "fd8b1315ce6a1b2d"
+  },
+  "routing.table.deleteLast": {
+    "message": "Un profil conserve au moins une table d’acheminement.",
+    "sourceHash": "0b2dc0144d4041e4"
+  },
+  "routing.table.editLabel": {
+    "message": "Modifier le libellé de {label}",
+    "sourceHash": "2c78ae1ee8d95ab4"
+  },
+  "routing.table.hookDescription": {
+    "message": "La première règle d’acheminement activée dont les conditions sont remplies détermine ce qu’il advient du document. Les règles d’acheminement sont évaluées dans l’ordre affiché.",
+    "sourceHash": "d2b6fa899abf29dd"
+  },
+  "routing.table.labelCancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "routing.table.labelInput": {
+    "message": "Libellé de la table",
+    "sourceHash": "8897c3bcf190b070"
+  },
+  "routing.table.labelSave": {
+    "message": "Enregistrer",
+    "sourceHash": "1509f561f2416598"
+  },
+  "routing.table.notInBlueprintMode": {
+    "message": "Ce profil utilise le mode Plans, qui n’atteint pas {stage}. La table ne s’exécute pas.",
+    "sourceHash": "823506e9d7566fbd"
+  },
+  "routing.table.off": {
+    "message": "Désactivée",
+    "sourceHash": "ca7981b46ecf2c17"
+  },
+  "routing.table.on": {
+    "message": "Activée",
+    "sourceHash": "130011756125313c"
+  },
+  "routing.table.onAria": {
+    "message": "Table d’acheminement {label} activée",
+    "sourceHash": "7a70eacedc5c0dc6"
+  },
+  "routing.table.orderInvalid": {
+    "message": "Entrez un nombre entier. La plus petite valeur s’exécute en premier.",
+    "sourceHash": "8a1c0b4a340d5190"
+  },
+  "routing.table.orderLabel": {
+    "message": "Ordre",
+    "sourceHash": "6be090825c997103"
+  },
+  "routing.table.outcomeOverride": {
+    "message": "Remplacer {settings}",
+    "sourceHash": "2dbf0850d8957302"
+  },
+  "routing.table.outcomeRunFrom": {
+    "message": "Exécuter de nouveau à partir de {step}",
+    "sourceHash": "7668893a41b9de61"
+  },
+  "routing.table.outcomeRunFromProfile": {
+    "message": "Exécuter de nouveau à partir de {step} sous {profile}",
+    "sourceHash": "fb25cba0a9ffcc88"
+  },
+  "routing.table.reviewRoutingTaken": {
+    "message": "L’étape Acheminement des révisions exécute une seule table, et une autre table s’y exécute déjà. Désactivez cette table, ou choisissez une autre étape.",
+    "sourceHash": "a04996e0e3ee9bb6"
   },
   "routing.testPanel.decisionContinue": {
     "message": "Aucune révision : le traitement se poursuit",

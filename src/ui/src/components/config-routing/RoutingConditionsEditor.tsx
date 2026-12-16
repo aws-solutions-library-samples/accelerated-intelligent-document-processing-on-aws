@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT-0
 //
 // The conditions of one routing rule. Each names an input, what the input reads when it
-// has to be told (a field, a policy rule, a policy type, a class), how a list of values
-// is read, and the value the input is compared with. All conditions must hold.
+// has to be told (a field, a policy rule, a policy type, a class, or an earlier hook's
+// result at a hook point), how a list of values is read, and the value the input is
+// compared with. All conditions must hold.
 //
 // Each condition is a box of its own: its number (the one a reason's placeholder names)
 // with the menu of actions at the top right, then two lines of labelled fields: what is
@@ -55,11 +56,13 @@ import {
   type NumberOperator,
 } from './routing-guided';
 import { classNames, fieldPathsByClass, fieldType, policyRuleIds, policyTypes } from './routing-paths';
+import { REVIEW_ROUTING_STAGE } from './routing-stages';
 import {
   AGGREGATES,
   DEFAULT_AGGREGATE,
+  HOOK_RESULT_PATH_PATTERN,
   MAX_CONDITIONS,
-  ROUTING_INPUTS,
+  inputsForStage,
   routingInput,
   type PathKind,
   type RoutingCondition,
@@ -80,6 +83,9 @@ const messages = defineMessages<{
   pathPolicyRule: NoMessageValues;
   pathPolicyType: NoMessageValues;
   pathClass: NoMessageValues;
+  pathHookResult: NoMessageValues;
+  pathHookResultPlaceholder: NoMessageValues;
+  pathHookResultInvalid: NoMessageValues;
   pathPlaceholder: NoMessageValues;
   pathAll: NoMessageValues;
   pathAria: { readonly position: number };
@@ -158,6 +164,23 @@ const messages = defineMessages<{
     id: 'routing.conditions.pathClass',
     defaultMessage: 'Class',
     description: 'Field label: the document class a routing condition looks for among the sections of the document.',
+  },
+  pathHookResult: {
+    id: 'routing.conditions.pathHookResult',
+    defaultMessage: 'Feature id and key',
+    description:
+      'Field label: the hook a routing condition reads the result of, by its feature id, and the key of that result, written as featureId.key.',
+  },
+  pathHookResultPlaceholder: {
+    id: 'routing.conditions.pathHookResultPlaceholder',
+    defaultMessage: 'featureId.key',
+    description:
+      'Placeholder of the field that names a hook result: the feature id of the hook, a dot, and the key of its result. The two words are placeholders, not translated.',
+  },
+  pathHookResultInvalid: {
+    id: 'routing.conditions.pathHookResultInvalid',
+    defaultMessage: 'Enter the feature id of the hook, a dot, then the key of its result.',
+    description: 'Error under the field that names a hook result when it is not written as featureId.key.',
   },
   pathPlaceholder: {
     id: 'routing.conditions.pathPlaceholder',
@@ -586,6 +609,7 @@ const inputMessages = defineMessages<{
   reviewResult: NoMessageValues;
   reviewReason: NoMessageValues;
   processingMode: NoMessageValues;
+  hookResult: NoMessageValues;
 }>({
   documentClass: {
     id: 'routing.input.documentClass',
@@ -668,6 +692,12 @@ const inputMessages = defineMessages<{
     defaultMessage: 'Processing mode',
     description: 'Routing input: Blueprint mode or Pipeline mode.',
   },
+  hookResult: {
+    id: 'routing.input.hookResult',
+    defaultMessage: 'Hook result',
+    description:
+      'Routing input: a value from the result of an earlier pipeline hook. Offered in tables that run after OCR, classification or policy rule validation.',
+  },
 });
 
 /** One message per way of reading a list of values. */
@@ -703,6 +733,7 @@ const TEST_EXAMPLES: Record<string, [string, string]> = {
   number: ['> 0', '[10..20]'],
   boolean: ['true', 'false'],
   field: ['> 1000', '"Approved"'],
+  scalar: ['"LOW"', '> 0.8'],
 };
 
 /** The label of the list of what an input reads, by the kind of thing it reads. */
@@ -711,6 +742,7 @@ const PATH_LABELS: Record<Exclude<PathKind, ''>, MessageDescriptor> = {
   policy_rule: messages.pathPolicyRule,
   policy_type: messages.pathPolicyType,
   class: messages.pathClass,
+  hook_result: messages.pathHookResult,
 };
 
 /** The inputs whose values are document classes of the profile. */
@@ -737,6 +769,9 @@ export const conditionProblems = (condition: RoutingCondition): ConditionProblem
   if (!input) return { input: messages.inputRequired };
   const problems: ConditionProblems = {};
   if (input.needs_path && !condition.path.trim()) problems.path = messages.pathRequired;
+  else if (input.path_kind === 'hook_result' && !HOOK_RESULT_PATH_PATTERN.test(condition.path.trim())) {
+    problems.path = messages.pathHookResultInvalid;
+  }
   if (!condition.test.trim()) problems.test = messages.testRequired;
   return problems;
 };
@@ -1064,6 +1099,8 @@ interface RoutingConditionsEditorProps {
   /** The routing table and the routing rule the conditions belong to, so Validate words its message as Save does. */
   tableId?: string;
   ruleId?: string;
+  /** When the table runs: a hook point offers the results of earlier hooks too. */
+  stage?: string;
 }
 
 const RoutingConditionsEditor = ({
@@ -1075,6 +1112,7 @@ const RoutingConditionsEditor = ({
   readOnly = false,
   tableId,
   ruleId,
+  stage = REVIEW_ROUTING_STAGE,
 }: RoutingConditionsEditorProps): React.JSX.Element => {
   const intl = useIntl();
   // The menus of the conditions, by position, and the Add button: where the focus goes
@@ -1139,7 +1177,16 @@ const RoutingConditionsEditor = ({
     const message = inputMessage(name);
     return message ? intl.formatMessage(message) : name;
   };
-  const inputOptions: SelectProps.Option[] = ROUTING_INPUTS.map((input) => ({ value: input.name, label: inputLabel(input.name) }));
+  const offered = inputsForStage(stage);
+  // An input a condition tests that the stage does not offer stays shown; the server says what is wrong.
+  const kept = conditions.flatMap((condition) => {
+    const input = routingInput(condition.input);
+    return input && !offered.includes(input) ? [input] : [];
+  });
+  const inputOptions: SelectProps.Option[] = [...offered, ...new Set(kept)].map((input) => ({
+    value: input.name,
+    label: inputLabel(input.name),
+  }));
   const profileClasses = classNames(classes);
 
   const pathOptions = (input: RoutingInput, current: string): SelectProps.Options => {
@@ -1258,7 +1305,18 @@ const RoutingConditionsEditor = ({
                     />
                   </FormField>
                   {/* Booleans, so that a part an input does not use takes no place in the grid. */}
-                  {!!input?.path_kind && (
+                  {input?.path_kind === 'hook_result' && (
+                    <FormField label={intl.formatMessage(PATH_LABELS[input.path_kind])} errorText={problem(condition, 'path')} stretch>
+                      <Input
+                        value={condition.path}
+                        readOnly={readOnly}
+                        placeholder={intl.formatMessage(messages.pathHookResultPlaceholder)}
+                        ariaLabel={intl.formatMessage(messages.pathAria, { position })}
+                        onChange={({ detail }) => update(index, { path: detail.value })}
+                      />
+                    </FormField>
+                  )}
+                  {!!input?.path_kind && input.path_kind !== 'hook_result' && (
                     <FormField label={intl.formatMessage(PATH_LABELS[input.path_kind])} errorText={problem(condition, 'path')} stretch>
                       <Select
                         selectedOption={selected(paths, condition.path)}

@@ -14423,6 +14423,18 @@
     "defaultMessage": "Field",
     "description": "Field label: the extracted field a routing condition reads."
   },
+  "routing.conditions.pathHookResult": {
+    "defaultMessage": "Feature id and key",
+    "description": "Field label: the hook a routing condition reads the result of, by its feature id, and the key of that result, written as featureId.key."
+  },
+  "routing.conditions.pathHookResultInvalid": {
+    "defaultMessage": "Enter the feature id of the hook, a dot, then the key of its result.",
+    "description": "Error under the field that names a hook result when it is not written as featureId.key."
+  },
+  "routing.conditions.pathHookResultPlaceholder": {
+    "defaultMessage": "featureId.key",
+    "description": "Placeholder of the field that names a hook result: the feature id of the hook, a dot, and the key of its result. The two words are placeholders, not translated."
+  },
   "routing.conditions.pathPlaceholder": {
     "defaultMessage": "Choose",
     "description": "Placeholder of the list of fields, policy rules, policy types or classes of a routing condition."
@@ -14663,6 +14675,106 @@
     "defaultMessage": "Yes",
     "description": "Value of a routing condition on a yes or no input: yes."
   },
+  "routing.hooks.add": {
+    "defaultMessage": "Add",
+    "description": "Button that adds the chosen routing table to the step."
+  },
+  "routing.hooks.addHook": {
+    "defaultMessage": "Add hook",
+    "description": "Menu under a step's list of post-step pipeline hooks: adds a Lambda function or a routing table."
+  },
+  "routing.hooks.addLambda": {
+    "defaultMessage": "Lambda function",
+    "description": "Item of the Add hook menu: adds a Lambda function hook, by its ARN."
+  },
+  "routing.hooks.addTable": {
+    "defaultMessage": "Routing table",
+    "description": "Item of the Add hook menu: runs one of the profile's routing tables after this step."
+  },
+  "routing.hooks.adminsOnly": {
+    "defaultMessage": "Only Admins can change routing tables.",
+    "description": "Why the Routing table item of the Add hook menu is disabled, for a user who is not an Admin."
+  },
+  "routing.hooks.afterSections": {
+    "defaultMessage": "Runs once per document, after the sections are extracted. The Lambda hooks above run per section.",
+    "description": "Note on a routing table in the Extraction step's hook list: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks."
+  },
+  "routing.hooks.badge": {
+    "defaultMessage": "Routing table",
+    "description": "Badge on a routing table in a step's list of post-step pipeline hooks, beside the Lambda hooks."
+  },
+  "routing.hooks.cancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button that closes the dialog that adds a routing table to a step, without adding it."
+  },
+  "routing.hooks.modalHeader": {
+    "defaultMessage": "Add a routing table",
+    "description": "Title of the dialog that adds one of the profile's routing tables to a step's hook list."
+  },
+  "routing.hooks.noTableToAdd": {
+    "defaultMessage": "No other routing table to add. Add one in the Routing Rules tab.",
+    "description": "Why the Routing table item of the Add hook menu is disabled: no other table to add."
+  },
+  "routing.hooks.off": {
+    "defaultMessage": "This table is off. Adding it here turns it on.",
+    "description": "Second line of a routing table in the dialog that adds one to a step, for a table that is off."
+  },
+  "routing.hooks.open": {
+    "defaultMessage": "Open in Routing Rules",
+    "description": "Link on a routing table in a step's hook list: shows the table in the Routing Rules tab."
+  },
+  "routing.hooks.openAria": {
+    "defaultMessage": "Open {label} in Routing Rules",
+    "description": "Accessible name of the Open in Routing Rules link. {label} is the name of the routing table."
+  },
+  "routing.hooks.order": {
+    "defaultMessage": "Order {order, number}",
+    "description": "Where a routing table runs among the step's hooks. {order} is its order: lower runs first."
+  },
+  "routing.hooks.orderDescription": {
+    "defaultMessage": "Lower runs first, among the step's Lambda hooks.",
+    "description": "Help under the Order field of the dialog that adds a routing table to a step."
+  },
+  "routing.hooks.orderInvalid": {
+    "defaultMessage": "Enter a whole number.",
+    "description": "Error under the Order field of the dialog that adds a routing table to a step."
+  },
+  "routing.hooks.orderLabel": {
+    "defaultMessage": "Order",
+    "description": "Label of the number that places the routing table among the step's Lambda hooks."
+  },
+  "routing.hooks.remove": {
+    "defaultMessage": "Remove from this step",
+    "description": "Button on a routing table in a step's hook list: turns the table off. It stays in the Routing Rules tab."
+  },
+  "routing.hooks.removeAria": {
+    "defaultMessage": "Remove {label} from this step",
+    "description": "Accessible name of the Remove from this step button. {label} is the name of the routing table."
+  },
+  "routing.hooks.rules": {
+    "defaultMessage": "{count, plural, one {# routing rule} other {# routing rules}}",
+    "description": "How many routing rules a routing table in a step's hook list has."
+  },
+  "routing.hooks.runsAtReviewRouting": {
+    "defaultMessage": "This table runs at the Review Routing step. Adding it here moves it.",
+    "description": "Second line of a routing table in the dialog that adds one to a step, for the table of the Review Routing step."
+  },
+  "routing.hooks.runsElsewhere": {
+    "defaultMessage": "This table runs after {stage}. Adding it here moves it.",
+    "description": "Second line of a routing table in the dialog that adds one to a step, for a table that runs after another step. {stage} is that step: OCR, Classification or Policy rule validation."
+  },
+  "routing.hooks.tableDescription": {
+    "defaultMessage": "Tables are edited in the Routing Rules tab. A table runs at one point.",
+    "description": "Help under the list of routing tables in the dialog that adds one to a step."
+  },
+  "routing.hooks.tableLabel": {
+    "defaultMessage": "Routing table",
+    "description": "Label of the list of routing tables in the dialog that adds one to a step."
+  },
+  "routing.hooks.tablePlaceholder": {
+    "defaultMessage": "Choose a table",
+    "description": "Placeholder of the list of routing tables in the dialog that adds one to a step."
+  },
   "routing.input.classPresent": {
     "defaultMessage": "Class is present",
     "description": "Routing input: whether the document has a section of the class the condition names."
@@ -14686,6 +14798,10 @@
   "routing.input.fieldValue": {
     "defaultMessage": "Field value",
     "description": "Routing input: the extracted value of a field."
+  },
+  "routing.input.hookResult": {
+    "defaultMessage": "Hook result",
+    "description": "Routing input: a value from the result of an earlier pipeline hook. Offered in tables that run after OCR, classification or policy rule validation."
   },
   "routing.input.missingRequiredFieldCount": {
     "defaultMessage": "Missing required field count",
@@ -14739,6 +14855,10 @@
     "defaultMessage": "Add routing rule",
     "description": "Button that opens the dialog for a new routing rule."
   },
+  "routing.layout.addTable": {
+    "defaultMessage": "Add routing table",
+    "description": "Button that adds an empty routing table to the profile."
+  },
   "routing.layout.builtIn": {
     "defaultMessage": "Built-in",
     "description": "Badge on a routing rule that ships with the product."
@@ -14749,11 +14869,7 @@
   },
   "routing.layout.counter": {
     "defaultMessage": "({count, number})",
-    "description": "Counter beside the heading of the Routing Rules tab. {count} is the number of routing rules in the table."
-  },
-  "routing.layout.defaultNoReview": {
-    "defaultMessage": "No review",
-    "description": "Default outcome option: a document no routing rule matches is not reviewed."
+    "description": "Counter beside the heading of a routing table. {count} is the number of routing rules in the table."
   },
   "routing.layout.defaultOutcomeDescription": {
     "defaultMessage": "What happens to a document that no routing rule matches.",
@@ -14762,10 +14878,6 @@
   "routing.layout.defaultOutcomeLabel": {
     "defaultMessage": "Default outcome",
     "description": "Label of the choice of what happens to a document no routing rule matches."
-  },
-  "routing.layout.defaultQueue": {
-    "defaultMessage": "Send to a review queue",
-    "description": "Default outcome option: a document no routing rule matches is placed in a review queue."
   },
   "routing.layout.defaultQueueLabel": {
     "defaultMessage": "Queue for the default outcome",
@@ -14789,7 +14901,7 @@
   },
   "routing.layout.description": {
     "defaultMessage": "After policy rule validation, the first enabled routing rule whose conditions all hold decides whether a document is reviewed and in which queue. Routing rules are evaluated in the order shown.",
-    "description": "Text under the heading of the Routing Rules tab."
+    "description": "Text under the heading of the routing table that runs at the Review Routing step."
   },
   "routing.layout.duplicate": {
     "defaultMessage": "Duplicate",
@@ -14831,10 +14943,6 @@
     "defaultMessage": "Export DMN 1.5",
     "description": "Menu item that downloads the routing table as a DMN version 1.5 file."
   },
-  "routing.layout.header": {
-    "defaultMessage": "Routing Rules",
-    "description": "Heading of the Routing Rules tab of a configuration profile."
-  },
   "routing.layout.idColumn": {
     "defaultMessage": "Id",
     "description": "Column header: the id of a routing rule."
@@ -14849,7 +14957,7 @@
   },
   "routing.layout.moreActions": {
     "defaultMessage": "More actions",
-    "description": "Menu beside the Add routing rule button: importing and exporting the table as DMN, restoring the built-in routing rules."
+    "description": "Menu beside the Add routing rule button of a routing table: importing and exporting the table as DMN, restoring the built-in routing rules, deleting the table."
   },
   "routing.layout.moveDown": {
     "defaultMessage": "Move down",
@@ -14895,10 +15003,6 @@
     "defaultMessage": "Order",
     "description": "Column header: the position of a routing rule in the evaluation order."
   },
-  "routing.layout.queuePlaceholder": {
-    "defaultMessage": "Choose a queue",
-    "description": "Placeholder of the list of review queues for the default outcome."
-  },
   "routing.layout.queuesError": {
     "defaultMessage": "The review queues could not be loaded, so queues are shown by id and cannot be checked.",
     "description": "Warning on the Routing Rules tab when the list of review queues fails to load."
@@ -14931,6 +15035,10 @@
     "defaultMessage": "A table has at most {max, number} routing rules.",
     "description": "Why a routing rule cannot be added or duplicated. {max} is the largest number of routing rules."
   },
+  "routing.layout.sectionErrorHeader": {
+    "defaultMessage": "The configuration was not saved: the routing section was refused",
+    "description": "Heading of the error on the Routing Rules tab when the server refused the routing section as a whole, for example for its number of tables."
+  },
   "routing.layout.serverErrorHeader": {
     "defaultMessage": "The configuration was not saved: the routing table was refused",
     "description": "Heading of the error on the Routing Rules tab when the server refused the configuration because of its routing table."
@@ -14943,6 +15051,18 @@
     "defaultMessage": "{rule} never matches: every document it would match is taken by {earlier}, which comes first.",
     "description": "One line of the warning about unreachable routing rules. {rule} and {earlier} are rule ids."
   },
+  "routing.layout.tableLimit": {
+    "defaultMessage": "A profile has at most {max, number} routing tables.",
+    "description": "Why the Add routing table button is disabled. {max} is the largest number of routing tables."
+  },
+  "routing.layout.tablesDescription": {
+    "defaultMessage": "Tables are listed in the order they run. Set when a table runs here, or in a step's hook list in Processing Settings.",
+    "description": "Text under the heading of the Routing Rules tab."
+  },
+  "routing.layout.tablesHeader": {
+    "defaultMessage": "Routing tables",
+    "description": "Heading of the Routing Rules tab of a configuration profile: the list of its routing tables."
+  },
   "routing.layout.unknownDefaultQueue": {
     "defaultMessage": "The default outcome sends documents to {queue}, which is not a review queue.",
     "description": "Line of the warning about missing queues for the default outcome of the table. {queue} is a queue id."
@@ -14954,6 +15074,170 @@
   "routing.layout.unknownQueueItem": {
     "defaultMessage": "{rule} sends documents to {queue}, which is not a review queue. Create the queue in Review Management, or choose another.",
     "description": "One line of the warning about missing queues. {rule} is a rule id and {queue} a queue id."
+  },
+  "routing.outcome.addOverride": {
+    "defaultMessage": "Add setting",
+    "description": "Button under the Settings to override list that adds a row."
+  },
+  "routing.outcome.iconNoAction": {
+    "defaultMessage": "No action",
+    "description": "Accessible name of the neutral mark before an outcome that does nothing."
+  },
+  "routing.outcome.iconNoReview": {
+    "defaultMessage": "No review",
+    "description": "Accessible name of the neutral mark before an outcome, at the Review Routing step, that leaves a document unreviewed."
+  },
+  "routing.outcome.iconOverride": {
+    "defaultMessage": "Settings changed",
+    "description": "Accessible name of the settings icon before an outcome that overrides settings of later steps."
+  },
+  "routing.outcome.iconReview": {
+    "defaultMessage": "Human review",
+    "description": "Accessible name of the people icon before an outcome that sends a document to a review queue."
+  },
+  "routing.outcome.iconRunFrom": {
+    "defaultMessage": "Processed again",
+    "description": "Accessible name of the arrow icon before an outcome that runs the document again from a step."
+  },
+  "routing.outcome.keyDuplicate": {
+    "defaultMessage": "This setting is already in the list.",
+    "description": "Error under a setting that appears twice in the Settings to override list."
+  },
+  "routing.outcome.keyNotAllowed": {
+    "defaultMessage": "This setting cannot be overridden here.",
+    "description": "Error under a setting of the Settings to override list that is not offered for this outcome."
+  },
+  "routing.outcome.keyRequired": {
+    "defaultMessage": "Choose a setting.",
+    "description": "Error under a row of the Settings to override list that has no setting."
+  },
+  "routing.outcome.kindNotHere": {
+    "defaultMessage": "A table that runs here cannot take this outcome. Choose another, or change when the table runs.",
+    "description": "Error under the outcome choice when the chosen outcome is not one the table can take where it runs."
+  },
+  "routing.outcome.noAction": {
+    "defaultMessage": "No action",
+    "description": "Outcome of a routing rule in a table that runs after OCR, classification or policy rule validation: nothing happens."
+  },
+  "routing.outcome.noActionDescription": {
+    "defaultMessage": "Processing continues.",
+    "description": "Help under the No action outcome of a routing rule."
+  },
+  "routing.outcome.override": {
+    "defaultMessage": "Override settings",
+    "description": "Outcome of a routing rule: settings of the steps that have not run yet are changed for this run."
+  },
+  "routing.outcome.overrideDescription": {
+    "defaultMessage": "Later steps of this run use the settings you enter.",
+    "description": "Help under the Override settings outcome of a routing rule."
+  },
+  "routing.outcome.overridesDescription": {
+    "defaultMessage": "Settings of the steps that have not run yet are offered.",
+    "description": "Help under the Settings to override list of the Override settings outcome."
+  },
+  "routing.outcome.overridesEmpty": {
+    "defaultMessage": "No settings to override.",
+    "description": "Shown in place of the Settings to override list when it has none."
+  },
+  "routing.outcome.overridesLabel": {
+    "defaultMessage": "Settings to override",
+    "description": "Label of the list of configuration settings, and their values, that an outcome changes."
+  },
+  "routing.outcome.overridesRequired": {
+    "defaultMessage": "Add a setting to override.",
+    "description": "Error under the Settings to override list of the Override settings outcome when it has none."
+  },
+  "routing.outcome.overridesRunFromDescription": {
+    "defaultMessage": "The new run uses these values. Settings of the steps it runs are offered.",
+    "description": "Help under the Settings to override list of the Run again from a step outcome."
+  },
+  "routing.outcome.profileDescription": {
+    "defaultMessage": "The configuration profile the document runs again under.",
+    "description": "Help under the Profile list of the Run again from a step outcome."
+  },
+  "routing.outcome.profileLabel": {
+    "defaultMessage": "Profile",
+    "description": "Label of the list of configuration profiles a document runs again under."
+  },
+  "routing.outcome.profileOrOverrides": {
+    "defaultMessage": "Choose another profile, or add a setting to override.",
+    "description": "Error under the Profile list when the Run again from a step outcome names neither another profile nor a setting."
+  },
+  "routing.outcome.profileSame": {
+    "defaultMessage": "This profile",
+    "description": "Option of the Profile list: the document runs again under the profile being edited."
+  },
+  "routing.outcome.removeOverride": {
+    "defaultMessage": "Remove",
+    "description": "Button beside a row of the Settings to override list that removes it."
+  },
+  "routing.outcome.runFrom": {
+    "defaultMessage": "Run again from a step",
+    "description": "Outcome of a routing rule: this run ends and the document is processed again from a chosen step."
+  },
+  "routing.outcome.runFromDescription": {
+    "defaultMessage": "This run ends. The document runs again from the step you choose, under another profile or with other settings.",
+    "description": "Help under the Run again from a step outcome of a routing rule."
+  },
+  "routing.outcome.settingLabel": {
+    "defaultMessage": "Setting",
+    "description": "Column label of the Settings to override list: the configuration setting, by its key."
+  },
+  "routing.outcome.settingPlaceholder": {
+    "defaultMessage": "Choose a setting",
+    "description": "Placeholder of the setting list of a row of the Settings to override list."
+  },
+  "routing.outcome.startAtDescription": {
+    "defaultMessage": "Choose the next step or an earlier one. The document keeps its id.",
+    "description": "Help under the Start at list of the Run again from a step outcome."
+  },
+  "routing.outcome.startAtLabel": {
+    "defaultMessage": "Start at",
+    "description": "Label of the list of steps a document runs again from."
+  },
+  "routing.outcome.startAtNotHere": {
+    "defaultMessage": "A table that runs here cannot start this step. Choose the next step or an earlier one.",
+    "description": "Error under the Start at list when the chosen step comes after the step that runs next."
+  },
+  "routing.outcome.startAtPlaceholder": {
+    "defaultMessage": "Choose a step",
+    "description": "Placeholder of the Start at list of the Run again from a step outcome."
+  },
+  "routing.outcome.startAtRequired": {
+    "defaultMessage": "Choose the step the document runs again from.",
+    "description": "Error under the Start at list when no step is chosen."
+  },
+  "routing.outcome.valueBoolean": {
+    "defaultMessage": "Choose On or Off.",
+    "description": "Error under the value of a setting that switches a step on or off, when it is neither."
+  },
+  "routing.outcome.valueCount": {
+    "defaultMessage": "Enter a whole number of 1 or more.",
+    "description": "Error under the value of a max_tokens setting that is not a whole number of 1 or more."
+  },
+  "routing.outcome.valueLabel": {
+    "defaultMessage": "Value",
+    "description": "Column label of the Settings to override list: the value the setting takes."
+  },
+  "routing.outcome.valueNumber": {
+    "defaultMessage": "Enter a number of 0 or more.",
+    "description": "Error under the value of a top_k setting that is not a number of 0 or more."
+  },
+  "routing.outcome.valueOff": {
+    "defaultMessage": "Off",
+    "description": "Value of a setting that switches a step on or off, in the Settings to override list: off."
+  },
+  "routing.outcome.valueOn": {
+    "defaultMessage": "On",
+    "description": "Value of a setting that switches a step on or off, in the Settings to override list: on."
+  },
+  "routing.outcome.valueRatio": {
+    "defaultMessage": "Enter a number from 0 to 1.",
+    "description": "Error under the value of a temperature or top_p setting that is not a number from 0 to 1."
+  },
+  "routing.outcome.valueRequired": {
+    "defaultMessage": "Enter a value.",
+    "description": "Error under an empty value in the Settings to override list."
   },
   "routing.reason.bytes": {
     "defaultMessage": "{used, number} of {max, number} bytes",
@@ -15085,7 +15369,7 @@
   },
   "routing.ruleModal.outcomeNoReview": {
     "defaultMessage": "No review",
-    "description": "Outcome of a routing rule: the document is not reviewed."
+    "description": "Outcome of a routing rule at the Review Routing step: the document is not reviewed."
   },
   "routing.ruleModal.outcomeNoReviewDescription": {
     "defaultMessage": "Processing continues without a review.",
@@ -15109,7 +15393,7 @@
   },
   "routing.ruleModal.queueEmpty": {
     "defaultMessage": "No review queues. Create one in Review Management.",
-    "description": "Shown in the list of review queues of a routing rule when there are none."
+    "description": "Shown in the list of review queues of an outcome when there are none."
   },
   "routing.ruleModal.queueLabel": {
     "defaultMessage": "Review queue",
@@ -15117,11 +15401,11 @@
   },
   "routing.ruleModal.queuePlaceholder": {
     "defaultMessage": "Choose a queue",
-    "description": "Placeholder of the list of review queues of a routing rule."
+    "description": "Placeholder of the list of review queues of an outcome."
   },
   "routing.ruleModal.queueRequired": {
     "defaultMessage": "Choose the queue the routing rule sends documents to.",
-    "description": "Error under the queue list of a routing rule whose outcome is a queue and none is chosen."
+    "description": "Error under the queue list of an outcome that is a queue when none is chosen."
   },
   "routing.ruleModal.ruleGroup": {
     "defaultMessage": "Routing rule",
@@ -15138,6 +15422,106 @@
   "routing.ruleModal.viewHeader": {
     "defaultMessage": "Routing rule {id}",
     "description": "Title of the dialog that shows a routing rule to a user who cannot change it. {id} is the id of the routing rule."
+  },
+  "routing.runsAfter.label": {
+    "defaultMessage": "Runs after",
+    "description": "Label of the list that sets when a routing table runs: after which processing step."
+  },
+  "routing.stage.postClassification": {
+    "defaultMessage": "Classification",
+    "description": "When a routing table runs: after classification, among the Lambda hooks of the classification step."
+  },
+  "routing.stage.postExtraction": {
+    "defaultMessage": "Extraction (after all sections)",
+    "description": "When a routing table runs: once per document, after extraction and assessment of its sections, before policy rule validation. Not among the per-section Lambda hooks of the extraction step."
+  },
+  "routing.stage.postOcr": {
+    "defaultMessage": "OCR",
+    "description": "When a routing table runs: after OCR, among the Lambda hooks of the OCR step."
+  },
+  "routing.stage.postRuleValidation": {
+    "defaultMessage": "Policy rule validation",
+    "description": "When a routing table runs: after policy rule validation, among the Lambda hooks of that step."
+  },
+  "routing.stage.reviewRouting": {
+    "defaultMessage": "Review Routing step",
+    "description": "When a routing table runs: at the Review Routing step, which decides whether a document is reviewed."
+  },
+  "routing.table.delete": {
+    "defaultMessage": "Delete table",
+    "description": "Menu item that removes a routing table and its routing rules, after a confirmation."
+  },
+  "routing.table.deleteBody": {
+    "defaultMessage": "The table and its routing rules are removed. Nothing is saved until you save the configuration.",
+    "description": "Text of the dialog that confirms deleting a routing table."
+  },
+  "routing.table.deleteHeader": {
+    "defaultMessage": "Delete routing table {label}?",
+    "description": "Title of the dialog that confirms deleting a routing table. {label} is the name of the table."
+  },
+  "routing.table.deleteLast": {
+    "defaultMessage": "A profile keeps at least one routing table.",
+    "description": "Why the Delete table menu item is disabled: the table is the only one."
+  },
+  "routing.table.editLabel": {
+    "defaultMessage": "Edit the label of {label}",
+    "description": "Accessible name of the button beside the heading of a routing table that edits its label. {label} is the current label."
+  },
+  "routing.table.hookDescription": {
+    "defaultMessage": "The first enabled routing rule whose conditions hold decides what happens to the document. Routing rules are evaluated in the order shown.",
+    "description": "Text under the heading of a routing table that runs after OCR, classification or policy rule validation."
+  },
+  "routing.table.labelCancel": {
+    "defaultMessage": "Cancel",
+    "description": "Button beside the label field of a routing table that leaves the label as it was."
+  },
+  "routing.table.labelInput": {
+    "defaultMessage": "Table label",
+    "description": "Accessible name of the field that edits the label of a routing table. Left empty, the table shows its id."
+  },
+  "routing.table.labelSave": {
+    "defaultMessage": "Save",
+    "description": "Button beside the label field of a routing table that keeps the label."
+  },
+  "routing.table.notInBlueprintMode": {
+    "defaultMessage": "This profile uses Blueprint mode, which does not reach {stage}. The table does not run.",
+    "description": "Warning on a routing table set to run at a point Blueprint mode does not have. {stage} is the name of the point: OCR, Classification or Extraction (after all sections)."
+  },
+  "routing.table.off": {
+    "defaultMessage": "Off",
+    "description": "Text beside the switch of a routing table that is off: it is kept and not evaluated."
+  },
+  "routing.table.on": {
+    "defaultMessage": "On",
+    "description": "Text beside the switch of a routing table that is on: it is evaluated."
+  },
+  "routing.table.onAria": {
+    "defaultMessage": "Routing table {label} on",
+    "description": "Accessible name of the switch that turns a routing table on or off. {label} is the name of the table."
+  },
+  "routing.table.orderInvalid": {
+    "defaultMessage": "Enter a whole number. Lower runs first.",
+    "description": "Shown under the heading of a routing table when its order is not a whole number."
+  },
+  "routing.table.orderLabel": {
+    "defaultMessage": "Order",
+    "description": "Label of the number that places a routing table among the step's Lambda hooks. Lower runs first."
+  },
+  "routing.table.outcomeOverride": {
+    "defaultMessage": "Override {settings}",
+    "description": "Outcome of a routing rule in the table, or a second line of a Run again outcome: the settings it changes. {settings} is the list of their keys."
+  },
+  "routing.table.outcomeRunFrom": {
+    "defaultMessage": "Run again from {step}",
+    "description": "Outcome of a routing rule in the table: the document runs again from a step. {step} is the name of the step."
+  },
+  "routing.table.outcomeRunFromProfile": {
+    "defaultMessage": "Run again from {step} under {profile}",
+    "description": "Outcome of a routing rule in the table: the document runs again from a step under another profile. {step} is the name of the step, {profile} the name of the profile."
+  },
+  "routing.table.reviewRoutingTaken": {
+    "defaultMessage": "The Review Routing step runs one table, and another table already runs there. Turn this table off, or choose another step.",
+    "description": "Warning on a routing table that is on at the Review Routing step when an earlier table is on there too."
   },
   "routing.testPanel.decisionContinue": {
     "defaultMessage": "No review: processing continues",

@@ -88,6 +88,7 @@ field edits,modifications des champs,"Noun phrase, plural; saved changes to extr
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
+hook,point d’ancrage,"Noun; a Lambda function or a routing table that runs after a processing step. Same term as post-processing hook."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.
@@ -153,6 +154,7 @@ reviewer,réviseur,Noun; masculine generic. In Quebec usage réviseur often mean
 reviewer inbox,boîte de réception du réviseur,Noun phrase.
 reviewers,réviseurs,"Noun, plural; masculine generic."
 role,rôle,Noun.
+routing table,table d’acheminement,"Noun phrase; feminine. A profile's list of routing rules, run after a processing step or at the Review Routing step."
 rule validation,validation des règles,Noun phrase.
 RuleJSON,RuleJSON,"Product term: the SMT-LIB constraints the Z3 solver checks for a policy rule. Stays as it is; masculine (le RuleJSON)."
 sample document,document exemple,"Noun phrase; an instance of the documents to check, not a policy."
