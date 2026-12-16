@@ -255,7 +255,7 @@ Two residual gaps this does not close:
   request starts at 5 attached images; an agent that calls `view_image` 16 times in
   one conversation reaches 21 blocks, at which point the attached images are
   retroactively over the cap. The doubling covers one extra copy per page, not an
-  arbitrary number, so `idp_common.extraction.agent_request_size` applies
+  arbitrary number, so `idp_common.utils.agent_request_size` applies
   `fit_images_in_request` to every request the agent sends (#2601).
 - **Resumed agentic runs.** Sharding is skipped entirely when the run carries an
   `existing_data_model` or a `checkpoint_buffer`, so the whole section goes to one
@@ -323,7 +323,7 @@ many-image cap doubles it. The many-image cap doubles because clamping to 2,000 
 costs little; re-encoding every page of every long section costs quality on requests
 that never reach the limit, and no accuracy A/B has been run for it. An agent whose
 `view_image` calls add pages to a long conversation can take a request over the
-budget after it was sized, so `idp_common.extraction.agent_request_size` applies
+budget after it was sized, so `idp_common.utils.agent_request_size` applies
 `fit_request_image_payload` to every request the agent sends, just before it is
 sent, and refuses one it cannot fit with the same `RequestImagePayloadTooLarge`
 (#2601). Within one call `reduce_image_payload` re-encodes each distinct image

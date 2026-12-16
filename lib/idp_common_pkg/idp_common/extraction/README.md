@@ -1328,7 +1328,7 @@ Tests: `tests/unit/extraction/test_agent_deadline.py` (the guard alone, and the 
 agent with only `converse_stream` scripted) and
 `tests/unit/extraction/test_shard_failed_attempt_usage.py` (the ledger).
 
-### Every agent model call is held to the request size — `idp_common.extraction.agent_request_size`
+### Every agent model call is held to the request size — `idp_common.utils.agent_request_size`
 
 Extraction sizes the agent's page images once, in `_fit_page_image_payload`, for
 the pages one request attaches. The Strands loop then re-sends every image in the
@@ -1386,6 +1386,10 @@ The design choices, and what they leave:
   host, with synthetic 1,544 x 2,000 px scanned-page images of about 1.96 MB base64
   each, 12 distinct pages repeated: 0.5 s for 20 images, 1.4 s for 30 and 1.8 s for
   40. No deployed Lambda has been timed.
+
+The guard lives in `idp_common.utils` because multi-document discovery's agent
+installs it too (see the discovery README); `idp_common.extraction.agent_request_size`
+re-exports it.
 
 Tests: `tests/unit/extraction/test_agent_request_size.py` (the guard alone, and the
 real agent with only `converse_stream` scripted through a conversation of

@@ -408,6 +408,7 @@
         "idp_common/timeout_budget.py": 100.0,
         "idp_common/user_scope.py": 92.47,
         "idp_common/utils/__init__.py": 70.23,
+        "idp_common/utils/agent_request_size.py": 96.15,
         "idp_common/utils/bedrock_utils.py": 88.56,
         "idp_common/utils/execution_names.py": 38.89,
         "idp_common/utils/few_shot_example_builder.py": 50.0,

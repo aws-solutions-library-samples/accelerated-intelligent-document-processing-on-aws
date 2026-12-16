@@ -65,15 +65,15 @@ from idp_common.extraction.agent_deadline import (
     deadline_stop_in,
     install_agent_deadline_guard,
 )
-from idp_common.extraction.agent_request_size import (
-    install_agent_request_size_guard,
-)
 from idp_common.extraction.topk_resolver import resolve_candidates
 from idp_common.timeout_budget import (
     AGENT_MAX_BACKOFF_SECONDS,
     AGENT_MAX_TOTAL_BACKOFF_SECONDS,
     AGENT_READ_TIMEOUT_SECONDS,
     BOTOCORE_TOTAL_MAX_ATTEMPTS,
+)
+from idp_common.utils.agent_request_size import (
+    install_agent_request_size_guard,
 )
 from idp_common.utils.bedrock_utils import (
     ModelOutputWithheld,
