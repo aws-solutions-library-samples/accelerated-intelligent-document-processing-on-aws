@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -114,6 +115,17 @@ def test_an_ocr_page_job_event_is_ignored(completion):
     assert completion.handler(event, None)["statusCode"] == 200
     completion.tracking_table.get_item.assert_not_called()
     completion.stepfunctions.send_task_success.assert_not_called()
+
+
+@pytest.mark.unit
+def test_the_ocr_marker_is_the_path_the_ocr_service_writes(completion):
+    """The marker is a literal in the Lambda; the path is built in idp_common.ocr.
+    If the service's job prefix moves, OCR page events stop being recognised."""
+    source = (
+        Path(__file__).resolve().parents[3] / "idp_common" / "ocr" / "service.py"
+    ).read_text()
+    written = f"{{prefix}}{completion.OCR_JOB_OUTPUT_MARKER}{{page_id}}"
+    assert written in source
 
 
 @pytest.mark.unit

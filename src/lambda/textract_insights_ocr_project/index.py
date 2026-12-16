@@ -113,6 +113,9 @@ def find_or_create_project(client, name, stack_name):
         # The same token for the same name, so a retried create is idempotent.
         ClientRequestToken=hashlib.sha256(name.encode()).hexdigest()[:64],
     )
+    # For a project without blueprints CreateProject answers COMPLETED at once
+    # (measured: GetProject reports COMPLETED from the first call), so unlike the
+    # BDA OCR project there is no provisioning wait.
     if response.get("Status") == "FAILED":
         raise RuntimeError(f"Textract Insights reported project {name} FAILED")
     logger.info(
