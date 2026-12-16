@@ -7821,6 +7821,13 @@ Resources:
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*'
+              # Routing tables at hook points: the dispatcher runs a table by
+              # invoking the Review Routing function with the table id, so the
+              # table is evaluated with the Review Routing step's inputs and
+              # engine. This one function only.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt RoutingFunction.Arn
               # API resolvers take their caller from the invocation event, so only the
               # REST dispatcher may invoke them; a pattern grant above must not reach
               # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
@@ -7868,6 +7875,9 @@ Resources:
           # Where the review results a run references are read (#1980). Empty on
           # a stack with no review queues, where no run carries any.
           HITL_TABLE_NAME: !Ref HITLTableName
+          # The Review Routing function, which evaluates a routing table the
+          # dispatcher runs among a hook point's Lambda hooks.
+          ROUTING_FUNCTION_ARN: !GetAtt RoutingFunction.Arn
       LoggingConfig:
         LogGroup: !Ref PipelineHooksDispatcherFunctionLogGroup
 
