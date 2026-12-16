@@ -146,6 +146,60 @@ describe('a table after extraction', () => {
   });
 });
 
+describe('the outcome column', () => {
+  const OUTCOMES: RoutingConfig = {
+    ...SECTION,
+    tables: [
+      table('escalate', 'post_rule_validation', {
+        rules: [
+          { ...rule('again'), actions: [{ type: 'run_from', start_at: 'extraction', profile: 'plain-text' }] },
+          { ...rule('cheaper'), actions: [{ type: 'override', overrides: { 'summarization.enabled': false } }] },
+          { ...rule('nothing'), actions: [] },
+        ],
+      }),
+      table('review-routing', 'after_policy_rule_validation', { rules: [rule('to-queue')] }),
+    ],
+  };
+  const outcomes = (title: string): { icon: string | null; text: string }[] =>
+    widget(title)
+      .findContent()
+      .findTable()!
+      .findRows()
+      .map((row) => {
+        const cell = row.getElement().querySelectorAll('td')[5];
+        return {
+          icon: cell.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null,
+          text: cell.textContent ?? '',
+        };
+      });
+
+  it('marks the kind of outcome before its text, with a name for assistive technology', async () => {
+    await renderTab({ routing: OUTCOMES });
+
+    expect(outcomes('escalate')).toEqual([
+      { icon: 'Processed again', text: 'Run again from Extraction under plain-text' },
+      { icon: 'Settings changed', text: 'Override summarization.enabled' },
+      { icon: 'No action', text: 'No action' },
+    ]);
+    expect(outcomes('review-routing')).toEqual([{ icon: 'Human review', text: 'Review queue: Default' }]);
+    expect(
+      widget('escalate').findContent().findTable()!.findRows()[0].getElement().querySelector('[data-testid="outcome-icon-run_from"]'),
+    ).toBeTruthy();
+  });
+
+  it('puts the same marks on the outcome choice, hidden from assistive technology beside its text', async () => {
+    await renderTab({ routing: OUTCOMES });
+    const choice = widget('review-routing').findContent().findRadioGroup()!;
+
+    expect(
+      choice
+        .findButtons()
+        .map((button) => button.findLabel().getElement().querySelector('[data-testid^="outcome-icon-"]')?.getAttribute('data-testid')),
+    ).toEqual(['outcome-icon-no_review', 'outcome-icon-queue', 'outcome-icon-run_from']);
+    expect(within(choice.getElement()).getByRole('radio', { name: 'Send to a review queue' })).toBeTruthy();
+  });
+});
+
 describe('the header of a table', () => {
   it('moves the table to another stage', async () => {
     const onChange = await renderTab();

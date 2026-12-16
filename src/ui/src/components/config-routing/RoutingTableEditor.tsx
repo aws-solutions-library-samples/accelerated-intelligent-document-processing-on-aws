@@ -43,7 +43,7 @@ import { stepMessage } from '../run-plan/StartStepPicker';
 import ReasonField from './ReasonField';
 import { aggregateMessage, inputMessage } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
-import RoutingOutcomeEditor, { outcomeKindMessage, type QueueChoice } from './RoutingOutcomeEditor';
+import RoutingOutcomeEditor, { OutcomeIcon, outcomeKindMessage, type QueueChoice } from './RoutingOutcomeEditor';
 import RoutingRuleModal from './RoutingRuleModal';
 import RoutingTestPanel from './RoutingTestPanel';
 import RunsAfterSelect, { runsAfterMessage, stageMessage } from './RunsAfterSelect';
@@ -788,7 +788,7 @@ const RoutingTableEditor = ({
     const message = stepMessage(step);
     return message ? intl.formatMessage(message) : step;
   };
-  const outcomeText = (rule: RoutingRule): React.ReactNode => {
+  const outcomeText = (rule: RoutingRule): string => {
     const outcome = outcomeOf(rule.actions);
     const settings = intl.formatList(
       outcome.overrides.map((row) => row.key),
@@ -798,20 +798,33 @@ const RoutingTableEditor = ({
     if (outcome.kind === 'override') return intl.formatMessage(messages.outcomeOverride, { settings });
     if (outcome.kind === 'run_from') {
       const step = stepLabel(outcome.startAt);
-      return (
-        <SpaceBetween size="xxxs">
-          <span>
-            {outcome.profile
-              ? intl.formatMessage(messages.outcomeRunFromProfile, { step, profile: outcome.profile })
-              : intl.formatMessage(messages.outcomeRunFrom, { step })}
-          </span>
-          {outcome.overrides.length > 0 && (
-            <Box color="text-body-secondary">{intl.formatMessage(messages.outcomeOverride, { settings })}</Box>
-          )}
-        </SpaceBetween>
-      );
+      return outcome.profile
+        ? intl.formatMessage(messages.outcomeRunFromProfile, { step, profile: outcome.profile })
+        : intl.formatMessage(messages.outcomeRunFrom, { step });
     }
     return atReviewRouting ? intl.formatMessage(messages.notReviewed) : intl.formatMessage(outcomeKindMessage('no_review', table.stage));
+  };
+  /** The outcome of a routing rule in the table: its mark, its text, and the settings a new run overrides. */
+  const outcomeCell = (rule: RoutingRule): React.ReactNode => {
+    const outcome = outcomeOf(rule.actions);
+    return (
+      <SpaceBetween size="xxxs">
+        <span>
+          <OutcomeIcon kind={outcome.kind} stage={table.stage} />
+          {outcomeText(rule)}
+        </span>
+        {outcome.kind === 'run_from' && outcome.overrides.length > 0 && (
+          <Box color="text-body-secondary">
+            {intl.formatMessage(messages.outcomeOverride, {
+              settings: intl.formatList(
+                outcome.overrides.map((row) => row.key),
+                { type: 'conjunction' },
+              ),
+            })}
+          </Box>
+        )}
+      </SpaceBetween>
+    );
   };
 
   const missingBuiltIns = atReviewRouting ? missingBuiltInRules(table, defaults) : [];
@@ -886,7 +899,7 @@ const RoutingTableEditor = ({
         </SpaceBetween>
       ),
     },
-    { id: 'outcome', header: intl.formatMessage(messages.outcomeColumn), cell: (row) => outcomeText(row.rule) },
+    { id: 'outcome', header: intl.formatMessage(messages.outcomeColumn), cell: (row) => outcomeCell(row.rule) },
     {
       id: 'enabled',
       header: intl.formatMessage(messages.enabledColumn),

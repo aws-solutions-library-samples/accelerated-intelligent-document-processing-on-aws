@@ -10,11 +10,14 @@
 import React from 'react';
 import {
   AttributeEditor,
+  Box,
   FormField,
+  Icon,
   Input,
   RadioGroup,
   Select,
   SpaceBetween,
+  type IconProps,
   type RadioGroupProps,
   type SelectProps,
 } from '@cloudscape-design/components';
@@ -78,6 +81,11 @@ const messages = defineMessages<{
   valueNumber: NoMessageValues;
   valueCount: NoMessageValues;
   valueBoolean: NoMessageValues;
+  iconReview: NoMessageValues;
+  iconRunFrom: NoMessageValues;
+  iconOverride: NoMessageValues;
+  iconNoReview: NoMessageValues;
+  iconNoAction: NoMessageValues;
 }>({
   outcomeQueue: {
     id: 'routing.ruleModal.outcomeQueue',
@@ -289,6 +297,31 @@ const messages = defineMessages<{
     defaultMessage: 'Enter a whole number of 1 or more.',
     description: 'Error under the value of a max_tokens setting that is not a whole number of 1 or more.',
   },
+  iconReview: {
+    id: 'routing.outcome.iconReview',
+    defaultMessage: 'Human review',
+    description: 'Accessible name of the people icon before an outcome that sends a document to a review queue.',
+  },
+  iconRunFrom: {
+    id: 'routing.outcome.iconRunFrom',
+    defaultMessage: 'Processed again',
+    description: 'Accessible name of the arrow icon before an outcome that runs the document again from a step.',
+  },
+  iconOverride: {
+    id: 'routing.outcome.iconOverride',
+    defaultMessage: 'Settings changed',
+    description: 'Accessible name of the settings icon before an outcome that overrides settings of later steps.',
+  },
+  iconNoReview: {
+    id: 'routing.outcome.iconNoReview',
+    defaultMessage: 'No review',
+    description: 'Accessible name of the neutral mark before an outcome, at the Review Routing step, that leaves a document unreviewed.',
+  },
+  iconNoAction: {
+    id: 'routing.outcome.iconNoAction',
+    defaultMessage: 'No action',
+    description: 'Accessible name of the neutral mark before an outcome that does nothing.',
+  },
   valueBoolean: {
     id: 'routing.outcome.valueBoolean',
     defaultMessage: 'Choose On or Off.',
@@ -321,6 +354,42 @@ const VALUE_PROBLEMS: Record<OverrideValueProblem, MessageDescriptor> = {
   number: messages.valueNumber,
   count: messages.valueCount,
   boolean: messages.valueBoolean,
+};
+
+/** The mark of each kind of outcome: people for review, an arrow back for a new run, settings for an override. */
+const OUTCOME_ICONS: Record<OutcomeKind, IconProps.Name> = {
+  queue: 'group',
+  run_from: 'undo',
+  override: 'settings',
+  no_review: 'subtract-minus',
+};
+
+const iconLabel = (kind: OutcomeKind, stage: string): MessageDescriptor => {
+  if (kind === 'queue') return messages.iconReview;
+  if (kind === 'run_from') return messages.iconRunFrom;
+  if (kind === 'override') return messages.iconOverride;
+  return isHookStage(stage) ? messages.iconNoAction : messages.iconNoReview;
+};
+
+/**
+ * The mark of an outcome, shown before its text. `decorative` hides it from assistive
+ * technology where the text beside it already names the kind (the outcome choice).
+ */
+export const OutcomeIcon = ({
+  kind,
+  stage = REVIEW_ROUTING_STAGE,
+  decorative = false,
+}: {
+  kind: OutcomeKind;
+  stage?: string;
+  decorative?: boolean;
+}): React.JSX.Element => {
+  const intl = useIntl();
+  return (
+    <Box display="inline-block" margin={{ right: 'xxs' }} data-testid={`outcome-icon-${kind}`}>
+      <Icon name={OUTCOME_ICONS[kind]} ariaLabel={decorative ? undefined : intl.formatMessage(iconLabel(kind, stage))} />
+    </Box>
+  );
 };
 
 /** The label of an outcome, as the editor offers it at a stage: "No action" at a hook point. */
@@ -380,7 +449,12 @@ const RoutingOutcomeEditor = ({
   const offered = kinds.includes(value.kind) ? kinds : [...kinds, value.kind];
   const kindItems: RadioGroupProps.RadioButtonDefinition[] = offered.map((kind) => ({
     value: kind,
-    label: intl.formatMessage(outcomeKindMessage(kind, stage)),
+    label: (
+      <span>
+        <OutcomeIcon kind={kind} stage={stage} decorative />
+        {intl.formatMessage(outcomeKindMessage(kind, stage))}
+      </span>
+    ),
     description: kindDescriptions ? intl.formatMessage(outcomeKindDescription(kind, stage)) : undefined,
   }));
 

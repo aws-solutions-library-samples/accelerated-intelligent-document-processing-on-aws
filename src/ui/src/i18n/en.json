@@ -15075,6 +15075,26 @@
     "defaultMessage": "Add setting",
     "description": "Button under the Settings to override list that adds a row."
   },
+  "routing.outcome.iconNoAction": {
+    "defaultMessage": "No action",
+    "description": "Accessible name of the neutral mark before an outcome that does nothing."
+  },
+  "routing.outcome.iconNoReview": {
+    "defaultMessage": "No review",
+    "description": "Accessible name of the neutral mark before an outcome, at the Review Routing step, that leaves a document unreviewed."
+  },
+  "routing.outcome.iconOverride": {
+    "defaultMessage": "Settings changed",
+    "description": "Accessible name of the settings icon before an outcome that overrides settings of later steps."
+  },
+  "routing.outcome.iconReview": {
+    "defaultMessage": "Human review",
+    "description": "Accessible name of the people icon before an outcome that sends a document to a review queue."
+  },
+  "routing.outcome.iconRunFrom": {
+    "defaultMessage": "Processed again",
+    "description": "Accessible name of the arrow icon before an outcome that runs the document again from a step."
+  },
   "routing.outcome.keyDuplicate": {
     "defaultMessage": "This setting is already in the list.",
     "description": "Error under a setting that appears twice in the Settings to override list."

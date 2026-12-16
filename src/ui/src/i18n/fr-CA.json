@@ -15075,6 +15075,26 @@
     "message": "Ajouter un paramètre",
     "sourceHash": "09bf81a4c7f5a1ef"
   },
+  "routing.outcome.iconNoAction": {
+    "message": "Aucune action",
+    "sourceHash": "d9c3df4862a6bba1"
+  },
+  "routing.outcome.iconNoReview": {
+    "message": "Aucune révision",
+    "sourceHash": "61231fe7fa8d6690"
+  },
+  "routing.outcome.iconOverride": {
+    "message": "Paramètres modifiés",
+    "sourceHash": "4a2681d6ee74bb80"
+  },
+  "routing.outcome.iconReview": {
+    "message": "Révision humaine",
+    "sourceHash": "c1f43b8fad7537eb"
+  },
+  "routing.outcome.iconRunFrom": {
+    "message": "Traité de nouveau",
+    "sourceHash": "198bb8fc646bc7b5"
+  },
   "routing.outcome.keyDuplicate": {
     "message": "Ce paramètre figure déjà dans la liste.",
     "sourceHash": "489ed29f12834627"
