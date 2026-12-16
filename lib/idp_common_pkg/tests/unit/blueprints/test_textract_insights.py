@@ -698,7 +698,7 @@ class TestRuntimeOnTextractInsights:
     def test_a_finished_job_reports_its_output_folder(self, monkeypatch):
         client = MagicMock()
         client.get_document_insights.return_value = {
-            "Status": "SUCCEEDED",
+            "Status": "Succeeded",  # read regardless of case
             "OutputConfiguration": {
                 "S3Uri": "s3://w/k/bda_responses/j/job_metadata.json"
             },

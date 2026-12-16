@@ -148,7 +148,7 @@ class BlueprintRuntime:
     def get_data_automation_invocation(self, invocationArn: str):
         if self._is_textract_insights:
             job = self._textract_client.get_document_insights(JobArn=invocationArn)
-            if job["Status"] in ("SUCCEEDED", "PARTIAL_SUCCESS"):
+            if str(job.get("Status", "")).upper() in ("SUCCEEDED", "PARTIAL_SUCCESS"):
                 # OutputConfiguration names the job's job_metadata.json; its
                 # folder is the job's output location.
                 uri = job.get("OutputConfiguration", {}).get("S3Uri", "")

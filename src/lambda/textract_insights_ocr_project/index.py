@@ -116,7 +116,7 @@ def find_or_create_project(client, name, stack_name):
     # For a project without blueprints CreateProject answers COMPLETED at once
     # (measured: GetProject reports COMPLETED from the first call), so unlike the
     # BDA OCR project there is no provisioning wait.
-    if response.get("Status") == "FAILED":
+    if str(response.get("Status", "")).upper() == "FAILED":
         raise RuntimeError(f"Textract Insights reported project {name} FAILED")
     logger.info(
         "Created Textract Insights OCR project %s: %s", name, response["ProjectArn"]

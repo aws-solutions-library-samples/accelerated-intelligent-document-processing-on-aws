@@ -343,7 +343,7 @@ class TextractInsightsBlueprintCreator:
         except ClientError as e:
             logger.error(f"Error creating Textract Insights project: {e}")
             return None
-        if response.get("Status") == "FAILED":
+        if str(response.get("Status", "")).upper() == "FAILED":
             logger.error(f"Textract Insights project {project_name} creation FAILED")
             return None
         return {"projectArn": response["ProjectArn"]}
