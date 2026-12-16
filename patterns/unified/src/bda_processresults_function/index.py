@@ -1777,6 +1777,7 @@ def handler(event, context):
 
     # Process each BDA response
     layout = BDA_LAYOUT
+    layouts_seen = set()
 
     for response_idx, bda_response in enumerate(bda_responses):
         logger.info(
@@ -1828,6 +1829,7 @@ def handler(event, context):
         # Which service wrote the results: Textract Insights names its folders
         # and segment keys differently from BDA (see ResultLayout).
         layout = result_layout(bda_result_bucket, bda_result_prefix)
+        layouts_seen.add(layout.backend)
         logger.info(f"Result layout: {layout.backend}")
 
         # Process sections and pages from BDA output
@@ -1849,6 +1851,15 @@ def handler(event, context):
             document,
             confidence_threshold,
             layout=layout,
+        )
+
+    if len(layouts_seen) > 1:
+        # Page counts are per document, so a document whose responses came from
+        # both services is metered under the last one. One profile selects one
+        # service, so this is not expected; say so rather than meter silently.
+        logger.warning(
+            f"Responses came from more than one blueprint service "
+            f"({sorted(layouts_seen)}); metering under {layout.backend}"
         )
 
     # Calculate metrics

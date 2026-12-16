@@ -62,8 +62,13 @@ _TOP_KEYS = {"class", "description", "$defs", "properties", "type"}
 _TEXTRACT_TYPES = {"string", "number", "boolean", "array", "object"}
 
 
-def textract_client(region: Optional[str] = None):
+def textract_client(
+    region: Optional[str] = None, max_pool_connections: Optional[int] = None
+):
     """A ``textract`` client that has the insights operations, or a clear error.
+
+    ``max_pool_connections`` sizes the connection pool for a caller that shares one
+    client across threads; botocore's default is 10.
 
     An older botocore builds the client fine and then fails on the first call
     with ``AttributeError: 'Textract' object has no attribute
@@ -75,7 +80,14 @@ def textract_client(region: Optional[str] = None):
     client = boto3.client(
         "textract",
         region_name=region,
-        config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
+        config=Config(
+            retries={"mode": "adaptive", "max_attempts": 10},
+            **(
+                {"max_pool_connections": max_pool_connections}
+                if max_pool_connections
+                else {}
+            ),
+        ),
     )
     if not hasattr(client, "start_document_insights"):
         import botocore

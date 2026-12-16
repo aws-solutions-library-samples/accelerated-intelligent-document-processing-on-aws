@@ -466,6 +466,19 @@ class TestInvocation:
             "project/9feca0fb6bc1"
         )
 
+    def test_the_pool_is_sized_only_when_asked(self, monkeypatch):
+        seen = []
+
+        def fake_client(*_a, **kwargs):
+            seen.append(kwargs["config"])
+            return MagicMock()
+
+        monkeypatch.setattr(ti.boto3, "client", fake_client)
+        ti.textract_client("us-east-1", max_pool_connections=60)
+        ti.textract_client("us-east-1")
+        assert seen[0].max_pool_connections == 60
+        assert seen[1].max_pool_connections == 10  # botocore's default
+
     def test_an_old_botocore_is_named(self, monkeypatch):
         fake = MagicMock(spec=["analyze_document"])
         monkeypatch.setattr(ti.boto3, "client", lambda *a, **k: fake)

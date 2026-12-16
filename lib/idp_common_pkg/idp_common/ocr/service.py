@@ -380,7 +380,11 @@ class OcrService:
             self.enhanced_features = False
             from idp_common.blueprints.textract_insights import textract_client
 
-            self.textract_insights_client = textract_client(self.region)
+            # One client is shared by every page thread, each of which polls its
+            # job, so the pool is sized as the other backends size theirs.
+            self.textract_insights_client = textract_client(
+                self.region, max_pool_connections=self.max_workers * 3
+            )
             self.textract_insights_project_arn = (
                 (
                     self.config.ocr.textract_insights_project_arn
