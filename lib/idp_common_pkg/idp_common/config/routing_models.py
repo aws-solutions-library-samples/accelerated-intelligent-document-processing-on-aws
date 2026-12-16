@@ -5,8 +5,8 @@
 
 A routing table is an ordered list of routing rules. Each rule has conditions over
 routing inputs, a list of actions (send the document to a review queue, or run it
-again from a step under another profile; an empty list means no review) and a
-reason the reviewer reads. The table is evaluated once per run, after policy rule
+again from a step under another profile, with settings overridden, or both; an
+empty list means no review) and a reason the reviewer reads. The table is evaluated once per run, after policy rule
 validation, and the first rule that matches wins.
 
 **These models accept more than a saved profile may hold, on purpose.** A document
@@ -51,7 +51,8 @@ HIT_POLICY_FIRST = "FIRST"
 ENGINE_BUILTIN = "builtin"
 
 #: The action types: send the document to a review queue, or end the run and run
-#: the document again from a step, under another configuration profile.
+#: the document again from a step, under another configuration profile, with
+#: settings overridden, or both.
 ACTION_REVIEW_QUEUE = "review_queue"
 ACTION_RUN_FROM = "run_from"
 ACTION_TYPES = (ACTION_REVIEW_QUEUE, ACTION_RUN_FROM)
@@ -116,7 +117,8 @@ class RoutingAction(BaseModel):
     overrides: Dict[str, Any] = Field(
         default_factory=dict,
         description="For a run_from action: settings changed for the run that "
-        "follows, by dotted key. Not supported yet: a save refuses them",
+        "follows, by dotted key, such as extraction.model "
+        "(idp_common.config.run_overrides)",
     )
 
     @model_serializer(mode="wrap")

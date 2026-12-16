@@ -1,0 +1,245 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The settings a routing rule's run_from action can override (``run_overrides``).
+
+The allowlist is checked against the configuration models, so a key that names
+no field fails here. The checks a save and a run apply, and the application the
+configuration loader makes, are covered key by key.
+"""
+
+import typing
+
+import pytest
+
+from idp_common.config.configuration_manager import ConfigurationValidationError
+from idp_common.config.models import IDPConfig
+from idp_common.config.run_overrides import (
+    KIND_COUNT,
+    KIND_FLAG,
+    KIND_MODEL,
+    KIND_NUMBER,
+    MAX_OVERRIDES,
+    OVERRIDE_KEYS,
+    _owner,
+    apply_overrides,
+    key_names,
+    override_key,
+    override_problem,
+    schema_model_choices,
+)
+from idp_common.run_plan.steps import (
+    ASSESSMENT,
+    CLASSIFICATION,
+    EXTRACTION,
+    POLICY_RULE_VALIDATION,
+    SUMMARIZATION,
+    position,
+)
+
+pytestmark = pytest.mark.unit
+
+LARGE = "us.anthropic.claude-sonnet-4-6"
+
+
+class TestTheAllowlist:
+    def test_it_is_the_list_the_routing_rule_editor_offers(self):
+        """The web UI's rule editor mirrors this list (``routing-actions.ts``)."""
+        assert [(entry.key, entry.step) for entry in OVERRIDE_KEYS] == [
+            ("classification.combined.llm.model", CLASSIFICATION),
+            ("classification.combined.llm.temperature", CLASSIFICATION),
+            ("classification.combined.llm.top_p", CLASSIFICATION),
+            ("classification.combined.llm.top_k", CLASSIFICATION),
+            ("classification.combined.llm.max_tokens", CLASSIFICATION),
+            ("extraction.model", EXTRACTION),
+            ("extraction.temperature", EXTRACTION),
+            ("extraction.top_p", EXTRACTION),
+            ("extraction.top_k", EXTRACTION),
+            ("extraction.confidence.model", ASSESSMENT),
+            ("extraction.confidence.temperature", ASSESSMENT),
+            ("extraction.confidence.top_p", ASSESSMENT),
+            ("extraction.confidence.top_k", ASSESSMENT),
+            ("summarization.model", SUMMARIZATION),
+            ("summarization.temperature", SUMMARIZATION),
+            ("summarization.top_p", SUMMARIZATION),
+            ("summarization.top_k", SUMMARIZATION),
+            ("summarization.max_tokens", SUMMARIZATION),
+            ("summarization.enabled", SUMMARIZATION),
+        ]
+
+    @pytest.mark.parametrize("entry", OVERRIDE_KEYS, ids=lambda entry: entry.key)
+    def test_each_key_names_a_field_of_the_configuration_models(self, entry):
+        model, leaf = _owner(entry.key)
+
+        annotation = model.model_fields[leaf].annotation
+        types = {arg for arg in (annotation, *typing.get_args(annotation))}
+        expected = {
+            KIND_MODEL: str,
+            KIND_NUMBER: float,
+            KIND_COUNT: int,
+            KIND_FLAG: bool,
+        }[entry.kind]
+        assert expected in types, (entry.key, annotation)
+
+    @pytest.mark.parametrize("entry", OVERRIDE_KEYS, ids=lambda entry: entry.key)
+    def test_each_key_reads_back_from_a_configuration(self, entry):
+        """The dotted path walks the configuration as the step reads it."""
+        node = IDPConfig()
+        for part in entry.key.split("."):
+            node = getattr(node, part)
+
+    def test_the_keys_are_in_pipeline_order(self):
+        positions = [position(entry.step) for entry in OVERRIDE_KEYS]
+
+        assert positions == sorted(positions)
+
+    def test_a_key_off_the_list_has_no_entry(self):
+        assert override_key("extraction.model").step == EXTRACTION
+        assert override_key("extraction.system_prompt") is None
+        assert override_key("ocr.model_id") is None
+
+    def test_the_log_names_the_keys_only(self):
+        assert key_names(
+            {"summarization.enabled": False, "extraction.model": LARGE}
+        ) == ("extraction.model,summarization.enabled")
+        assert key_names({}) == "-"
+        assert key_names(None) == "-"
+
+
+class TestTheCheck:
+    def test_settings_of_the_start_and_later_steps_pass(self):
+        assert override_problem({"extraction.model": LARGE}, EXTRACTION) == ""
+        assert override_problem({"summarization.enabled": False}, EXTRACTION) == ""
+        assert (
+            override_problem({"summarization.max_tokens": 2048}, POLICY_RULE_VALIDATION)
+            == ""
+        )
+
+    def test_the_start_rule_compares_pipeline_positions(self):
+        """Assessment comes after extraction: its settings pass a start at extraction,
+        and extraction's are refused at a start at assessment."""
+        assert (
+            override_problem({"extraction.confidence.model": LARGE}, EXTRACTION) == ""
+        )
+        assert "comes before assessment" in override_problem(
+            {"extraction.model": LARGE}, ASSESSMENT
+        )
+
+    def test_an_unknown_start_skips_the_start_rule(self):
+        """A save refuses the start itself first; the values are still checked."""
+        assert override_problem({"extraction.model": LARGE}, "nowhere") == ""
+        assert "takes a model id" in override_problem(
+            {"extraction.model": 1}, "nowhere"
+        )
+
+    def test_not_a_mapping(self):
+        assert override_problem(["extraction.model"], EXTRACTION) == (
+            "overrides map setting keys to values"
+        )
+
+    def test_the_limit_counts_keys(self):
+        too_many = {f"k{n}": 0 for n in range(MAX_OVERRIDES + 1)}
+
+        assert override_problem(too_many, EXTRACTION) == (
+            "the action has 21 overrides; the limit is 20"
+        )
+
+    def test_the_model_choices_are_asked_for_model_settings_only(self):
+        asked = []
+
+        def choices(key):
+            asked.append(key)
+            return [LARGE]
+
+        assert (
+            override_problem(
+                {"extraction.model": LARGE, "extraction.temperature": 0.2},
+                EXTRACTION,
+                model_choices=choices,
+            )
+            == ""
+        )
+        assert asked == ["extraction.model"]
+
+
+class TestApplying:
+    def test_the_values_replace_the_profiles(self):
+        config = IDPConfig()
+
+        applied = apply_overrides(
+            config,
+            {
+                "extraction.model": LARGE,
+                "extraction.confidence.temperature": 0.4,
+                "classification.combined.llm.max_tokens": 4096,
+                "summarization.enabled": False,
+            },
+        )
+
+        assert applied.extraction.model == LARGE
+        assert applied.extraction.confidence.temperature == 0.4
+        assert applied.classification.combined.llm.max_tokens == 4096
+        assert applied.summarization.enabled is False
+        # Everything else is the profile's.
+        assert applied.extraction.temperature == config.extraction.temperature
+        assert applied.summarization.model == config.summarization.model
+
+    def test_the_input_is_not_changed(self):
+        config = IDPConfig()
+        model = config.extraction.model
+
+        apply_overrides(config, {"extraction.model": LARGE})
+
+        assert config.extraction.model == model
+
+    @pytest.mark.parametrize("overrides", [None, {}])
+    def test_no_overrides_return_the_configuration_itself(self, overrides):
+        config = IDPConfig()
+
+        assert apply_overrides(config, overrides) is config
+
+    def test_a_key_off_the_list_is_refused_without_its_value(self):
+        with pytest.raises(ConfigurationValidationError) as raised:
+            apply_overrides(IDPConfig(), {"extraction.system_prompt": "SECRET-TEXT"})
+
+        assert str(raised.value) == (
+            "'extraction.system_prompt' is not a setting an override can change"
+        )
+
+    def test_a_value_out_of_range_is_refused(self):
+        with pytest.raises(ConfigurationValidationError, match="less than or equal"):
+            apply_overrides(IDPConfig(), {"extraction.top_p": 4})
+
+
+class TestTheSchemaModelList:
+    _SCHEMA = {
+        "properties": {
+            "extraction": {
+                "properties": {
+                    "model": {"type": "string", "enum": [LARGE, "LambdaHook"]},
+                    "confidence": {
+                        "properties": {"model": {"type": "string", "enum": [LARGE]}}
+                    },
+                    "temperature": {"type": "number"},
+                }
+            }
+        }
+    }
+
+    def test_the_enum_of_the_setting_is_read(self):
+        assert schema_model_choices(self._SCHEMA, "extraction.model") == [
+            LARGE,
+            "LambdaHook",
+        ]
+        assert schema_model_choices(self._SCHEMA, "extraction.confidence.model") == [
+            LARGE
+        ]
+
+    @pytest.mark.parametrize(
+        "key", ["extraction.temperature", "summarization.model", "extraction.x.y"]
+    )
+    def test_a_setting_with_no_list_has_none(self, key):
+        assert schema_model_choices(self._SCHEMA, key) is None
+
+    def test_an_empty_schema_has_none(self):
+        assert schema_model_choices({}, "extraction.model") is None
