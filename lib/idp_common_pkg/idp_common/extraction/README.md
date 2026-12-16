@@ -825,6 +825,21 @@ leave no entry. The attach-time choke point (`prepare_bedrock_image_attachment`)
 fits as well, so the shard runtime and every other caller are covered even when
 they bypass this loader; only the loader records metadata.
 
+The loader then holds the pages **one request** attaches under Bedrock's **total
+request size** (#2567, `_fit_page_image_payload`): Bedrock refuses a request whose
+payload is too large as *Input is too long for requested model* whatever its token
+count, so a 49-page scanned section fails on a 1M-token model. Pages over
+`image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` (25,000,000 base64 bytes, from one
+measurement on one model; see `image/README.md`) are re-encoded in bounded steps —
+JPEG quality first, at full pixel size, then downscales — and each re-encoded page
+gets a **second** `metadata.image_downscale` entry whose `reason` names the request
+budget, after any entry the per-image fit wrote for it. The budget is measured on the
+whole section in Simple mode, and on the shard planner's per-request bound in
+Advanced mode (not doubled, unlike the many-image cap below). `BedrockClient` applies
+the same budget to the request it sends, and refuses one it cannot fit with
+`RequestImagePayloadTooLarge`, which extraction raises as `ExtractionInputTooLarge`
+naming the bytes (below).
+
 The same loader also applies Bedrock's **many-image dimension cap** (#994): a
 request carrying more than 20 image blocks caps every image in it at 2,000 px per
 side, so `_load_document_images` counts the pages it is actually about to attach
@@ -3070,6 +3085,22 @@ signals make both loud without changing what is extracted:
   remedies are kept and no second paragraph is added. The pre-flight is **not** a processing
   issue: a
   successful call proves the estimate wrong, and a failed section never reaches the record.
+  It is raised for a request too large in **bytes** too (#2567). When the client's
+  request-size guard refuses the images before sending
+  (`bedrock_utils.RequestImagePayloadTooLarge`, found on the chain by type at both raise
+  sites, ahead of the image-rejection branch that also claims it), the message
+  (`_explain_image_payload`) names the bytes, the budget and the re-encode tried, plus the
+  mode's remedy, and no token figures. When Bedrock itself answers *Input is too long*, the
+  pre-flight's token estimate is **within** the window, and the pre-flight's
+  `image_encoded_bytes` is at least `_PAYLOAD_BOUND_FRACTION` (0.8) of the budget, the bytes
+  are named after the token figures and the advice is fewer pages per request or smaller
+  page images, since a larger window does not help. A request with fewer image bytes keeps
+  the window wording, because the likelier cause there is a token under-estimate.
+  ⚠️ Advanced (agentic) mode is held to the budget only at load time, on the pages a
+  request attaches: the Strands loop re-sends them every turn and adds a copy per
+  `view_image` call, and nothing measures a turn before it is sent, so a long agentic
+  conversation can still reach Bedrock's limit and is then explained as a window
+  overflow.
 - `ExtractionImageRejected` — Bedrock rejected the request over its **images**, not its
   token count: an image over 8,000 px per side, over 2,000 px in a request carrying more
   than 20 images, or over 5 MB base64. Matched by
