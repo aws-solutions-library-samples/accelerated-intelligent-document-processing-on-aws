@@ -3168,7 +3168,12 @@ recording each re-encoded page in the section's `metadata.image_downscale`. A se
 that still does not fit fails as `ExtractionInputTooLarge` naming that byte limit, and
 when Bedrock refuses a request whose token estimate is within the window and whose
 images come near that limit, the message also names the request's image bytes and
-says a larger window does not help. The
+says a larger window does not help. In Advanced (agentic) extraction the agent
+re-sends the pages already in its conversation on every turn and adds a copy each
+time it views a page, so every request the agent sends is held to the same budget
+just before it is sent, re-encoded the same way, and refused with the same error
+when it cannot fit. A page re-encoded there is logged but not recorded in
+`metadata.image_downscale`. The
 figure comes from one measurement on one model in one Region (accepted at 31.1 MB of
 base64 image data, refused at 32.0 MB); see the image library's README for the
 detail.

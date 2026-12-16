@@ -137,6 +137,26 @@ class TestReduceImagePayload:
         rungs = len(_PAYLOAD_JPEG_QUALITIES) + len(_PAYLOAD_SCALES)
         assert len(calls) == rungs * len(pages)
 
+    def test_a_repeated_image_is_re_encoded_once_per_rung(self, pages, monkeypatch):
+        """An agent conversation carries one page's bytes once per view of it
+        (#2601); each copy must come back as the same re-encoding, done once."""
+        calls = []
+        real = image._reencode_for_payload
+
+        def counting(data, quality, scale):
+            calls.append((quality, scale))
+            return real(data, quality, scale)
+
+        monkeypatch.setattr(image, "_reencode_for_payload", counting)
+        repeated = [pages[0], pages[1], pages[0], pages[0]]
+        reduced, fit = reduce_image_payload(repeated, max_encoded_bytes=1)
+        rungs = len(_PAYLOAD_JPEG_QUALITIES) + len(_PAYLOAD_SCALES)
+        assert len(calls) == rungs * 2
+        assert reduced[0] is reduced[2] is reduced[3]
+        assert fit is not None and fit.reencoded == 4
+        # The same totals as re-encoding each copy separately.
+        assert fit.final_encoded_bytes == _encoded(reduced)
+
     def test_no_image_ever_grows(self):
         """A flat page JPEG-encodes far smaller than noise, and a tiny PNG can
         come out LARGER as JPEG; that one must be kept as it was."""

@@ -156,7 +156,9 @@ re-encoding them, first at lower JPEG quality and then smaller, in a fixed numbe
 steps; each re-encoded page is recorded in the section's `metadata.image_downscale`.
 A section that still does not fit fails with `ExtractionInputTooLarge` naming the byte
 limit rather than the token window. Advanced mode attaches only a shard's pages to each
-request, so it is the remedy here as well.
+request, so it is the remedy here as well, and it holds every request of the agent's
+conversation to the same budget, including the copies of pages the agent adds by
+viewing them.
 
 ## Advanced mode: limits are cost and downstream steps, not completeness
 Advanced (agentic sharding) returned every row, with every row confidence-scored, at
