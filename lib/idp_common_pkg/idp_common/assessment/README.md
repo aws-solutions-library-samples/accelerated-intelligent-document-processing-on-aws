@@ -921,12 +921,45 @@ against the remaining time minus a 90s safety reserve, pricing one call at
 
 | Where | Granularity | Price of one call | Added |
 |---|---|---|---|
-| Every batch of the primary pass's sequential loop (`assess_results_batched`) | per batch | flat 60s | #1488 |
+| Every batch of the primary pass's sequential loop (`assess_results_batched`) | per batch | `max(slowest dispatch so far, 60s)` | #1488, #2568 |
 | The cache-warming batch that precedes a concurrent fan-out | per pass | flat 60s | #1488 |
-| Each wave of the concurrent fan-out (up to `max_concurrent_batches` batches) | **per wave** | flat 60s | #1488 |
+| Each wave of the concurrent fan-out (up to `max_concurrent_batches` batches) | **per wave** | `max(slowest dispatch so far, 60s)` | #1488, #2568 |
 | Further bisection of a truncated slice (`_assess_slice_adaptive`) | per split | `max(measured, 60s)` | 1.5 |
 | Every recovery call, retry **and** escalation (`_splice_missing_rows`) | **per chunk** | `max(measured, 60s)` | #958 |
 | Before an escalation *round* (`_retry_missing_rows` rung 2) | per round | flat 60s | 1.5 |
+
+**The primary pass prices a dispatch at the slowest one it has measured (#2568).**
+A flat price corrects itself for every decision except the last: a wave cleared with
+150 s left that takes longer than 60 s eats the reserve the rest of the section's
+work needs, and a wave is as slow as its slowest call. So the sequential batches and
+the fan-out's waves are priced at the slowest dispatch this pass has already made
+(the warm batch counts), never below 60 s. Only the first dispatch is unmeasured.
+
+**The dispatch guard bounds when a call starts, not when it ends.** A confidence
+call may block for up to its 300 s read timeout. The Assessment Lambda therefore
+gives the pass the function's deadline less 45 s (`_HARD_STOP_RESERVE_SECONDS`),
+runs it on a worker thread, and stops waiting for it at that same moment. A pass
+that stops on its own guard finishes before then and keeps its partial scores. A
+pass still running then is abandoned: its scores, partial or not, are discarded,
+the section is degraded (`AssessmentTimedOut`, see the table below), and the
+`abandon_event` passed to `process_document_section` stops the abandoned pass
+rewriting the extraction result if it finishes later. Past that deadline the
+dispatch guard and the Bedrock retry gate refuse, so in that invocation the
+abandoned pass begins no new dispatch and no retry; it can still finish calls
+already in flight, and start a decision-model request already queued in that
+path's pool. Partial scores are kept only when this guard stops the pass itself;
+they are discarded when the hard stop or a Lambda timeout ends it.
+
+Three limits of the hard stop. **Metering:** a pass merges its model usage into
+the document only when it completes, so a section degraded this way, or by
+`RecordAssessmentTimeoutStep`, does not report the confidence-model usage it
+incurred. **A late write:** the abandon check and the extraction-result write are
+two steps, so a hard stop landing between them lets the pass's scores and the
+degrade note both be written, in either order; the section record in DynamoDB
+carries the degrade either way. **After the invocation:** a pass thread blocked on
+a call resumes when the container next thaws, and the worker threads it started
+then read the next invocation's deadline, so a call failing there can be retried
+against that budget; its output is still never written.
 
 **60s is a floor, not a ceiling.** Which rows have more than the floor to work
 with is a property of where the check sits.
@@ -1003,11 +1036,14 @@ honest value for a pass whose cache-warming batch was already refused. Note that
 `assessment_parsing_succeeded` is about whether the model's JSON could be *read*
 and is `True` on such a pass — it is not evidence that any call was made.
 
-As defense in depth, the Step Functions
-`ExtractionStep`/`AssessmentStep`/`ShardExtractionStep` retry sets include
-`States.Timeout` / `Lambda.Unknown`, so a genuine timeout is retried and resumes
-via the per-shard S3 persistence and the Assessment step's "skip if
-`explainability_info` already present" short-circuit.
+As defense in depth, the Step Functions `ExtractionStep`/`ShardExtractionStep`
+retry sets include `States.Timeout` / `Lambda.Unknown`, so a genuine timeout is
+retried once and resumes via the per-shard S3 persistence. `AssessmentStep` does
+**not** retry a timeout, because the pass persists nothing until it completes and a
+retry would repeat it; it catches the timeout codes instead and routes to
+`RecordAssessmentTimeoutStep`, which degrades the section — or, when the killed
+invocation had already written `explainability_info`, takes the ordinary "skip if
+already assessed" short-circuit (#2568).
 
 ### What to alarm on when a section ends up with no confidence at all
 
@@ -1019,6 +1055,7 @@ trace, by construction rather than by convention:
 | Cause | Entry point | Issue code |
 |---|---|---|
 | The pass ran and failed **deterministically** — the confidence model rejecting the input outright, most often `ValidationException: Input is too long for requested model.` (#901), or Amazon Bedrock's content filter withholding its reply, in which case the issue's remedy names the block rather than the input size | `degrade_section_to_no_confidence`, called from the Assessment Lambda's non-transient branch | `assessment_failed_confidence_unavailable` |
+| The pass **did not finish in time** (#2568): the Assessment Lambda stopped waiting for it `_HARD_STOP_RESERVE_SECONDS` (45 s) before its timeout, or the Lambda was killed on its timeout and the state machine's `RecordAssessmentTimeoutStep` re-invoked it with `assessment_timed_out`. Any partial scores are discarded; the error is `AssessmentTimedOut` and the remedy names the time limit | `degrade_section_to_no_confidence` with an `AssessmentTimedOut` | `assessment_failed_confidence_unavailable` |
 | The pass **never ran**: the section had no `extraction_result_uri`, no `page_ids`, an extraction result whose `inference_result` was empty, or none of its pages present in the document (#1006) | `skip_section_no_confidence`, called from `process_document_section`'s early returns | `assessment_skipped_confidence_unavailable` |
 
 Neither fails the document. For the first that is #901's deliberate trade — the

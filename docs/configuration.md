@@ -1020,6 +1020,17 @@ carries the single-attempt timeout retrier, which previously only `EvaluationSte
 had. Throttling and Lambda service errors keep the full ladder — the split narrows
 what is retried, it does not weaken retrying for genuinely transient faults.
 
+`AssessmentStep` is the one exception, in both directions. Its timeout retrier has
+`MaxAttempts: 0`, because the confidence pass saves nothing until it completes, so a
+second attempt repeats the first one's whole run and its model calls. And it has a
+Catch on the same three codes that routes to `RecordAssessmentTimeoutStep`, which
+runs the Assessment function in a branch that makes no model call: it records the
+error-severity `assessment_failed_confidence_unavailable` issue on the section and
+the section completes with its extraction, so the document is not failed over the
+missing confidence. The function also bounds itself: it gives the pass a deadline
+45 s before its own and stops waiting for it then, taking the same degrade, so the Catch is the backstop
+for a timeout the function could not avoid (for example an S3 or DynamoDB stall).
+
 ```json
 {
   "Retry": [

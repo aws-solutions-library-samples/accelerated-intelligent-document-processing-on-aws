@@ -2860,12 +2860,30 @@ def assess_results_batched(
     # the defect 0.6.12 fixed by making partial per-shard collation discard rather
     # than emit. Skipping a suffix leaves the tail rows simply unscored, which the
     # coverage check reports.
+    #
+    # ⚠️ Each dispatch is priced at the SLOWEST dispatch this pass has measured, never
+    # below ``_ESTIMATED_MODEL_CALL_SECONDS`` (#2568). The flat price corrects itself
+    # for every decision but the last: a wave cleared with 150 s left (the 90 s
+    # reserve plus one 60 s call) that takes longer than 60 s eats the reserve the
+    # rest of the section's work needs, and a wave is as slow as its slowest call.
+    # That is the shape reported on one large section in #2568: the guard stopped
+    # the pass with under a minute left and the invocation was then killed on its
+    # timeout, losing every score. The high-water mark is the rule
+    # ``lambda_deadline.attempt_cannot_finish`` already follows for the same reason:
+    # the dispatch that matters is the next one, and the best evidence of what it
+    # costs is what this section's dispatches have cost so far. The first dispatch
+    # has nothing measured and keeps the flat price.
     sliced_results: list[dict[str, Any]] = []
+    slowest_dispatch = 0.0
+
+    def _dispatch_price() -> float:
+        return max(_ESTIMATED_MODEL_CALL_SECONDS, slowest_dispatch)
+
     if not chunks:
         pass
     elif max_concurrent_batches <= 1 or len(chunks) == 1:
         for idx, chunk in enumerate(chunks):
-            if not _deadline_allows(deadline_epoch, _ESTIMATED_MODEL_CALL_SECONDS):
+            if not _deadline_allows(deadline_epoch, _dispatch_price()):
                 split_stats["deadline_reached"] = True
                 logger.warning(
                     "assess_results_batched: stopping before batch %d/%d — the "
@@ -2877,12 +2895,16 @@ def assess_results_batched(
                     sum(len(c) for c in chunks[idx:]),
                 )
                 break
+            dispatch_started = time.time()
             sliced_results.append(_assess_chunk(chunk, split_stats))
+            slowest_dispatch = max(slowest_dispatch, time.time() - dispatch_started)
     else:
         # Warm the cache with batch 0 (writes directly to shared stats).
-        warmed = _deadline_allows(deadline_epoch, _ESTIMATED_MODEL_CALL_SECONDS)
+        warmed = _deadline_allows(deadline_epoch, _dispatch_price())
         if warmed:
+            dispatch_started = time.time()
             sliced_results.append(_assess_chunk(chunks[0], split_stats))
+            slowest_dispatch = max(slowest_dispatch, time.time() - dispatch_started)
         else:
             # No time even for the cache-warming batch. Score nothing rather than
             # be killed: `scored_rows == 0` is an error-severity coverage issue at
@@ -2991,9 +3013,7 @@ def assess_results_batched(
                     )
                     dispatched = len(rest)
                 while dispatched < len(rest):
-                    if not _deadline_allows(
-                        deadline_epoch, _ESTIMATED_MODEL_CALL_SECONDS
-                    ):
+                    if not _deadline_allows(deadline_epoch, _dispatch_price()):
                         split_stats["deadline_reached"] = True
                         logger.warning(
                             "assess_results_batched: stopping the fan-out after %d "
@@ -3010,8 +3030,12 @@ def assess_results_batched(
                     wave = slice(dispatched, dispatched + workers)
                     # map preserves input order → results stay index-aligned, so
                     # what a stop leaves out is always a TRAILING suffix.
+                    dispatch_started = time.time()
                     sliced_results.extend(
                         pool.map(_assess_chunk, rest[wave], per_chunk_stats[wave])
+                    )
+                    slowest_dispatch = max(
+                        slowest_dispatch, time.time() - dispatch_started
                     )
                     dispatched += len(rest[wave])
             # Only the dispatched prefix ran; the rest hold untouched zero-valued

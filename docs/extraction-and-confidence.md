@@ -1739,6 +1739,20 @@ extraction:
 > confidence input so the pass *succeeds* rather than degrading is still open as
 > part of #901.
 >
+> **Running out of time degrades the same way.** On a section with a very large
+> extraction the confidence pass can need longer than the Assessment function's
+> 900 s. The pass stops starting new confidence calls when the next one would not
+> fit, pricing each one at the slowest call this section has made so far, and keeps
+> the rows it scored (the unscored rows are reported as `assessment_incomplete`). If
+> a call already in flight would still run the function into its timeout, the
+> function stops waiting 45 s before the timeout (the pass's own deadline is set to
+> that moment, so a pass that stops itself finishes first), discards the partial
+> scores, and
+> records `assessment_failed_confidence_unavailable` with a remedy naming the time
+> limit; if the function is killed anyway, the state machine records the same issue
+> and does not retry. In each case the document succeeds with its extraction
+> ([#2568](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2568)).
+>
 > **Operators: this is also a CloudWatch signal.** Because a degraded section no
 > longer fails its document, a *systemic* confidence failure — a confidence model
 > whose input limit every section exceeds, a revoked `bedrock:InvokeModel` grant, a

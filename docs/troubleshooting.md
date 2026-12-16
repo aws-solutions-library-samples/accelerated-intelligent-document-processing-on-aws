@@ -190,6 +190,18 @@ which shards the confidence pass. Automatically re-batching an oversized confide
 input so the pass succeeds rather than degrades remains open as part of
 [#901](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/901).
 
+**The Assessment step runs out of time on a large section.** The confidence pass for
+a section with a very long list can take longer than the Assessment function's
+900 s. The document still succeeds with its extraction. When the pass stopped
+dispatching in time, the scores it made are kept and the unscored rows are reported
+as `assessment_incomplete`. When it could not finish at all, the section gets
+`assessment_failed_confidence_unavailable` with a root cause of `AssessmentTimedOut`
+and no confidence scores, and the step is not retried, because a retry would take
+as long. To get confidence back, use a faster confidence model, raise
+`extraction.agentic.max_concurrent_batches` so more confidence batches run at once,
+or split the section. The confidence-model usage of a pass that did not finish is not
+included in the document's cost figures.
+
 **The same issue with a decision model.** With `extraction.confidence.method:
 decision_model`, `assessment_failed_confidence_unavailable` records a call the
 decision model refused or could not answer. A refusal is not retried, and the
