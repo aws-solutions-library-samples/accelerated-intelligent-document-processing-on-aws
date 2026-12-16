@@ -1,0 +1,333 @@
+{
+  "cases" : [ {
+    "name" : "text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/mixed.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "is_null" : false,
+          "as_number" : null,
+          "as_string" : "N/A"
+        } ],
+        "in_2" : {
+          "as_boolean" : true
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "na-or-over-ten matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "is_null" : false,
+            "as_number" : null,
+            "as_string" : "N/A"
+          } ],
+          "in_2" : {
+            "as_boolean" : true
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "na-or-over-ten matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "number",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/mixed.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "is_null" : false,
+          "as_number" : 11,
+          "as_string" : null
+        } ],
+        "in_2" : {
+          "as_boolean" : true
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "na-or-over-ten matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "is_null" : false,
+            "as_number" : 11,
+            "as_string" : null
+          } ],
+          "in_2" : {
+            "as_boolean" : true
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "na-or-over-ten matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "numeric-text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/mixed.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "is_null" : false,
+          "as_number" : 11,
+          "as_string" : "11"
+        } ],
+        "in_2" : {
+          "as_boolean" : true
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "na-or-over-ten matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "is_null" : false,
+            "as_number" : 11,
+            "as_string" : "11"
+          } ],
+          "in_2" : {
+            "as_boolean" : true
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "na-or-over-ten matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "neither",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/mixed.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "is_null" : false,
+          "as_number" : 5,
+          "as_string" : null
+        }, {
+          "is_null" : false,
+          "as_number" : null,
+          "as_string" : "x"
+        } ],
+        "in_2" : {
+          "as_boolean" : true
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "is_null" : false,
+            "as_number" : 5,
+            "as_string" : null
+          }, {
+            "is_null" : false,
+            "as_number" : null,
+            "as_string" : "x"
+          } ],
+          "in_2" : {
+            "as_boolean" : true
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "booleans-are-not-ordered",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/mixed.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ ],
+        "in_2" : {
+          "as_boolean" : true
+        }
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ ],
+          "in_2" : {
+            "as_boolean" : true
+          }
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  } ]
+}
