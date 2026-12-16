@@ -63,6 +63,6 @@ def test_every_preset_left_out_still_exists_and_has_its_managed_copies():
             assert (
                 REPO / "config_library" / pattern / preset / "config.yaml"
             ).is_file()
-            for profile in profiles.replace(" and ", ", ").split(", "):
+            for profile in profiles:
                 managed = REPO / "config_library" / "managed_config" / profile
                 assert (managed / "config.yaml").is_file(), profile

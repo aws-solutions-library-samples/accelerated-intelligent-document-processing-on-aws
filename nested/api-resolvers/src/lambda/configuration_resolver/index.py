@@ -1156,8 +1156,9 @@ def handle_get_configuration(manager, version: str):
 PRESETS_DEPLOYED_AS_MANAGED_PROFILES = {
     "unified": {
         "lending-package-sample": (
-            "lending-package-pipeline, lending-package-bda and "
-            "lending-package-textract-insights"
+            "lending-package-pipeline",
+            "lending-package-bda",
+            "lending-package-textract-insights",
         ),
     },
 }
