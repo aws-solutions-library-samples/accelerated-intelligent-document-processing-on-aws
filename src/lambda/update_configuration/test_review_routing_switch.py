@@ -232,6 +232,8 @@ def test_marking_for_sync_needs_a_linked_project_and_never_fails_the_deployment(
     assert [c["$id"] for c in manager.get_configuration("Config", "bp").classes] == [
         "A"
     ]
+    monkeypatch.setattr(index, "_blueprint_classes_changed", lambda *a: 1 / 0)
+    deploy(two)  # nor does a failure deciding whether to mark it
 
 
 def _switch(manager, name: str) -> bool:
