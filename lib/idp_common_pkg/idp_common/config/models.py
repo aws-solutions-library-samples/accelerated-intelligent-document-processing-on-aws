@@ -5949,9 +5949,10 @@ class IDPConfig(BaseModel):
 
     use_aws_blueprints: bool = Field(
         default=False,
-        description="Blueprint mode: hand OCR, splitting, classification and "
-        "extraction to an AWS managed blueprint service (blueprint_service), which "
-        "runs a project of blueprints built from this profile's classes. When false "
+        description="Blueprint mode: run documents on Amazon Bedrock Data Automation "
+        "or Amazon Textract Insights (blueprint_service), which does OCR, splitting, "
+        "classification and extraction in one step with a project of blueprints "
+        "built from this profile's classes. When false "
         "(default), the step-by-step Pipeline mode runs, with configurable OCR, "
         "classification, extraction and assessment stages. Read from use_bda in "
         "configurations written before the rename.",
