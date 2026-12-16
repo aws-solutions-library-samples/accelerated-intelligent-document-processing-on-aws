@@ -2204,7 +2204,10 @@ Assessment Lambda detects it and **skips its own inference** (a cheap
 pass-through) — so no duplicate assessment cost and no state-machine change. When
 `extraction.confidence.enabled: false`, confidence scoring is skipped everywhere. The document status
 remains `EXTRACTING` while in-shard assessment runs (it *is* part of the extraction
-step).
+step). On the Distributed Map runtime the status is written by the `plan` mode of
+`sfn_runtime_handler`, once per section and only when it returns `shard_mode: true`,
+because a sharded section never reaches the extraction handler that sets it on the
+single-request path; a single-pass plan leaves the status to that handler.
 
 **List alignment guarantee.** Downstream consumers index
 `explainability_info[0][field][i]` against `inference_result[field][i]`, but an
