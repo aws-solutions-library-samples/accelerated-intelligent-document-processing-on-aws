@@ -211,6 +211,27 @@ class TestHandler:
         )
         mock_s3.put_object.assert_not_called()
 
+    def test_a_routing_rerun_is_recorded_without_finalizing_the_job(
+        self, mock_s3, job_svc
+    ):
+        """QUEUED (a routing rule runs the document again) is not terminal either:
+        the run that follows reaches this handler with the file's final status."""
+        from index import handler
+
+        job_svc.update_file_status.return_value = {"b.pdf": "QUEUED"}
+        event = make_event("jobs/test-uuid/b.pdf")
+        event["detail"]["output"] = json.dumps(
+            {"document": {"status": "QUEUED"}, "rerun": {"start_at": "extraction"}}
+        )
+
+        response = handler(event, None)
+
+        assert response == {"statusCode": 200, "body": "Job still processing"}
+        job_svc.update_file_status.assert_called_once_with(
+            "test-uuid", "b.pdf", Status.QUEUED
+        )
+        mock_s3.put_object.assert_not_called()
+
     def test_review_hold_for_a_missing_job_is_not_found(self, mock_s3, job_svc):
         """A review hold on a job that no longer exists answers 404, not 200."""
         from index import handler

@@ -10196,7 +10196,32 @@ Resources:
           # Document history entries (run_finished, review finalize) are written
           # to the tracking table (Crud grant below).
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
+          # A routing rule's run_from outcome ends a run so the document runs
+          # again: the tracker queues that run once the old one has ended
+          # (idp_common.run_plan.routing_rerun).
+          QUEUE_URL: !Ref DocumentQueue
+          # The profile that run names is checked at the revision it will be
+          # pinned to, whose body is in the Configuration bucket.
+          CONFIGURATION_BUCKET: !Ref ConfigurationBucket
       Policies:
+        # The run a routing rule's run_from outcome asks for, on the document
+        # queue (QUEUE_URL above). The queue's key is in the KMS grant below.
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt DocumentQueue.QueueName
+        # Pinned revision bodies, for the check of that profile. Same grant the
+        # queue processor carries.
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}/config_revisions/*"
+            # ListBucket scoped to the revisions prefix. Without it S3 answers a
+            # missing body with 403 AccessDenied instead of 404 (#878).
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${ConfigurationBucket}"
+              Condition:
+                StringLike:
+                  s3:prefix: config_revisions/*
         # Review queues: item activation and finalize writes (HITLTable).
         - Statement:
             - Effect: Allow

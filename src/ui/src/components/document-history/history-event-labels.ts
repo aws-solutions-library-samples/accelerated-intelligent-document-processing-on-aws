@@ -180,6 +180,12 @@ export const historyEventMessageByCode = defineMessages({
     defaultMessage: 'Processing run finished',
     description: "Event in a document's history: a processing run of the document ended (successfully or not).",
   },
+  rerun_by_routing: {
+    id: 'documentHistory.event.rerunByRouting',
+    defaultMessage: 'Run again by a routing rule',
+    description:
+      "Event in a document's history: a routing rule ended the document's run and processed it again from a step, under another configuration profile.",
+  },
   reprocessed: {
     id: 'documentHistory.event.reprocessed',
     defaultMessage: 'Reprocessed',

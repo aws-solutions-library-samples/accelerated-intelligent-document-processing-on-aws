@@ -234,7 +234,7 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:PutObject`
   * `logs:*`
 
-* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues or ends as rejected):
+* **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues, ends as rejected, or ends so a routing rule's `run_from` action runs it again under another profile):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:Query` on `HITLTable` and its indexes (only on a stack that has one): the document's review item, the queue definitions, the item of a document it places and its history. No delete
   * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row), and `dynamodb:PutItem` on it for the document history entries it records (see **Document history writers** below)
   * SAM `DynamoDBReadPolicy` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix (the configuration at the revision the document is pinned to). No write
@@ -253,6 +253,12 @@ The solution creates various IAM roles to run different components of the system
   * `kms:Encrypt`, `kms:Decrypt`, `kms:ReEncrypt*`, `kms:GenerateDataKey*`, `kms:DescribeKey` on the customer-managed key
   * `cloudwatch:PutMetricData`, limited to the stack's namespace
   * `logs:CreateLogStream`, `logs:PutLogEvents`
+
+* **Workflow Tracker Role** (the Lambda that records a run of the state machine when it ends). Among its grants:
+  * `sqs:SendMessage` on the DocumentQueue: the run a routing rule's `run_from` action asks for, queued once the run that asked for it has ended (see [Review Routing](./review-routing.md#outcomes))
+  * SAM `DynamoDBCrudPolicy` on the Tracking table and the Concurrency table, and `dynamodb:GetItem`, `Query`, `Scan` on the Configuration table
+  * `s3:GetObject` on `config_revisions/*` in the Configuration bucket, and `s3:ListBucket` limited to that prefix: the profile a `run_from` outcome names is checked at the revision the run will be pinned to
+  * `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion` on the Output bucket, which also clear the outputs the queued run produces again
 
 * **Textract Insights OCR Project Role** (custom resource Lambda managing the stack-scoped OCR project for the `textract-insights` OCR backend; commercial partition only):
   * `textract:CreateProject`, `textract:GetProject`, `textract:UpdateProject`, `textract:DeleteProject` on the account and Region's Textract `project/*`

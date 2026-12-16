@@ -79,7 +79,9 @@ class _Documents:
         self.rows[document.input_key] = document
         return document
 
-    def get_document(self, key, *, with_policy_rule_validation=False):
+    def get_document(
+        self, key, *, with_policy_rule_validation=False, consistent_read=False
+    ):
         # The service asks for the stored policy result; see TestThePolicyResult.
         self.asked_for_policy_result.append(with_policy_rule_validation)
         self.reads.append(key)

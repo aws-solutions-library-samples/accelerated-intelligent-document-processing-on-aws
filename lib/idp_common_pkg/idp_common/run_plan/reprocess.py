@@ -50,13 +50,12 @@ from idp_common.config_scope import scope_allows
 from idp_common.document_versions import delete_current_output_objects
 from idp_common.dynamodb.service import (
     REVIEW_HISTORY_ATTRIBUTE,
-    REVIEW_RESULTS_ATTRIBUTE,
 )
 from idp_common.models import Document, Status, attributes_dropped_issue
 from idp_common.review_queues.exceptions import ReviewConflict
 from idp_common.review_queues.statuses import is_review_finished
 
-from .clearing import clear_for_start
+from .clearing import requeue_for_later_start
 from .eligibility import (
     OTHER_PROFILE_BEGINNING_ONLY,
     OUTPUT_MISSING,
@@ -1455,39 +1454,22 @@ class ReprocessService:
 
     def _start_later(self, document: Any, answer: Eligibility, pins: _Pins) -> Any:
         """Clear the outputs of the start step and later, and update the row."""
-        document.input_bucket = self._input_bucket
-        document.output_bucket = self._output_bucket
-        removed = clear_for_start(
+        return requeue_for_later_start(
             document,
             answer.start,
             sections=answer.sections,
+            document_service=self._documents,
             s3=self._s3,
+            input_bucket=self._input_bucket,
             output_bucket=self._output_bucket,
+            # The document's own profile, or the one a later start under another
+            # profile was assigned (``_pins_for``).
+            version=pins.version,
+            revision=pins.revision,
+            source=pins.source,
+            mapping_prefix=pins.mapping_prefix,
             before_delete=lambda uri: self._carry_edits(document.input_key, [uri]),
         )
-        document.status = Status.QUEUED
-        document.start_time = None
-        document.completion_time = None
-        document.workflow_execution_arn = None
-        # The document's own profile, or the one a later start under another
-        # profile was assigned (``_pins_for``).
-        document.config_version = pins.version
-        document.config_revision = pins.revision
-        document.config_source = pins.source
-        document.config_mapping_prefix = pins.mapping_prefix
-        # A reprocess, a Send back included, starts a new processing: the review
-        # results of the last one are no longer the document's (#1980). The
-        # results themselves stay with their review items.
-        had_results = bool(document.review_results)
-        document.review_results = []
-        self._documents.update_document(document)
-        if had_results:
-            removed = [*removed, REVIEW_RESULTS_ATTRIBUTE]
-        if removed:
-            # `update_document` sets attributes and removes none, so what was
-            # cleared would stay on the row.
-            self._documents.remove_attributes(document.input_key, removed)
-        return document
 
     # ----- reporting ----------------------------------------------------------
 

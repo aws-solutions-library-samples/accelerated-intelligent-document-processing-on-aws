@@ -358,3 +358,92 @@ class TestFailures:
 
         with pytest.raises(ValueError, match="not a table"):
             _run(review_env, document(section(review_env, "1")), decide=broken)
+
+
+class TestARerun:
+    """A run_from outcome: the rerun block the state machine puts in the output."""
+
+    def _decide_rerun(self, calls):
+        from idp_common.review_queues.models import RoutedBy
+
+        def decide(doc, cfg, **kwargs):
+            calls.append(kwargs)
+            return RoutingDecision(
+                decision="rerun",
+                reason="rule",
+                rule_id="rescan",
+                start_at="extraction",
+                profile="careful",
+                routed_by=RoutedBy(
+                    table_id="review-routing",
+                    rule_id="rescan",
+                    inputs={'field_value("Invoice:Vendor","any")': '["ACME watch"]'},
+                    start_at="extraction",
+                    to_profile="careful",
+                ),
+            )
+
+        return decide
+
+    def test_the_answer_carries_the_request_and_the_log_does_not(
+        self, review_env, caplog
+    ):
+        calls = []
+        doc = document(section(review_env, "1"))
+
+        with caplog.at_level(logging.INFO):
+            response, _ = _run(
+                review_env, doc, {"runPlan": PLAN}, decide=self._decide_rerun(calls)
+            )
+
+        assert set(response) == RESPONSE_KEYS | {"rerun"}
+        assert response["decision"] == "rerun"
+        assert response["rerun"] == {
+            "start_at": "extraction",
+            "profile": "careful",
+            "routed_by": {
+                "table_id": "review-routing",
+                "rule_id": "rescan",
+                "rule_label": "",
+                "profile": "",
+                "outcome_queue": "",
+                "placed_queue": "",
+                "fallback_reason": "",
+                "inputs": {'field_value("Invoice:Vendor","any")': '["ACME watch"]'},
+                "evaluated_at": "",
+                "reason": "",
+                "reason_template": "",
+                "reason_source": "",
+                "policy_failures": [],
+                "policy_failure_count": 0,
+                "start_at": "extraction",
+                "to_profile": "careful",
+            },
+        }
+        # The values the routing rule read are not logged.
+        logged = [record.getMessage() for record in caplog.records]
+        assert [m for m in logged if m.startswith("Response: ")]
+        assert not [m for m in logged if "ACME watch" in m]
+
+    def test_the_profile_check_reads_the_configuration_only_when_asked(
+        self, review_env, monkeypatch
+    ):
+        calls = []
+        built = []
+        doc = document(section(review_env, "1"))
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: built.append(1) or MagicMock(),
+        )
+        monkeypatch.setattr(
+            routing_index,
+            "rerun_check",
+            lambda document, manager: lambda start_at, profile: f"{start_at}>{profile}",
+        )
+
+        _run(review_env, doc, {"runPlan": PLAN}, decide=self._decide_rerun(calls))
+        (kwargs,) = calls
+        assert built == []
+
+        assert kwargs["rerun_check"]("extraction", "careful") == "extraction>careful"
+        assert built == [1]

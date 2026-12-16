@@ -4,11 +4,15 @@
 """The routing step: where a document goes after policy rule validation.
 
 A thin handler over ``idp_common.review_queues.routing_step.decide``. It answers
-``hold`` (the document was placed in a review queue), ``continue`` or
-``rejected``, which the state machine's ``CheckRoutingDecision`` reads.
+``hold`` (the document was placed in a review queue), ``continue``, ``rejected``
+or ``rerun`` (a routing rule runs the document again from a step under another
+profile), which the state machine's ``CheckRoutingDecision`` reads.
 
 Event: ``{execution_arn, document, execution_input}``.
-Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``.
+Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``, and for
+``rerun`` also ``rerun: {start_at, profile, routed_by}``, which the state machine
+puts in the execution output for the workflow tracker
+(``idp_common.run_plan.routing_rerun``).
 """
 
 import json
@@ -20,8 +24,9 @@ from idp_common import utils
 from idp_common.config import get_config
 from idp_common.docs_service import create_document_service
 from idp_common.models import Document
-from idp_common.review_queues.routing_step import decide
+from idp_common.review_queues.routing_step import RERUN, decide
 from idp_common.review_queues.store import create_review_store
+from idp_common.run_plan.routing_rerun import OUTPUT_KEY, rerun_check
 from idp_common.utils.transient_errors import raise_if_transient
 
 logger = logging.getLogger()
@@ -44,6 +49,20 @@ def processing_mode(execution_input):
     # `use_bda` first: the field CheckProcessingMode reads in this release.
     flag = wrapper.get("use_bda", wrapper.get("use_aws_blueprints"))
     return "bda" if flag is True else "pipeline"
+
+
+def _rerun_check(document):
+    """``check(start_at, profile)`` for a run_from outcome, built on first use."""
+    built = {}
+
+    def check(start_at, profile):
+        if "check" not in built:
+            from idp_common.config.configuration_manager import ConfigurationManager
+
+            built["check"] = rerun_check(document, ConfigurationManager())
+        return built["check"](start_at, profile)
+
+    return check
 
 
 def handler(event, context):
@@ -84,6 +103,7 @@ def _handle(event, context):
         store=_REVIEW_STORE,
         document_service=create_document_service(),
         output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
+        rerun_check=_rerun_check(document),
     )
 
     try:
@@ -102,5 +122,17 @@ def _handle(event, context):
         "cycle_id": decision.cycle_id,
         "rule_id": decision.rule_id,
     }
+    # Logged before the rerun block is added: its routing record holds the
+    # values the routing rule read, which can be extracted values.
     logger.info(f"Response: {json.dumps(response, default=str)}")
+    if decision.decision == RERUN:
+        response[OUTPUT_KEY] = {
+            "start_at": decision.start_at,
+            "profile": decision.profile,
+            "routed_by": (
+                decision.routed_by.model_dump(mode="json", exclude_none=True)
+                if decision.routed_by is not None
+                else {}
+            ),
+        }
     return response
