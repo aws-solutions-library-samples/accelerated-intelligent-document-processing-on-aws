@@ -73,3 +73,15 @@ def test_every_ui_spelling_means_the_same_service_to_the_backend(service):
 def test_every_backend_spelling_is_one_the_ui_accepts(spelling):
     accepted = set().union(*_ui_synonyms().values())
     assert spelling in accepted
+
+
+@pytest.mark.unit
+def test_a_misspelled_service_reads_as_bda_and_is_logged(caplog):
+    with caplog.at_level("WARNING"):
+        assert normalize_backend("textract-insight") == BACKEND_BDA
+    assert "textract-insight" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert normalize_backend("bda") == BACKEND_BDA
+        assert normalize_backend(None) == BACKEND_BDA
+    assert not caplog.text

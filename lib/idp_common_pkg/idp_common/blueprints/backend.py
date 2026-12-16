@@ -59,6 +59,11 @@ def normalize_backend(value: Any) -> str:
         v = value.strip().lower().replace("_", "-")
         if v in ("textract-insights", "textract"):
             return BACKEND_TEXTRACT_INSIGHTS
+        if v and v not in ("bedrock-data-automation", "bda", "bedrock"):
+            # A misspelling would otherwise run on BDA with nothing to say why.
+            logger.warning(
+                "Unrecognised blueprint service %r; using %s", value, BACKEND_BDA
+            )
     return BACKEND_BDA
 
 

@@ -11,7 +11,7 @@ The OCR service is designed to process PDF documents and extract text using mult
 
 ## OCR Backend Options
 
-The service supports four OCR backends, each with different capabilities and use cases:
+The service supports these OCR backends, each with different capabilities and use cases:
 
 ### 1. Textract Backend (Default - Recommended for Assessment)
 - **Technology**: AWS Textract OCR service
@@ -82,7 +82,7 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 > identity/absent, or when `original_image_size` is unavailable (falls back to
 > treating corners as already page-normalized).
 
-### Textract Insights Backend (`backend: "textract-insights"`)
+### 3. Textract Insights Backend (`backend: "textract-insights"`)
 - **Technology**: Amazon Textract Insights standard ("extraction") output, through a stack-scoped project that holds no blueprints (`textract_insights_ocr.py`).
 - **Confidence Data**: ✅ Line- and word-level confidence and bounding boxes.
 - **Text**: page Markdown with tables and layout.
@@ -91,7 +91,7 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 - **Metering**: `OCR/textract-insights/documents-extraction`, one page per page.
 - **Requires**: botocore 1.44.8 or later (the OCR function's container image installs a current SDK).
 
-### 3. Bedrock Backend (LLM-based OCR, incl. LambdaHook)
+### 4. Bedrock Backend (LLM-based OCR, incl. LambdaHook)
 - **Technology**: Amazon Bedrock LLMs (Claude, Nova) for text extraction, or a custom `LambdaHook` (`model_id: "LambdaHook"`) that proxies to any inference provider.
 - **Confidence Data**:
   - Plain Bedrock LLM OCR: ❌ No confidence data (displays "No confidence data available from LLM OCR").
@@ -100,7 +100,7 @@ format (PAGE/LINE/WORD blocks), so it flows through the same
 - **Assessment Quality**: ❌ for plain LLM OCR; ⭐⭐⭐ when a LambdaHook supplies `textractBlocks` confidence.
 - **Use Cases**: Challenging documents where traditional OCR fails; integrating external OCR providers via the LambdaHook feature.
 
-### 4. None Backend (Image-only)
+### 5. None Backend (Image-only)
 - **Technology**: No OCR processing
 - **Confidence Data**: ❌ No confidence data (displays "No OCR performed")
 - **Features**: Image extraction and storage only

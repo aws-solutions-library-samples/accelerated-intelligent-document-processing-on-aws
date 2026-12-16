@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """``syncBlueprints`` is the current name of ``syncBdaIdp``, and the two are one operation.
 
-Blueprint mode (formerly Blueprint mode) runs on Amazon Bedrock Data Automation or Amazon
+Blueprint mode (formerly BDA mode) runs on Amazon Bedrock Data Automation or Amazon
 Textract Insights, so the web UI sends the sync under the service-neutral name, while
 ``syncBdaIdp`` stays for existing clients. Both must reach the same resolver with the
 same arguments, response type and groups: an alias that admitted another group, took
