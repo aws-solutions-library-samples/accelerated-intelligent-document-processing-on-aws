@@ -396,11 +396,10 @@ class TestProfileAndRevision:
         def answer(start, **request):
             return _check(document, start, context=context, **request)
 
-        # Another profile: the beginning only.
+        # Another profile of the same mode, with no hook: any step (see
+        # TestAnotherProfile for the refusals).
         assert answer("beginning", version="claims").ok
-        assert answer("extraction", version="claims").code == (
-            "OTHER_PROFILE_BEGINNING_ONLY"
-        )
+        assert answer("extraction", version="claims").ok
         # Another revision of the same profile, with no hook: any step.
         assert answer("extraction", revision=4).ok
         assert answer("extraction", version=PROFILE, revision=4).ok
@@ -446,6 +445,149 @@ class TestProfileAndRevision:
         document = _document(config_revision=None)
 
         assert _check(document, "extraction", context=_context(document)).ok
+
+
+def _profiles_context(document, profiles, *, document_mode=PIPELINE):
+    """A context that knows profiles by name.
+
+    ``profiles`` maps a name to ``(mode, has_hook, published_revision)``; a name
+    it lacks cannot be read. The document's own profile has ``document_mode``.
+    """
+    asked = []
+
+    def mode_for(profile, revision):
+        asked.append((profile, revision))
+        if profile == PROFILE:
+            return ProcessingMode(document_mode, None, dict(_POLICIES), False)
+        if profile not in profiles:
+            return ProcessingMode(PIPELINE, None, None, False)
+        mode, with_hook, _ = profiles[profile]
+        config = dict(_POLICIES)
+        if with_hook:
+            config["preprocessing"] = {"enabled": True, "arn": "arn:hook"}
+        return ProcessingMode(mode, None, config, False)
+
+    def published(profile):
+        if profile == PROFILE:
+            return 3
+        return profiles[profile][2] if profile in profiles else None
+
+    context = EligibilityContext(
+        load_document=lambda key: document,
+        mode_for=mode_for,
+        published_revision=published,
+    )
+    return context, asked
+
+
+class TestAnotherProfile:
+    """A later start under another profile: the same mode, and no preprocessing hook."""
+
+    _PROFILES = {
+        "careful": (PIPELINE, False, 7),
+        "redacting": (PIPELINE, True, 2),
+        "blueprints": (BDA, False, 1),
+    }
+
+    @pytest.mark.parametrize("kind", [RunKind.REPROCESS, RunKind.ROUTING_RERUN])
+    @pytest.mark.parametrize(
+        "start",
+        ["classification", "extraction", "assessment", "policy_rule_validation"],
+    )
+    def test_a_profile_of_the_same_mode_can_start_later(self, kind, start):
+        document = _document()
+        context, asked = _profiles_context(document, self._PROFILES)
+
+        answer = _check(document, start, context=context, version="careful", kind=kind)
+
+        assert answer.ok, answer
+        assert answer.start == start
+        # Judged at the revision the run is pinned to: careful's published one.
+        assert ("careful", 7) in asked
+
+    def test_a_named_revision_is_the_one_judged(self):
+        document = _document()
+        context, asked = _profiles_context(document, self._PROFILES)
+
+        assert _check(
+            document, "extraction", context=context, version="careful", revision=4
+        ).ok
+        assert ("careful", 4) in asked
+
+    def test_a_profile_with_a_preprocessing_hook_is_refused(self):
+        document = _document()
+        context, _ = _profiles_context(document, self._PROFILES)
+
+        answer = _check(document, "extraction", context=context, version="redacting")
+
+        assert answer.code == "REVISION_HAS_PREPROCESSING_HOOK"
+        assert answer.message == (
+            "Revision r2 of 'redacting' has a preprocessing hook, which a run "
+            "starting at extraction would skip. Start at the beginning."
+        )
+
+    def test_a_profile_of_the_other_mode_is_refused(self):
+        document = _document()
+        context, _ = _profiles_context(document, self._PROFILES)
+
+        answer = _check(
+            document, "policy_rule_validation", context=context, version="blueprints"
+        )
+
+        assert answer.code == "REVISION_CHANGES_MODE"
+        assert answer.message == (
+            "Revision r1 of 'blueprints' processes in Blueprint mode, and the "
+            "document was processed in Pipeline mode. Start at the beginning."
+        )
+
+    def test_two_blueprint_profiles_can_start_at_policy_rule_validation(self):
+        document = _document()
+        profiles = {"other-blueprints": (BDA, False, None)}
+        context, _ = _profiles_context(document, profiles, document_mode=BDA)
+
+        answer = _check(
+            document,
+            "policy_rule_validation",
+            context=context,
+            version="other-blueprints",
+        )
+
+        assert answer.ok, answer
+
+    def test_a_profile_that_cannot_be_read_is_refused(self):
+        document = _document()
+        context, _ = _profiles_context(document, self._PROFILES)
+
+        answer = _check(document, "extraction", context=context, version="gone")
+
+        assert answer.code == "OTHER_PROFILE_BEGINNING_ONLY"
+        assert answer.message == (
+            "The profile 'gone' could not be read, so a run starting at extraction "
+            "under it cannot be checked. Start at the beginning."
+        )
+
+    def test_the_beginning_under_any_profile_is_not_checked(self):
+        document = _document()
+        context, asked = _profiles_context(document, self._PROFILES)
+
+        for profile in ("redacting", "blueprints", "gone"):
+            assert _check(document, context=context, version=profile).ok
+        assert [profile for profile, _ in asked] == [PROFILE] * 3
+
+    def test_a_run_that_keeps_its_configuration_is_not_checked(self):
+        """Saved edits keep the document's profile whatever the request names."""
+        document = _document()
+        context, _ = _profiles_context(document, self._PROFILES)
+
+        answer = _check(
+            document,
+            "extraction",
+            context=context,
+            version="redacting",
+            kind=RunKind.SAVED_EDITS,
+        )
+
+        assert answer.ok
 
 
 class TestResume:

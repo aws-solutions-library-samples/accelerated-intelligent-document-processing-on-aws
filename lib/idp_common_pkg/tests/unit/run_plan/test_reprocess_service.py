@@ -1639,16 +1639,117 @@ class TestTheRevisionOfALaterStart:
 
         assert (outcome.status, outcome.reason) == (REFUSED, "REVISION_CHANGES_MODE")
 
-    def test_another_profile_starts_at_the_beginning_only(self, harness):
-        harness.manager = _Manager()
+    def test_another_profile_of_the_same_mode_starts_later(self, harness):
+        harness.manager = _Manager(published={"other": 9})
+        document = harness.documents.add(_document(profile="tenant-a"))
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], start="extraction", version="other"
+        )
+
+        assert (outcome.status, outcome.start_step) == (QUEUED, "extraction")
+        # Kept, not recreated: the row and the OCR output stay.
+        assert harness.created() == []
+        assert document.pages and all(
+            p.parsed_text_uri for p in document.pages.values()
+        )
+        assert all(s.extraction_result_uri is None for s in document.sections)
+        assert (
+            document.config_version,
+            document.config_revision,
+            document.config_source,
+        ) == ("other", 9, "explicit-request")
+        # Judged at the revision the run is pinned to.
+        assert ("other", 9) in harness.manager.config_reads
+        assert harness.queue.plan().start == "extraction"
+
+    def test_another_profile_with_a_hook_or_the_other_mode_is_refused(self, harness):
+        harness.manager = _Manager(
+            hooks={("hooked", 2)},
+            bda={("blueprints", 4)},
+            published={"hooked": 2, "blueprints": 4},
+        )
         harness.documents.add(_document(profile="tenant-a"))
 
-        (later,) = harness.service.reprocess([KEY], start="extraction", version="other")
-        (beginning,) = harness.service.reprocess([KEY], version="other")
+        (hooked,) = harness.service.reprocess(
+            [KEY], start="extraction", version="hooked"
+        )
+        (other_mode,) = harness.service.reprocess(
+            [KEY], start="policy_rule_validation", version="blueprints"
+        )
 
-        assert (later.status, later.reason) == (REFUSED, "OTHER_PROFILE_BEGINNING_ONLY")
-        assert beginning.status == QUEUED
-        assert harness.created() == [(KEY, "other", "explicit-request")]
+        assert (hooked.status, hooked.reason) == (
+            REFUSED,
+            "REVISION_HAS_PREPROCESSING_HOOK",
+        )
+        assert (other_mode.status, other_mode.reason) == (
+            REFUSED,
+            "REVISION_CHANGES_MODE",
+        )
+        assert harness.queue.sent == []
+
+    def test_another_profile_that_does_not_exist_is_refused(self, harness):
+        harness.manager = _Manager()
+        harness.manager.table.get_item.return_value = {}
+        harness.documents.add(_document(profile="tenant-a"))
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], start="extraction", version="gone"
+        )
+
+        assert (outcome.status, outcome.reason) == (REFUSED, "PROFILE_NOT_FOUND")
+        assert harness.queue.sent == []
+
+    def test_a_mapping_that_assigns_another_profile_refuses_a_later_start(
+        self, harness, monkeypatch
+    ):
+        """Eligibility checked the profile asked for, not the one the mapping wins with."""
+        harness.manager = _Manager()
+        document = harness.documents.add(_document(profile="tenant-a"))
+        harness.mappings(
+            monkeypatch,
+            {
+                "prefix": "acme/",
+                "configProfile": "mapped-profile",
+                "metadataPrecedence": "mapping",
+            },
+        )
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], start="extraction", version="chosen"
+        )
+
+        assert (outcome.status, outcome.reason) == (
+            REFUSED,
+            "OTHER_PROFILE_BEGINNING_ONLY",
+        )
+        assert "'mapped-profile'" in outcome.message
+        assert harness.queue.sent == []
+        assert document.config_version == "tenant-a"
+
+    def test_a_deferring_mapping_lets_the_named_profile_start_later(
+        self, harness, monkeypatch
+    ):
+        harness.manager = _Manager()
+        document = harness.documents.add(_document(profile="tenant-a"))
+        harness.mappings(
+            monkeypatch,
+            {
+                "prefix": "acme/",
+                "configProfile": "mapped-profile",
+                "metadataPrecedence": "metadata",
+            },
+        )
+
+        (outcome,) = harness.service.reprocess(
+            [KEY], start="extraction", version="chosen"
+        )
+
+        assert outcome.status == QUEUED
+        assert (document.config_version, document.config_mapping_prefix) == (
+            "chosen",
+            "acme/",
+        )
 
     def test_a_later_start_does_not_consult_the_prefix_mappings(
         self, harness, monkeypatch
@@ -2345,14 +2446,22 @@ class TestOptions:
             "OUTPUT_MISSING",
         )
 
-    def test_another_profile_leaves_only_the_beginning(self, harness):
+    def test_another_profile_of_the_same_mode_offers_every_step(self, harness):
         harness.manager = _Manager()
         harness.documents.add(_document())
 
         steps = self._by_id(harness.service.options([KEY], version="other")[0])
 
+        assert all(step["available"] for step in steps.values())
+
+    def test_another_profile_of_the_other_mode_leaves_only_the_beginning(self, harness):
+        harness.manager = _Manager(bda={("other", None)})
+        harness.documents.add(_document())
+
+        steps = self._by_id(harness.service.options([KEY], version="other")[0])
+
         assert [i for i, step in steps.items() if step["available"]] == ["beginning"]
-        assert steps["extraction"]["reason"] == "OTHER_PROFILE_BEGINNING_ONLY"
+        assert steps["extraction"]["reason"] == "REVISION_CHANGES_MODE"
 
     def test_a_document_being_processed_has_no_available_step(self, harness):
         harness.manager = _Manager()
