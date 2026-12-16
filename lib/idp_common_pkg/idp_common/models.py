@@ -247,6 +247,16 @@ class Page:
     ``None`` is not serialized, so documents written by older code — and page
     records that never had a boundary — round-trip unchanged."""
 
+    review_image_uri: Optional[str] = None
+    """The page image to show people reviewing the document, when it differs from
+    ``image_uri``, the image every pipeline step and model reads.
+
+    A pipeline hook sets it; the PII Anonymization extension's tokenize-and-restore
+    mode does, so that in its text-only mode models receive a placeholder at
+    ``image_uri`` while reviewers see the page with tokens drawn in place of the
+    values. Nothing in the pipeline reads it. ``None`` means show ``image_uri``,
+    and is not serialized, so older documents round-trip unchanged."""
+
 
 #: Marker left in place of elided text. It is a signal to the reader and, for
 #: ``__post_init__``, the evidence that a value it has to shorten has been through
@@ -1276,6 +1286,8 @@ class Document:
             # pages that genuinely produced no boundary signal — are unchanged.
             if page.document_boundary:
                 result["pages"][page_id]["document_boundary"] = page.document_boundary
+            if page.review_image_uri:
+                result["pages"][page_id]["review_image_uri"] = page.review_image_uri
 
         # Convert sections
         result["sections"] = []
@@ -1433,6 +1445,7 @@ class Document:
                 classification_reason=page_data.get("classification_reason"),
                 classification_candidates=page_data.get("classification_candidates"),
                 document_boundary=page_data.get("document_boundary"),
+                review_image_uri=page_data.get("review_image_uri") or None,
             )
 
         # Convert sections

@@ -178,3 +178,11 @@ def test_an_aliased_tokenizer_at_preprocessing_is_not_reported_as_replaced() -> 
     base = {"preprocessing": {"enabled": True, "arn": ARN + ":live", "featureId": "x"}}
     out = _profile(base)
     assert not any("preprocessing hook" in w for w in out["warnings"])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("mode", ["text_only", "masked"])
+def test_signatures_and_figures_are_detected_in_both_image_modes(mode) -> None:
+    config = _profile({"ocr": {"backend": "textract"}}, imageMode=mode)["config"]
+    names = {f["name"] for f in config["ocr"]["features"]}
+    assert {"LAYOUT", "SIGNATURES"} <= names

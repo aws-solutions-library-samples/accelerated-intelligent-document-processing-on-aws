@@ -222,21 +222,126 @@ def test_a_rerun_after_the_original_expired_reprotects_the_current_image(aws):
     assert listed.get("KeyCount", 0) == 0, "a protected image is not an original"
 
 
-def test_masked_mode_blacks_out_the_tokenized_words(aws):
+def _token_drawn(data: bytes, box) -> bool:
+    """Whether a normalised box of a page image is whited out with text drawn in it."""
+    with Image.open(io.BytesIO(data)) as image:
+        grey = image.convert("L")
+        w, h = grey.size
+        crop = grey.crop(
+            (int(box[0] * w), int(box[1] * h), int(box[2] * w), int(box[3] * h))
+        )
+        pixels = list(crop.tobytes())  # mode L: one byte per pixel
+    light = sum(p > 200 for p in pixels)
+    dark = sum(p < 100 for p in pixels)
+    return light > len(pixels) // 2 and dark > 0
+
+
+def test_masked_mode_draws_the_token_over_the_tokenized_words(aws):
     s3, vault, _ = aws
+    seeded = _jpeg(size=(1000, 500), color=(40, 40, 40))
     ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=seeded)
     clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
-    run_post_ocr(
+    out = run_post_ocr(
         {"document": ref, "argsMap": {"image_mode": "masked"}}, clients, BUCKETS
     )
     data = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/image.jpg")["Body"].read()
+    # The two words' boxes span Left 0 to 0.09, Top 0 to 0.02.
+    assert _token_drawn(data, (0.0, 0.0, 0.09, 0.02))
     with Image.open(io.BytesIO(data)) as image:
-        # The first word's box is at Left 0, Top 0, Width 0.04, Height 0.02.
-        grey = image.convert("L")
-        masked, clear = grey.getpixel((3, 1)), grey.getpixel((150, 80))
-        assert isinstance(masked, int) and isinstance(clear, int)
-        assert masked < 40
-        assert clear > 200
+        kept = image.convert("L").getpixel((800, 400))
+        assert isinstance(kept, int) and kept < 100, "the rest is kept"
+    assert "updatedDocument" not in out, "masked mode needs no review image"
+    assert not s3.list_objects_v2(
+        Bucket=OUTPUT, Prefix=f"{DOC}/pages/1/review-image.jpg"
+    ).get("KeyCount")
+
+
+def test_text_only_mode_shows_reviewers_the_tokenized_page(aws):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT,
+        Key=f"{DOC}/pages/1/image.jpg",
+        Body=_jpeg(size=(1000, 500), color=(40, 40, 40)),
+    )
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+
+    model_image = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/image.jpg")["Body"].read()
+    with Image.open(io.BytesIO(model_image)) as image:
+        assert len(set(image.convert("L").tobytes())) <= 3, "models get a placeholder"
+    review = f"s3://{OUTPUT}/{DOC}/pages/1/review-image.jpg"
+    assert _token_drawn(_read(s3, review)["Body"].read(), (0.0, 0.0, 0.09, 0.02))
+    page = out["updatedDocument"]["pages"]["1"]
+    assert page["review_image_uri"] == review
+    assert page["image_uri"].endswith("/pages/1/image.jpg"), "models still read this"
+
+
+def _with_unboxed_words(monkeypatch):
+    import pii_tokenize.service as service
+
+    real = service.tokenize_page
+
+    def unboxed(**kwargs):
+        result = real(**kwargs)
+        result.unboxed_words = 1
+        return result
+
+    monkeypatch.setattr(service, "tokenize_page", unboxed)
+
+
+def test_text_only_mode_skips_the_review_image_of_a_page_it_cannot_cover(
+    aws, monkeypatch
+):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=_jpeg(size=(1000, 500))
+    )
+    _with_unboxed_words(monkeypatch)
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+
+    assert out["reviewImagesSkipped"] == ["1"]
+    with pytest.raises(Exception):
+        s3.head_object(Bucket=OUTPUT, Key=f"{DOC}/pages/1/review-image.jpg")
+    model_image = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/image.jpg")["Body"].read()
+    with Image.open(io.BytesIO(model_image)) as image:
+        assert len(set(image.convert("L").tobytes())) <= 3, "still a placeholder"
+
+
+def test_masked_mode_refuses_a_page_it_cannot_cover(aws, monkeypatch):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=_jpeg(size=(1000, 500))
+    )
+    _with_unboxed_words(monkeypatch)
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    with pytest.raises(ValueError, match="no bounding box"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {"image_mode": "masked"}}, clients, BUCKETS
+        )
+
+
+def test_a_document_over_the_inline_limit_reports_its_review_images_unrecorded(
+    aws, monkeypatch
+):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=_jpeg(size=(1000, 500))
+    )
+    import pii_tokenize.service as service
+
+    monkeypatch.setattr(service, "MAX_INLINE_DOCUMENT_BYTES", 10)
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+
+    assert "updatedDocument" not in out, "the dispatcher would drop it silently"
+    assert "inline limit" in out["reviewImagesNotRecorded"]
+    assert _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/review-image.jpg")
 
 
 def test_postprocessing_writes_the_restored_result_to_the_restricted_bucket(aws):
@@ -490,6 +595,7 @@ def test_no_prior_version_of_a_rewritten_artifact_survives(aws):
         f"{prefix}{n}"
         for n in (
             "image.jpg",
+            "review-image.jpg",
             "rawText.json",
             "textConfidence.json",
             "pageData.json",

@@ -10,6 +10,7 @@ import { Editor } from '@monaco-editor/react';
 import MarkdownViewer from '../document-viewer/MarkdownViewer';
 import PageImageViewer from '../common/PageImageViewer';
 import { getFileContents, uploadDocument } from '../../graphql/generated';
+import { displayImageUri } from '../common/page-image-uri';
 
 const client = generateClient();
 const logger = new ConsoleLogger('PageTextEditorModal');
@@ -334,6 +335,7 @@ interface OcrPageData {
 interface PageNavItem {
   Id: string | number;
   ImageUri?: string;
+  ReviewImageUri?: string | null;
   TextUri?: string;
   TextConfidenceUri?: string;
   OcrPageDataUri?: string;
@@ -437,7 +439,7 @@ const PageTextEditorModal = ({
 
   const pageId = currentPage?.Id ?? currentPageId;
   const textUri = currentPage?.TextUri;
-  const imageUri = currentPage?.ImageUri;
+  const imageUri = displayImageUri(currentPage);
   const ocrPageDataUri = currentPage?.OcrPageDataUri;
 
   // Whether the visual (image) view is available for this page.
@@ -486,7 +488,10 @@ const PageTextEditorModal = ({
   }, [selectedLineIndex, selectedSignatureIndex, lines, signatures, currentPageNumber]);
 
   // All pages with an image, so PageImageViewer can navigate across them.
-  const documentPages = useMemo(() => pages.filter((p) => p.ImageUri).map((p) => ({ Id: String(p.Id), ImageUri: p.ImageUri })), [pages]);
+  const documentPages = useMemo(
+    () => pages.filter((p) => displayImageUri(p)).map((p) => ({ Id: String(p.Id), ImageUri: displayImageUri(p) })),
+    [pages],
+  );
 
   // When the modal opens, start on the page it was launched from.
   useEffect(() => {

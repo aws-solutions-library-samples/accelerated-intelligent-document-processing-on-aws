@@ -176,14 +176,41 @@ default, any Output-bucket key is readable by anyone holding a role.
 
 ### Page images
 
-| `image_mode` | What models and reviewers see |
-|---|---|
-| `text_only` (default) | A plain placeholder image. No page pixels reach any model. |
-| `masked` | The page image with every tokenized word, every Textract signature and every Textract layout figure blacked out, placed with the OCR geometry (a word with no box of its own is covered by its line's box, and a page with a tokenized word that has neither fails the document rather than leave it visible). Turn on the `SIGNATURES` and `LAYOUT` OCR features for the last two. |
+In both modes reviewers see the **tokenized page image**: the original page with each
+tokenized value whited out and its token, such as `[PII_NAME_0001]`, drawn in its
+place, and every Textract signature and layout figure blacked out, placed with the
+OCR geometry. A value spanning several words gets one box. A word with no box of its
+own is covered by its line's box, and a page with a tokenized word that has neither
+is never drawn with it showing (see the end of this section). Signatures and figures are covered only
+where Textract reports them, which needs the `SIGNATURES` and `LAYOUT` OCR features.
+The Config Pairing wizard turns them on in both modes, and they add Textract's
+per-page charge for those features; a profile written by hand without them leaves
+signatures and figures uncovered on the image reviewers see, in either mode. What differs is what models receive:
 
-⚠️ **In `masked` mode, anything the mask misses is visible to the model.** That
-includes a value no detection method found and text inside a figure Textract did
-not report. Use `text_only` when no page pixels may reach a model.
+| `image_mode` | What models receive | What reviewers see |
+|---|---|---|
+| `text_only` (default) | A plain placeholder image. No page pixels reach any model. | The tokenized page image, written beside the page image as `review-image.jpg` and named on the page as its review image. |
+| `masked` | The tokenized page image. | The same image. |
+
+In `text_only` mode the review images reach the review screens through the
+document the hook hands back to the pipeline. The pipeline accepts that document
+only up to 5 MB, so for a larger one the tokenizer still writes every
+`review-image.jpg` but does not record them on the pages: reviewers then see the
+placeholder, and the hook's result carries `reviewImagesNotRecorded` with the
+reason, which its Lambda also logs as a warning.
+
+A page holding a tokenized word Textract gave no bounding box cannot be fully
+covered. In `masked` mode the hook refuses that document, because models would
+read the uncovered word. In `text_only` mode it writes no review image for that
+page, so reviewers see the placeholder, and the hook's result lists the page under
+`reviewImagesSkipped`.
+
+⚠️ **Anything the tokenized image does not cover is visible.** That includes a value
+no detection method found, text inside a figure Textract did not report, and
+content OCR did not read, such as handwriting Textract missed or a stamp. In
+`masked` mode models see it; in `text_only` mode models do not, but reviewers
+without permission to see real values do. Use `text_only` when no page pixels may
+reach a model.
 
 The original page images are kept in the restricted bucket under
 `originals/<document>/pages/<page>/image.jpg`. Uninstalling the extension keeps that

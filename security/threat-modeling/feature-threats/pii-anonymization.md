@@ -4,7 +4,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Document Version** | 1.5 |
+| **Document Version** | 1.6 |
 | **Last Updated** | 2026-12-15 |
 | **Applies to release** | v0.6.18 |
 | **Feature** | `preprocessing` pipeline hook + bundled PII Anonymization extension |
@@ -173,10 +173,10 @@ flowchart TD
 | **Likelihood** | Medium (for detection misses); Low (for the others) |
 | **Severity** | High |
 | **Affected Components** | `PiiTokenizerFunction`, pipeline hooks dispatcher, workflow state machine |
-| **Mitigations** | One detection pass drives a consistent rewrite of all four OCR artifacts, and a value detected on any page is replaced on every page. After rewriting, every artifact is scanned for every detected value and the document **fails** if one survives. The page image is replaced by a placeholder (`text_only`, the default) or a masked image. Prior versions of every rewritten object are deleted. The `preprocessing` check refuses BDA mode, a non-Textract OCR backend and a profile whose `ocr.postHook` does not run the tokenizer with `onError: fail`. All three hook entries declare `onError: fail`, and a dispatcher timeout, crash or unreadable configuration at a point with such a hook fails the document instead of continuing. Custom patterns are validated and time-limited, and a timeout fails the document. |
+| **Mitigations** | One detection pass drives a consistent rewrite of all four OCR artifacts, and a value detected on any page is replaced on every page. After rewriting, every artifact is scanned for every detected value and the document **fails** if one survives. Models receive a placeholder page image (`text_only`, the default) or the tokenized page image (`masked`), in which each tokenized value is whited out with its token drawn in its place and Textract signatures and layout figures are blacked out; reviewers see the tokenized page image in both modes. Prior versions of every rewritten object are deleted. The `preprocessing` check refuses BDA mode, a non-Textract OCR backend and a profile whose `ocr.postHook` does not run the tokenizer with `onError: fail`. All three hook entries declare `onError: fail`, and a dispatcher timeout, crash or unreadable configuration at a point with such a hook fails the document instead of continuing. Custom patterns are validated and time-limited, and a timeout fails the document. |
 | **Status** | **Partially Mitigated.** |
-| **Residual risk** | **A value no selected method detects is not tokenized**, and in `masked` mode anything the mask misses is visible to the model; both are documented. The residual scan only covers values that *were* detected. |
-| **Evidence** | `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_tokenize_page_refuses_a_value_left_in_a_field_it_does_not_rewrite`; `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_case_variants_across_pages_share_one_token`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_no_prior_version_of_a_rewritten_artifact_survives`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_a_profile_this_mode_cannot_protect_is_refused` |
+| **Residual risk** | **A value no selected method detects is not tokenized**, and anything the tokenized page image does not cover (an undetected value, content OCR did not read such as missed handwriting or a stamp) is visible: to the model in `masked` mode, and in both modes to reviewers without permission to see real values; both are documented. The residual scan only covers values that *were* detected. |
+| **Evidence** | `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_tokenize_page_refuses_a_value_left_in_a_field_it_does_not_rewrite`; `feature-platform/pii-anonymizer/tokenizer/tests/test_engine.py::test_case_variants_across_pages_share_one_token`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_no_prior_version_of_a_rewritten_artifact_survives`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_text_only_mode_shows_reviewers_the_tokenized_page`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_masked_mode_draws_the_token_over_the_tokenized_words`; `feature-platform/pii-anonymizer/tokenizer/tests/test_service.py::test_a_profile_this_mode_cannot_protect_is_refused` |
 
 ## 4. Security Controls Summary
 

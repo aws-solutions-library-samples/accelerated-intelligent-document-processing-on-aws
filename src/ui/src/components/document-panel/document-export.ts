@@ -7,6 +7,7 @@ import { generateClient } from '../../api/client-shim';
 import { presignBatch, presignedUrlsNeedRefresh, type PresignBatchResult } from '../../api/presign-batch';
 import { getFilePresignedUrl } from '../../graphql/generated';
 import { FILE_ACCESS_DENIED_MESSAGE } from '../../hooks/utils/graphql-error';
+import { displayImageUri } from '../common/page-image-uri';
 
 const logger = new ConsoleLogger('document-export');
 
@@ -142,6 +143,7 @@ export interface ExportableSection {
 export interface ExportablePage {
   Id: number | string;
   ImageUri?: string;
+  ReviewImageUri?: string | null;
   TextUri?: string;
   TextConfidenceUri?: string;
   OcrPageDataUri?: string;
@@ -368,8 +370,10 @@ const buildPlan = (doc: ExportableDocument, settings: ExportSettings | undefined
       if (page.OcrPageDataUri) {
         fetchTasks.push({ zipPath: uriToZipPath(page.OcrPageDataUri, settings), uri: page.OcrPageDataUri });
       }
-      if (wantPageImages && page.ImageUri) {
-        fetchTasks.push({ zipPath: uriToZipPath(page.ImageUri, settings), uri: page.ImageUri });
+      // The image a reviewer sees, never the placeholder a text-only page keeps for models.
+      const pageImage = displayImageUri(page);
+      if (wantPageImages && pageImage) {
+        fetchTasks.push({ zipPath: uriToZipPath(pageImage, settings), uri: pageImage });
       }
     }
   }
