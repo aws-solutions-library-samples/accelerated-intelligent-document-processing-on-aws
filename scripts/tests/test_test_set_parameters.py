@@ -12,8 +12,8 @@ turns both off together.
 The deployers are derived from the template (every ``Custom::*Deployer``), and
 each deployer's profiles from its own Lambda source: the ids it assigns to
 ``TEST_SET_ID`` or ``CONFIG_PROFILE``. A managed profile no deployer names, such
-as the lending-package mode-comparison profiles, has no test set and is loaded
-unconditionally; this test does not govern it.
+as the lending-package mode-comparison profiles, has no test set and is not
+switched by a test-set parameter; this test does not govern it.
 """
 
 from __future__ import annotations
