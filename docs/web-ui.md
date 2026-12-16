@@ -585,8 +585,8 @@ you can see; here you compare, activate (only here), import, create and delete
 profiles and open a profile's revision history. Opening a profile goes to its page,
 **Configuration: <profile>** (`#/documents/config/<profile>`), with the breadcrumbs
 **Configuration Profiles › Configuration: <profile>**. The profile page holds its
-tabs (**Processing Settings**, **Document Schema** and, where they apply, **Policy
-Schema** and **Routing Rules**), **Save changes**, the **Actions** menu and an **Active** badge when the
+tabs (**Processing Settings**, **Document Schema**, where they apply **Policy
+Schema** and **Routing Rules**, and **Workflow**), **Save changes**, the **Actions** menu and an **Active** badge when the
 profile is the active one. Unsaved changes are guarded: leaving the page, by a link or
 the browser's **Back**, asks first. A profile that is not there shows **Configuration
 profile not found**, with a link to Configuration Profiles. Creating, importing or
@@ -683,6 +683,31 @@ creates; a stack update leaves each profile's switch as it is (see
 
 Routing rules, inputs, tests, the reason and its placeholders, the warnings and the
 DMN format are described in [Review Routing](review-routing.md).
+
+## Workflow Tab
+
+The **Workflow** tab on a profile's Configuration page, after **Routing Rules**, draws
+what happens to a document under the profile. It reads the settings on the page,
+unsaved changes included, and changes nothing.
+
+- The steps appear in the order the pipeline runs them, with their main setting, such
+  as the OCR backend or a model. Extraction and assessment sit in a box, since they run
+  once per section. In Blueprint mode the blueprint service takes the place of OCR,
+  classification and extraction.
+- Pipeline hooks appear where they run. The preprocessing hook comes first, a step's
+  post-step hooks come right after the step, and the postprocessing hook comes last.
+- **Review Routing** is a decision. Under it are the hold conditions, the routing rules
+  in the order they are tried, and the default outcome. A routing rule has an arrow to
+  its review queue, and a queue appears once.
+- The review of a held document follows. **Complete** applies the corrections and runs
+  policy rules and routing again. **Send back** processes the document again from
+  classification. **Reject** ends it.
+- Steps, hooks and routing rules that are off are left out. **Show disabled** brings
+  them back in their place, dashed. The browser keeps the choice.
+- Selecting a step or a hook opens its section in **Processing Settings**. Selecting a
+  routing rule opens it on the **Routing Rules** tab.
+- A hook or routing table that the drawing leaves out is listed under it, with the
+  reason.
 
 ## Prompt Preview
 
