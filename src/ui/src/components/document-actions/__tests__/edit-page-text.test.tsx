@@ -10,7 +10,7 @@
  * it was opened; closing then leaves a notice on the page with Retry reprocess; it is
  * offered to Admins only (uploadDocument and processChanges admit no other role in
  * common); and it is disabled, with its reason, for a past version, a document in a review
- * queue (open again once the queue review has finished) and in BDA mode (replacing, with
+ * queue (open again once the queue review has finished) and in Blueprint mode (replacing, with
  * reset-page-class.test.tsx, PagesPanel.readonly and PagesPanel.reviewQueue).
  */
 
@@ -333,7 +333,7 @@ describe('Edit Page Text', () => {
     expect(moreItem('Edit Page Text')).toMatchObject({ disabled: false });
   });
 
-  it('is disabled in BDA mode', () => {
+  it('is disabled in Blueprint mode', () => {
     state.config = { mergedConfig: { use_bda: true }, loading: false };
     renderPanel();
     expect(moreItem('Edit Page Text')).toMatchObject({ disabled: true, disabledReason: BDA_REPROCESS_REASON });

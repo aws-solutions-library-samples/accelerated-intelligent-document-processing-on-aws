@@ -1160,6 +1160,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/chat_stream_processor && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	@echo "Running BDA OCR project custom-resource tests (incl. library drift guard)..."
 	cd src/lambda/bda_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	@echo "Running Textract Insights OCR project custom-resource tests (incl. library drift guard)..."
+	cd src/lambda/textract_insights_ocr_project && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	@echo "Running S3 Vectors custom-resource tests (handler behaviour + IAM scope)..."
 	@# The directory, not just its `tests` subdirectory: test_handler.py sits beside
 	@# handler.py and covers the custom resource's own behaviour, so naming `tests`
@@ -1716,6 +1718,39 @@ ifndef TO_MODULE_URL
 	$(error TO_MODULE_URL is not set: the module zip to upgrade TO, which `idp-cli publish --terraform` prints)
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/terraform_upgrade_test.py $(_TFUP_ARGS)
+
+# The Terraform module deployed where every cloudformation: action is denied: runs
+# `idp-cli deploy --terraform --terraform-no-label` with credentials assumed from
+# DEPLOY_ROLE_ARN (default: the role of your own session, which must trust itself)
+# with a session policy that denies cloudformation:*, after a probe proves the
+# deny bites; then re-plans under the same deny (must be empty), checks no label
+# stack exists, processes samples/lending_package.pdf, and fails if CloudTrail
+# recorded any CloudFormation or Cloud Control call by the deploy session or the
+# deployment's roles. A role-chained session lasts one hour, so the apply must
+# finish inside it. Needs cloudtrail:LookupEvents. Budget about an hour and three
+# quarters. STACK_NAME defaults to nocfn-MMDD-HHMM (required with RESUME=1).
+# Tears down on failure too, unless KEEP=1 or STOP_AFTER=<phase>; RESUME=1
+# continues a stopped or failed run from WORK_DIR. See docs/testing.md and
+# docs/terraform.md ("What still uses CloudFormation").
+#   make stacktest-terraform-no-cloudformation \
+#       MODULE_URL=https://.../idp-terraform-<version>.zip [STACK_NAME=nocfn1]
+_TFNOCFN_ARGS = --module-url $(MODULE_URL) \
+	$(if $(STACK_NAME),--stack-name $(STACK_NAME),) \
+	$(if $(ADMIN_EMAIL),--admin-email $(ADMIN_EMAIL),) \
+	$(if $(REGION),--region $(REGION),) \
+	$(if $(WORK_DIR),--work-dir $(WORK_DIR),) \
+	$(if $(TERRAFORM_BIN),--terraform-bin $(TERRAFORM_BIN),) \
+	$(if $(DEPLOY_ROLE_ARN),--deploy-role-arn $(DEPLOY_ROLE_ARN),) \
+	$(if $(PARAMETERS),--parameters $(PARAMETERS),) \
+	$(if $(EXPECTED_ACCOUNT),--expected-account $(EXPECTED_ACCOUNT),) \
+	$(if $(STOP_AFTER),--stop-after $(STOP_AFTER),) \
+	$(if $(KEEP),--keep,) $(if $(RESUME),--resume,)
+
+stacktest-terraform-no-cloudformation: ## Deploy the Terraform module with every cloudformation: action denied, process a document, check CloudTrail for CloudFormation calls, tear it down (MODULE_URL= [STACK_NAME=] [DEPLOY_ROLE_ARN=])
+ifndef MODULE_URL
+	$(error MODULE_URL is not set. Usage: make stacktest-terraform-no-cloudformation MODULE_URL=<zip url> [STACK_NAME=<stack>] [DEPLOY_ROLE_ARN=<role arn>])
+endif
+	$(RUN_FIRST_PARTY) scripts/sdlc/terraform_no_cloudformation_test.py $(_TFNOCFN_ARGS)
 
 ##@ UI Development
 

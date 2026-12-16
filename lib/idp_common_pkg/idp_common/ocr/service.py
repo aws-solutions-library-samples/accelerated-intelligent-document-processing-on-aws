@@ -256,9 +256,16 @@ class OcrService:
             )
 
         # Validate backend
-        if self.backend not in ["textract", "bedrock", "bda", "none"]:
+        if self.backend not in [
+            "textract",
+            "bedrock",
+            "bda",
+            "textract-insights",
+            "none",
+        ]:
             raise ValueError(
-                f"Invalid backend: {backend}. Must be 'textract', 'bedrock', 'bda', or 'none'"
+                f"Invalid backend: {backend}. Must be 'textract', 'bedrock', 'bda', "
+                "'textract-insights', or 'none'"
             )
 
         if self.mark_handwriting and self.backend != "textract":
@@ -362,6 +369,36 @@ class OcrService:
                 + (
                     f", project {self.bda_project_arn}"
                     if self.bda_project_arn
+                    else " (no project ARN provided)"
+                )
+            )
+        elif self.backend == "textract-insights":
+            # Amazon Textract Insights standard output through a stack-scoped
+            # project with no blueprints (idp_common.ocr.textract_insights_ocr).
+            # Like 'bda', it always returns lines, words and geometry, so the
+            # Textract feature list does not apply.
+            self.enhanced_features = False
+            from idp_common.blueprints.textract_insights import textract_client
+
+            # One client is shared by every page thread, each of which polls its
+            # job, so the pool is sized as the other backends size theirs.
+            self.textract_insights_client = textract_client(
+                self.region, max_pool_connections=self.max_workers * 3
+            )
+            self.textract_insights_project_arn = (
+                (
+                    self.config.ocr.textract_insights_project_arn
+                    if hasattr(self, "config")
+                    else None
+                )
+                or os.environ.get("TEXTRACT_INSIGHTS_OCR_PROJECT_ARN")
+                or None
+            )
+            logger.info(
+                "OCR Service initialized with Textract Insights backend"
+                + (
+                    f", project {self.textract_insights_project_arn}"
+                    if self.textract_insights_project_arn
                     else " (no project ARN provided)"
                 )
             )
@@ -980,7 +1017,7 @@ class OcrService:
             page_data_text = extracted_text
             page_data_provider = "bedrock"
 
-        elif self.backend == "bda":
+        elif self.backend in ("bda", "textract-insights"):
             # BDA reads the image from S3 by s3Uri so extension-based modality
             # routing (jpeg/png -> DOCUMENT) applies. BDA documents only accept
             # PNG/JPG/TIFF and routing is only configured for jpeg/png, so any
@@ -1016,7 +1053,7 @@ class OcrService:
                 text_confidence_key,
                 parsed_text_key,
                 metering,
-            ) = self._write_bda_page_artifacts(
+            ) = self._page_artifact_writer()(
                 f"s3://{output_bucket}/{bda_image_key}",
                 output_bucket,
                 prefix,
@@ -1025,7 +1062,7 @@ class OcrService:
             )
             page_data_raw = raw_ocr_content
             page_data_text = extracted_text
-            page_data_provider = "bda"
+            page_data_provider = self.backend
 
         else:
             # Process with Textract (default)
@@ -1241,7 +1278,7 @@ class OcrService:
             page_data_text = extracted_text
             page_data_provider = "bedrock"
 
-        elif self.backend == "bda":
+        elif self.backend in ("bda", "textract-insights"):
             # BDA reads the page image already uploaded to S3 (image_key) by
             # s3Uri so extension-based modality routing applies. Pass the stored
             # image's dimensions so BDA rectification corners map into its space.
@@ -1252,7 +1289,7 @@ class OcrService:
                 text_confidence_key,
                 parsed_text_key,
                 metering,
-            ) = self._write_bda_page_artifacts(
+            ) = self._page_artifact_writer()(
                 f"s3://{output_bucket}/{image_key}",
                 output_bucket,
                 prefix,
@@ -1261,7 +1298,7 @@ class OcrService:
             )
             page_data_raw = raw_ocr_content
             page_data_text = extracted_text
-            page_data_provider = "bda"
+            page_data_provider = self.backend
 
         else:
             # Process with Textract (default)
@@ -1888,7 +1925,7 @@ class OcrService:
         """
         if self.bda_project_arn and self._bda_profile_arn:
             return
-        from idp_common.bda import bda_ocr
+        from idp_common.ocr import bda_ocr
 
         with self._bda_arn_lock:
             if not self.bda_project_arn:
@@ -1964,7 +2001,7 @@ class OcrService:
         Returns:
             Tuple of (raw_ocr_blocks, text_confidence_data, parsed_text, metering).
         """
-        from idp_common.bda import bda_ocr
+        from idp_common.ocr import bda_ocr
 
         self._ensure_bda_arns()
 
@@ -2013,6 +2050,85 @@ class OcrService:
         raw_ocr_blocks, text_confidence_data, parsed_text, metering = self._run_bda_ocr(
             image_s3_uri, original_image_size=original_image_size
         )
+        return self._persist_page_artifacts(
+            raw_ocr_blocks,
+            text_confidence_data,
+            parsed_text,
+            metering,
+            output_bucket,
+            prefix,
+            page_id,
+        )
+
+    def _page_artifact_writer(self):
+        """The page writer for the managed-service OCR backend in use."""
+        if self.backend == "textract-insights":
+            return self._write_textract_insights_page_artifacts
+        return self._write_bda_page_artifacts
+
+    def _write_textract_insights_page_artifacts(
+        self,
+        image_s3_uri: str,
+        output_bucket: str,
+        prefix: str,
+        page_id: int,
+        original_image_size: Optional[Tuple[int, int]] = None,
+    ) -> Tuple[Dict[str, Any], str, str, str, str, Dict[str, Any]]:
+        """Run Textract Insights OCR for a page image (in S3) and persist artifacts.
+
+        The job's own output goes to the working bucket when the function has
+        one (``WORKING_BUCKET``), so the document's output folder holds only the
+        artifacts every OCR backend writes; otherwise beside the page. The
+        standard output is converted with the ``bda`` backend's converter, whose
+        input shape it shares (see ``idp_common.ocr.textract_insights_ocr``).
+        """
+        from idp_common.ocr import bda_ocr
+        from idp_common.ocr import textract_insights_ocr as tio
+
+        if not self.textract_insights_project_arn:
+            raise ValueError(
+                "Textract Insights OCR backend selected but no project ARN is "
+                "available. Set ocr.textract_insights_project_arn in config or the "
+                f"{tio.PROJECT_ARN_ENV} environment variable (provisioned by the "
+                "stack's Textract Insights OCR project custom resource). The stack "
+                "leaves it empty where Amazon Textract Insights is not available to "
+                "the account in its Region; use another OCR backend there."
+            )
+        job_bucket = os.environ.get("WORKING_BUCKET") or output_bucket
+        standard_output = tio.run_page(
+            self.textract_insights_client,
+            self.textract_insights_project_arn,
+            image_s3_uri,
+            f"s3://{job_bucket}/{prefix}/ocr/textract-insights/{page_id}",
+        )
+        raw_ocr_blocks = bda_ocr.bda_standard_output_to_textract_blocks(
+            standard_output, original_image_size=original_image_size
+        )
+        parsed_text = bda_ocr.extract_markdown(standard_output)
+        text_confidence_data = self._generate_text_confidence_data(raw_ocr_blocks)
+        # Priced as `textract-insights/documents-extraction` in pricing.yaml.
+        metering = {tio.METERING_KEY: {"pages": 1}}
+        return self._persist_page_artifacts(
+            raw_ocr_blocks,
+            text_confidence_data,
+            parsed_text,
+            metering,
+            output_bucket,
+            prefix,
+            page_id,
+        )
+
+    def _persist_page_artifacts(
+        self,
+        raw_ocr_blocks: Dict[str, Any],
+        text_confidence_data: Dict[str, Any],
+        parsed_text: str,
+        metering: Dict[str, Any],
+        output_bucket: str,
+        prefix: str,
+        page_id: int,
+    ) -> Tuple[Dict[str, Any], str, str, str, str, Dict[str, Any]]:
+        """Write a page's OCR artifacts and record its metering."""
         self._record_page_metering(output_bucket, prefix, page_id, metering)
 
         raw_text_key = f"{prefix}/pages/{page_id}/rawText.json"

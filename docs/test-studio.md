@@ -1479,7 +1479,7 @@ existing labels: the document is re-processed with classification **skipped** an
 your chosen class applied to every page, so extraction genuinely runs against that
 class's schema. (Writing it onto the labels alone does not work — the run
 classifies from the source document and would re-derive the class you just
-corrected.) A configuration that uses Bedrock Data Automation (`use_bda: true`)
+corrected.) A configuration that uses Blueprint mode (`use_aws_blueprints: true`)
 classifies the document itself and does not apply your class, so if the run comes
 back under a different class the re-extract fails with that reason and nothing is
 written: the class stays corrected and the fields stay as they were, for you to
@@ -1512,7 +1512,7 @@ record its pages and a class for this to work; set them in **Edit Page Grouping*
 first if one does not. If the run does not come back with that section on the same
 pages under the corrected class, the re-extract fails and the section's fields are
 left as they were, with the reason as the error. That is what happens under a
-configuration that uses Bedrock Data Automation (`use_bda: true`), which does not
+configuration that uses Blueprint mode (`use_aws_blueprints: true`), which does not
 apply a forced grouping.
 
 **Edit Page Grouping cannot save while a re-extract or a draft-labeling job is still

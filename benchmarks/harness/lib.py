@@ -646,12 +646,14 @@ PATH_BDA = "bda"
 PATH_PIPELINE = "pipeline"
 
 #: Metering phases only the BDA branch writes, and phases only the pipeline branch
-#: writes. ``BDAProject/`` is emitted by the BDA process-results step (pages BDA
-#: processed, or the ``documents-skip`` counter); ``OCR/``, ``Classification/`` and
+#: writes. ``BDAProject/`` is emitted by the Blueprint-mode process-results step
+#: (pages Bedrock Data Automation processed, or the ``documents-skip`` counter),
+#: and ``TextractInsights/`` by the same step when the profile's blueprint service
+#: is Textract Insights; ``OCR/``, ``Classification/`` and
 #: ``Extraction/`` are the pipeline's own steps. The shared tail (assessment,
 #: summarization, evaluation) meters under names neither branch owns, so it says
 #: nothing about which one ran.
-_BDA_PHASES = ("BDAProject",)
+_BDA_PHASES = ("BDAProject", "TextractInsights")
 _PIPELINE_PHASES = ("OCR", "Classification", "Extraction")
 
 
@@ -696,9 +698,14 @@ def processing_path_of_execution_input(execution_input) -> str | None:
     except ValueError:
         return None
     doc = data.get("document") if isinstance(data, dict) else None
-    if not isinstance(doc, dict) or not isinstance(doc.get("use_bda"), bool):
+    flag = (
+        doc.get("use_aws_blueprints", doc.get("use_bda"))
+        if isinstance(doc, dict)
+        else None
+    )
+    if not isinstance(flag, bool):
         return None
-    return PATH_BDA if doc["use_bda"] else PATH_PIPELINE
+    return PATH_BDA if flag else PATH_PIPELINE
 
 
 def read_execution_path(execution_arn) -> Reading[str]:

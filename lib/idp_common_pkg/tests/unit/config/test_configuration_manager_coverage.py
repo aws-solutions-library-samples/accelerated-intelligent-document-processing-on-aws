@@ -164,7 +164,7 @@ class TestIsFullConfig:
         )
 
     def test_non_section_keys_do_not_count_toward_the_threshold(self):
-        """`notes`/`use_bda`/`config_format_version` are not config sections.
+        """`notes`/`use_aws_blueprints`/`config_format_version` are not config sections.
 
         migrate_config() stamps config_format_version onto every raw read, so if
         arbitrary keys counted, a two-key sparse delta would start reading as
@@ -172,7 +172,7 @@ class TestIsFullConfig:
         """
         raw = {
             "notes": "x",
-            "use_bda": True,
+            "use_aws_blueprints": True,
             "config_format_version": "0.7",
             "managed": False,
             "test_set": "a",
@@ -1904,14 +1904,14 @@ class TestNullMeansRestoreToDefault:
         _make_table()
         manager = _manager(monkeypatch)
         _seed_default(manager)
-        target = {"notes": "customised", "use_bda": False}
+        target = {"notes": "customised", "use_aws_blueprints": False}
 
         manager._apply_deltas_with_default_restore(
-            target, {"notes": None, "use_bda": True}, "lending"
+            target, {"notes": None, "use_aws_blueprints": True}, "lending"
         )
 
         assert target["notes"] == "seeded-default-notes"
-        assert target["use_bda"] is True
+        assert target["use_aws_blueprints"] is True
 
     def test_a_null_restore_survives_an_end_to_end_update(self, monkeypatch):
         """The same thing through handle_update_custom_configuration, which is
@@ -1924,35 +1924,37 @@ class TestNullMeansRestoreToDefault:
         )
 
         manager.handle_update_custom_configuration(
-            {"notes": None, "use_bda": True}, version="lending"
+            {"notes": None, "use_aws_blueprints": True}, version="lending"
         )
 
         loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "lending")
         assert isinstance(loaded, IDPConfig)
         assert loaded.notes == "seeded-default-notes"
-        assert loaded.use_bda is True
+        assert loaded.use_aws_blueprints is True
 
     def test_setting_use_bda_false_through_an_update_is_persisted_as_false(
         self, monkeypatch
     ):
-        """`use_bda` defaults to False, so a False that were mistaken for a
+        """`use_aws_blueprints` defaults to False, so a False that were mistaken for a
         restore would look correct here — pin it against a default of True."""
         _make_table()
         manager = _manager(monkeypatch)
         manager.save_configuration(
-            CONFIG_TYPE_CONFIG, IDPConfig(use_bda=True), version=DEFAULT_VERSION
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(use_aws_blueprints=True),
+            version=DEFAULT_VERSION,
         )
         manager.save_configuration(
-            CONFIG_TYPE_CONFIG, IDPConfig(use_bda=True), version="lending"
+            CONFIG_TYPE_CONFIG, IDPConfig(use_aws_blueprints=True), version="lending"
         )
 
         manager.handle_update_custom_configuration(
-            {"use_bda": False}, version="lending"
+            {"use_aws_blueprints": False}, version="lending"
         )
 
         loaded = manager.get_configuration(CONFIG_TYPE_CONFIG, "lending")
         assert isinstance(loaded, IDPConfig)
-        assert loaded.use_bda is False
+        assert loaded.use_aws_blueprints is False
 
 
 # ---------------------------------------------------------------------------

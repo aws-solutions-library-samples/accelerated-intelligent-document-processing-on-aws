@@ -13,9 +13,10 @@ decisions:
     title: Processing mode
     description: >-
       Whether documents run through the pipeline (OCR, then classification and
-      extraction with Bedrock models, all configurable) or through Bedrock Data
-      Automation against a BDA project's blueprints. It is the use_bda flag of a
-      configuration profile, not a stack parameter, so it can be set per profile and
+      extraction with Bedrock models, all configurable) or through Blueprint mode, an
+      AWS managed service (Bedrock Data Automation, or Textract Insights as the
+      profile's blueprint_service chooses) against a project's blueprints. It is the
+      use_aws_blueprints flag of a configuration profile, not a stack parameter, so it can be set per profile and
       changed later; every preset leaves it false.
     evidence:
       - docs/pattern-2.md
@@ -25,14 +26,14 @@ decisions:
     default: pipeline
     options:
       - id: pipeline
-        title: Pipeline mode (use_bda false)
+        title: Pipeline mode (use_aws_blueprints false)
         choose_when: >-
           The default for most deliveries: when prompts, few-shot examples, the
           model per step, the post-OCR, post-classification or post-extraction hooks,
           or agentic extraction for long tables are needed.
         refs: [capability:pipeline-mode, capability:advanced-extraction]
       - id: bda
-        title: Bedrock Data Automation (use_bda true)
+        title: Blueprint mode (use_aws_blueprints true)
         choose_when: >-
           BDA's blueprints already cover the documents, or the customer wants a
           managed service rather than prompt tuning, and the pipeline-only features

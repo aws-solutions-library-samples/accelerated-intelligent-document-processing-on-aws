@@ -344,8 +344,9 @@ grep -oE "[a-z0-9-]+:\*" iam-roles/cloudformation-management/IDP-Cloudformation-
 Cross-check the results against the service tables and Deployment/Runtime role
 lists in `docs/aws-services-and-roles.md`, AND against the `service:*` grants +
 README tables in `iam-roles/cloudformation-management/`. Remember the
-architecture is **unified** (`use_bda` flag), not Pattern 1/2/3 — describe modes
-as "BDA mode" / "Pipeline mode", and never reintroduce the removed SageMaker
+architecture is **unified** (`use_aws_blueprints` flag, with `blueprint_service`
+choosing Bedrock Data Automation or Textract Insights), not Pattern 1/2/3 — describe modes
+as "Blueprint mode" / "Pipeline mode", and never reintroduce the removed SageMaker
 UDOP endpoint (SageMaker is now only the optional MLflow integration).
 
 The `pr-review.md` / `code-review.md` checklists already flag new IAM roles for a

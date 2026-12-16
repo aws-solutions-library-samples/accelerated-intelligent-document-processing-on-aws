@@ -7,7 +7,7 @@ This directory contains the default-lending GovCloud configuration for the GenAI
 
 ## Processing Mode
 
-**Default Mode**: Pipeline (`use_bda: false`) uses Amazon Textract for OCR and Anthropic Claude on Amazon Bedrock for classification, extraction, assessment, and summarization. Set `use_bda: true` for BDA mode.
+**Default Mode**: Pipeline (`use_aws_blueprints: false`) uses Amazon Textract for OCR and Anthropic Claude on Amazon Bedrock for classification, extraction, assessment, and summarization. Set `use_aws_blueprints: true` for Blueprint mode.
 
 ## GovCloud Deployment
 

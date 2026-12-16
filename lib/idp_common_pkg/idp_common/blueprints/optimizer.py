@@ -20,13 +20,13 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 import boto3
 from pydantic import BaseModel
 
-from idp_common.bda.bda_ocr import build_profile_arn
 from idp_common.config.class_names import sanitize_class_name
 from idp_common.config.class_settings import carry_forward_authored_settings
+from idp_common.ocr.bda_ocr import build_profile_arn
 
 if TYPE_CHECKING:
-    from idp_common.bda.bda_blueprint_creator import BDABlueprintCreator
-    from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+    from idp_common.blueprints.bda_backend import BDABlueprintCreator
+    from idp_common.blueprints.service import BlueprintService
     from idp_common.config.configuration_manager import ConfigurationManager
 
 logger = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ class BlueprintOptimizer:
     """Orchestrates BDA blueprint optimization using ground truth data.
 
     Delegates to existing services for all blueprint and config operations:
-    - BdaBlueprintService: schema transforms, project management,
+    - BlueprintService: schema transforms, project management,
       property sanitization.
     - BDABlueprintCreator: blueprint CRUD (create, update, version).
     - ConfigurationManager: class definition updates.
@@ -106,7 +106,7 @@ class BlueprintOptimizer:
 
     def __init__(
         self,
-        blueprint_service: "BdaBlueprintService",
+        blueprint_service: "BlueprintService",
         blueprint_creator: "BDABlueprintCreator",
         config_manager: "ConfigurationManager",
         s3_client: Any = None,
@@ -655,7 +655,7 @@ class BlueprintOptimizer:
         - BDABlueprintCreator.update_blueprint() for blueprint update
         - BDABlueprintCreator.create_blueprint_version() for version
           creation + project association
-        - BdaBlueprintService.transform_bda_blueprint_to_idp_class_schema()
+        - BlueprintService.transform_bda_blueprint_to_idp_class_schema()
           for BDA→IDP transform
         - ConfigurationManager.get_raw_configuration() +
           save_raw_configuration() for class definition update

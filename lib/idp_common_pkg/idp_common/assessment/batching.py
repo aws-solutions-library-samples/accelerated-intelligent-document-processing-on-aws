@@ -380,7 +380,7 @@ def enrich_assessment_with_thresholds(
                     else None
                 )
                 # A NaN or infinite score is malformed rather than absent: read
-                # it as 0.0 so it alerts, as BDA mode does and as 1S-TopK's
+                # it as 0.0 so it alerts, as Blueprint mode does and as 1S-TopK's
                 # stand-in does for a NaN probability (it clamps an infinite one
                 # instead). This builder produces the stored alerts for the
                 # separate confidence step too. Compared directly,

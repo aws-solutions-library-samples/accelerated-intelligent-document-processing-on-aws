@@ -117,13 +117,13 @@ limitations:
       - none
 
   - id: step-hooks-not-in-bda
-    title: Post-OCR, post-classification and post-extraction hooks do not run in BDA mode
+    title: Post-OCR, post-classification and post-extraction hooks do not run in Blueprint mode
     description: >-
-      BDA mode performs OCR, classification and extraction in one Bedrock Data
+      Blueprint mode performs OCR, classification and extraction in one Bedrock Data
       Automation invocation, so the workflow has no post-OCR, post-classification
       or post-extraction state and a hook registered there never runs, including
       one with onError fail. The solution refuses a fail-policy registration at
-      those points when the configuration has use_bda true, and lists every
+      those points when the configuration has use_aws_blueprints true, and lists every
       unreachable hook in each execution's preprocessing results. The
       preprocessing, post-rule-validation, post-summarization and postprocessing
       points run in both modes.
@@ -163,24 +163,24 @@ limitations:
     mitigations:
       - capability:classification
 
-  # ---------------------------------------------------------------- BDA mode
+  # ---------------------------------------------------------------- Blueprint mode
   - id: bda-mode-disabled-features
-    title: Features that do not apply in BDA mode
+    title: Features that do not apply in Blueprint mode
     description: >-
-      In BDA mode Bedrock Data Automation splits, classifies and extracts against
+      In Blueprint mode Bedrock Data Automation splits, classifies and extracts against
       the project's blueprints, so the pipeline-mode classification settings,
       prompts, few-shot examples, regex classification, the custom prompt Lambda
       and LambdaHook models for OCR, classification, extraction and assessment
       have no effect. In the web UI Edit Page Class, Save and Re-extract,
       Re-extract Sections, Edit Page Text, Reset Page Class and Edit Page Grouping
       are disabled; values are corrected with Edit Data. The Capacity Planning
-      page does not size BDA mode.
+      page does not size Blueprint mode.
     evidence:
       - docs/pattern-1.md#limitations
-      - docs/classification.md#classification-in-bda-mode-and-pipeline-mode
+      - docs/classification.md#classification-in-blueprint-mode-and-pipeline-mode
       - docs/configuration.md#regex-based-classification-pipeline-mode
       - docs/few-shot-examples.md
-      - docs/web-ui.md#bda-mode-documents-offer-data-only-editing
+      - docs/web-ui.md#blueprint-mode-documents-offer-data-only-editing
       - docs/capacity-planning.md#pipeline-mode-only
     impact: medium
     modes: [bda]
@@ -196,7 +196,7 @@ limitations:
       Classes synchronised to BDA blueprints cannot contain objects nested within
       objects or arrays of objects inside an object definition; top-level arrays
       and flat objects are accepted. A class schema that needs deeper structure
-      has to be flattened for BDA mode or processed in pipeline mode.
+      has to be flattened for Blueprint mode or processed in pipeline mode.
     evidence:
       - docs/discovery.md#bda-schema-limitations
     impact: low
@@ -210,7 +210,7 @@ limitations:
   - id: language-script-support
     title: Language and script support depends on mode and OCR feature
     description: >-
-      BDA mode supports the languages BDA lists; when the docs last checked
+      Blueprint mode supports the languages BDA lists; when the docs last checked
       (2025-09-19) these were English, Portuguese, French, Italian, Spanish and
       German, and BDA does not support vertical text orientation. In pipeline mode
       Textract's coverage depends on the operation: plain text detection and
@@ -221,7 +221,7 @@ limitations:
       low-resource languages often need 5 to 10 times the 50 to 100 test documents
       typical for a high-resource language.
     evidence:
-      - docs/languages.md#bda-mode
+      - docs/languages.md#blueprint-mode
       - docs/languages.md#textract-backend-language-limitations
       - docs/languages.md#practical-implementation-approach
     impact: medium
@@ -332,7 +332,7 @@ limitations:
       planner has no quota keys for ca. profiles, multi-document discovery
       embeddings are not costed, and ca-west-1 receives the ca-central-1 model
       lists, from which four ids could not be called on 2026-10-13. The BDA OCR
-      backend is not available in ca-central-1 (BDA mode itself works there).
+      backend is not available in ca-central-1 (Blueprint mode itself works there).
     evidence:
       - docs/eu-region-model-support.md#important-limitations
       - docs/canada-region-model-support.md#known-limitations

@@ -18,15 +18,15 @@ The primary cost drivers for the GenAI IDP Accelerator solution include:
 
 ### 1. Document Processing Services
 
-Both processing modes are present in every deployment, and the `use_bda`
+Both processing modes are present in every deployment, and the `use_aws_blueprints`
 configuration flag selects which one runs. Document-processing cost therefore
 follows the mode each document was processed under, not a deployment-time choice.
 
-#### BDA mode (`use_bda: true`)
+#### Blueprint mode (`use_aws_blueprints: true`)
 - **Bedrock Data Automation**: The main cost component in this mode, charged per document processed.
 - **Amazon Bedrock**: Used for summarization (if enabled) and the shared tail.
 
-#### Pipeline mode (`use_bda: false`, the default)
+#### Pipeline mode (`use_aws_blueprints: false`, the default)
 - **Amazon Textract**: Costs based on the number of pages processed, when the Textract OCR backend is used.
 - **Converted documents** (text, CSV, Excel and Word files): no per-page charge. The OCR step renders these pages itself with local libraries instead of calling an OCR service, so their `converted/document_conversion` metering row is priced at $0.00. What they cost is the Lambda compute that rendering uses, which is metered and priced with the rest of that function's work.
 - **Amazon Bedrock**: Costs based on the models used, input tokens processed, and output tokens generated — across classification, extraction, assessment and summarization. This is normally the largest line in this mode.

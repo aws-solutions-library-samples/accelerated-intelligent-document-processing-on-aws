@@ -16,7 +16,7 @@ script.
 **Why this is a whole-tree AST gate and not a regex over one module.** The first
 version of this check inspected a single module (``idp_sdk.operations.config``)
 with a regular expression. It therefore could not see the three callers that
-mattered most — ``BdaBlueprintService``, ``ClassesDiscovery`` and
+mattered most — ``BlueprintService``, ``ClassesDiscovery`` and
 ``RulesDiscovery``, each of which builds its own manager in ``idp_common`` — and
 its regex tolerated only one level of nested parentheses, so a site written as
 ``ConfigurationManager(table_name=f(g(x)))`` slipped through. It also only
@@ -448,7 +448,7 @@ def _direct_config_table_clients() -> list[tuple[str, int, bool]]:
     """Regionless DynamoDB clients in files that read CONFIGURATION_TABLE_NAME.
 
     `ConfigurationManager` is not the only way to reach the configuration table.
-    `BdaBlueprintService` builds `boto3.resource("dynamodb")` directly in two
+    `BlueprintService` builds `boto3.resource("dynamodb")` directly in two
     places to read and clean up its `BdaProject#` rows, which the constructor-based
     check above cannot see — and both were region-free on the
     `idp-cli config-sync-bda --region` path.

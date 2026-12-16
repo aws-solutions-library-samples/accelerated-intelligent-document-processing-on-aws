@@ -108,7 +108,7 @@ All core document-processing functionality is retained:
 
 ### Document Processing
 
-- ✅ Both processing modes of the unified workflow: BDA mode (`use_bda: true`) and Pipeline mode (Textract/Bedrock OCR + Bedrock classification/extraction)
+- ✅ Both processing modes of the unified workflow: Blueprint mode (`use_aws_blueprints: true`) and Pipeline mode (Textract/Bedrock OCR + Bedrock classification/extraction)
 - ✅ Complete pipeline (OCR, Classification, Extraction, Assessment, Summarization, Evaluation)
 - ✅ Step Functions workflows and Lambda processing
 - ✅ Custom prompt Lambda integration

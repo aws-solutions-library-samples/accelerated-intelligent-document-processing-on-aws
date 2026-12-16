@@ -51,7 +51,7 @@ the built-in routing rules unless an Admin changed `default`'s.
 
 The table is evaluated once per run, by the **Review Routing** step, which comes
 after policy rule validation and before summarization, in both Pipeline mode and
-BDA mode:
+Blueprint mode:
 
 ```
 … → Extraction → Assessment → Policy Rule Validation → Review Routing → Summarization → Evaluation
@@ -532,7 +532,7 @@ document continue without being held again. A **rerouted** review is evaluated l
 a completed one: when no routing rule holds it, the document ends `COMPLETED`
 with `review_result: rerouted` and the reroute's `review_target` published, so a
 downstream team can act on it. A document that is **sent back** is processed
-again from classification (from the beginning in BDA mode) and is routed as an
+again from classification (from the beginning in Blueprint mode) and is routed as an
 unreviewed document when its new run reaches the Review Routing step: `reviewed` is
 false, and its placements are counted from one again.
 

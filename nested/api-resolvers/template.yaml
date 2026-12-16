@@ -963,6 +963,16 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*"
+            # The same lifecycle for a linked Amazon Textract Insights project
+            # (blueprint_service: textract-insights).
+            - Effect: Allow
+              Action:
+                - textract:DeleteProject
+                - textract:GetProject
+                - textract:DeleteBlueprint
+              Resource:
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
             # Bedrock InvokeModel for Z3 RuleJSON generation (translate natural language rules to SMT-LIB)
             - Effect: Allow
               Action:
@@ -3092,7 +3102,7 @@ Resources:
         - S3CrudPolicy:
             BucketName: !Ref EvaluationBaselineBucketName
         # Read-only, on the configuration table alone: processChanges reads the
-        # document's profile (`use_bda`) and its linked BDA project to decide whether
+        # document's profile (`use_aws_blueprints`) and its linked BDA project to decide whether
         # a requeued run goes down the BDA branch. GetItem covers those reads and the
         # active-profile pointer an unpinned document is resolved through; Scan is
         # the fallback that resolution takes on a stack written before the pointer
@@ -3106,7 +3116,7 @@ Resources:
                 - dynamodb:Scan
               Resource:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
-        # Pinned revision bodies, so `use_bda` is read from the revision the
+        # Pinned revision bodies, so `use_aws_blueprints` is read from the revision the
         # document is pinned to, as the queue processor routes it. Same grant the
         # queue processor carries.
         - Statement:
@@ -3767,6 +3777,25 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:aws:blueprint/*"
+            # Amazon Textract Insights projects and blueprints, for a profile with
+            # blueprint_service: textract-insights (same lifecycle as the BDA grant above).
+            - Effect: Allow
+              Action:
+                - textract:CreateProject
+                - textract:GetProject
+                - textract:UpdateProject
+                - textract:DeleteProject
+                - textract:CreateBlueprint
+                - textract:CreateBlueprintVersion
+                - textract:GetBlueprint
+                - textract:UpdateBlueprint
+                - textract:DeleteBlueprint
+                - textract:ListBlueprints
+                - textract:TagResource
+              Resource:
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
   TestResultsResolverFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:

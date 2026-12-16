@@ -737,7 +737,7 @@ deployment needs more from it than upstream's did:
   the list from step 2 with [the endpoints VPC Secured Mode
   requires](./vpc-secured-mode.md#required-vpc-endpoints): upstream's set does not
   include `ecr.api`, `ecr.dkr` or `glue`, and `bedrock-data-automation-runtime` is
-  needed for BDA mode. Create the missing ones before `apply`, for example with
+  needed for Blueprint mode. Create the missing ones before `apply`, for example with
   `scripts/create_vpc_endpoints.sh`, which skips the endpoints that exist.
 - **Outbound internet access.** This repository's container images are built by
   CodeBuild inside the VPC during the deployment, which needs to reach public

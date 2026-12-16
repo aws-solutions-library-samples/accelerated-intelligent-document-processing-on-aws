@@ -1254,6 +1254,7 @@ export type Mutation = {
    */
   subscribeFeature?: Maybe<FeatureEntitlement>;
   syncBdaIdp?: Maybe<SyncBdaIdpResponse>;
+  syncBlueprints?: Maybe<SyncBdaIdpResponse>;
   takeOverReviewItem?: Maybe<ReviewItem>;
   unassignTestSetDocuments?: Maybe<Array<TestSetDocumentAssignment>>;
   /** Called by a feature stack's RegisterFeature custom resource on stack delete. */
@@ -2023,6 +2024,15 @@ export type MutationSyncBdaIdpArgs = {
 };
 
 
+export type MutationSyncBlueprintsArgs = {
+  bdaProjectArn?: InputMaybe<Scalars['String']['input']>;
+  direction?: InputMaybe<Scalars['String']['input']>;
+  saveArn?: InputMaybe<Scalars['Boolean']['input']>;
+  syncMode?: InputMaybe<Scalars['String']['input']>;
+  versionName?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type MutationTakeOverReviewItemArgs = {
   cycleId: Scalars['String']['input'];
   objectKey: Scalars['String']['input'];
@@ -2254,6 +2264,7 @@ export type Page = {
   Id?: Maybe<Scalars['Int']['output']>;
   ImageUri?: Maybe<Scalars['String']['output']>;
   OcrPageDataUri?: Maybe<Scalars['String']['output']>;
+  ReviewImageUri?: Maybe<Scalars['String']['output']>;
   TextConfidenceUri?: Maybe<Scalars['String']['output']>;
   TextUri?: Maybe<Scalars['String']['output']>;
 };

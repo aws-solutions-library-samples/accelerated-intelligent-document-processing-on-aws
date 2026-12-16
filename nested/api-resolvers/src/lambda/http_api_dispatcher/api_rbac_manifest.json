@@ -947,6 +947,10 @@
       "Admin",
       "Author"
     ],
+    "syncBlueprints": [
+      "Admin",
+      "Author"
+    ],
     "takeOverReviewItem": [
       "Admin"
     ],

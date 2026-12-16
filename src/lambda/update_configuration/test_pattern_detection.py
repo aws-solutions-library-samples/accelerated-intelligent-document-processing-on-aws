@@ -13,7 +13,7 @@ configuration to the BDA defaults. `"yes please"` covers the other half of the
 rule: an unrecognised string is not truthy either, so a typo cannot opt a
 deployment into the wrong pattern.
 
-Detection reads `use_bda`, the flag the pipeline itself branches on. Until config
+Detection reads `use_aws_blueprints`, the flag the pipeline itself branches on. Until config
 format 0.8 it sniffed `classification.classificationMethod == "bda"` — a third
 value that key never legitimately held (its enum was
 multimodalPageLevel/textbasedHolistic), which nothing in the product wrote.
@@ -49,7 +49,7 @@ from test_model_mappings import index as _index
 def test_the_pattern_follows_use_bda_however_the_flag_is_spelled(
     value: Any, expected: str
 ):
-    assert _index.detect_pattern_from_config({"use_bda": value}) == expected
+    assert _index.detect_pattern_from_config({"use_aws_blueprints": value}) == expected
 
 
 @pytest.mark.unit

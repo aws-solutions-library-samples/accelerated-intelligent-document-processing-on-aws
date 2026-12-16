@@ -14,10 +14,10 @@ Pipeline mode supports few-shot example prompting, a feature that lets you provi
 Few-shot examples apply to **pipeline mode only** — the processing mode that runs
 Amazon Textract or LLM-based OCR, then classification and extraction as separate
 Bedrock inferences. They reach the model through the `{FEW_SHOT_EXAMPLES}`
-placeholder in the classification and extraction prompts, and BDA mode runs
+placeholder in the classification and extraction prompts, and Blueprint mode runs
 neither of those steps: Amazon Bedrock Data Automation performs classification
 and extraction itself. Examples declared on a class are therefore ignored when
-`use_bda` selects BDA mode, with no error.
+`use_aws_blueprints` selects Blueprint mode, with no error.
 
 ## What is Few-Shot Learning?
 

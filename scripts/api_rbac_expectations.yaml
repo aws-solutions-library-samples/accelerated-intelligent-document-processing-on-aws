@@ -832,9 +832,19 @@ operations:
     kind: mutation
     scope_checked: true
     enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
+    scope_enforced_in: handler
     args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
     note: >-
       Every direction writes the profile (cleanup_orphaned records the BDA link), so an Author is refused on `default`, a stack-managed profile and a profile that does not exist, as on updateConfiguration. The `args` profile is replaced with the harness profile as for updateConfiguration; it has no BDA project, so the unknown direction is answered with CONFIGURATION_ERROR before any BDA call.
+  syncBlueprints:
+    groups: [Admin, Author]
+    kind: mutation
+    scope_checked: true
+    enforced_in: nested/api-resolvers/src/lambda/sync_bda_idp_resolver/index.py
+    scope_enforced_in: handler
+    args: { versionName: "__resolved-at-runtime__", direction: "__nope__" }
+    note: >-
+      The current name of syncBdaIdp, routed to the same resolver through FIELD_ALIASES, which runs the same group and config-version-scope checks whichever name reached it; the groups and the reasoning are syncBdaIdp's. Every direction writes the profile, so an Author is refused on `default`, a stack-managed profile and a profile that does not exist. The `args` profile is replaced with the harness profile; it has no blueprint project, so the unknown direction is answered with CONFIGURATION_ERROR before any service call.
 
   # ==========================================================================
   # Discovery (Admin + Author)
@@ -1866,7 +1876,7 @@ operations:
     scope_enforced_in: _caller_context
     args: { objectKey: "__x__", cycleId: "000000000000000000000", reviewNote: "rbac" }
     note: >-
-      Sends a document in review back to be processed again, starting at classification (the beginning in BDA mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
+      Sends a document in review back to be processed again, starting at classification (the beginning in Blueprint mode); the call names no step. The review is withdrawn and its corrections are not kept. For the holder of the item, and for an Admin on an item that is open or assigned: the service refuses anyone else. The run is asked of the reprocess function by a direct invoke, so the caller needs no reprocess permission of their own.
   skipReviewItem:
     groups: [Admin]
     kind: mutation

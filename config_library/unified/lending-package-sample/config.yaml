@@ -3,9 +3,9 @@
 
 # All settings not explicitly defined here are inherited from system defaults.
 
-use_bda: false
+use_aws_blueprints: false
 
-notes: "Lending package sample - processes payslips, driver licenses, bank checks, bank statements, W2s, and insurance applications - . Set use_bda: true for BDA mode."
+notes: "Lending package sample - processes payslips, driver licenses, bank checks, bank statements, W2s, and insurance applications - . Set use_aws_blueprints: true for Blueprint mode."
 
 chat:
   # Chat-with-Document: inherits defaults from system base-chat.yaml.

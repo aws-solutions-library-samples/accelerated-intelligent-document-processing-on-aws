@@ -285,7 +285,6 @@ exclude = [
     "scripts/srt/ci_paths.py",
     "scripts/srt/tests/test_ci_paths.py",
     "scripts/srt/tests/test_scanner_health.py",
-    "scripts/test_api_rbac.py",
     "scripts/tests/test_asl_placeholder_substitution.py",
     "scripts/tests/test_check_python_arn_partitions.py",
     "scripts/tests/test_contributing_doc.py",

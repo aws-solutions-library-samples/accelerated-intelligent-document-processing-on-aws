@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [config-activate](#config-activate)
   - [config-delete](#config-delete)
   - [config-routing-export and config-routing-import](#config-routing-export-and-config-routing-import)
-  - [config-sync-bda](#config-sync-bda)
+  - [config-sync-blueprints](#config-sync-blueprints)
   - [review-queues](#review-queues)
   - [test-result](#test-result)
   - [abort-test-run](#abort-test-run)
@@ -235,7 +235,7 @@ report success. It therefore covers
 
 - the DynamoDB read and write of the Configuration Table,
 - the S3 write of configuration revision history,
-- the document classes `config-sync-bda` derives from a BDA project, and the BDA
+- the document classes `config-sync-blueprints` derives from a BDA project, and the BDA
   project calls themselves,
 - the schema and rules that `discover` and `discover-multidoc` write back,
 - the model-limits read on `config-upload`'s validation path, which would
@@ -1013,7 +1013,7 @@ idp-cli deploy --terraform --from-code . --stack-name my-idp \
 
 With `--from-code`, `deploy --terraform` first builds and publishes the templates and the Terraform module from that checkout (as `publish --source-dir <dir> --terraform` does, honouring `--bucket-basename`, `--prefix`, `--public`, `--build-max-workers`, `--clean-build` and `--no-validate-template`), then deploys that module. With `--headless` or `--govcloud` it builds and deploys that variant's module. It cannot be combined with `--terraform-module-url`.
 
-`deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role the providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-no-label` (create no CloudFormation label stack, so the deployment makes no CloudFormation call, for an account that denies `cloudformation:` actions; `idp-cli` and the SDK then cannot address the deployment by `--stack-name`, and a later deploy from the directory keeps the label off unless given `--terraform-label`; see [What still uses CloudFormation](./terraform.md#what-still-uses-cloudformation)), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
+`deploy --terraform` options: `--stack-name` (at most 25 characters; it names the deployment's CloudFormation label stack, so no CloudFormation stack may already use it; for a new deployment given `--terraform-no-label`, and for a directory whose label is already off, that is not checked, because checking it is a CloudFormation call), `--admin-email` (required on the first deploy), `--parameters` (CloudFormation parameter names, mapped to module variables through the module's `idp-terraform.json`; an unknown name is an error, `Number` values become numbers and list-typed values are split on commas), `--terraform-module-url` (default: the `moduleUrl` in `<prefix>/terraform/idp-terraform-latest.json` beside the region's default template), `--terraform-module-version X.Y.Z` (deploy that published version instead of the latest: it is looked up in the region's `idp-terraform-versions.json`, or the variant's with `--headless`/`--govcloud`, and the zip is refused before anything is written if its sha256 differs from the index entry; not with `--terraform-module-url` or `--from-code`; see [Pinning a version](./terraform.md#pinning-a-version)), `--terraform-dir` (default `./idp-terraform/<stack-name>`), `--terraform-bin`, `--terraform-assume-role-arn` (an IAM role the providers assume, written into each provider block of `main.tf` in that provider's own `assume_role` syntax; the resources are then created as that role, and you need `sts:AssumeRole` on it), `--terraform-allow-replace-stateful` (see below; `--terraform-allow-replace-retained` is the earlier name), `--terraform-no-label` (create no CloudFormation label stack, so the deployment makes no CloudFormation call, for an account that denies `cloudformation:` actions; `idp-cli` and the SDK then cannot address the deployment by `--stack-name`, and a later deploy from the directory keeps the label off unless given `--terraform-label`. Once the label is off (a new deployment given this flag, or a directory whose `main.tf` already records it off), `deploy --terraform` itself makes no CloudFormation call: it reads no label, keeps the parameters of an earlier deploy from the directory's `idp-cli-parameters.json`, and prints no outputs. Turning off an existing label reads it once more before the apply; see [What still uses CloudFormation](./terraform.md#what-still-uses-cloudformation)), `--terraform-state local|s3` (where the state is kept; see the next paragraph and [Keeping the state in S3](./terraform.md#keeping-the-state-in-s3)), `--headless` or `--govcloud` (deploy the latest module of that variant, from `idp-terraform-<variant>-latest.json`; the two cannot be combined with each other or with `--terraform-module-url`, and `--admin-email` is ignored with `--headless`, whose module has no Cognito), and `--region`. `--wait` is accepted and always implied. The CloudFormation-only options `--template-url`, `--template-file`, `--custom-config`, `--tags`, `--role-arn`, `--no-rollback`, `--log-level` and a non-default `--max-concurrent` are refused with `--terraform`; pass the settings they stand for with `--parameters`. `--from-code` is not among them (see above).
 
 When the module comes from the pointer, idp-cli downloads the zip to read its `idp-terraform.json` and refuses it if its SHA-256 differs from the pointer's `sha256`. Terraform runs the copy idp-cli checked: the zip is extracted into `.idp-module/` in the deployment directory and `main.tf` names that local path as the module `source`, so `terraform init` makes no module download (it can still download providers). Keep `.idp-module/` with the directory: `delete --terraform` needs it. A module named with `--terraform-module-url` is not checked at all, because there is no pointer to compare it with; to verify an archive, see [Verifying the archive](./terraform.md#verifying-the-archive).
 
@@ -1409,11 +1409,11 @@ idp-cli reprocess \
 | `evaluation` | Review Routing, evaluation | The summary as well |
 
 `classification`, `extraction` and `assessment` are steps of Pipeline mode. For a
-BDA-mode document `classification` and `extraction` mean the beginning, and
+Blueprint-mode document `classification` and `extraction` mean the beginning, and
 `assessment` is refused.
 
 **Before it asks for confirmation**, the command prints what the run does to the
-outputs a document has, once for Pipeline mode and once for BDA mode, because the
+outputs a document has, once for Pipeline mode and once for Blueprint mode, because the
 stack decides which mode a document is in: **What will be cleared and produced
 again** (the output of the start step and of every later step) and **What will be
 kept** (the outputs of the earlier steps, and of a step left out with `--skip`,
@@ -3317,7 +3317,7 @@ the profile pickers and access-control scope lists of the whole deployment.
 
 Activate a configuration profile in a deployed IDP stack.
 
-**Automatic BDA Sync:** If the configuration profile has `use_bda` enabled, this command will automatically sync the configuration to BDA (Bedrock Data Automation) before activation. This ensures BDA blueprints are up-to-date and matches the UI behavior.
+**Automatic BDA Sync:** If the configuration profile has `use_aws_blueprints` enabled, this command will automatically sync the configuration to BDA (Bedrock Data Automation) before activation. This ensures BDA blueprints are up-to-date and matches the UI behavior.
 
 **Usage:**
 ```bash
@@ -3340,24 +3340,24 @@ idp-cli config-activate --stack-name my-stack --config-profile default
 
 **Behavior:**
 1. Validates the configuration profile exists
-2. If `use_bda` is enabled in the configuration:
+2. If `use_aws_blueprints` is enabled in the configuration:
    - Syncs IDP document classes to BDA blueprints
    - Creates a new BDA project if none exists
    - Updates BDA sync status
 3. Activates the configuration profile
 4. All new document processing will use this configuration
 
-**Note:** If BDA sync fails (when `use_bda` is enabled), the activation will be aborted to prevent processing errors.
+**Note:** If BDA sync fails (when `use_aws_blueprints` is enabled), the activation will be aborted to prevent processing errors.
 
 **An aborted activation can still have left a blueprint behind.** The BDA sync this
 command runs is the same replace-mode sync as
-[`config-sync-bda`](#config-sync-bda), so the same thing can happen: a blueprint removed
+[`config-sync-blueprints`](#config-sync-blueprints), so the same thing can happen: a blueprint removed
 from the BDA project that could not then be deleted. The deletes happen whatever became
 of the document classes, which makes an aborted activation the outcome most likely to
 have left one. Those ARNs are printed whether the activation succeeded or failed, and
 they are not counted as failed classes — the remedy is the orphaned-blueprint cleanup,
-[`config-sync-bda --direction cleanup-orphaned`](#--direction-cleanup-orphaned), not a
-re-run of this command. See the `config-sync-bda` section for the full explanation.
+[`config-sync-blueprints --direction cleanup-orphaned`](#--direction-cleanup-orphaned), not a
+re-run of this command. See the `config-sync-blueprints` section for the full explanation.
 
 **Notes:**
 - Sets the specified profile as active for all new document processing
@@ -3979,13 +3979,15 @@ idp-cli discover-multidoc --dir ./samples/ \
 
 ---
 
-### `config-sync-bda`
+### `config-sync-blueprints`
 
-Synchronize IDP document class schemas with BDA (Bedrock Data Automation) blueprints.
+Synchronize IDP document class schemas with the blueprints of the profile's Blueprint mode service: Bedrock Data Automation (BDA) or Amazon Textract Insights, as the profile's `blueprint_service` chooses (see [Amazon Textract Insights](./textract-insights.md)).
+
+`config-sync-bda`, the command's earlier name, still works as an alias.
 
 **Usage:**
 ```bash
-idp-cli config-sync-bda [OPTIONS]
+idp-cli config-sync-blueprints [OPTIONS]
 ```
 
 **Options:**
@@ -4000,19 +4002,19 @@ idp-cli config-sync-bda [OPTIONS]
 
 ```bash
 # Bidirectional sync (default)
-idp-cli config-sync-bda --stack-name my-stack
+idp-cli config-sync-blueprints --stack-name my-stack
 
 # Import BDA blueprints into IDP config
-idp-cli config-sync-bda --stack-name my-stack --direction bda-to-idp
+idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp
 
 # Push IDP classes to BDA blueprints
-idp-cli config-sync-bda --stack-name my-stack --direction idp-to-bda
+idp-cli config-sync-blueprints --stack-name my-stack --direction idp-to-bda
 
 # Merge mode (additive — don't remove existing items)
-idp-cli config-sync-bda --stack-name my-stack --direction bda-to-idp --mode merge
+idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp --mode merge
 
 # Sync specific config profile
-idp-cli config-sync-bda --stack-name my-stack --config-profile v2
+idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 ```
 
 **What a failing sync reports.** A sync that cannot read the BDA project fails with an
@@ -4055,7 +4057,7 @@ can reach a blueprint a replace-mode sync disassociated but could not delete —
 blueprint is invisible to every read that goes through the project.
 
 ```bash
-idp-cli config-sync-bda --stack-name my-stack \
+idp-cli config-sync-blueprints --stack-name my-stack \
     --direction cleanup-orphaned --config-profile v2
 ```
 

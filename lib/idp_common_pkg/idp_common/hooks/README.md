@@ -114,7 +114,9 @@ load → mutate → return round-trip. Left dropped, each fails the execution
 outright rather than degrading. Set one explicitly to override:
 
 - `use_bda`, `bda_project_arn` — injected by the queue processor from the
-  resolved config; drive the BDA/pipeline routing Choice.
+  resolved config; drive the Blueprint/Pipeline routing Choice. The same values
+  are also carried as `use_aws_blueprints` and `blueprint_project_arn`, the names
+  the state machine reads from the next release.
 - `num_pages`, `status`, `sections` — compressed-wrapper metadata read by
   `CheckExistingBdaData` and by `SelectAllSections`, which takes the section ids
   `ProcessSections` iterates.
@@ -172,7 +174,7 @@ steps it skips, so a hook is not invoked on every run of a document:
   the review, then passes the same three points. `postExtraction` in that run sees
   the newly extracted values before the reviewer's corrections are set on them.
 - A document that is sent back runs again from classification (from the beginning
-  in BDA mode) and passes the points of every step that run does.
+  in Blueprint mode) and passes the points of every step that run does.
 - A step the run plan skips fires no hook. A step the configuration turns off
   still fires its hook.
 - A document that the routing step holds in a review queue ends its run there,

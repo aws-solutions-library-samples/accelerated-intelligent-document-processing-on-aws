@@ -236,8 +236,8 @@ reference test sets to reference, with each doc's ground-truth pointer and confi
 
 ### BDA cells
 
-A cell whose configuration sets `use_bda: true` — the `ocr: bda` axis value, in the
-`core-bda-*` cells — is a BDA-mode cell. The product sends a document to BDA only when a
+A cell whose configuration sets `use_aws_blueprints: true` — the `ocr: bda` axis value, in the
+`core-bda-*` cells — is a Blueprint-mode cell. The product sends a document to BDA only when a
 BDA project is linked to its configuration profile. With none linked it processes the
 document in Pipeline mode, the run completes normally, and the document carries a
 `routing_bda_project_not_linked` warning (see
@@ -245,7 +245,7 @@ document in Pipeline mode, the run completes normally, and the document carries 
 such warning.
 
 `run_matrix.py` therefore links a project before it launches a BDA cell. For every
-uploaded version whose configuration selects BDA mode it runs the product's own sync,
+uploaded version whose configuration selects Blueprint mode it runs the product's own sync,
 `idp-cli config-sync-bda --direction idp-to-bda`, which creates the profile's BDA project,
 pushes each document class to a blueprint and links the project to the profile, and then
 reads `BdaProjectArn` back from the profile's row. A version that cannot be linked, or
@@ -258,7 +258,7 @@ delete-data-automation-project` and `delete-blueprint` when you tear the stack d
 
 The scorer then reads the branch each run actually took, so a configuration is never
 trusted to have been honoured. `processing_path` on every row is read from the execution's
-input, whose `document.use_bda` is the value the workflow's routing step branches on, and
+input, whose `document.use_bda` (written beside `document.use_aws_blueprints`) is the value the workflow's routing step branches on, and
 from the run's metering when the execution can no longer be described (Step Functions
 keeps it for 90 days): only the BDA branch meters `BDAProject/` pages, and only the
 pipeline meters OCR, classification and extraction. `path_mismatch` names any successful
@@ -276,7 +276,7 @@ figure. The committed grids are not rescored; aggregating any of them with the c
 harness publishes no figure for its BDA cells.
 
 The `bdacheck` suite runs the two BDA cells alone on the `corefast` documents, which is the
-quick way to confirm that a stack processes them through BDA. In BDA mode BDA itself
+quick way to confirm that a stack processes them through BDA. In Blueprint mode BDA itself
 classifies and extracts, so the extraction mode and assessment setting the two cells differ
 by are not read and the cells measure one configuration. On a stack deployed from the
 published v0.6.18 template in December 2026, with the projects linked by the harness, all six
@@ -288,7 +288,7 @@ or extraction, and cost the same per document in both cells.
 | Suite | Scope | Use |
 |-------|-------|-----|
 | `smoke` | 2 cells × 2 tiny docs | Per-PR gate (minutes) |
-| `bdacheck` | the 2 BDA-mode cells × 3 docs (≤100 rows) | Confirms a stack runs the BDA cells through BDA (see [BDA cells](#bda-cells)) |
+| `bdacheck` | the 2 Blueprint-mode cells × 3 docs (≤100 rows) | Confirms a stack runs the BDA cells through BDA (see [BDA cells](#bda-cells)) |
 | `corefast` | 19 decision cells × 3 docs (≤100 rows) × **3 repeats** (171 runs/side) | **Release-vs-release A/B** — the grid that completes on *both* the previous published release and the new one (see notes) |
 | `coresynth` | 19 decision cells × 7 synthetic docs (**133 runs**) | **Standard single-release run** — the cross-config grid the Configuration Guidance paper reports |
 | `simplegrid` | the 9 simple-mode cells of `coresynth` × 7 synthetic docs (**63 runs**) | **Lightweight-model grid** — for a model that cannot run the agentic path (Nova Lite/Pro, [#895](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/895)) the full `coresynth` never finishes; this is what the guide's Nova rows are computed on |

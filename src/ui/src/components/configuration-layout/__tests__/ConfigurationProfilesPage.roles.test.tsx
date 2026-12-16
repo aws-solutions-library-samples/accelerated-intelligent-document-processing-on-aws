@@ -108,7 +108,7 @@ beforeEach(() => {
         ? Promise.resolve({ data: { getMyProfile: { allowedConfigVersions: [], allowedTestSets: [] } } })
         : Promise.reject(new Error(`unexpected call: ${String(query).slice(0, 60)}`)),
     );
-  state.fetchVersion.mockReset().mockResolvedValue({ schema: {}, default: JSON.stringify({ use_bda: false }), custom: '' });
+  state.fetchVersion.mockReset().mockResolvedValue({ schema: {}, default: JSON.stringify({ use_aws_blueprints: false }), custom: '' });
   state.setActiveVersion.mockReset().mockResolvedValue({});
   state.deleteVersion.mockReset().mockResolvedValue({});
   state.fetchVersions.mockReset().mockResolvedValue(undefined);
@@ -188,8 +188,8 @@ describe('a refusal from the API is shown on the page', () => {
     expect(state.fetchVersions).toHaveBeenCalled();
   });
 
-  it('shows a refused sync before a BDA activation with the permission text, not "undefined"', async () => {
-    state.fetchVersion.mockResolvedValue({ schema: {}, default: JSON.stringify({ use_bda: true }), custom: '' });
+  it('shows a refused sync before a Blueprint-mode activation with the permission text, not "undefined"', async () => {
+    state.fetchVersion.mockResolvedValue({ schema: {}, default: JSON.stringify({ use_aws_blueprints: true }), custom: '' });
     state.graphql.mockImplementation(({ query }: { query: unknown }) =>
       String(query).includes('getMyProfile')
         ? Promise.resolve({ data: { getMyProfile: { allowedConfigVersions: [], allowedTestSets: [] } } })
@@ -203,10 +203,10 @@ describe('a refusal from the API is shown on the page', () => {
     await flush();
     await flush();
 
-    expect(screen.getByText('BDA/IDP sync error')).toBeInTheDocument();
+    expect(screen.getByText('Blueprint sync error')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'You do not have permission to sync this profile to BDA. If your account is new, ask an administrator to assign it a role.',
+        "You do not have permission to sync this profile's blueprints. If your account is new, ask an administrator to assign it a role.",
       ),
     ).toBeInTheDocument();
   });

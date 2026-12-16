@@ -225,7 +225,16 @@ const MeteringTable = ({ meteringData, preCalculatedTotals }: MeteringTableProps
   // halves of the split-then-classify strategy (classification.strategy: split_then_classify) and
   // appear in place of 'Classification', never alongside it — they sit where it
   // sits so the cost table reads in pipeline order either way.
-  const contextOrder = ['BDAProject', 'OCR', 'Classification', 'Splitting', 'SectionClassification', 'Extraction', 'Summarization'];
+  const contextOrder = [
+    'BDAProject',
+    'TextractInsights',
+    'OCR',
+    'Classification',
+    'Splitting',
+    'SectionClassification',
+    'Extraction',
+    'Summarization',
+  ];
   const sortedContexts = Object.keys(contextGroups).sort((a, b) => {
     const aIndex = contextOrder.indexOf(a);
     const bIndex = contextOrder.indexOf(b);

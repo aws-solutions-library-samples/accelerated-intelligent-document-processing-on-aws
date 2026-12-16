@@ -188,7 +188,7 @@ class TestThePresetLoads:
     ):
         assert config.hitl.enabled is True
         assert config.rule_validation.enabled is True
-        assert config.use_bda is False
+        assert config.use_aws_blueprints is False
         # High, so that the samples show confidence alerts among their reasons.
         assert config.hitl.confidence_threshold == 0.99
 

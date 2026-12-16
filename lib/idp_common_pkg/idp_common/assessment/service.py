@@ -847,7 +847,7 @@ class AssessmentService:
             try:
                 raw_ocr_data = s3.get_json_content(page.raw_text_uri)
                 if not isinstance(raw_ocr_data, dict) or "Blocks" not in raw_ocr_data:
-                    # Not a Textract-shaped response (BDA mode's raw output is
+                    # Not a Textract-shaped response (Blueprint mode's raw output is
                     # its own page JSON), so there is nothing to regenerate
                     # from; a header-only table would read as data supplied.
                     logger.warning(

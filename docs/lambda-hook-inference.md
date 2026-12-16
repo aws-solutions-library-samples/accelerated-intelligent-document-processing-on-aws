@@ -28,10 +28,10 @@ flowchart LR
 ## Supported Steps
 
 The LambdaHook option is available for the following steps. The first four run
-only in **pipeline mode** — BDA mode performs OCR, classification and extraction
+only in **pipeline mode** — Blueprint mode performs OCR, classification and extraction
 inside Amazon Bedrock Data Automation, so those steps and their confidence pass
 are never reached and a hook configured on them never fires. **Summarization runs
-in both processing modes**, so a hook there applies to BDA mode as well:
+in both processing modes**, so a hook there applies to Blueprint mode as well:
 
 | Step | Config Field | Description |
 |------|-------------|-------------|

@@ -7,19 +7,19 @@ This directory contains configuration presets for the GenAI IDP Accelerator. Eac
 
 ## Processing Modes
 
-The unified architecture supports two processing modes, controlled by the `use_bda` flag in each configuration:
+The unified architecture supports two processing modes, controlled by the `use_aws_blueprints` flag in each configuration:
 
-- **`use_bda: false`** (default) — **Pipeline mode**: Uses Amazon Textract for OCR, then Bedrock LLM for classification, extraction, assessment, and summarization step by step.
-- **`use_bda: true`** — **BDA mode**: Uses Bedrock Data Automation for end-to-end processing.
+- **`use_aws_blueprints: false`** (default) — **Pipeline mode**: Uses Amazon Textract for OCR, then Bedrock LLM for classification, extraction, assessment, and summarization step by step.
+- **`use_aws_blueprints: true`** — **Blueprint mode**: Uses an AWS managed blueprint service for end-to-end processing: Amazon Bedrock Data Automation (the default) or Amazon Textract Insights, chosen with `blueprint_service` (see [Textract Insights](../../docs/textract-insights.md)).
 
-All presets default to pipeline mode (`use_bda: false`). To switch to BDA mode, simply set `use_bda: true` in your configuration — no other schema changes are needed.
+All presets default to pipeline mode (`use_aws_blueprints: false`). To switch to Blueprint mode, simply set `use_aws_blueprints: true` in your configuration — no other schema changes are needed.
 
 ## Configuration Structure
 
 Configurations leverage **system defaults** for standard settings. A minimal config only needs:
 
 ```yaml
-use_bda: false
+use_aws_blueprints: false
 notes: "Description of the configuration"
 
 classes:

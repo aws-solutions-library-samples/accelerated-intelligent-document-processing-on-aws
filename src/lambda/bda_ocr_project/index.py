@@ -10,11 +10,9 @@ one account no longer share/interfere with a single account-global project.
 
 The project configuration logic (standard-output config, jpeg/png->DOCUMENT
 modality-routing override, routing-override repair, find/create/delete) is
-**duplicated** from ``lib/idp_common_pkg/idp_common/bda/bda_ocr.py`` rather than
+**duplicated** from ``lib/idp_common_pkg/idp_common/ocr/bda_ocr.py`` rather than
 imported, because SAM's makefile builder runs against an isolated copy of this
-function's CodeUri and cannot reach ``lib/`` at build time (and importing
-``idp_common.bda`` would also pull the heavy ``bda_service`` / ``bda_invocation``
-chain via ``idp_common/bda/__init__.py``). The library module is the canonical,
+function's CodeUri and cannot reach ``lib/`` at build time. The library module is the canonical,
 unit-tested source; the inlined config/sanitizer helpers must stay behaviorally
 identical to it — a drift guard
 (``tests/test_index.py::test_inlined_helpers_match_library``) asserts they
@@ -49,7 +47,7 @@ _MAX_PROJECT_NAME_LEN = 128
 def sanitize_ocr_project_name(stack_name):
     """Build the stack-scoped OCR project name from a stack name.
 
-    Mirrors ``idp_common.bda.bda_ocr.sanitize_ocr_project_name``.
+    Mirrors ``idp_common.ocr.bda_ocr.sanitize_ocr_project_name``.
     """
     sanitized = re.sub(r"[^a-zA-Z0-9-]", "-", stack_name or "")
     sanitized = re.sub(r"-+", "-", sanitized).strip("-")

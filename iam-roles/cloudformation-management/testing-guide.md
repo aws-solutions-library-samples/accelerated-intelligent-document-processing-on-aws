@@ -126,7 +126,7 @@ unable to deploy anything, because a runtime boundary contains neither
 > **Note**: this scenario previously described switching the `IDPPattern`
 > parameter between Pattern 1 and Pattern 2. Those separate pattern stacks no
 > longer exist — the solution uses a single unified pattern stack whose behaviour
-> is selected by the `use_bda` configuration flag. Update a configuration or an
+> is selected by the `use_aws_blueprints` configuration flag. Update a configuration or an
 > `Optional` feature parameter instead; what matters for this test is that the
 > update adds or modifies at least one IAM role, since that is the permission
 > class this role scopes most tightly.

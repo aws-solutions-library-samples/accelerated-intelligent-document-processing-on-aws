@@ -92,8 +92,8 @@ Parameters:
     MaxValue: 86400
     Description: >-
       Maximum seconds the BDA step waits for its asynchronous completion
-      callback before failing the execution. Only affects BDA mode
-      (use_bda: true). The BDA step uses waitForTaskToken, so it blocks until an
+      callback before failing the execution. Only affects Blueprint mode
+      (use_aws_blueprints: true). The BDA step uses waitForTaskToken, so it blocks until an
       external SendTaskSuccess/SendTaskFailure arrives; without a bound, any
       break in that path (BDA job stuck, task token lost, a dropped EventBridge
       hop, the completion handler failing before it responds) leaves the
@@ -329,12 +329,17 @@ Conditions:
   # `bda` OCR backend then errors clearly if it is actually selected, which is
   # the graceful degradation the OCR service already implements.
   ShouldCreateBDAOCRProject: !Equals [!Ref "AWS::Partition", "aws"]
+  # The stack-scoped Amazon Textract Insights OCR project (the 'textract-insights'
+  # OCR backend). Commercial partition only, as for the BDA one; within it, a
+  # Region or account where Textract Insights does not answer gets an empty
+  # project ARN from the custom resource rather than a failed deployment.
+  ShouldCreateTextractInsightsOCRProject: !Equals [!Ref "AWS::Partition", "aws"]
 
 Resources:
 
   ##########################################################################
   # Configuration Schema and Default Config
-  # Uses Pattern-2 schema (superset - includes use_bda toggle for routing)
+  # Uses Pattern-2 schema (superset - includes the use_aws_blueprints toggle for routing)
   ##########################################################################
 
   UpdateSchemaConfig:
@@ -353,17 +358,37 @@ Resources:
             order: 0
             type: string
             description: Notes
-          use_bda:
+          use_aws_blueprints:
             order: 1
             type: boolean
-            description: Use Bedrock Data Automation (BDA) for OCR, classification, extraction, and assessment
+            title: Use AWS managed blueprints (Blueprint mode)
+            description: >-
+              Blueprint mode runs documents on Amazon Bedrock Data Automation or
+              Amazon Textract Insights, chosen below. The service does OCR,
+              splitting, classification and extraction in one step, using a
+              project of blueprints built from this profile's classes. Choose Sync
+              blueprints after changing it. Off runs the step-by-step Pipeline
+              mode.
             default: false
           enable_blueprint_optimization:
             order: 1.5
             type: boolean
-            description: Automatically optimize BDA blueprints using ground truth data during discovery to improve extraction accuracy
+            description: Automatically optimize blueprints using ground truth data during discovery to improve extraction accuracy (Amazon Bedrock Data Automation only)
             default: false
-            dependsOn: { field: "use_bda", value: true }
+            dependsOn: { field: "use_aws_blueprints", value: true }
+          blueprint_service:
+            order: 1.2
+            type: string
+            title: Blueprint service
+            description: >-
+              The AWS managed service Blueprint mode runs on. Takes effect at the
+              next Sync blueprints, which creates the profile's project on the
+              selected service. Amazon Textract Insights is available in fewer
+              Regions than Amazon Bedrock Data Automation.
+            enum: ["bedrock-data-automation", "textract-insights"]
+            enumLabels: { "bedrock-data-automation": "Amazon Bedrock Data Automation (default)", "textract-insights": "Amazon Textract Insights" }
+            default: bedrock-data-automation
+            dependsOn: { field: "use_aws_blueprints", value: true }
           malware_scanning:
             order: 2.4
             type: object
@@ -482,7 +507,7 @@ Resources:
             defaultExpanded: false
             sectionLabel: OCR
             description: "Extracts text from document pages. Enable Textract features (LAYOUT, TABLES, FORMS) or use the BDA backend to add layout, tables, and forms support."
-            dependsOn: { field: "use_bda", value: false }
+            dependsOn: { field: "use_aws_blueprints", value: false }
             required:
               - features
             properties:
@@ -528,9 +553,12 @@ Resources:
                   plus word-level confidence/bounding boxes in one call; choose
                   it for table-aware OCR (enables the extraction table tool) and
                   predictable pricing without composing Textract features.
-                  'bedrock': LLM-based OCR. 'none': image-only, no OCR.
-                enum: ["textract", "bedrock", "bda", "none"]
-                enumLabels: { "textract": "Amazon Textract (default)", "bedrock": "Bedrock LLM", "bda": "Bedrock Data Automation", "none": "None — images only" }
+                  'textract-insights': Amazon Textract Insights standard output
+                  (lines, words with confidence and bounding boxes, and Markdown
+                  with tables and layout), $8.50/1K pages, available in fewer
+                  Regions. 'bedrock': LLM-based OCR. 'none': image-only, no OCR.
+                enum: ["textract", "bedrock", "bda", "textract-insights", "none"]
+                enumLabels: { "textract": "Amazon Textract (default)", "bedrock": "Bedrock LLM", "bda": "Bedrock Data Automation", "textract-insights": "Amazon Textract Insights", "none": "None — images only" }
                 default: "textract"
                 order: 1
               model_id:
@@ -1155,7 +1183,7 @@ Resources:
             # because knowing WHAT a packet contains says nothing about WHERE each section
             # starts.
             description: "Splits the document into sections and assigns a class to each section. Strategy decides how many model calls are made; each call's settings sit inside it."
-            dependsOn: { field: "use_bda", value: false }
+            dependsOn: { field: "use_aws_blueprints", value: false }
             properties:
               strategy:
                 type: string
@@ -2362,7 +2390,7 @@ Resources:
             defaultExpanded: false
             sectionLabel: Extraction
             description: "Extracts structured attributes from each section. LLM-powered extraction is skipped for any section whose class has no attributes defined in the Document Schema (an empty extraction result is recorded)."
-            dependsOn: { field: "use_bda", value: false }
+            dependsOn: { field: "use_aws_blueprints", value: false }
             required:
               - model
               - temperature
@@ -5063,6 +5091,9 @@ Resources:
         - DeployTestSetExtractBenchPro
         - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/extractbenchpro/config.yaml"
         - !Ref AWS::NoValue
+      lending-package-pipeline: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-pipeline/config.yaml"
+      lending-package-bda: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-bda/config.yaml"
+      lending-package-textract-insights: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-textract-insights/config.yaml"
 
 
   ##########################################################################
@@ -5543,6 +5574,16 @@ Resources:
             Resource: 
               - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:data-automation-project/*"
               - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:data-automation-profile/*.data-automation-v1"
+          # Amazon Textract Insights, for a profile with blueprint_service: textract-insights.
+          # StartDocumentInsights runs a profile's own project in this account and
+          # Region; Textract reads the input and writes the results with this
+          # role's S3 and KMS grants above.
+          - Effect: Allow
+            Action: textract:StartDocumentInsights
+            Resource:
+              - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+              - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:job/*"
+              - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
   
   InvokeBDAFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -5815,6 +5856,39 @@ Resources:
           RetryPolicy:
             MaximumRetryAttempts: 3
 
+  # Amazon Textract Insights completion events (blueprint_service: textract-insights).
+  # Their detail has the same shape as BDA's, so the same completion function
+  # resumes the waiting execution. Matched on this stack's working bucket, which
+  # is where InvokeBDAFunction asks for the results, so a job started by another
+  # stack or tool in the account does not reach this stack's function, fail its
+  # task-token lookup and land in its dead-letter queue.
+  TextractInsightsEventRule:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source:
+          - aws.textract
+        detail-type:
+          - prefix: "Document Insights Job "
+        detail:
+          output_s3_location:
+            s3_bucket:
+              - !Ref WorkingBucket
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt BDACompletionFunction.Arn
+          Id: BDACompletionFunction
+          RetryPolicy:
+            MaximumRetryAttempts: 3
+
+  TextractInsightsEventPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BDACompletionFunction
+      Principal: !Sub "events.${AWS::URLSuffix}"
+      SourceArn: !GetAtt TextractInsightsEventRule.Arn
+
   BDAEventPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -5968,6 +6042,112 @@ Resources:
       # changing the project's standard-output / modality-routing config).
       ConfigVersion: "1"
 
+  # Stack-scoped Amazon Textract Insights OCR project (CloudFormation custom
+  # resource) for the 'textract-insights' OCR backend: a project with no
+  # blueprints, created on stack create and deleted on stack delete. Its ARN
+  # reaches the OCR function as TEXTRACT_INSIGHTS_OCR_PROJECT_ARN.
+  TextractInsightsOCRProjectFunction:
+    Type: AWS::Serverless::Function
+    Condition: ShouldCreateTextractInsightsOCRProject
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
+          - id: W92
+            reason: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    Properties:
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      Runtime: python3.12
+      Handler: index.handler
+      CodeUri: ../../src/lambda/textract_insights_ocr_project
+      Description: Manages the stack-scoped Textract Insights OCR project
+      Timeout: 120
+      MemorySize: 128
+      VpcConfig:
+        !If
+          - DeployInVPC
+          - SecurityGroupIds:
+              - !Ref LambdaSecurityGroupId
+            SubnetIds: !Ref PrivateSubnetIds
+          - !Ref AWS::NoValue
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+          STACK_NAME: !Ref StackName
+      LoggingConfig:
+        LogGroup: !Ref TextractInsightsOCRProjectFunctionLogGroup
+      Policies:
+        - AWSLambdaBasicExecutionRole
+        - !If
+          - DeployInVPC
+          - Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:CreateNetworkInterface
+                  - ec2:DescribeNetworkInterfaces
+                  - ec2:DeleteNetworkInterface
+                Resource: "*"
+          - !Ref AWS::NoValue
+        - Statement:
+            - Effect: Allow
+              Action:
+                - kms:Encrypt
+                - kms:Decrypt
+                - kms:ReEncrypt*
+                - kms:GenerateDataKey*
+                - kms:DescribeKey
+              Resource: !Ref CustomerManagedEncryptionKeyArn
+            # Control-plane management of the stack-scoped OCR project.
+            - Effect: Allow
+              Action:
+                - textract:CreateProject
+                - textract:GetProject
+                - textract:UpdateProject
+                - textract:DeleteProject
+              Resource:
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+            # ListProjects is a collection operation with no resource to scope it
+            # to; the function lists only to find its own project by name.
+            - Effect: Allow
+              Action:
+                - textract:ListProjects
+              Resource: "*"
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TextractInsightsOCRProjectFunctionLogGroup}"
+                - !GetAtt TextractInsightsOCRProjectFunctionLogGroup.Arn
+
+  TextractInsightsOCRProjectFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: ShouldCreateTextractInsightsOCRProject
+    Properties:
+      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/TextractInsightsOCRProjectFunction"
+      RetentionInDays: !Ref LogRetentionDays
+
+  TextractInsightsOCRProject:
+    Type: Custom::TextractInsightsOCRProject
+    Condition: ShouldCreateTextractInsightsOCRProject
+    Properties:
+      ServiceToken: !GetAtt TextractInsightsOCRProjectFunction.Arn
+      StackName: !Ref StackName
+      # Bump to re-run the custom resource after changing the project settings.
+      ConfigVersion: "1"
+
   ##########################################################################
   # Pipeline Branch Lambda Functions (from Pattern-2)
   ##########################################################################
@@ -6041,6 +6221,11 @@ Resources:
           # 'bda' backend then errors clearly).
           BDA_OCR_PROJECT_ARN:
             !If [ShouldCreateBDAOCRProject, !GetAtt BDAOCRProject.ProjectArn, ""]
+          # ARN of the stack-scoped Textract Insights OCR project, empty where
+          # Textract Insights is not available (the 'textract-insights' backend
+          # then errors clearly).
+          TEXTRACT_INSIGHTS_OCR_PROJECT_ARN:
+            !If [ShouldCreateTextractInsightsOCRProject, !GetAtt TextractInsightsOCRProject.ProjectArn, ""]
           BEDROCK_ASSUME_ROLE_ARN:
             !If [HasBedrockHubRole, !Ref BedrockHubRoleArn, !Ref AWS::NoValue]
           BEDROCK_ASSUME_ROLE_EXTERNAL_ID:
@@ -6168,6 +6353,18 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-project/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-profile/*.data-automation-v1"
                 - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:data-automation-profile/*.data-automation-v1"
+            # Amazon Textract Insights for the 'textract-insights' OCR backend: a
+            # job per page on the stack-scoped OCR project (TextractInsightsOCRProject).
+            # Textract reads the page image from the output bucket and writes the
+            # job's results to the working bucket with this role's S3 and KMS
+            # grants above; project management lives on its own function.
+            - Effect: Allow
+              Action:
+                - textract:StartDocumentInsights
+                - textract:GetDocumentInsights
+              Resource:
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
+                - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:job/*"
 
   OCRFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -8488,7 +8685,7 @@ Resources:
 
   ##########################################################################
   # Unified Document Processing State Machine
-  # Routes between BDA and step-by-step pipeline based on use_bda config
+  # Routes between Blueprint mode and the step-by-step pipeline based on use_aws_blueprints
   ##########################################################################
 
   DocumentProcessingStateMachine:

@@ -42,6 +42,11 @@
       "check": "CKV_AWS_290",
       "resource": "PATTERNSTACK/BDAOCRProjectFunctionRole",
       "reason": "Compared with CloudFormation's CKV_AWS_111, the same rule under another id. The CloudFormation side passes only because checkov evaluates the function's `!If [DeployInVPC, <VPC policy>, AWS::NoValue]` at the default (DeployInVPC false) and so never sees the statement; the Terraform side emits the same statement as its own aws_iam_role_policy with `count = should_create_bdaocr_project && deploy_in_vpc`, which checkov does not evaluate. Both deploy the statement under the same condition. It is the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *), the same actions on * as AWS's managed AWSLambdaVPCAccessExecutionRole policy."
+    },
+    {
+      "check": "CKV_AWS_290",
+      "resource": "PATTERNSTACK/TextractInsightsOCRProjectFunctionRole",
+      "reason": "The same case as PATTERNSTACK/BDAOCRProjectFunctionRole: the Lambda VPC network-interface grant (ec2:CreateNetworkInterface, DescribeNetworkInterfaces, DeleteNetworkInterface on *) under `!If [DeployInVPC, ...]`, which checkov evaluates at the default on the CloudFormation side and does not evaluate on the Terraform side, where it is its own aws_iam_role_policy with a count. Both deploy it under the same condition; the actions on * are those of AWS's managed AWSLambdaVPCAccessExecutionRole policy."
     }
   ]
 }

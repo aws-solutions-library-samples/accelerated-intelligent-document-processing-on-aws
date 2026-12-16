@@ -180,7 +180,9 @@ def run_bda(
         "Body": io.BytesIO(json.dumps(job_metadata).encode())
     }
 
-    def sections(bucket, prefix, output_bucket, object_key, document, threshold, c):
+    def sections(
+        bucket, prefix, output_bucket, object_key, document, threshold, c, **_kw
+    ):
         document.sections = [
             Section(
                 section_id="1",

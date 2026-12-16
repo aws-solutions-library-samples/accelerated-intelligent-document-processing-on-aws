@@ -18,6 +18,7 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 
 interface ListedVersion {
   versionName: string;
@@ -225,34 +226,68 @@ describe('CapacityPlanningLayout — processing mode', () => {
     },
   });
 
+  // The Blueprint-mode notice is a react-intl message, so this block renders under English.
+  const English = ({ children }: { children: React.ReactNode }) => (
+    <IntlProvider locale="en" defaultLocale="en">
+      {children}
+    </IntlProvider>
+  );
+
   const renderWithProfile = async (config: Record<string, unknown>) => {
     const release = holdEveryRequest();
     listAnswered([{ versionName: 'profile', isActive: true }]);
-    render(<CapacityPlanningLayout />);
+    render(<CapacityPlanningLayout />, { wrapper: English });
     await settle();
     await release('profile', answerWith(config));
   };
 
-  it('says a BDA-mode profile is not supported, and offers no pattern override', async () => {
+  // use_bda is the flag's earlier name, which an older stack's API can still return.
+  it.each([{ use_aws_blueprints: true }, { use_bda: true }])(
+    'says a Blueprint-mode profile (%j) is not supported, and offers no pattern override',
+    async (flag) => {
+      await renderWithProfile(flag);
+
+      expect(screen.getByText(/Blueprint mode is not supported/)).toBeInTheDocument();
+      expect(screen.getByText(/processes documents with Amazon Bedrock Data Automation/)).toBeInTheDocument();
+      expect(screen.queryByText(/No classification model configured/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Pattern [123]/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Calculate Capacity Requirements' })).toBeDisabled();
+    },
+  );
+
+  it('names Amazon Textract Insights for a Blueprint-mode profile that selects it', async () => {
+    await renderWithProfile({ use_aws_blueprints: true, blueprint_service: 'textract-insights' });
+
+    expect(screen.getByText(/processes documents with Amazon Textract Insights/)).toBeInTheDocument();
+  });
+
+  it('reads use_aws_blueprints off as Pipeline mode, whatever an earlier use_bda says', async () => {
+    await renderWithProfile({ use_aws_blueprints: false, use_bda: true });
+
+    expect(screen.queryByText(/Blueprint mode is not supported/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No classification model configured/)).toBeInTheDocument();
+  });
+
+  it('disables Calculate Capacity Requirements for an older configuration that names the flag use_bda', async () => {
     await renderWithProfile({ use_bda: true });
 
-    expect(screen.getByText(/BDA mode is not supported/)).toBeInTheDocument();
+    expect(screen.getByText(/Blueprint mode is not supported/)).toBeInTheDocument();
     expect(screen.queryByText(/No classification model configured/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Pattern [123]/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Calculate Capacity Requirements' })).toBeDisabled();
   });
 
   it('asks for a classification model on a pipeline-mode profile that names none', async () => {
-    await renderWithProfile({ use_bda: false });
+    await renderWithProfile({ use_aws_blueprints: false });
 
     expect(screen.getByText(/No classification model configured/)).toBeInTheDocument();
-    expect(screen.queryByText(/BDA mode is not supported/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Blueprint mode is not supported/)).not.toBeInTheDocument();
   });
 
   it('shows neither alert for a pipeline-mode profile with a classification model', async () => {
-    await renderWithProfile({ use_bda: false, classification: { combined: { llm: { model: 'm' } } } });
+    await renderWithProfile({ use_aws_blueprints: false, classification: { combined: { llm: { model: 'm' } } } });
 
-    expect(screen.queryByText(/BDA mode is not supported/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Blueprint mode is not supported/)).not.toBeInTheDocument();
     expect(screen.queryByText(/No classification model configured/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Calculate Capacity Requirements' })).toBeEnabled();
   });

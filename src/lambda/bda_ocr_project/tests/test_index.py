@@ -329,7 +329,7 @@ def test_inlined_helpers_match_library():
     guards against the two drifting.
     """
     import index
-    from idp_common.bda import bda_ocr
+    from idp_common.ocr import bda_ocr
 
     assert (
         index.build_standard_output_config()

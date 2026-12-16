@@ -43,12 +43,12 @@ them your kind of documents makes hardest. That tells you where to focus in step
 The accelerator processes documents in one of two modes. You choose per configuration,
 and you can change your mind later.
 
-| | Pipeline mode (default) | BDA mode |
+| | Pipeline mode (default) | Blueprint mode |
 |---|---|---|
-| What runs | OCR, then classification and extraction with Bedrock models you choose | Amazon Bedrock Data Automation handles the whole document |
+| What runs | OCR, then classification and extraction with Bedrock models you choose | An AWS managed blueprint service, Amazon Bedrock Data Automation or Amazon Textract Insights (`blueprint_service`), handles the whole document |
 | Control | Every prompt, model and threshold is configurable | Fewer settings; the managed service decides |
 | Best for | Getting the most accuracy from your own document classes | A quick start with standard kinds of document |
-| Reference | [Pipeline mode](pattern-2.md) | [BDA mode](pattern-1.md) |
+| Reference | [Pipeline mode](pattern-2.md) | [Bedrock Data Automation](pattern-1.md), [Textract Insights](textract-insights.md) |
 
 **You will need:** an AWS account where you can deploy with administrator access (or a
 delegated deployment role), access to the Amazon Bedrock models you plan to use in your
