@@ -73,6 +73,7 @@ def test_the_options_are_written_in_the_documented_shape(itd):
         '  "terraform_migration": false,\n'
         '  "terraform_parity": false,\n'
         '  "terraform_upgrade": false,\n'
+        '  "terraform_no_cloudformation": false,\n'
         '  "terraform_vpc": false,\n'
         '  "load_probe": {}\n'
         "}\n"
@@ -96,6 +97,7 @@ def test_a_variable_gitlab_did_not_set_is_written_empty(itd):
         "terraform_migration": False,
         "terraform_parity": False,
         "terraform_upgrade": False,
+        "terraform_no_cloudformation": False,
         "terraform_vpc": False,
         "load_probe": {},
     }

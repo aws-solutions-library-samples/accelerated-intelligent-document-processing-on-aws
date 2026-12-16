@@ -3442,3 +3442,183 @@ class TestLabelSwitch:
         fresh.mkdir()
         self._write(fresh)
         assert not tf.label_disabled_in(fresh / "main.tf")
+
+
+class _RecordingCfn:
+    """A CloudFormation client that records every call. ``describe_stacks``
+    answers with ``stack`` (or "does not exist"); any other call fails the test,
+    so a CloudFormation call the deploy was not expected to make is caught
+    whatever its name."""
+
+    def __init__(self, calls, stack=None):
+        from botocore.exceptions import ClientError
+
+        self._calls = calls
+        self._stack = stack
+        self.exceptions = type("E", (), {"ClientError": ClientError})
+
+    def describe_stacks(self, **kwargs):
+        from botocore.exceptions import ClientError
+
+        self._calls.append(("describe_stacks", kwargs))
+        if self._stack is None:
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ValidationError",
+                        "Message": "Stack with id tfidp does not exist",
+                    }
+                },
+                "DescribeStacks",
+            )
+        return {"Stacks": [self._stack]}
+
+    def __getattr__(self, name):
+        self._calls.append((name, None))
+        raise AssertionError(f"unexpected CloudFormation call {name}")
+
+
+class TestNoCloudFormationCallWithTheLabelOff:
+    """With the label stack off, ``deploy_terraform`` makes no CloudFormation call
+    at all: no same-name check, no read of recorded parameters, no outputs. That
+    is what lets it run where every ``cloudformation:`` action is denied without
+    a single refused request, which the live test
+    (scripts/sdlc/terraform_no_cloudformation_test.py) counts as a regression."""
+
+    LABEL = {
+        "StackId": "arn:aws:cloudformation:us-west-2:111122223333:stack/tfidp/x",
+        "Description": "IDP (Terraform) read-only",
+        "Outputs": [
+            {"OutputKey": "S3InputBucketName", "OutputValue": "tfidp-input"},
+            {"OutputKey": "TerraformResourceDirectory", "OutputValue": "s3://b/k"},
+        ],
+    }
+
+    def _deploy(self, monkeypatch, tmp_path, stack=None, **kwargs):
+        from idp_sdk._core.stack import StackDeployer
+
+        calls = []
+
+        def init(deployer, region=None):
+            deployer.region = region
+            deployer.cfn = _RecordingCfn(calls, stack)
+
+        monkeypatch.setattr(StackDeployer, "__init__", init)
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: _module_zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(
+            tf.subprocess,
+            "run",
+            _Calls({SHOW_PLAN: json.dumps({"resource_changes": []})}),
+        )
+        result = IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+            **kwargs,
+        )
+        return result, calls
+
+    def _label_off_directory(self, tmp_path):
+        TestLabelSwitch()._write(tmp_path, cfn_stack_label=False)
+        assert tf.label_disabled_in(tmp_path / "main.tf")
+
+    def test_label_off_makes_no_cloudformation_call(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        with caplog.at_level("INFO"):
+            result, calls = self._deploy(
+                monkeypatch, tmp_path, stack=self.LABEL, cfn_stack_label=False
+            )
+        assert calls == []
+        assert result.success and result.outputs == {} and result.stack_id is None
+        assert "label stack is off for tfidp, so no label is read" in caplog.text
+
+    def test_a_directory_with_the_label_off_makes_no_cloudformation_call(
+        self, monkeypatch, tmp_path
+    ):
+        """``cfn_stack_label=None`` keeps what ``main.tf`` says, and that is read
+        before anything else, so the deploy does not ask CloudFormation first."""
+        self._label_off_directory(tmp_path)
+        result, calls = self._deploy(monkeypatch, tmp_path, stack=self.LABEL)
+        assert calls == []
+        assert result.success
+        assert tf.label_disabled_in(tmp_path / "main.tf")
+
+    def test_label_off_keeps_parameters_from_the_directory_not_a_label(
+        self, monkeypatch, tmp_path
+    ):
+        """No label is read, so nothing is passed as its recorded values."""
+        seen = {}
+        original = tf.write_root_config
+
+        def recording(directory, **kwargs):
+            seen["recorded"] = kwargs.get("recorded")
+            return original(directory, **kwargs)
+
+        monkeypatch.setattr(tf, "write_root_config", recording)
+        self._deploy(monkeypatch, tmp_path, stack=self.LABEL, cfn_stack_label=False)
+        assert seen["recorded"] is None
+
+    def test_label_off_skips_the_same_name_stack_refusal(self, monkeypatch, tmp_path):
+        """That refusal reads CloudFormation, so with the label off it is not
+        made, even where a CloudFormation stack of the name would answer."""
+        foreign = {"Description": "IDP stack"}
+        result, calls = self._deploy(
+            monkeypatch, tmp_path, stack=foreign, cfn_stack_label=False
+        )
+        assert calls == [] and result.success
+
+    def test_label_on_still_reads_the_label_before_and_after(
+        self, monkeypatch, tmp_path
+    ):
+        result, calls = self._deploy(monkeypatch, tmp_path, stack=self.LABEL)
+        assert calls == [
+            ("describe_stacks", {"StackName": "tfidp"}),
+            ("describe_stacks", {"StackName": "tfidp"}),
+        ]
+        assert result.outputs["S3InputBucketName"] == "tfidp-input"
+        assert result.stack_id == self.LABEL["StackId"]
+
+    def test_turning_the_label_back_on_reads_it_again(self, monkeypatch, tmp_path):
+        self._label_off_directory(tmp_path)
+        _, calls = self._deploy(monkeypatch, tmp_path, cfn_stack_label=True)
+        assert [c[0] for c in calls] == ["describe_stacks", "describe_stacks"]
+
+    def test_turning_an_existing_label_off_reads_it_once_first(
+        self, monkeypatch, tmp_path
+    ):
+        """On-to-off: the label still holds the parameters in effect, and the
+        creation-fixed values the deploy is held to, so it is read before the
+        apply. After the apply it is gone, so it is not read again."""
+        TestLabelSwitch()._write(tmp_path)
+        assert not tf.label_disabled_in(tmp_path / "main.tf")
+        label = {
+            **self.LABEL,
+            "Parameters": [
+                {"ParameterKey": "MaxConcurrentWorkflows", "ParameterValue": "7"}
+            ],
+        }
+        result, calls = self._deploy(
+            monkeypatch, tmp_path, stack=label, cfn_stack_label=False
+        )
+        assert calls == [("describe_stacks", {"StackName": "tfidp"})]
+        tfvars = tf.parse_tfvars((tmp_path / "terraform.tfvars").read_text())
+        assert tfvars["max_concurrent_workflows"] == 7
+        assert tf.label_disabled_in(tmp_path / "main.tf")
+        assert result.outputs == {} and result.stack_id is None
+
+    def test_a_main_tf_without_the_off_line_reads_the_label(
+        self, monkeypatch, tmp_path
+    ):
+        """A main.tf that exists without the off line has the label on, whatever
+        this deploy asks for, so its label is read."""
+        TestLabelSwitch()._write(tmp_path, cfn_stack_label=True)
+        _, calls = self._deploy(monkeypatch, tmp_path, cfn_stack_label=False)
+        assert calls[:1] == [("describe_stacks", {"StackName": "tfidp"})]
+
+    def test_label_on_still_refuses_a_cloudformation_stack_of_that_name(
+        self, monkeypatch, tmp_path
+    ):
+        with pytest.raises(IDPConfigurationError, match="is a CloudFormation stack"):
+            self._deploy(monkeypatch, tmp_path, stack={"Description": "IDP stack"})
