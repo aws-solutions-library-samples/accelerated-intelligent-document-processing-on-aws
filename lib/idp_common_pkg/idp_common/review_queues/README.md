@@ -482,7 +482,7 @@ stored on the item as the map `RoutedBy`, with PascalCase keys.
 | `reason` | What the reviewer reads: the reason with the document's values in it, at most `MAX_RENDERED_REASON_BYTES` (1000) bytes |
 | `reason_template` | The reason as written, placeholders unfilled; empty when the outcome has none. Kept also when it could not be rendered |
 | `reason_source` | `admin` (the reason as written, rendered) or `fallback` (generated). Empty on an item stored before routing rules had a reason |
-| `start_at`, `to_profile` | For a `run_from` outcome: the step and the profile it names. Absent for any other outcome, so a placement is stored as before. A `rerun` decision carries the record to the run left behind, whose `rerun_by_routing` history entry holds it; a `rerun_unavailable` placement keeps them on the item |
+| `start_at`, `to_profile` | For a `run_from` outcome: the step and the profile it names. Absent for any other outcome, so a placement is stored as before. For a `rerun` decision the routing handler keeps the record on the document's tracking row (`RoutingRerun`), never in the execution, and the run left behind moves it into its `rerun_by_routing` history entry; a `rerun_unavailable` placement keeps them on the item |
 | `policy_failures` | The first `MAX_POLICY_FAILURES` (10) policy rules the document failed, each a `PolicyFailure` |
 | `policy_failure_count` | How many policy rules the document failed in all |
 

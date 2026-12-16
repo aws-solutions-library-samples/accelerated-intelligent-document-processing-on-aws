@@ -236,7 +236,7 @@ The solution creates various IAM roles to run different components of the system
 
 * **Routing Role** (the Review Routing step, which decides after policy rule validation whether a document is held in a review queue, continues, ends as rejected, or ends so a routing rule's `run_from` action runs it again under another profile):
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:Query` on `HITLTable` and its indexes (only on a stack that has one): the document's review item, the queue definitions, the item of a document it places and its history. No delete
-  * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row), and `dynamodb:PutItem` on it for the document history entries it records (see **Document history writers** below)
+  * `dynamodb:GetItem`, `dynamodb:UpdateItem` on the Tracking table (the review attributes of the document's row, and the routing record of a `run_from` outcome, `RoutingRerun`, which keeps the values the routing rule read out of the execution), and `dynamodb:PutItem` on it for the document history entries it records (see **Document history writers** below)
   * SAM `DynamoDBReadPolicy` on the Configuration table, `s3:GetObject` on `config_revisions/*` in the Configuration bucket and `s3:ListBucket` limited to that prefix (the configuration at the revision the document is pinned to). No write
   * `s3:GetObject` on the Output bucket (section results and the policy rule validation summary) and `s3:DeleteObject` limited to `*/review/*` in it (the status object of a review the run withdraws). No write to the Output bucket
   * `s3:GetObject`, `s3:PutObject` on `compressed_documents/*` in the Working bucket (the document passed between states)

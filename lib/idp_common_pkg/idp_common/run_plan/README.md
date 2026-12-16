@@ -625,21 +625,33 @@ tracking row.
   `eligibility.check` with the kind `routing_rerun` against the document as it
   is, and refuses a start that resolves to the beginning in the document's mode.
   The routing step asks it before it ends the run.
-- `rerun_of(output)` reads the `rerun` block (`RerunRequest`: `start_at`,
-  `profile`, `routed_by`) from an execution output, `None` when there is none.
+- The `rerun` block of the output (`RerunRequest`, built by `request_for`) holds
+  only what queueing the next run needs: `start_at`, `profile`, `run_kind`
+  (`routing_rerun`), `token` (`rerun_token(execution_arn)`) and `record`, the
+  tracking-row attribute where the routing record is. It holds no value the
+  routing rule read. A block with any other key is refused, and `rerun_of(output)`
+  reads it as none.
+- The routing record (`RoutedBy`, with the values the routing rule read) goes onto
+  the document's tracking row instead: `store_record(document_service, key, token,
+  routed_by)` writes `RoutingRerun = {token, routed_by}` with one targeted update,
+  and `read_record(document_service, key, token)` reads it back, consistently, as
+  `{}` when there is none or it belongs to another request. The row is read with
+  the document's own access rules, as `ReviewRoutedBy` is.
 - `followed_by_another_run(document_service, key, execution_arn)` is true when the
   tracking row names another execution: a redelivered event whose next run has
   started, which the tracker answers by writing nothing.
 - `RoutingRerunSender.send(key, request, *, execution_arn, run_id, at_ms)` reads
-  the row, checks again (a refusal raises `RerunRefused` and changes nothing),
+  the row and the routing record, checks again (a refusal raises `RerunRefused`
+  and changes nothing but the record's removal),
   clears and writes the row through `requeue_for_later_start` under the new
   profile at its published revision (`config_source` `explicit-request`), and sends
   a `routing_rerun` plan with `rerun_token(execution_arn)` as the
   `ResubmitIdempotencyToken`, so the queue processor names the execution after the
   run that asked and a repeated send starts nothing new. It records
   `rerun_by_routing` in the document history, keyed on the token, with the start,
-  both profiles and the routing decision. The document keeps its metering, which
-  the queue processor carries into the run's baseline.
+  both profiles and the routing record, then removes `RoutingRerun` from the row.
+  A failed send keeps the record for the repeat. The document keeps its metering,
+  which the queue processor carries into the run's baseline.
 
 ## The processing mode
 

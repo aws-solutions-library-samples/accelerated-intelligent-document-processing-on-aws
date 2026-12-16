@@ -17,13 +17,17 @@ from idp_common.run_plan.models import RUN_PLAN_ATTRIBUTE, RunKind
 from idp_common.run_plan.routing_rerun import (
     HISTORY_EVENT,
     OUTPUT_KEY,
+    RECORD_ATTRIBUTE,
     RerunRefused,
     RerunRequest,
     RoutingRerunSender,
     followed_by_another_run,
+    read_record,
+    request_for,
     rerun_check,
     rerun_of,
     rerun_token,
+    store_record,
 )
 from idp_common.utils.execution_names import RESUBMIT_TOKEN_ATTRIBUTE
 
@@ -43,6 +47,37 @@ pytestmark = pytest.mark.unit
 
 ARN = "arn:aws:states:us-east-1:111122223333:execution:sm:run-1"
 STOP_MS = 1_765_000_000_000
+
+
+class _Rows(_Documents):
+    """The tracking table, with the row attributes the routing step sets."""
+
+    def __init__(self):
+        super().__init__()
+        self.attributes = {}
+        self.client = MagicMock()
+        self.client.get_item.side_effect = lambda key, **kwargs: dict(
+            self.attributes.get(key["PK"][len("doc#") :], {})
+        )
+
+    def update_review_attributes(self, key, set_attrs, remove_attrs=()):
+        self.attributes.setdefault(key, {}).update(set_attrs)
+
+    def remove_attributes(self, key, names):
+        super().remove_attributes(key, names)
+        for name in names:
+            self.attributes.get(key, {}).pop(name, None)
+
+
+#: The routing record: it reaches the history entry, and only that way.
+ROUTED_BY = {
+    "table_id": "review-routing",
+    "rule_id": "rescan",
+    "rule_label": "Low quality scans",
+    "inputs": {'field_value("Invoice:Vendor","any")': '["ZETA-CORP-771"]'},
+    "start_at": "extraction",
+    "to_profile": "careful",
+}
 
 
 class _History:
@@ -88,24 +123,40 @@ def _sender(documents, queue, manager, history=None, s3=None):
     )
 
 
-def _request(start_at="extraction", profile="careful", **routed_by):
-    return RerunRequest(
-        start_at=start_at,
-        profile=profile,
-        routed_by={"table_id": "review-routing", "rule_id": "rescan", **routed_by},
-    )
+def _request(start_at="extraction", profile="careful"):
+    return request_for(start_at, profile, ARN)
+
+
+def _rows(**overrides):
+    """A tracking table with one row, and the routing record the step left on it."""
+    rows = _Rows()
+    rows.add(_document(**overrides))
+    store_record(rows, KEY, rerun_token(ARN), ROUTED_BY)
+    return rows
 
 
 class TestTheRequestInTheOutput:
     def test_it_is_read_from_the_output(self):
-        output = {
-            "document": {"status": "QUEUED"},
-            OUTPUT_KEY: {"start_at": "extraction", "profile": "careful"},
-        }
+        output = {"document": {"status": "QUEUED"}, OUTPUT_KEY: _request().model_dump()}
 
         assert rerun_of(output) == RerunRequest(
-            start_at="extraction", profile="careful"
+            start_at="extraction", profile="careful", token=rerun_token(ARN)
         )
+
+    def test_it_holds_only_what_queueing_the_next_run_needs(self):
+        assert _request().model_dump() == {
+            "start_at": "extraction",
+            "profile": "careful",
+            "run_kind": "routing_rerun",
+            "token": rerun_token(ARN),
+            "record": RECORD_ATTRIBUTE,
+        }
+
+    def test_a_block_that_carries_the_routing_record_is_refused(self):
+        """Its values would have passed through the execution's state."""
+        block = {**_request().model_dump(), "routed_by": ROUTED_BY}
+
+        assert rerun_of({OUTPUT_KEY: block}) is None
 
     @pytest.mark.parametrize(
         "output",
@@ -115,6 +166,7 @@ class TestTheRequestInTheOutput:
             {"document": {}},
             {OUTPUT_KEY: "extraction"},
             {OUTPUT_KEY: {"start_at": "extraction"}},
+            {OUTPUT_KEY: {"start_at": "extraction", "profile": "careful"}},
         ],
     )
     def test_an_output_without_a_readable_request_has_none(self, output):
@@ -124,6 +176,28 @@ class TestTheRequestInTheOutput:
         assert rerun_token(ARN) == rerun_token(ARN)
         assert rerun_token(ARN) != rerun_token(ARN + "-2")
         assert rerun_token(ARN).startswith("rsb-")
+
+
+class TestTheRoutingRecord:
+    def test_it_is_kept_on_the_row_under_its_token(self):
+        rows = _Rows()
+        rows.add(_document())
+        token = "rsb-" + "a" * 32
+
+        store_record(rows, KEY, token, ROUTED_BY)
+
+        assert rows.attributes[KEY] == {
+            RECORD_ATTRIBUTE: {"token": token, "routed_by": ROUTED_BY}
+        }
+        assert read_record(rows, KEY, token) == ROUTED_BY
+
+    def test_a_record_of_another_request_or_none_reads_as_empty(self):
+        rows = _Rows()
+        rows.add(_document())
+
+        assert read_record(rows, KEY, rerun_token(ARN)) == {}
+        store_record(rows, KEY, "rsb-" + "b" * 32, ROUTED_BY)
+        assert read_record(rows, KEY, rerun_token(ARN)) == {}
 
 
 class TestTheCheck:
@@ -194,10 +268,9 @@ class TestARedeliveredEvent:
 
 class TestTheSender:
     def test_it_queues_the_run_from_the_step_under_the_profile(self):
-        documents, queue, history = _Documents(), _Queue(), _History()
-        document = documents.add(
-            _document(metering={"OCR/textract": {"pages": 2}}, review_results=[{}])
-        )
+        queue, history = _Queue(), _History()
+        documents = _rows(metering={"OCR/textract": {"pages": 2}}, review_results=[{}])
+        document = documents.rows[KEY]
         page_text = [p.parsed_text_uri for p in document.pages.values()]
 
         message_id = _sender(
@@ -221,8 +294,9 @@ class TestTheSender:
         assert updated.summary_report_uri is None
         assert updated.metering == {"OCR/textract": {"pages": 2}}
         assert updated.review_results == []
-        ((key, removed),) = documents.removed
+        (key, removed), record_removed = documents.removed
         assert key == KEY and "ReviewResults" in removed
+        assert record_removed == (KEY, (RECORD_ATTRIBUTE,))
         # The plan, the event type and the idempotent execution name.
         (message,) = queue.sent
         plan = queue.plan()
@@ -234,16 +308,12 @@ class TestTheSender:
         assert '"bucket": "test-working"' in message["MessageBody"]
         assert '"prefix": "routing_rerun"' in message["MessageBody"]
 
-    def test_the_run_left_behind_records_rerun_by_routing(self):
-        documents, queue, history = _Documents(), _Queue(), _History()
-        documents.add(_document())
+    def test_the_routing_record_moves_from_the_row_into_the_history_entry(self):
+        queue, history = _Queue(), _History()
+        documents = _rows()
 
         _sender(documents, queue, _Manager(published={"careful": 7}), history).send(
-            KEY,
-            _request(rule_label="Low quality scans"),
-            execution_arn=ARN,
-            run_id="run-9",
-            at_ms=STOP_MS,
+            KEY, _request(), execution_arn=ARN, run_id="run-9", at_ms=STOP_MS
         )
 
         (entry,) = history.entries
@@ -257,16 +327,27 @@ class TestTheSender:
             "start_at": "extraction",
             "from_profile": "tenant-a",
             "to_profile": "careful",
-            "routed_by": {
-                "table_id": "review-routing",
-                "rule_id": "rescan",
-                "rule_label": "Low quality scans",
-            },
+            "routed_by": ROUTED_BY,
         }
+        assert RECORD_ATTRIBUTE not in documents.attributes[KEY]
+
+    def test_a_repeat_after_the_record_was_removed_still_queues(self):
+        """A redelivered event: the entry was written already, under the same key."""
+        queue, history = _Queue(), _History()
+        documents = _rows()
+        documents.remove_attributes(KEY, [RECORD_ATTRIBUTE])
+
+        _sender(documents, queue, _Manager(), history).send(
+            KEY, _request(), execution_arn=ARN, run_id="run-9", at_ms=STOP_MS
+        )
+
+        (entry,) = history.entries
+        assert "routed_by" not in entry.details
+        assert entry.source_id == rerun_token(ARN)
 
     def test_with_no_history_store_the_run_is_queued_and_nothing_recorded(self):
-        documents, queue = _Documents(), _Queue()
-        documents.add(_document())
+        queue = _Queue()
+        documents = _rows()
 
         message_id = _sender(documents, queue, _Manager()).send(
             KEY, _request(), execution_arn=ARN
@@ -276,8 +357,8 @@ class TestTheSender:
         assert len(queue.sent) == 1
 
     def test_a_history_write_that_fails_does_not_undo_the_queued_run(self):
-        documents, queue = _Documents(), _Queue()
-        documents.add(_document())
+        queue = _Queue()
+        documents = _rows()
         history = MagicMock()
         history.record.side_effect = RuntimeError("ProvisionedThroughputExceeded")
 
@@ -288,9 +369,9 @@ class TestTheSender:
         assert message_id == "msg-1"
         history.record.assert_called_once()
 
-    def test_a_refusal_changes_nothing(self):
-        documents, queue, history = _Documents(), _Queue(), _History()
-        documents.add(_document())
+    def test_a_refusal_changes_nothing_but_drops_the_record(self):
+        queue, history = _Queue(), _History()
+        documents = _rows()
         manager = _Manager(hooks={("careful", 2)}, published={"careful": 2})
 
         with pytest.raises(RerunRefused) as refused:
@@ -300,18 +381,19 @@ class TestTheSender:
 
         assert refused.value.code == "REVISION_HAS_PREPROCESSING_HOOK"
         assert "preprocessing hook" in refused.value.message
-        assert documents.updated == [] and documents.removed == []
+        assert documents.updated == []
+        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
         assert queue.sent == [] and history.entries == []
 
     def test_a_document_with_no_row_raises(self):
         with pytest.raises(LookupError):
-            _sender(_Documents(), _Queue(), _Manager()).send(
+            _sender(_Rows(), _Queue(), _Manager()).send(
                 KEY, _request(), execution_arn=ARN
             )
 
-    def test_a_send_that_fails_raises_for_the_event_to_be_delivered_again(self):
-        documents, queue = _Documents(), _Queue()
-        documents.add(_document())
+    def test_a_send_that_fails_raises_and_keeps_the_record_for_the_repeat(self):
+        queue = _Queue()
+        documents = _rows()
         queue.fail_for.add(KEY)
 
         with pytest.raises(RuntimeError):
@@ -319,9 +401,12 @@ class TestTheSender:
                 KEY, _request(), execution_arn=ARN
             )
 
+        assert documents.attributes[KEY][RECORD_ATTRIBUTE]["routed_by"] == ROUTED_BY
+
     def test_the_field_edits_of_a_deleted_result_are_carried_first(self, monkeypatch):
-        documents, queue, history = _Documents(), _Queue(), _History()
-        document = documents.add(_document())
+        queue, history = _Queue(), _History()
+        documents = _rows()
+        document = documents.rows[KEY]
         uris = [s.extraction_result_uri for s in document.sections]
         carried = []
         monkeypatch.setattr(

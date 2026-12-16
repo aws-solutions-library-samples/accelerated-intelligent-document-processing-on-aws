@@ -428,7 +428,8 @@ What happens:
 The document's token and page usage carries over, so the document's cost covers
 both runs. The usage report counts a run's own usage once. The document's
 history gets **Run again by a routing rule**, with the step, both profiles and the
-routing rule.
+routing rule. The values the routing rule read are kept there, and stay out of the
+logs and the Step Functions execution history.
 
 A document runs again once per chain. On the run that follows, a routing rule
 whose action is `run_from` is skipped, and evaluation goes on to the next routing

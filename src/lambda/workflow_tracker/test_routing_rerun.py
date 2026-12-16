@@ -28,10 +28,13 @@ _MODULE_NAME = "workflow_tracker_routing_rerun_under_test"
 KEY = "scan.pdf"
 EXEC_ARN = "arn:aws:states:us-east-1:123456789012:execution:sm:run-1"
 STOP_MS = 1_765_000_000_000
+#: The rerun block RoutingStep puts in the output: no value the rule read.
 REQUEST = {
     "start_at": "extraction",
     "profile": "careful",
-    "routed_by": {"table_id": "review-routing", "rule_id": "rescan"},
+    "run_kind": "routing_rerun",
+    "token": "rsb-" + "c" * 32,
+    "record": "RoutingRerun",
 }
 
 
@@ -183,7 +186,7 @@ class TestTheRunThatFollows:
         ((object_key, request, kwargs),) = tracker["sender"].calls
         assert object_key == KEY
         assert (request.start_at, request.profile) == ("extraction", "careful")
-        assert request.routed_by == REQUEST["routed_by"]
+        assert request.token == REQUEST["token"]
         assert kwargs == {
             "execution_arn": EXEC_ARN,
             "run_id": "run-9",

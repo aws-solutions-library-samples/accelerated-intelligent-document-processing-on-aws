@@ -6,11 +6,19 @@
 The Review Routing step answers ``rerun`` when the outcome that applies is a
 ``run_from`` action: run the document again from a step, under another
 configuration profile. The state machine ends the run there, the way a review
-hold ends it, and puts what the step asked for in the execution output under
-``rerun`` (:class:`RerunRequest`). The workflow tracker reads it when the run has
-ended and queues the run that follows (:class:`RoutingRerunSender`), after its
-own write of the tracking row, so nothing the old run writes can overwrite the
-queued document.
+hold ends it, and puts what the tracker needs to queue the next run in the
+execution output under ``rerun`` (:class:`RerunRequest`): the step, the profile,
+the run kind, the resubmit token and where the routing record is. The workflow
+tracker reads it when the run has ended and queues the run that follows
+(:class:`RoutingRerunSender`), after its own write of the tracking row, so
+nothing the old run writes can overwrite the queued document.
+
+The routing record (``review_queues.models.RoutedBy``) holds the values the
+routing rule read, which can be extracted values. It never travels through the
+execution: the routing step stores it on the document's tracking row
+(:func:`store_record`, the attribute ``RoutingRerun``), where the document's own
+access rules apply, and the sender moves it into the history entry of the run
+left behind and removes it from the row.
 
 The run that follows has the kind ``routing_rerun``. It keeps the document's id,
 input key and tracking row, the output of the steps before its start (OCR
@@ -26,9 +34,9 @@ next one, since the profile can change in between.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Literal, Mapping, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict
 
 from .eligibility import Eligibility, EligibilityContext, ReprocessRequest, check
 from .mode import ProcessingMode, resolve_processing_mode
@@ -40,13 +48,17 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "HISTORY_EVENT",
     "OUTPUT_KEY",
+    "RECORD_ATTRIBUTE",
     "RerunRefused",
     "RerunRequest",
     "RoutingRerunSender",
     "followed_by_another_run",
+    "read_record",
+    "request_for",
     "rerun_check",
     "rerun_of",
     "rerun_token",
+    "store_record",
 ]
 
 #: The key of the execution output that carries the request.
@@ -57,6 +69,9 @@ HISTORY_EVENT = "rerun_by_routing"
 MESSAGE_PREFIX = "routing_rerun"
 #: Whether the run's profile was chosen for it: the routing rule named it.
 _CONFIG_SOURCE = "explicit-request"
+#: The tracking-row attribute that holds the routing record until the run that
+#: follows is queued: ``{"token": <resubmit token>, "routed_by": {...}}``.
+RECORD_ATTRIBUTE = "RoutingRerun"
 
 
 class RerunRefused(Exception):
@@ -69,13 +84,68 @@ class RerunRefused(Exception):
 
 
 class RerunRequest(BaseModel):
-    """What the routing step asked for: the ``rerun`` block of the output."""
+    """What the routing step asked for: the ``rerun`` block of the output.
+
+    Only what queueing the next run needs, and no value the routing rule read:
+    the routing record stays on the tracking row (``record``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     start_at: str
     profile: str
-    #: The routing decision (``review_queues.models.RoutedBy``, as its fields),
-    #: recorded in the history entry of the run left behind.
-    routed_by: Dict[str, Any] = Field(default_factory=dict)
+    run_kind: Literal["routing_rerun"] = RunKind.ROUTING_RERUN.value
+    #: The resubmit token the queue processor names the next execution after
+    #: (:func:`rerun_token`).
+    token: str
+    #: Where the routing record is: the tracking-row attribute.
+    record: str = RECORD_ATTRIBUTE
+
+
+def request_for(start_at: str, profile: str, execution_arn: str) -> RerunRequest:
+    """The request the routing step of ``execution_arn`` puts in the output."""
+    return RerunRequest(
+        start_at=start_at, profile=profile, token=rerun_token(execution_arn)
+    )
+
+
+def store_record(
+    document_service: Any, object_key: str, token: str, routed_by: Mapping[str, Any]
+) -> None:
+    """Keep the routing record on the document's tracking row, under ``token``.
+
+    One targeted write, so it races no whole-document write. A retry of the
+    routing step writes the same record again.
+
+    Raises:
+        DynamoDBError: the row could not be written; the state retries.
+    """
+    document_service.update_review_attributes(
+        object_key, {RECORD_ATTRIBUTE: {"token": token, "routed_by": dict(routed_by)}}
+    )
+
+
+def read_record(document_service: Any, object_key: str, token: str) -> Dict[str, Any]:
+    """The routing record the request with ``token`` left on the row, or ``{}``.
+
+    ``{}`` when there is none (a repeat after the sender removed it) or it belongs
+    to another request.
+    """
+    item = document_service.client.get_item(
+        {"PK": f"doc#{object_key}", "SK": "none"},
+        consistent_read=True,
+        projection_expression="#r",
+        expression_attribute_names={"#r": RECORD_ATTRIBUTE},
+    )
+    stored = (item or {}).get(RECORD_ATTRIBUTE)
+    if not isinstance(stored, Mapping) or stored.get("token") != token:
+        return {}
+    routed_by = stored.get("routed_by")
+    if not isinstance(routed_by, Mapping):
+        return {}
+    from idp_common.dynamodb.service import convert_decimals_to_native
+
+    return dict(convert_decimals_to_native(dict(routed_by)))
 
 
 def rerun_of(output_data: Any) -> Optional[RerunRequest]:
@@ -248,28 +318,38 @@ class RoutingRerunSender:
     ) -> str:
         """Queue the run, record it, and return the message id.
 
-        In this order: the tracking row is read; the request is checked again;
-        the plan is built; the outputs of the start step and later are cleared
-        and the row written under the new profile; the message is sent; the run
-        left behind records ``rerun_by_routing`` (``run_id`` and ``at_ms`` are
-        that run's, so a repeat writes the same entry).
+        In this order: the tracking row and the routing record the routing step
+        left on it are read; the request is checked again; the plan is built; the
+        outputs of the start step and later are cleared and the row written under
+        the new profile; the message is sent; the run left behind records
+        ``rerun_by_routing`` with the routing record (``run_id`` and ``at_ms``
+        are that run's, so a repeat writes the same entry); the record is removed
+        from the row.
+
+        The token is the one ``execution_arn`` gives, which the routing step
+        put in the request.
 
         Raises:
             RerunRefused: the document cannot run again there now. Nothing was
-                changed.
+                changed but the record's removal.
             LookupError: the document has no tracking row.
         """
         from idp_common.utils.execution_names import RESUBMIT_TOKEN_ATTRIBUTE
 
+        token = rerun_token(execution_arn)
+        if request.token != token:
+            logger.warning("event=routing_rerun_token_mismatch; using the execution's")
         document = self._documents.get_document(
             object_key, with_policy_rule_validation=True
         )
         if document is None:
             raise LookupError(f"{object_key} has no tracking row to run again")
+        routed_by = read_record(self._documents, object_key, token)
         from_profile = getattr(document, "config_version", None)
         context = _context(document, self._manager)
         answer = _eligibility(document, request.start_at, request.profile, context)
         if not answer.ok:
+            self._drop_record(object_key)
             raise RerunRefused(answer.code, answer.message)
         plan = RunPlan(
             kind=RunKind.ROUTING_RERUN,
@@ -277,7 +357,6 @@ class RoutingRerunSender:
             sections=list(answer.sections),
         )
         encode(plan)
-        token = rerun_token(execution_arn)
 
         from .clearing import requeue_for_later_start
 
@@ -316,12 +395,21 @@ class RoutingRerunSender:
             object_key,
             request,
             plan,
+            routed_by=routed_by,
             from_profile=from_profile,
             token=token,
             run_id=run_id,
             at_ms=at_ms,
         )
+        self._drop_record(object_key)
         return message_id
+
+    def _drop_record(self, object_key: str) -> None:
+        """Remove the routing record from the row. Best effort: it is logged."""
+        try:
+            self._documents.remove_attributes(object_key, [RECORD_ATTRIBUTE])
+        except Exception:  # noqa: BLE001 — the run is decided; the row keeps it
+            logger.warning("event=routing_rerun_record_not_removed", exc_info=True)
 
     def _carry_edits(self, object_key: str, uri: str) -> None:
         if self._history is None:
@@ -336,6 +424,7 @@ class RoutingRerunSender:
         request: RerunRequest,
         plan: RunPlan,
         *,
+        routed_by: Mapping[str, Any],
         from_profile: Optional[str],
         token: str,
         run_id: Optional[str],
@@ -351,7 +440,7 @@ class RoutingRerunSender:
                 "start_at": plan.start,
                 "from_profile": from_profile,
                 "to_profile": request.profile,
-                "routed_by": dict(request.routed_by),
+                "routed_by": dict(routed_by) or None,
             }
             self._history.record(
                 DocumentHistoryEntry.new(

@@ -360,70 +360,139 @@ class TestFailures:
             _run(review_env, document(section(review_env, "1")), decide=broken)
 
 
+#: A value a routing rule reads from the document: it must never reach the
+#: execution's state, its log or its output.
+_READ_VALUE = "ZETA-CORP-771"
+
+
+def _rescan_config():
+    """A profile whose routing rule reruns an invoice from a given vendor."""
+    return IDPConfig.model_validate(
+        {
+            "hitl": {"enabled": True, "confidence_threshold": 0.8},
+            "classes": [INVOICE],
+            "routing": {
+                "tables": [
+                    {
+                        "rules": [
+                            {
+                                "id": "rescan",
+                                "conditions": [
+                                    {
+                                        "input": "field_value",
+                                        "path": "Invoice:Vendor",
+                                        "test": f'"{_READ_VALUE}"',
+                                    }
+                                ],
+                                "actions": [
+                                    {
+                                        "type": "run_from",
+                                        "start_at": "extraction",
+                                        "profile": "careful",
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+    )
+
+
 class TestARerun:
-    """A run_from outcome: the rerun block the state machine puts in the output."""
+    """A run_from outcome: what the state machine carries, and what it does not."""
 
-    def _decide_rerun(self, calls):
-        from idp_common.review_queues.models import RoutedBy
+    @pytest.fixture(autouse=True)
+    def no_configuration_table(self, monkeypatch):
+        """The profile check is swapped below; its manager reads no table."""
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
 
-        def decide(doc, cfg, **kwargs):
-            calls.append(kwargs)
-            return RoutingDecision(
-                decision="rerun",
-                reason="rule",
-                rule_id="rescan",
-                start_at="extraction",
-                profile="careful",
-                routed_by=RoutedBy(
-                    table_id="review-routing",
-                    rule_id="rescan",
-                    inputs={'field_value("Invoice:Vendor","any")': '["ACME watch"]'},
-                    start_at="extraction",
-                    to_profile="careful",
-                ),
+    def _rerun(self, review_env, caplog=None):
+        documents = MagicMock()
+        doc = document(
+            section(
+                review_env,
+                "1",
+                result={"inference_result": {"Vendor": _READ_VALUE, "Total": 100}},
             )
+        )
+        with caplog.at_level(logging.INFO) if caplog else _nothing():
+            response, _ = _run(
+                review_env,
+                doc,
+                {"runPlan": PLAN},
+                cfg=_rescan_config(),
+                create_document_service=lambda *a, **kw: documents,
+                rerun_check=lambda document, manager: lambda start_at, profile: "",
+            )
+        return response, documents
 
-        return decide
-
-    def test_the_answer_carries_the_request_and_the_log_does_not(
+    def test_no_value_the_routing_rule_read_is_in_the_state_output(
         self, review_env, caplog
     ):
-        calls = []
-        doc = document(section(review_env, "1"))
+        """The answer becomes $.RoutingResult and, through MarkRoutingRerun, the
+        execution output: the value is in neither, nor in the log."""
+        response, documents = self._rerun(review_env, caplog)
 
-        with caplog.at_level(logging.INFO):
-            response, _ = _run(
-                review_env, doc, {"runPlan": PLAN}, decide=self._decide_rerun(calls)
-            )
+        assert response["decision"] == "rerun"
+        assert _READ_VALUE not in json.dumps(response, default=str)
+        logged = [record.getMessage() for record in caplog.records]
+        assert not [m for m in logged if _READ_VALUE in m]
+        # It was read: the routing record on the tracking row holds it.
+        ((key, attributes), _kwargs) = documents.update_review_attributes.call_args
+        assert key == KEY
+        assert _READ_VALUE in json.dumps(attributes["RoutingRerun"])
+
+    def test_the_answer_carries_only_what_queueing_the_next_run_needs(self, review_env):
+        from idp_common.run_plan.routing_rerun import rerun_token
+
+        response, documents = self._rerun(review_env)
 
         assert set(response) == RESPONSE_KEYS | {"rerun"}
-        assert response["decision"] == "rerun"
         assert response["rerun"] == {
             "start_at": "extraction",
             "profile": "careful",
-            "routed_by": {
-                "table_id": "review-routing",
-                "rule_id": "rescan",
-                "rule_label": "",
-                "profile": "",
-                "outcome_queue": "",
-                "placed_queue": "",
-                "fallback_reason": "",
-                "inputs": {'field_value("Invoice:Vendor","any")': '["ACME watch"]'},
-                "evaluated_at": "",
-                "reason": "",
-                "reason_template": "",
-                "reason_source": "",
-                "policy_failures": [],
-                "policy_failure_count": 0,
-                "start_at": "extraction",
-                "to_profile": "careful",
-            },
+            "run_kind": "routing_rerun",
+            "token": rerun_token(EXEC),
+            "record": "RoutingRerun",
         }
-        # The values the routing rule read are not logged.
-        logged = [record.getMessage() for record in caplog.records]
-        assert [m for m in logged if m.startswith("Response: ")]
-        assert not [m for m in logged if "ACME watch" in m]
+        ((_, attributes), _kwargs) = documents.update_review_attributes.call_args
+        stored = attributes["RoutingRerun"]
+        assert stored["token"] == rerun_token(EXEC)
+        assert stored["routed_by"]["rule_id"] == "rescan"
+        assert (stored["routed_by"]["start_at"], stored["routed_by"]["to_profile"]) == (
+            "extraction",
+            "careful",
+        )
+
+    def test_a_record_that_cannot_be_stored_fails_the_step_for_a_retry(
+        self, review_env
+    ):
+        documents = MagicMock()
+        documents.update_review_attributes.side_effect = ClientError(
+            {"Error": {"Code": "ProvisionedThroughputExceededException"}}, "UpdateItem"
+        )
+        doc = document(
+            section(
+                review_env,
+                "1",
+                result={"inference_result": {"Vendor": _READ_VALUE, "Total": 100}},
+            )
+        )
+
+        with pytest.raises(TransientError):
+            _run(
+                review_env,
+                doc,
+                {"runPlan": PLAN},
+                cfg=_rescan_config(),
+                create_document_service=lambda *a, **kw: documents,
+                rerun_check=lambda document, manager: lambda start_at, profile: "",
+            )
 
     def test_the_profile_check_reads_the_configuration_only_when_asked(
         self, review_env, monkeypatch
@@ -441,9 +510,21 @@ class TestARerun:
             lambda document, manager: lambda start_at, profile: f"{start_at}>{profile}",
         )
 
-        _run(review_env, doc, {"runPlan": PLAN}, decide=self._decide_rerun(calls))
+        def decide(doc, cfg, **kwargs):
+            calls.append(kwargs)
+            return RoutingDecision(decision="continue", reason="default_outcome")
+
+        _run(review_env, doc, {"runPlan": PLAN}, decide=decide)
         (kwargs,) = calls
         assert built == []
 
         assert kwargs["rerun_check"]("extraction", "careful") == "extraction>careful"
         assert built == [1]
+
+
+class _nothing:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
