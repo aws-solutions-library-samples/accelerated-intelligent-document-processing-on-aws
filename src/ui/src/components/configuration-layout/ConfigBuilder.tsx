@@ -1381,7 +1381,8 @@ const ConfigBuilder = ({
     const values = (getValueAtPath(formValues, path) || []) as Record<string, unknown>[];
 
     // The post-step hook list of OCR, Classification and Policy rule validation also lists
-    // the routing tables that run among its Lambda hooks, in run order.
+    // the routing tables that run among its Lambda hooks, in run order. Extraction's lists
+    // its tables after its Lambda hooks: they run once, after the sections.
     const hookStage = key === 'postHook' ? hookStageOfPath(path) : undefined;
     const hookRouting = hookStage ? readRouting(routing) : null;
     const hookEntries = hookStage && hookRouting ? hookListOrder(values, hookRouting, hookStage) : null;

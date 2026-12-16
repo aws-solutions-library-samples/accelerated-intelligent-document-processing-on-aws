@@ -124,6 +124,28 @@ describe('the routing tables', () => {
   });
 });
 
+describe('a table after extraction', () => {
+  const AFTER_SECTIONS: RoutingConfig = {
+    ...SECTION,
+    tables: [...SECTION.tables, table('sections', 'post_extraction', { order: 5 })],
+  };
+
+  it('runs between Classification and Policy rule validation, says so, and has no order', async () => {
+    await renderTab({ routing: AFTER_SECTIONS });
+
+    expect(titles()).toEqual(['OCR quality', 'sections', 'escalate', 'review-routing', 'statement-checks']);
+    const header = widget('sections').findHeader()!;
+    expect(header.findSelect()!.findTrigger().getElement().textContent).toBe('Extraction (after all sections)');
+    expect(header.findInput()).toBeNull();
+  });
+
+  it('is not reached in Blueprint mode', async () => {
+    await renderTab({ routing: AFTER_SECTIONS, blueprintMode: true });
+
+    expect(within(widget('sections').getElement()).getByText(/which does not reach Extraction \(after all sections\)/)).toBeTruthy();
+  });
+});
+
 describe('the header of a table', () => {
   it('moves the table to another stage', async () => {
     const onChange = await renderTab();
@@ -245,7 +267,7 @@ describe('what is wrong with where a table runs', () => {
   it('is a table after OCR in Blueprint mode', async () => {
     await renderTab({ blueprintMode: true });
 
-    expect(within(widget('OCR quality').getElement()).getByText(/which has no OCR step/)).toBeTruthy();
+    expect(within(widget('OCR quality').getElement()).getByText(/which does not reach OCR/)).toBeTruthy();
     expect(within(widget('escalate').getElement()).queryByText(/Blueprint mode/)).toBeNull();
   });
 });

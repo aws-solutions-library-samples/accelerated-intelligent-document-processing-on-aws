@@ -7,7 +7,7 @@
 // scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
 // saved section again; nothing here decides what is valid.
 import catalog from './routing-inputs.json';
-import { REVIEW_ROUTING_STAGE, isHookStage } from './routing-stages';
+import { REVIEW_ROUTING_STAGE, STAGE_POST_EXTRACTION, isHookStage } from './routing-stages';
 
 /**
  * The one choice an outcome offers in the editor: a review queue, no action (no review at
@@ -142,9 +142,20 @@ export const MAX_PLACEMENTS = 10;
 export const routingInput = (name: string): RoutingInput | undefined =>
   ROUTING_INPUTS.find((input) => input.name === name) ?? (name === HOOK_RESULT_INPUT.name ? HOOK_RESULT_INPUT : undefined);
 
+/** The inputs a table after extraction can test: the section-level inputs of the Review Routing step, and hook results. */
+const POST_EXTRACTION_INPUTS: readonly string[] = [
+  'section_classes',
+  'field_value',
+  'extraction_failed_count',
+  'confidence_alert_count',
+  'missing_required_field_count',
+];
+
 /** The inputs a condition of a table at this stage can test, in the order the editor offers them. */
 export const inputsForStage = (stage: string = REVIEW_ROUTING_STAGE): readonly RoutingInput[] => {
-  const others = ROUTING_INPUTS.filter((input) => input.name !== HOOK_RESULT_INPUT.name);
+  const others = ROUTING_INPUTS.filter(
+    (input) => input.name !== HOOK_RESULT_INPUT.name && (stage !== STAGE_POST_EXTRACTION || POST_EXTRACTION_INPUTS.includes(input.name)),
+  );
   return isHookStage(stage) ? [...others, routingInput(HOOK_RESULT_INPUT.name) ?? HOOK_RESULT_INPUT] : others;
 };
 

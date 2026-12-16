@@ -107,11 +107,13 @@ describe('what a stage offers', () => {
   it('is a queue, no review or a new run at the Review Routing step; no action, a new run or an override at a hook point', () => {
     expect(outcomeKindsFor('after_policy_rule_validation')).toEqual(['queue', 'no_review', 'run_from']);
     expect(outcomeKindsFor('post_ocr')).toEqual(['no_review', 'run_from', 'override']);
+    expect(outcomeKindsFor('post_extraction')).toEqual(['no_review', 'run_from', 'override']);
   });
 
   it('starts a new run at the step after the stage, or an earlier one', () => {
     expect(startStepsFor('post_ocr')).toEqual(['classification']);
     expect(startStepsFor('post_classification')).toEqual(['classification', 'extraction']);
+    expect(startStepsFor('post_extraction')).toEqual(['classification', 'extraction', 'assessment', 'policy_rule_validation']);
     expect(startStepsFor('post_rule_validation')).toEqual(['classification', 'extraction', 'assessment', 'policy_rule_validation']);
     expect(startStepsFor('after_policy_rule_validation')).toEqual(startStepsFor('post_rule_validation'));
   });
@@ -130,6 +132,7 @@ describe('what a stage offers', () => {
       'assessment',
       'summarization',
     ]);
+    expect(steps(overrideKeysFor({ kind: 'override', startAt: '' }, 'post_extraction'))).toEqual(['summarization']);
     expect(steps(overrideKeysFor({ kind: 'override', startAt: '' }, 'post_rule_validation'))).toEqual(['summarization']);
     expect(steps(overrideKeysFor({ kind: 'run_from', startAt: 'assessment' }, 'after_policy_rule_validation'))).toEqual([
       'assessment',
@@ -152,6 +155,17 @@ describe('what a stage offers', () => {
 
     expect(names('post_ocr')).toContain('hook_result');
     expect(names('after_policy_rule_validation')).not.toContain('hook_result');
+  });
+
+  it('offers the section-level inputs and hook results after extraction', () => {
+    expect(inputsForStage('post_extraction').map((input) => input.name)).toEqual([
+      'section_classes',
+      'confidence_alert_count',
+      'missing_required_field_count',
+      'extraction_failed_count',
+      'field_value',
+      'hook_result',
+    ]);
     expect(routingInput('hook_result')).toMatchObject({ needs_path: true, path_kind: 'hook_result' });
   });
 });

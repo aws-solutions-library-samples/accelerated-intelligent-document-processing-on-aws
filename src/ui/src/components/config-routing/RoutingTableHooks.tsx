@@ -3,7 +3,8 @@
 //
 // Routing tables in a step's hook list, in Processing Settings. The OCR, Classification
 // and Policy rule validation steps list their Lambda hooks and the routing tables that run
-// among them, in run order. A table's row opens it in the Routing Rules tab and takes it
+// among them, in run order. The Extraction step lists its tables below its Lambda hooks:
+// they run once, after the sections, and their order is not read. A table's row opens it in the Routing Rules tab and takes it
 // out of the step; Add hook adds a Lambda function, as before, or one of the profile's
 // routing tables with an order. Both change the table's `stage`, `order` and `enabled`,
 // the fields the Routing Rules tab edits (see routing-tables.ts).
@@ -24,13 +25,14 @@ import {
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 
 import { stageMessage } from './RunsAfterSelect';
-import { REVIEW_ROUTING_STAGE } from './routing-stages';
+import { REVIEW_ROUTING_STAGE, usesOrder } from './routing-stages';
 import { DEFAULT_TABLE_ORDER, tableEnabled, tableLabel, tableOrder, tablesToAdd } from './routing-tables';
 import type { RoutingConfig, RoutingTable } from './routing-types';
 
 const messages = defineMessages<{
   badge: NoMessageValues;
   order: { readonly order: number };
+  afterSections: NoMessageValues;
   rules: { readonly count: number };
   open: NoMessageValues;
   openAria: { readonly label: string };
@@ -63,6 +65,12 @@ const messages = defineMessages<{
     id: 'routing.hooks.order',
     defaultMessage: 'Order {order, number}',
     description: "Where a routing table runs among the step's hooks. {order} is its order: lower runs first.",
+  },
+  afterSections: {
+    id: 'routing.hooks.afterSections',
+    defaultMessage: 'Runs once per document, after the sections are extracted. The Lambda hooks above run per section.',
+    description:
+      "Note on a routing table in the Extraction step's hook list: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks.",
   },
   rules: {
     id: 'routing.hooks.rules',
@@ -185,16 +193,19 @@ interface RoutingTableHookRowProps {
   onRemove?: () => void;
 }
 
-/** A routing table in a step's hook list. */
+/** A routing table in a step's hook list: its order where the step reads it, or that it runs once after the sections. */
 export const RoutingTableHookRow = ({ table, onOpen, onRemove }: RoutingTableHookRowProps): React.JSX.Element => {
   const intl = useIntl();
   const label = tableLabel(table);
+  const ordered = usesOrder(table.stage);
   return (
     <Box padding={{ vertical: 'xs' }} data-testid="routing-table-hook">
       <SpaceBetween direction="horizontal" size="xs" alignItems="center">
-        <Box fontSize="body-s" color="text-body-secondary">
-          {intl.formatMessage(messages.order, { order: tableOrder(table) })}
-        </Box>
+        {ordered && (
+          <Box fontSize="body-s" color="text-body-secondary">
+            {intl.formatMessage(messages.order, { order: tableOrder(table) })}
+          </Box>
+        )}
         <Badge color="blue">{intl.formatMessage(messages.badge)}</Badge>
         <Box fontWeight="bold">{label}</Box>
         <Box fontSize="body-s" color="text-body-secondary">
@@ -215,6 +226,11 @@ export const RoutingTableHookRow = ({ table, onOpen, onRemove }: RoutingTableHoo
           </Button>
         )}
       </SpaceBetween>
+      {!ordered && (
+        <Box fontSize="body-s" color="text-body-secondary">
+          {intl.formatMessage(messages.afterSections)}
+        </Box>
+      )}
     </Box>
   );
 };
@@ -258,8 +274,8 @@ interface AddRoutingTableModalProps {
   /** The hook stage of the step the table is added to. */
   stage: string;
   onDismiss: () => void;
-  /** Places the table at `index` in `routing.tables` at the stage, with the order. */
-  onAdd: (index: number, order: number) => void;
+  /** Places the table at `index` in `routing.tables` at the stage, with the order where the stage reads it. */
+  onAdd: (index: number, order?: number) => void;
 }
 
 /** The dialog that adds one of the profile's routing tables to a step, with its order. */
@@ -291,13 +307,14 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
     label: tableLabel(table),
     description: placedDescription(table),
   }));
+  const ordered = usesOrder(stage);
   const orderNumber = Number(order);
-  const orderValid = order.trim() !== '' && Number.isInteger(orderNumber);
+  const orderValid = !ordered || (order.trim() !== '' && Number.isInteger(orderNumber));
 
   const add = (): void => {
     setSubmitted(true);
     if (choice === null || !orderValid) return;
-    onAdd(choice, orderNumber);
+    onAdd(choice, ordered ? orderNumber : undefined);
   };
 
   return (
@@ -327,13 +344,17 @@ export const AddRoutingTableModal = ({ visible, routing, stage, onDismiss, onAdd
             onChange={({ detail }) => setChoice(detail.selectedOption.value === undefined ? null : Number(detail.selectedOption.value))}
           />
         </FormField>
-        <FormField
-          label={intl.formatMessage(messages.orderLabel)}
-          description={intl.formatMessage(messages.orderDescription)}
-          errorText={submitted && !orderValid ? intl.formatMessage(messages.orderInvalid) : undefined}
-        >
-          <Input type="number" inputMode="numeric" value={order} onChange={({ detail }) => setOrder(detail.value)} />
-        </FormField>
+        {ordered ? (
+          <FormField
+            label={intl.formatMessage(messages.orderLabel)}
+            description={intl.formatMessage(messages.orderDescription)}
+            errorText={submitted && !orderValid ? intl.formatMessage(messages.orderInvalid) : undefined}
+          >
+            <Input type="number" inputMode="numeric" value={order} onChange={({ detail }) => setOrder(detail.value)} />
+          </FormField>
+        ) : (
+          <Box color="text-body-secondary">{intl.formatMessage(messages.afterSections)}</Box>
+        )}
       </SpaceBetween>
     </Modal>
   );

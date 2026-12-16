@@ -2,18 +2,27 @@
 // SPDX-License-Identifier: MIT-0
 //
 // When a routing table runs, as a list of the stages: OCR, Classification and Policy rule
-// validation (the table runs among the step's Lambda hooks), and the Review Routing step.
+// validation (the table runs among the step's Lambda hooks), Extraction (once, after the
+// sections), and the Review Routing step.
 // A stage this editor does not know, read from the profile, stays shown as it is written.
 import React from 'react';
 import { Select, type SelectProps } from '@cloudscape-design/components';
 import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
 
-import { REVIEW_ROUTING_STAGE, STAGES, STAGE_POST_CLASSIFICATION, STAGE_POST_OCR, STAGE_POST_RULE_VALIDATION } from './routing-stages';
+import {
+  REVIEW_ROUTING_STAGE,
+  STAGES,
+  STAGE_POST_CLASSIFICATION,
+  STAGE_POST_EXTRACTION,
+  STAGE_POST_OCR,
+  STAGE_POST_RULE_VALIDATION,
+} from './routing-stages';
 
 const messages = defineMessages<{
   label: NoMessageValues;
   postOcr: NoMessageValues;
   postClassification: NoMessageValues;
+  postExtraction: NoMessageValues;
   postRuleValidation: NoMessageValues;
   reviewRouting: NoMessageValues;
 }>({
@@ -32,6 +41,12 @@ const messages = defineMessages<{
     defaultMessage: 'Classification',
     description: 'When a routing table runs: after classification, among the Lambda hooks of the classification step.',
   },
+  postExtraction: {
+    id: 'routing.stage.postExtraction',
+    defaultMessage: 'Extraction (after all sections)',
+    description:
+      'When a routing table runs: once per document, after extraction and assessment of its sections, before policy rule validation. Not among the per-section Lambda hooks of the extraction step.',
+  },
   postRuleValidation: {
     id: 'routing.stage.postRuleValidation',
     defaultMessage: 'Policy rule validation',
@@ -47,6 +62,7 @@ const messages = defineMessages<{
 const STAGE_MESSAGES: Readonly<Record<string, MessageDescriptor>> = {
   [STAGE_POST_OCR]: messages.postOcr,
   [STAGE_POST_CLASSIFICATION]: messages.postClassification,
+  [STAGE_POST_EXTRACTION]: messages.postExtraction,
   [STAGE_POST_RULE_VALIDATION]: messages.postRuleValidation,
   [REVIEW_ROUTING_STAGE]: messages.reviewRouting,
 };

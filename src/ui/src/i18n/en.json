@@ -14691,6 +14691,10 @@
     "defaultMessage": "Only Admins can change routing tables.",
     "description": "Why the Routing table item of the Add hook menu is disabled, for a user who is not an Admin."
   },
+  "routing.hooks.afterSections": {
+    "defaultMessage": "Runs once per document, after the sections are extracted. The Lambda hooks above run per section.",
+    "description": "Note on a routing table in the Extraction step's hook list: the table runs once, after extraction and assessment of the sections, apart from the step's Lambda hooks."
+  },
   "routing.hooks.badge": {
     "defaultMessage": "Routing table",
     "description": "Badge on a routing table in a step's list of post-step pipeline hooks, beside the Lambda hooks."
@@ -15403,6 +15407,10 @@
     "defaultMessage": "Classification",
     "description": "When a routing table runs: after classification, among the Lambda hooks of the classification step."
   },
+  "routing.stage.postExtraction": {
+    "defaultMessage": "Extraction (after all sections)",
+    "description": "When a routing table runs: once per document, after extraction and assessment of its sections, before policy rule validation. Not among the per-section Lambda hooks of the extraction step."
+  },
   "routing.stage.postOcr": {
     "defaultMessage": "OCR",
     "description": "When a routing table runs: after OCR, among the Lambda hooks of the OCR step."
@@ -15452,8 +15460,8 @@
     "description": "Button beside the label field of a routing table that keeps the label."
   },
   "routing.table.notInBlueprintMode": {
-    "defaultMessage": "This profile uses Blueprint mode, which has no {stage} step. The table does not run.",
-    "description": "Warning on a routing table set to run after a step that Blueprint mode does not have. {stage} is the name of the step: OCR or Classification."
+    "defaultMessage": "This profile uses Blueprint mode, which does not reach {stage}. The table does not run.",
+    "description": "Warning on a routing table set to run at a point Blueprint mode does not have. {stage} is the name of the point: OCR, Classification or Extraction (after all sections)."
   },
   "routing.table.off": {
     "defaultMessage": "Off",

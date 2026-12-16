@@ -6,7 +6,7 @@
 // in Processing Settings change the same `stage`, `order` and `enabled` through these
 // functions, so the two always agree. Each returns a new section and leaves the one it
 // was given unchanged.
-import { BLUEPRINT_STAGES, REVIEW_ROUTING_STAGE, STAGES, STAGE_POST_RULE_VALIDATION, isHookStage } from './routing-stages';
+import { BLUEPRINT_STAGES, REVIEW_ROUTING_STAGE, STAGES, STAGE_POST_RULE_VALIDATION, usesOrder } from './routing-stages';
 import type { RoutingConfig, RoutingTable } from './routing-types';
 
 /** The most tables a section holds. */
@@ -30,9 +30,12 @@ const stageRank = (stage: string): number => {
   return rank < 0 ? STAGES.length : rank;
 };
 
-/** Among the tables of one point: by order at a hook point (the Review Routing step ignores it), then as the profile lists them. */
+/**
+ * Among the tables of one point: by order where the point reads it (after extraction and
+ * at the Review Routing step it does not), then as the profile lists them.
+ */
 const compareAtPoint = (a: PlacedTable, b: PlacedTable): number =>
-  (isHookStage(a.table.stage) ? tableOrder(a.table) - tableOrder(b.table) : 0) || a.index - b.index;
+  (usesOrder(a.table.stage) ? tableOrder(a.table) - tableOrder(b.table) : 0) || a.index - b.index;
 
 /**
  * The tables in the order they run: by stage, then by order among a hook point's
@@ -69,9 +72,12 @@ export const setTableOrder = (routing: RoutingConfig, index: number, order: numb
 export const setTableEnabled = (routing: RoutingConfig, index: number, enabled: boolean): RoutingConfig =>
   withTable(routing, index, { enabled });
 
-/** A table placed at a hook point with an order, and on: what adding it to a step's hook list does. */
-export const placeTable = (routing: RoutingConfig, index: number, stage: string, order: number): RoutingConfig =>
-  withTable(routing, index, { stage, order, enabled: true });
+/**
+ * A table placed at a hook point, and on: what adding it to a step's hook list does. The
+ * order is set where the point reads it; elsewhere the table keeps its own.
+ */
+export const placeTable = (routing: RoutingConfig, index: number, stage: string, order?: number): RoutingConfig =>
+  withTable(routing, index, { stage, ...(order === undefined ? {} : { order }), enabled: true });
 
 /** A table taken out of a step's hook list: it is turned off and kept, with its stage, on the Routing Rules tab. */
 export const unplaceTable = (routing: RoutingConfig, index: number): RoutingConfig => setTableEnabled(routing, index, false);
@@ -147,14 +153,18 @@ const lambdaOrder = (hook: Record<string, unknown>): number => {
  * A step's hook list in run order: its Lambda hooks and the enabled routing tables of its
  * stage, by order. At the same order Lambda hooks come first, each kind by its name (the
  * feature id of a Lambda hook, the id of a table), as the dispatcher orders Lambda hooks.
+ * After extraction the tables run once, after the section map, so they follow the Lambda
+ * hooks (which run per section, as the list holds them) and are not sorted among them.
  */
 export const hookListOrder = (lambdaHooks: readonly Record<string, unknown>[], routing: RoutingConfig, stage: string): HookListEntry[] => {
   const name = (entry: HookListEntry): string =>
     entry.kind === 'lambda' ? String(lambdaHooks[entry.index]?.featureId ?? '') : routing.tables[entry.index].id;
-  return [
-    ...lambdaHooks.map((hook, index): HookListEntry => ({ kind: 'lambda', index, order: lambdaOrder(hook) })),
-    ...tablesAtStage(routing, stage).map(({ index, table }): HookListEntry => ({ kind: 'table', index, order: tableOrder(table) })),
-  ].sort(
+  const lambdas = lambdaHooks.map((hook, index): HookListEntry => ({ kind: 'lambda', index, order: lambdaOrder(hook) }));
+  const tables = tablesAtStage(routing, stage).map(
+    ({ index, table }): HookListEntry => ({ kind: 'table', index, order: tableOrder(table) }),
+  );
+  if (!usesOrder(stage)) return [...lambdas, ...tables];
+  return [...lambdas, ...tables].sort(
     (a, b) =>
       a.order - b.order || Number(a.kind === 'table') - Number(b.kind === 'table') || name(a).localeCompare(name(b)) || a.index - b.index,
   );

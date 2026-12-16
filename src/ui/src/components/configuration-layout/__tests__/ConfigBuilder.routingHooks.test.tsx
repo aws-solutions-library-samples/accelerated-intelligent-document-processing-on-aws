@@ -21,7 +21,7 @@ vi.mock('../../review-queues/reviewer-assignment', () => ({ listReviewQueues: ()
 import ConfigBuilder from '../ConfigBuilder';
 import type { RoutingConfig, RoutingTable } from '../../config-routing/routing-types';
 
-const hookList = (section: string, sectionLabel: string) => ({
+const hookList = (sectionLabel: string, order: number) => ({
   type: 'object',
   sectionLabel,
   properties: {
@@ -39,11 +39,11 @@ const hookList = (section: string, sectionLabel: string) => ({
       },
     },
   },
-  order: section === 'ocr' ? 1 : 2,
+  order,
 });
 const SCHEMA = {
   type: 'object',
-  properties: { ocr: hookList('ocr', 'OCR'), extraction: hookList('extraction', 'Extraction') },
+  properties: { ocr: hookList('OCR', 1), extraction: hookList('Extraction', 2), summarization: hookList('Summarization', 3) },
 };
 const FORM = {
   ocr: {
@@ -52,7 +52,10 @@ const FORM = {
       { featureId: 'ocr-scorer', arn: 'arn:aws:lambda:us-east-1:111122223333:function:GENAIIDP-scorer', order: 10 },
     ],
   },
-  extraction: { postHook: [] },
+  extraction: {
+    postHook: [{ featureId: 'redactor', arn: 'arn:aws:lambda:us-east-1:111122223333:function:GENAIIDP-redactor', order: 500 }],
+  },
+  summarization: { postHook: [] },
 };
 const table = (id: string, stage: string, extra: Partial<RoutingTable> = {}): RoutingTable => ({
   id,
@@ -68,6 +71,7 @@ const ROUTING: RoutingConfig = {
     table('review-routing', 'after_policy_rule_validation'),
     table('ocr-quality', 'post_ocr', { label: 'OCR quality', order: 50 }),
     table('escalate', 'post_rule_validation'),
+    table('section-checks', 'post_extraction', { label: 'Section checks', order: 1 }),
   ],
   max_consecutive_placements: 3,
 };
@@ -145,10 +149,47 @@ describe("a step's hook list", () => {
 
   it('holds no routing table in a step that is not a hook point for tables', () => {
     renderPage();
-    expandList(1);
+    expandList(2);
 
     expect(screen.queryAllByTestId('routing-table-hook')).toHaveLength(0);
-    expect(within(wrapper().findAllContainers()[1].getElement()).getByRole('button', { name: 'Add Hook' })).toBeTruthy();
+    expect(within(wrapper().findAllContainers()[2].getElement()).getByRole('button', { name: 'Add Hook' })).toBeTruthy();
+  });
+
+  it('lists a table after extraction below the Lambda hooks, with no order and a note that it runs once', () => {
+    renderPage();
+    expandList(1);
+    const section = wrapper().findAllContainers()[1].getElement();
+    const order = [...section.querySelectorAll('*')]
+      .filter((element) => element.matches('input[value^="arn:"], [data-testid="routing-table-hook"]'))
+      .map((element) => (element.matches('input') ? 'lambda' : 'table'));
+    const row = within(section).getByTestId('routing-table-hook');
+
+    // The Lambda hook's order is 500 and the table's 1: the table still comes after it.
+    expect(order).toEqual(['lambda', 'table']);
+    expect(within(row).getByText('Section checks')).toBeTruthy();
+    expect(within(row).queryByText(/^Order /)).toBeNull();
+    expect(within(row).getByText(/Runs once per document, after the sections are extracted/)).toBeTruthy();
+  });
+
+  it('adds a table after extraction with no order', () => {
+    const onRoutingChange = renderPage();
+    expandList(1);
+    const menu = createWrapper(wrapper().findAllContainers()[1].getElement())
+      .findAllButtonDropdowns()
+      .find((candidate) => candidate.getElement().textContent?.includes('Add hook'))!;
+
+    act(() => menu.openDropdown());
+    act(() => menu.findItemById('table')!.click());
+    const modal = wrapper()
+      .findAllModals()
+      .find((candidate) => candidate.isVisible())!;
+    expect(modal.findContent().findInput()).toBeNull();
+    const select = modal.findContent().findSelect()!;
+    act(() => select.openDropdown());
+    act(() => select.selectOptionByValue('1'));
+    fireEvent.click(within(modal.getElement()).getByRole('button', { name: 'Add' }));
+
+    expect(tableIn(last(onRoutingChange), 'ocr-quality')).toMatchObject({ stage: 'post_extraction', order: 50, enabled: true });
   });
 
   it('opens a table in the Routing Rules tab', async () => {

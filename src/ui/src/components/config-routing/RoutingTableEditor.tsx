@@ -49,7 +49,7 @@ import RoutingTestPanel from './RoutingTestPanel';
 import RunsAfterSelect, { runsAfterMessage, stageMessage } from './RunsAfterSelect';
 import { actionsOf, outcomeKindsFor, outcomeOf, outcomeProblems, sameOutcome, type OutcomeDraft } from './routing-actions';
 import { shadowedRules } from './routing-shadowing';
-import { REVIEW_ROUTING_STAGE, isHookStage } from './routing-stages';
+import { REVIEW_ROUTING_STAGE, usesOrder } from './routing-stages';
 import {
   setTableEnabled,
   setTableOrder,
@@ -481,9 +481,9 @@ const messages = defineMessages<{
   },
   notInBlueprintMode: {
     id: 'routing.table.notInBlueprintMode',
-    defaultMessage: 'This profile uses Blueprint mode, which has no {stage} step. The table does not run.',
+    defaultMessage: 'This profile uses Blueprint mode, which does not reach {stage}. The table does not run.',
     description:
-      'Warning on a routing table set to run after a step that Blueprint mode does not have. {stage} is the name of the step: OCR or Classification.',
+      'Warning on a routing table set to run at a point Blueprint mode does not have. {stage} is the name of the point: OCR, Classification or Extraction (after all sections).',
   },
   outcomeRunFrom: {
     id: 'routing.table.outcomeRunFrom',
@@ -948,7 +948,7 @@ const RoutingTableEditor = ({
     <SpaceBetween direction="horizontal" size="xs" alignItems="center">
       <Box variant="awsui-key-label">{intl.formatMessage(runsAfterMessage)}</Box>
       <RunsAfterSelect value={table.stage} readOnly={readOnly} onChange={(stage) => onChange(setTableStage(routing, tableIndex, stage))} />
-      {isHookStage(table.stage) && (
+      {usesOrder(table.stage) && (
         <>
           <Box variant="awsui-key-label">{intl.formatMessage(messages.orderLabel)}</Box>
           <div style={{ width: 90 }}>

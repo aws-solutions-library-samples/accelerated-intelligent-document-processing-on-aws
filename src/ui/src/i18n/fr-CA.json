@@ -14691,6 +14691,10 @@
     "message": "Seuls les administrateurs peuvent modifier les tables d’acheminement.",
     "sourceHash": "ea52a54493347a4b"
   },
+  "routing.hooks.afterSections": {
+    "message": "S’exécute une fois par document, après l’extraction des sections. Les points d’ancrage Lambda ci-dessus s’exécutent pour chaque section.",
+    "sourceHash": "6ba60f6e0acfc491"
+  },
   "routing.hooks.badge": {
     "message": "Table d’acheminement",
     "sourceHash": "10f46d1a9dbc6e4c"
@@ -15403,6 +15407,10 @@
     "message": "Classification",
     "sourceHash": "72f049954fdd06c8"
   },
+  "routing.stage.postExtraction": {
+    "message": "Extraction (après toutes les sections)",
+    "sourceHash": "266d998794adf517"
+  },
   "routing.stage.postOcr": {
     "message": "OCR",
     "sourceHash": "5e5bea5354e3f22e"
@@ -15452,8 +15460,8 @@
     "sourceHash": "1509f561f2416598"
   },
   "routing.table.notInBlueprintMode": {
-    "message": "Ce profil utilise le mode Plans, qui n’a pas d’étape {stage}. La table ne s’exécute pas.",
-    "sourceHash": "9603faca867a9eb9"
+    "message": "Ce profil utilise le mode Plans, qui n’atteint pas {stage}. La table ne s’exécute pas.",
+    "sourceHash": "823506e9d7566fbd"
   },
   "routing.table.off": {
     "message": "Désactivée",

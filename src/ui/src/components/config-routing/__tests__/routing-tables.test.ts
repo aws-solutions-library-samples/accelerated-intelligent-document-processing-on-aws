@@ -79,6 +79,20 @@ describe('the order tables run in', () => {
     expect(ids(tablesInRunOrder(SECTION))).toEqual(['ocr-quality', 'ocr-late', 'escalate', 'review-routing', 'statement-checks']);
   });
 
+  it('puts the tables after extraction between Classification and Policy rule validation, ignoring their order', () => {
+    const routing: RoutingConfig = {
+      ...SECTION,
+      tables: [
+        table('rules', 'post_rule_validation'),
+        table('sections-late', 'post_extraction', { order: 900 }),
+        table('classes', 'post_classification'),
+        table('sections-early', 'post_extraction', { order: 1 }),
+      ],
+    };
+
+    expect(ids(tablesInRunOrder(routing))).toEqual(['classes', 'sections-late', 'sections-early', 'rules']);
+  });
+
   it('ignores order at the Review Routing step, and keeps the profile order there', () => {
     const routing: RoutingConfig = {
       ...SECTION,
@@ -125,12 +139,28 @@ describe("a step's hook list", () => {
     expect(hookListOrder([], readRouting(SECTION), 'post_classification')).toEqual([]);
   });
 
-  it('belongs to the post-step list of OCR, Classification and Policy rule validation only', () => {
+  it('belongs to the post-step list of OCR, Classification, Extraction and Policy rule validation only', () => {
     expect(hookStageOfPath('ocr.postHook')).toBe('post_ocr');
     expect(hookStageOfPath('classification.postHook')).toBe('post_classification');
+    expect(hookStageOfPath('extraction.postHook')).toBe('post_extraction');
     expect(hookStageOfPath('rule_validation.postHook')).toBe('post_rule_validation');
-    expect(hookStageOfPath('extraction.postHook')).toBeUndefined();
+    expect(hookStageOfPath('summarization.postHook')).toBeUndefined();
     expect(hookStageOfPath('ocr.postHook[0].args')).toBeUndefined();
+  });
+
+  it('lists the tables after extraction below the Lambda hooks, as the lists hold them, whatever their order', () => {
+    const routing: RoutingConfig = {
+      ...SECTION,
+      tables: [table('late', 'post_extraction', { order: 900 }), table('early', 'post_extraction', { order: 1 })],
+    };
+
+    expect(hookListOrder(hooks, routing, 'post_extraction')).toEqual([
+      { kind: 'lambda', index: 0, order: 10 },
+      { kind: 'lambda', index: 1, order: 100 },
+      { kind: 'lambda', index: 2, order: 20 },
+      { kind: 'table', index: 0, order: 900 },
+      { kind: 'table', index: 1, order: 1 },
+    ]);
   });
 
   it('can add the tables that are not on at its stage', () => {
@@ -146,6 +176,11 @@ describe('where a table runs, as both editors change it', () => {
     expect(ids(tablesAtStage(placed, 'post_ocr'))).toEqual(['ocr-quality', 'statement-checks', 'ocr-late']);
     // The section given is not changed.
     expect(SECTION.tables[2].stage).toBe('post_classification');
+  });
+
+  it('keeps its own order when it is added after extraction, where order is not read', () => {
+    expect(placeTable(SECTION, 4, 'post_extraction').tables[4]).toMatchObject({ stage: 'post_extraction', order: 20, enabled: true });
+    expect(Object.keys(placeTable(SECTION, 1, 'post_extraction').tables[1])).not.toContain('order');
   });
 
   it('is turned off, and keeps its stage and order, when it is removed from a hook list', () => {
@@ -190,6 +225,7 @@ describe('what is wrong with where tables run', () => {
   it('is a table after OCR or classification in Blueprint mode', () => {
     expect(placementProblems(SECTION, true)).toEqual([[], [], [], ['notInBlueprintMode'], ['notInBlueprintMode']]);
     expect(placementProblems(SECTION, false)).toEqual([[], [], [], [], []]);
+    expect(placementProblems({ ...SECTION, tables: [table('sections', 'post_extraction')] }, true)).toEqual([['notInBlueprintMode']]);
   });
 });
 

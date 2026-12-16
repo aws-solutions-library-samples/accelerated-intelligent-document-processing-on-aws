@@ -126,6 +126,29 @@ describe('the outcomes of a routing rule', () => {
   });
 });
 
+describe('a table after extraction', () => {
+  it('offers no action, a new run from policy rule validation or earlier, or an override', () => {
+    renderModal({ stage: 'post_extraction' });
+
+    expect(radios()).toEqual(['no_review', 'run_from', 'override']);
+    fireEvent.click(screen.getByRole('radio', { name: /Run again from a step/ }));
+    expect(optionValues('Start at')).toEqual(['classification', 'extraction', 'assessment', 'policy_rule_validation']);
+  });
+
+  it('tests the section-level inputs and hook results only', () => {
+    renderModal({ stage: 'post_extraction', rule: { ...RULE, conditions: [{ input: '', path: '', aggregate: 'any', test: '' }] } });
+
+    expect(optionValues('Input')).toEqual([
+      'section_classes',
+      'confidence_alert_count',
+      'missing_required_field_count',
+      'extraction_failed_count',
+      'field_value',
+      'hook_result',
+    ]);
+  });
+});
+
 describe('running the document again from a step', () => {
   it('is stored with its start step and profile', () => {
     const onSave = renderModal({ stage: 'post_rule_validation' });
