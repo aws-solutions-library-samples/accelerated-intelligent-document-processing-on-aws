@@ -15,6 +15,7 @@ import copy
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -749,7 +750,7 @@ def test_real_template_headless_drops_the_dmn_engine_and_its_pattern_wiring():
     """Headless has no review queues, so nothing calls the DMN engine: its stack, its
     jar bucket and its output go, and the pattern stack is left to its empty default,
     which gives the routing step no engine and no grant to invoke one."""
-    template = _load_real_template_plain()
+    template: dict[str, Any] = _load_real_template_plain()
     pattern = template["Resources"]["PATTERNSTACK"]["Properties"]["Parameters"]
     assert "DMNENGINESTACK" in template["Resources"]
     assert "DmnEngineFunctionArn" in pattern

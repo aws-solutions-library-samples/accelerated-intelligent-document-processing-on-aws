@@ -5181,7 +5181,7 @@ STDERR:
                 time.time() - step_start
             )
 
-            # Package the workflows DMN engine source for its CodeBuild build
+            # Package the DMN engine source for the engine stack's CodeBuild build
             step_start = time.time()
             workflows_dmn_engine_source_zipfile = (
                 self.package_workflows_dmn_engine_source()

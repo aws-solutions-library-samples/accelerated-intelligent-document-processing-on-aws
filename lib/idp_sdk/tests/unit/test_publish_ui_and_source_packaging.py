@@ -1297,7 +1297,7 @@ def test_dmn_engine_zip_refuses_an_empty_source_tree(
 ):
     """No engine source aborts publish, with nothing written locally or to S3.
 
-    Publishing an empty zip would leave the workflows stack's CodeBuild project
+    Publishing an empty zip would leave the engine stack's CodeBuild project
     failing at deploy time instead of here.
     """
     monkeypatch.chdir(tmp_path)
