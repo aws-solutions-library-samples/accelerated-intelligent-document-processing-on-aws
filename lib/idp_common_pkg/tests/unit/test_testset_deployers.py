@@ -101,17 +101,21 @@ def _tracking_table_definition():
     return definition
 
 
+#: The environment both deployer fixtures load a module under (fake credentials).
+_DEPLOYER_ENV = {
+    "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_REGION": "us-east-1",
+    "AWS_ACCESS_KEY_ID": "AKIA" + "IOSFODNN7EXAMPLE",
+    "AWS_SECRET_ACCESS_KEY": "testing",
+    "TRACKING_TABLE": TABLE_NAME,
+    "TESTSET_BUCKET": BUCKET_NAME,
+}
+
+
 @pytest.fixture(params=sorted(DEPLOYERS))
 def deployer(request):
     """(module, test set id, extra create args, table, s3, responses) per deployer."""
-    env = {
-        "AWS_DEFAULT_REGION": "us-east-1",
-        "AWS_REGION": "us-east-1",
-        "AWS_ACCESS_KEY_ID": "AKIA" + "IOSFODNN7EXAMPLE",
-        "AWS_SECRET_ACCESS_KEY": "testing",
-        "TRACKING_TABLE": TABLE_NAME,
-        "TESTSET_BUCKET": BUCKET_NAME,
-    }
+    env = _DEPLOYER_ENV
     test_set_id, source, extra = DEPLOYERS[request.param]
     with mock_aws(), patch.dict(os.environ, env):
         module = _load(request.param)
@@ -482,14 +486,7 @@ MULTI_SET_DEPLOYERS = {
 @pytest.fixture(params=sorted(MULTI_SET_DEPLOYERS))
 def multi_set_deployer(request):
     """(module, ids, table, s3, responses) for a deployer writing several ids."""
-    env = {
-        "AWS_DEFAULT_REGION": "us-east-1",
-        "AWS_REGION": "us-east-1",
-        "AWS_ACCESS_KEY_ID": "AKIA" + "IOSFODNN7EXAMPLE",
-        "AWS_SECRET_ACCESS_KEY": "testing",
-        "TRACKING_TABLE": TABLE_NAME,
-        "TESTSET_BUCKET": BUCKET_NAME,
-    }
+    env = _DEPLOYER_ENV
     with mock_aws(), patch.dict(os.environ, env):
         module = _load(request.param)
         table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
