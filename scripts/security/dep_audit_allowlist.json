@@ -22,15 +22,6 @@
     "triagedOn": "2026-12-13"
   },
   {
-    "id": "GHSA-rwww-8p95-xc5h",
-    "package": "form-data",
-    "severity": "MEDIUM",
-    "unmapped": true,
-    "reason": "Holding position: 4.0.7 fixes it but was published on 2026-12-08, inside src/ui/.npmrc's 7-day min-release-age window. The flaw is CRLF in options.contentType and options.header in lib/form_data.js's _multiPartHeader. src/ui declares form-data directly and through axios, but both resolve to the browser build in the web UI bundle (form-data's package.json 'browser' field maps it to lib/browser.js, which returns window.FormData, and axios maps its Node FormData class to null), so the vulnerable Node code does not ship. On expiry, bump src/ui to form-data 4.0.7 and delete this entry.",
-    "triagedOn": "2026-12-13",
-    "expires": "2026-12-18"
-  },
-  {
     "id": "GHSA-c283-v27w-33x5",
     "package": "setuptools",
     "severity": "MEDIUM",

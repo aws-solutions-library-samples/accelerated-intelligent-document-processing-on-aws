@@ -126,13 +126,6 @@ global_settings:
         node-fetch cross-port redirect keeps credentials. Dev-only, under
         @graphql-codegen/cli's loaders; codegen reads a local schema file, so no
         request is made. No fix published.
-    - rule_id: 'GHSA-rwww-8p95-xc5h'
-      path: 'src/ui/**'
-      expiration: '2026-12-18'
-      reason: >-
-        form-data CRLF in part headers. The web UI bundle uses the browser build
-        (window.FormData), not the Node code. Fix 4.0.7 is inside the release-age
-        window; bump on expiry.
     - rule_id: 'GHSA-c283-v27w-33x5'
       path: 'lib/idp_common_pkg/**'
       reason: >-
