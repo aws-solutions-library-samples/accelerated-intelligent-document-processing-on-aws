@@ -842,3 +842,30 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
     ), block[:200]
     manifest = json.loads((root / "idp-terraform.json").read_text())
     assert manifest["usesAwscc"] is False
+
+
+@pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
+def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
+    """In every variant that has the Cognito client, the client ignores later
+    changes to its URL lists and ``WebUIClientOAuthUrls`` runs in every hosting
+    mode with the declared lists, so a second apply cannot revert the API Gateway
+    Web UI's URLs (idp_tf/oauth_urls.py)."""
+    text = (variant_trees(variant) / "main.tf").read_text()
+    start = text.find('resource "aws_cognito_user_pool_client" "user_pool_client"')
+    if start < 0:
+        pytest.skip(f"{variant or 'standard'} has no Cognito client")
+    client = text[start : text.index("\n}\n", start)]
+    assert "ignore_changes = [generate_secret, callback_urls, logout_urls]" in client
+    start = text.index('resource "aws_lambda_invocation" "web_ui_client_o_auth_urls"')
+    invocation = text[start : text.index("\n}\n", start)]
+    assert (
+        "count           = local.c_terraform_writes_o_auth_urls ? 1 : 0" in invocation
+    )
+    assert '"DeclaredOAuthUrls"' in invocation
+    # The lifecycle entry also makes the client a stateful address, so a plan
+    # that would replace it (and change the client id the UI is built with) is
+    # refused.
+    manifest = json.loads((variant_trees(variant) / "idp-terraform.json").read_text())
+    assert (
+        "aws_cognito_user_pool_client.user_pool_client" in manifest["statefulAddresses"]
+    )
