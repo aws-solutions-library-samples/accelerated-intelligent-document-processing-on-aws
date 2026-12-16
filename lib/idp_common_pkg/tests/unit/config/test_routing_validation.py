@@ -36,6 +36,7 @@ from idp_common.config.routing_validation import (
     PATH_CLASS,
     ROUTING_INPUTS,
     VERDICT_CHOICES,
+    ProfileInfo,
     QueueInfo,
     class_names,
     policy_input,
@@ -360,7 +361,8 @@ class TestActionRules:
 
         assert message == (
             "Routing table 'review-routing', rule 'r1', action 1: the action type "
-            "'lambda' is not supported; the only action type is 'review_queue'"
+            "'lambda' is not supported; the action types are 'review_queue', "
+            "'run_from'"
         )
 
     def test_the_unsupported_action_is_named_by_its_position(self):
@@ -379,8 +381,8 @@ class TestActionRules:
         )
 
         assert message == (
-            "Routing table 'review-routing', rule 'r1': a document goes to one "
-            "review queue; this outcome has 2 review_queue actions"
+            "Routing table 'review-routing', rule 'r1': an outcome holds one "
+            "action; this outcome has 2"
         )
 
     def test_a_queue_action_needs_a_queue(self):
@@ -420,7 +422,242 @@ class TestActionRules:
         )
 
         assert message.startswith("Routing table 'review-routing', default outcome:")
-        assert "this outcome has 2 review_queue actions" in message
+        assert "an outcome holds one action; this outcome has 2" in message
+
+
+def _run_from(profile="detailed", start_at="extraction", **extra):
+    """The actions that run a document again from ``start_at`` under ``profile``."""
+    return [{"type": "run_from", "start_at": start_at, "profile": profile, **extra}]
+
+
+def _blueprint(config):
+    return config.model_copy(update={"use_aws_blueprints": True})
+
+
+class TestRunFromRules:
+    """A run_from action: what a save accepts and what it refuses."""
+
+    @pytest.mark.parametrize(
+        "start_at",
+        ["classification", "extraction", "assessment", "policy_rule_validation"],
+    )
+    def test_each_start_is_accepted_in_pipeline_mode(self, start_at):
+        validate_routing(
+            _config([_rule(actions=_run_from(start_at=start_at))]), profile="lean"
+        )
+
+    def test_the_default_outcome_can_run_a_document_again(self):
+        validate_routing(_config(default_outcome={"actions": _run_from()}))
+
+    def test_it_is_stored_without_the_fields_it_does_not_use(self):
+        config = _config(
+            [_rule(actions=_run_from()), _rule("r2", actions=_queue("approvals"))]
+        )
+
+        run_from, queue = (rule.actions[0] for rule in config.routing.tables[0].rules)
+
+        assert run_from.model_dump() == {
+            "type": "run_from",
+            "start_at": "extraction",
+            "profile": "detailed",
+        }
+        # A review_queue action is written as it was before run_from existed.
+        assert queue.model_dump() == {"type": "review_queue", "queue": "approvals"}
+
+    @pytest.mark.parametrize(
+        "start_at",
+        ["", "beginning", "ocr", "summarization", "evaluation", "Extraction"],
+    )
+    def test_a_start_a_document_cannot_run_again_from(self, start_at):
+        message = _refused(_config([_rule(actions=_run_from(start_at=start_at))]))
+
+        assert message == (
+            f"Routing table 'review-routing', rule 'r1': '{start_at}' is not a step "
+            f"a document can run again from; use one of classification, "
+            f"extraction, assessment, policy_rule_validation"
+        )
+
+    @pytest.mark.parametrize("start_at", ["classification", "extraction", "assessment"])
+    def test_blueprint_mode_has_no_earlier_start(self, start_at):
+        config = _blueprint(_config([_rule(actions=_run_from(start_at=start_at))]))
+
+        message = _refused(config)
+
+        assert message == (
+            f"Routing table 'review-routing', rule 'r1': this profile processes in "
+            f"Blueprint mode, which has no '{start_at}' step to start again at; use "
+            f"policy_rule_validation"
+        )
+
+    def test_blueprint_mode_starts_again_at_policy_rule_validation(self):
+        validate_routing(
+            _blueprint(
+                _config([_rule(actions=_run_from(start_at="policy_rule_validation"))])
+            )
+        )
+
+    def test_a_profile_is_required(self):
+        message = _refused(_config([_rule(actions=_run_from(profile=""))]))
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the run_from action names "
+            "no profile"
+        )
+
+    @pytest.mark.parametrize("profile", ["two words", "a/b", "x" * 51])
+    def test_a_profile_name_must_have_the_form_of_one(self, profile):
+        message = _refused(_config([_rule(actions=_run_from(profile=profile))]))
+
+        assert f"'{profile}' is not a configuration profile name" in message
+
+    def test_the_profile_must_be_another_one(self):
+        message = _refused(
+            _config([_rule(actions=_run_from(profile="lean"))]), profile="lean"
+        )
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the run_from action names "
+            "the profile it is saved in; name another profile"
+        )
+
+    def test_overrides_are_not_supported_yet(self):
+        actions = _run_from(overrides={"extraction.model": "a-larger-model"})
+
+        message = _refused(_config([_rule(actions=actions)]))
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': overrides on a run_from "
+            "action are not supported yet; name a profile and remove the overrides"
+        )
+
+    def test_a_run_from_action_takes_no_queue(self):
+        message = _refused(_config([_rule(actions=_run_from(queue="approvals"))]))
+
+        assert message.endswith("a run_from action takes no queue")
+
+    def test_a_queue_action_takes_no_profile(self):
+        actions = [{"type": "review_queue", "queue": "approvals", "profile": "lean"}]
+
+        message = _refused(_config([_rule(actions=actions)]))
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': start_at, profile and "
+            "overrides belong to a run_from action; a review_queue action takes a "
+            "queue only"
+        )
+
+    def test_an_outcome_cannot_both_hold_and_run_again(self):
+        message = _refused(_config([_rule(actions=_queue("approvals") + _run_from())]))
+
+        assert message.endswith("an outcome holds one action; this outcome has 2")
+
+    def test_a_reason_is_refused_as_on_any_outcome_with_no_queue(self):
+        message = _refused(
+            _config([_rule(actions=_run_from(), reason="Nobody reads this")])
+        )
+
+        assert "sends the document to no review queue" in message
+
+    def test_the_default_outcome_is_named_in_a_refusal(self):
+        message = _refused(_config(default_outcome={"actions": _run_from(profile="")}))
+
+        assert message == (
+            "Routing table 'review-routing', default outcome: the run_from action "
+            "names no profile"
+        )
+
+
+class TestProfileLookup:
+    """With a lookup, the named profile must be one the saving caller can use."""
+
+    _PROFILES = {
+        "detailed": ProfileInfo("detailed", False, False),
+        "blueprints": ProfileInfo("blueprints", True, False),
+        "redacting": ProfileInfo("redacting", False, True),
+        "unreadable": ProfileInfo("unreadable", None, False),
+    }
+
+    def _lookup(self, name):
+        return self._PROFILES.get(name)
+
+    def test_a_profile_the_caller_can_use_is_accepted(self):
+        validate_routing(
+            _config([_rule(actions=_run_from())]),
+            profile="lean",
+            profile_lookup=self._lookup,
+        )
+
+    def test_a_profile_the_caller_cannot_use_is_refused(self):
+        message = _refused(
+            _config([_rule(actions=_run_from(profile="gone"))]),
+            profile_lookup=self._lookup,
+        )
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the profile 'gone' does not "
+            "exist, or you cannot use it"
+        )
+
+    def test_a_profile_of_the_other_mode_is_refused(self):
+        message = _refused(
+            _config([_rule(actions=_run_from(profile="blueprints"))]),
+            profile_lookup=self._lookup,
+        )
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the profile 'blueprints' "
+            "processes in Blueprint mode and this profile in Pipeline mode; a "
+            "document runs again under a profile of the same mode"
+        )
+
+    def test_a_blueprint_profile_runs_again_under_a_blueprint_profile(self):
+        actions = _run_from(profile="blueprints", start_at="policy_rule_validation")
+        config = _blueprint(_config([_rule(actions=actions)]))
+
+        validate_routing(config, profile_lookup=self._lookup)
+        with pytest.raises(ConfigurationValidationError, match="Pipeline mode"):
+            validate_routing(
+                _blueprint(
+                    _config(
+                        [_rule(actions=_run_from(start_at="policy_rule_validation"))]
+                    )
+                ),
+                profile_lookup=self._lookup,
+            )
+
+    def test_a_mode_that_cannot_be_read_is_not_refused(self):
+        validate_routing(
+            _config([_rule(actions=_run_from(profile="unreadable"))]),
+            profile_lookup=self._lookup,
+        )
+
+    def test_a_profile_with_a_preprocessing_hook_is_refused(self):
+        message = _refused(
+            _config([_rule(actions=_run_from(profile="redacting"))]),
+            profile_lookup=self._lookup,
+        )
+
+        assert message == (
+            "Routing table 'review-routing', rule 'r1': the profile 'redacting' has "
+            "a preprocessing hook, which a run starting at extraction would skip"
+        )
+
+    def test_each_profile_is_looked_up_once(self):
+        asked = []
+
+        def lookup(name):
+            asked.append(name)
+            return self._PROFILES.get(name)
+
+        validate_routing(
+            _config(
+                [_rule("r1", actions=_run_from()), _rule("r2", actions=_run_from())],
+                default_outcome={"actions": _run_from()},
+            ),
+            profile_lookup=lookup,
+        )
+
+        assert asked == ["detailed"]
 
 
 class TestQueueLookup:
@@ -1164,6 +1401,91 @@ _NAMES_A_REMOVED_CLASS = {
 
 def _approvals_only(queue_id):
     return QueueInfo(queue_id, "Approvals", True) if queue_id == "approvals" else None
+
+
+def _run_from_delta(profile="detailed", start_at="extraction"):
+    return {
+        "routing": {
+            "tables": [
+                {"rules": [{"id": "rerun", "actions": _run_from(profile, start_at)}]}
+            ]
+        }
+    }
+
+
+class TestRunFromAtTheWriteBoundary:
+    """A save looks the named profile up through the manager, in the caller's scope."""
+
+    @pytest.fixture
+    def profiles(self, manager):
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="default")
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version=PROFILE)
+        manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="detailed")
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(use_aws_blueprints=True),
+            version="blueprints",
+        )
+        manager.save_configuration(
+            CONFIG_TYPE_CONFIG,
+            IDPConfig(
+                preprocessing={
+                    "enabled": True,
+                    "arn": "arn:aws:lambda:us-east-1:123456789012:function:hook",
+                }
+            ),
+            version="redacting",
+        )
+        return manager
+
+    def test_an_existing_profile_of_the_same_mode_is_saved(self, profiles):
+        profiles.handle_update_custom_configuration(_run_from_delta(), version=PROFILE)
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        (rule,) = saved.routing.tables[0].rules
+        assert [action.model_dump() for action in rule.actions] == _run_from()
+
+    @pytest.mark.parametrize(
+        ("profile", "refusal"),
+        [
+            ("gone", "'gone' does not exist, or you cannot use it"),
+            ("blueprints", "processes in Blueprint mode"),
+            ("redacting", "has a preprocessing hook"),
+            (PROFILE, "names the profile it is saved in"),
+        ],
+    )
+    def test_a_profile_the_run_cannot_use_is_refused(self, profiles, profile, refusal):
+        with pytest.raises(ConfigurationValidationError, match=refusal):
+            profiles.handle_update_custom_configuration(
+                _run_from_delta(profile), version=PROFILE
+            )
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        assert saved.routing.tables[0].rules[0].id != "rerun"
+
+    def test_a_profile_outside_the_callers_scope_is_refused(self, profiles):
+        with pytest.raises(ConfigurationValidationError, match="cannot use it"):
+            profiles.handle_update_custom_configuration(
+                _run_from_delta(),
+                version=PROFILE,
+                routing_allowed_profiles=[PROFILE],
+            )
+
+    def test_a_profile_inside_the_callers_scope_is_saved(self, profiles):
+        profiles.handle_update_custom_configuration(
+            _run_from_delta(),
+            version=PROFILE,
+            routing_allowed_profiles=[PROFILE, "detail*"],
+        )
+
+        saved = profiles.get_configuration(CONFIG_TYPE_CONFIG, PROFILE)
+        assert saved.routing.tables[0].rules[0].id == "rerun"
+
+    def test_a_save_as_names_the_new_profile(self, profiles):
+        with pytest.raises(ConfigurationValidationError, match="saved in"):
+            profiles.handle_update_custom_configuration(
+                {**_run_from_delta("copy"), "saveAsVersion": True}, version="copy"
+            )
 
 
 class TestACopy:

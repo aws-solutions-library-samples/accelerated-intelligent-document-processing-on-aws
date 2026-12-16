@@ -95,6 +95,7 @@ _KIND_TABLE = [
         id="sent-back",
     ),
     pytest.param(dict(kind="restart_failed", start="assessment"), id="restart-failed"),
+    pytest.param(dict(kind="routing_rerun", start="extraction"), id="routing-rerun"),
     pytest.param(
         dict(kind="restart_failed", start="extraction", sections=["3"]),
         id="restart-failed-sections",
@@ -162,6 +163,15 @@ class TestInvalidCombinations:
                 "sections can be named only",
             ),
             (dict(kind="review_rejected", start="beginning"), "starts at 'rejected'"),
+            (
+                dict(kind="routing_rerun", start="beginning"),
+                "a routing_rerun run starts at one of classification, extraction, "
+                "assessment, policy_rule_validation, not 'beginning'",
+            ),
+            (
+                dict(kind="routing_rerun", start="summarization"),
+                "not 'summarization'",
+            ),
             (
                 dict(kind="review_skipped", start="beginning"),
                 "starts at 'policy_rule_validation'",
