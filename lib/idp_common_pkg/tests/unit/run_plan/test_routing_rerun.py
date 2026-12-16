@@ -574,14 +574,15 @@ class TestTheSenderWithOverrides:
     ):
         """A run from a step names no sections, so the plan stays small; a plan the
         message attribute cannot carry is still refused rather than retried."""
-        from idp_common.run_plan import routing_rerun
         from idp_common.run_plan.models import RunPlanError
 
         def too_large(plan):
             raise RunPlanError("The run plan is 5000 bytes; the limit is 4096 bytes")
 
-        # The sender's own reference: another suite may reload the models module.
-        monkeypatch.setattr(routing_rerun, "encode", too_large)
+        # Patch the globals the sender class reads. Another suite may reload the
+        # module, and then `idp_common.run_plan.routing_rerun` names a newer module
+        # object than the one this file imported RoutingRerunSender from.
+        monkeypatch.setitem(RoutingRerunSender.send.__globals__, "encode", too_large)
         queue = _Queue()
         documents = _rows()
 
