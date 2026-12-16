@@ -87,7 +87,7 @@ For comprehensive documentation, see [configuration-profiles.md](configuration-p
     - **Dual Format Support**: Automatically detects and imports both `config.yaml` and `config.json` formats
     - **README Preview**: View markdown-formatted documentation before importing to understand configuration purpose and features
     - **Format Indicators**: Visual badges show file format (YAML/JSON) and README availability
-    - **Library Contents**: Includes sample configurations like lending-package-sample, bank-statement-sample and rvl-cdip
+    - **Library Contents**: Includes sample configurations like bank-statement-sample and rvl-cdip. The lending package preset (`lending-package-sample`) is not listed, because every stack already has it as the stack-managed `lending-package-pipeline`, `lending-package-bda` and `lending-package-textract-insights` profiles; to edit one, use **Create profile** on it
   - **Existing profiles are untouched**: the imported configuration becomes a new profile you name in the import dialog.
 
 Configuration changes are validated and applied immediately; to roll back a save, restore an earlier revision from **Configuration revisions…**. See [web-ui.md](web-ui.md) for details on using the administration interface.

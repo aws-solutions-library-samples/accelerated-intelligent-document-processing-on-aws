@@ -2108,19 +2108,24 @@ STDERR:
     # anything not listed falls back to a filename-derived name + generic
     # description (and a folder-name-convention config lookup), so newly added
     # samples are still indexed automatically. Each value is
-    # (name, description, configId) where configId is the config_library/unified
-    # preset folder the sample is designed for, or None if unassociated.
+    # (name, description, configId) where configId is the configuration profile
+    # the sample is designed for: a stack-managed profile
+    # (config_library/managed_config/<id>), which every stack already has, or a
+    # config_library/unified preset the UI imports under that name; None if
+    # unassociated. The lending packet names lending-package-pipeline rather than
+    # the lending-package-sample preset it is generated from, so uploading it uses
+    # the managed profile instead of importing a second copy of the same classes.
     _SAMPLE_OVERRIDES = {
         "lending_package.pdf": (
             "Lending Package",
             "Multi-page mortgage loan packet (application, pay stubs, W-2, bank "
             "statements) — a multi-class packet for testing classification + extraction.",
-            "lending-package-sample",
+            "lending-package-pipeline",
         ),
         "lending_package-long.pdf": (
             "Lending Package (long)",
             "Longer multi-page mortgage loan packet variant.",
-            "lending-package-sample",
+            "lending-package-pipeline",
         ),
         "insurance_package.pdf": (
             "Insurance Package",

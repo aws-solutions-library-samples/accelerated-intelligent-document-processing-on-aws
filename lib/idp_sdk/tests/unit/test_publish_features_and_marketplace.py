@@ -300,7 +300,7 @@ def test_a_curated_sample_uses_its_table_entry(tmp_path, monkeypatch):
 
     assert name == "Lending Package"
     assert "mortgage" in desc
-    assert config_id == "lending-package-sample"
+    assert config_id == "lending-package-pipeline"
 
 
 def test_a_batch_directory_is_keyed_by_its_bare_name(tmp_path, monkeypatch):
@@ -1746,3 +1746,20 @@ def test_the_source_template_is_used_when_no_packaged_one_is_given(
         hashlib.sha256(text.encode()).hexdigest()
         != hashlib.sha256((feature_dir / "template.yaml").read_bytes()).hexdigest()
     )
+
+
+def test_every_curated_config_id_names_a_profile_a_stack_has_or_can_import():
+    """Each configId in the curated table is a stack-managed profile (which every
+    stack deploys) or a unified preset (which the UI imports under that name), so
+    the upload panel never offers a configuration it cannot find."""
+    from pathlib import Path
+
+    from idp_sdk._core.publish import IDPPublisher
+
+    repo = Path(__file__).resolve().parents[4]
+    for key, (_name, _desc, config_id) in IDPPublisher._SAMPLE_OVERRIDES.items():
+        if config_id is None:
+            continue
+        managed = repo / "config_library" / "managed_config" / config_id / "config.yaml"
+        preset = repo / "config_library" / "unified" / config_id
+        assert managed.is_file() or preset.is_dir(), (key, config_id)
