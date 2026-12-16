@@ -1022,6 +1022,23 @@ def _is_rollback_to_older_format() -> bool:
         return False
 
 
+def _blueprint_classes_changed(existing: Any, new_config: Any) -> bool:
+    """Whether a stack rewrite changed the classes of a Blueprint mode profile,
+    whose synced blueprints are then built from the classes it no longer has."""
+
+    def as_dict(value: Any) -> dict:
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        return value if isinstance(value, dict) else {}
+
+    old, new = as_dict(existing), as_dict(new_config)
+    if not flag_is_true(blueprint_mode_value(new)):
+        return False
+    return json.dumps(old.get("classes") or [], sort_keys=True, default=str) != (
+        json.dumps(new.get("classes") or [], sort_keys=True, default=str)
+    )
+
+
 def handler(event: Dict[str, Any], context: Any) -> None:
     """
     Handles CloudFormation Custom Resource events for configuration management
@@ -1275,6 +1292,23 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                                 created_by="stack-deployment",
                                 revision_notes="Updated by stack deployment",
                             )
+                            # A changed class list leaves the linked project's
+                            # blueprints built from the old classes; say so where
+                            # the UI looks. Advisory, so nothing here fails the stack.
+                            try:
+                                if _blueprint_classes_changed(
+                                    existing_config, config
+                                ) and manager.get_bda_project_arn(version):
+                                    manager.set_bda_sync_status(version, "needs-sync")
+                                    logger.info(
+                                        f"Set bdaSyncStatus=needs-sync on {version}: "
+                                        "its classes changed in Blueprint mode"
+                                    )
+                            except Exception as sync_err:
+                                logger.warning(
+                                    f"Could not check whether {version} needs sync: "
+                                    f"{sync_err}"
+                                )
                         else:  # new config
                             manager.save_configuration(
                                 "Config",
@@ -1336,6 +1370,11 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                     all_versions = manager.list_config_versions()
                     for ver in all_versions:
                         ver_name = ver.get("versionName", "")
+                        if ver.get("managed"):
+                            # A stack-managed profile's mode is the solution's
+                            # choice (lending-package-pipeline is Pipeline mode
+                            # by design), and the next deployment rewrites it.
+                            continue
                         try:
                             ver_config = manager.get_configuration("Config", ver_name)
                             if ver_config:

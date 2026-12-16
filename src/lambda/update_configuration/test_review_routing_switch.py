@@ -78,6 +78,7 @@ def _deploy(
     review_table: Optional[str] = REVIEW_TABLE,
     default: Optional[dict] = None,
     managed: Optional[dict] = None,
+    previous_idp_pattern: str = "",
 ) -> None:
     """Run one deployment through `handler` and require it to report success.
 
@@ -88,7 +89,7 @@ def _deploy(
     properties: dict[str, Any] = {
         "ServiceToken": "service-token",
         "Default": default if default is not None else {"notes": "the stack's preset"},
-        "PreviousIDPPattern": "",
+        "PreviousIDPPattern": previous_idp_pattern,
     }
     if review_table is not None:
         properties[index.REVIEW_TABLE_PROPERTY] = review_table
@@ -132,6 +133,107 @@ def _store(manager, name: str, enabled: bool, *, managed: bool = False) -> None:
         IDPConfig(notes=name, managed=managed, hitl={"enabled": enabled}),
         version=name,
     )
+
+
+@pytest.mark.unit
+def test_a_former_pattern_1_stack_leaves_managed_profiles_in_their_own_mode(
+    manager, monkeypatch
+):
+    """The upgrade from a Pattern-1 stack turns Blueprint mode on for the
+    customer's profiles, not for the stack-managed ones, whose mode is set on
+    purpose (a managed Pipeline mode profile must stay Pipeline mode)."""
+    _store(manager, "mine", False)
+    _deploy(
+        monkeypatch,
+        "Update",
+        managed=_managed("lending-package-pipeline", use_aws_blueprints=False),
+        previous_idp_pattern="Pattern1 - Packet or Media processing with BDA",
+    )
+    assert manager.get_configuration("Config", "mine").use_aws_blueprints is True
+    managed_profile = manager.get_configuration("Config", "lending-package-pipeline")
+    assert managed_profile.use_aws_blueprints is False
+
+
+@pytest.mark.unit
+def test_a_rewrite_that_changes_a_blueprint_profiles_classes_marks_it_for_sync(
+    manager, monkeypatch
+):
+    """A stack-managed Blueprint mode profile keeps its synced project across a
+    rewrite, so a rewrite that changes its classes says the project is stale."""
+    first = [{"$id": "A", "type": "object", "properties": {}}]
+    second = first + [{"$id": "B", "type": "object", "properties": {}}]
+
+    def deploy(classes):
+        _deploy(
+            monkeypatch,
+            "Update",
+            managed={
+                "bp": {"managed": True, "use_aws_blueprints": True, "classes": classes},
+                "pipe": {
+                    "managed": True,
+                    "use_aws_blueprints": False,
+                    "classes": classes,
+                },
+            },
+        )
+
+    def status(name):
+        item = manager.table.get_item(Key={"Configuration": f"Config#{name}"})["Item"]
+        return item.get("BdaSyncStatus")
+
+    deploy(first)
+    manager.table.update_item(
+        Key={"Configuration": "Config#bp"},
+        UpdateExpression="SET BdaProjectArn = :a, BdaSyncStatus = :s",
+        ExpressionAttributeValues={":a": "arn:project", ":s": "synced"},
+    )
+    deploy(first)
+    assert status("bp") == "synced"
+    deploy(second)
+    assert status("bp") == "needs-sync"
+    assert status("pipe") is None
+
+
+@pytest.mark.unit
+def test_marking_for_sync_needs_a_linked_project_and_never_fails_the_deployment(
+    manager, monkeypatch
+):
+    """An unsynced profile has nothing to mark, and a failure to mark one is
+    logged rather than failing the stack update (the configuration is saved)."""
+    one = [{"$id": "A", "type": "object", "properties": {}}]
+    two = one + [{"$id": "B", "type": "object", "properties": {}}]
+
+    def deploy(classes):
+        _deploy(
+            monkeypatch,
+            "Update",
+            managed={
+                "bp": {"managed": True, "use_aws_blueprints": True, "classes": classes}
+            },
+        )
+
+    deploy(one)
+    deploy(two)
+    item = manager.table.get_item(Key={"Configuration": "Config#bp"})["Item"]
+    assert "BdaSyncStatus" not in item
+
+    manager.table.update_item(
+        Key={"Configuration": "Config#bp"},
+        UpdateExpression="SET BdaProjectArn = :a",
+        ExpressionAttributeValues={":a": "arn:project"},
+    )
+    from idp_common.config.configuration_manager import ConfigurationManager
+
+    def boom(self, version, status):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr(ConfigurationManager, "set_bda_sync_status", boom)
+    deploy(one)  # _deploy asserts the custom resource reported SUCCESS
+    assert [c["$id"] for c in manager.get_configuration("Config", "bp").classes] == [
+        "A"
+    ]
+    monkeypatch.setattr(index, "_blueprint_classes_changed", lambda *a: 1 / 0)
+    deploy(two)  # nor does a failure deciding whether to mark it
 
 
 def _switch(manager, name: str) -> bool:

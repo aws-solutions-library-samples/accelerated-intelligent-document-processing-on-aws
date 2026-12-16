@@ -2378,7 +2378,7 @@ class ConfigurationManager:
 
         Args:
             version: Config version name
-            status: New sync status ("synced", "out-of-sync", "creating")
+            status: New sync status ("synced", "needs-sync", "out-of-sync", "creating")
         """
         try:
             key = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{version}"}

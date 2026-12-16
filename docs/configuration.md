@@ -49,7 +49,17 @@ A pinned revision is filled from the current `default` profile exactly as the pr
 
 #### Managed Configuration Profiles
 
-The stack automatically deploys **managed configuration profiles** for each pre-deployed test set (`fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`). These are marked with `managed: true` and have the following behavior:
+The stack automatically deploys **managed configuration profiles** for each pre-deployed test set (`fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`), and three for comparing the processing modes on the lending package sample (`samples/lending_package.pdf`):
+
+| Profile | Processing |
+|---|---|
+| `lending-package-pipeline` | Pipeline mode: Textract OCR, then classification and extraction with Bedrock models |
+| `lending-package-bda` | Blueprint mode on Amazon Bedrock Data Automation |
+| `lending-package-textract-insights` | Blueprint mode on [Amazon Textract Insights](./textract-insights.md), in the Regions it serves |
+
+The three have the same classes as the `lending-package-sample` preset; only the mode differs. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. Until it is synced, a document processed with it runs in Pipeline mode instead, and its details record why. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
+
+Managed profiles are marked with `managed: true` and have the following behavior:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution (each update that changes one is recorded as a new revision)
 - **Save disabled** — the Save button is disabled and an info banner explains the config is stack-managed
