@@ -129,6 +129,13 @@ def test_the_ocr_marker_is_the_path_the_ocr_service_writes(completion):
 
 
 @pytest.mark.unit
+def test_the_non_terminal_statuses_match_the_librarys(completion):
+    from idp_common.blueprints.textract_insights import NON_TERMINAL_STATUSES
+
+    assert completion.NON_TERMINAL_STATUSES == NON_TERMINAL_STATUSES
+
+
+@pytest.mark.unit
 def test_the_rule_matches_these_events_by_source_detail_type_and_bucket():
     """The EventBridge pattern in the template, applied to the captured events
     with the same matching EventBridge does for these three fields."""

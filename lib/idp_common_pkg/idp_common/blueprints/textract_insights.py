@@ -62,6 +62,12 @@ _TOP_KEYS = {"class", "description", "$defs", "properties", "type"}
 _TEXTRACT_TYPES = {"string", "number", "boolean", "array", "object"}
 
 
+#: Textract Insights job statuses that are not yet an outcome. The Blueprint mode
+#: completion function (patterns/unified/src/bda_completion_function) keeps its own
+#: copy, which a test compares with this one.
+NON_TERMINAL_STATUSES = frozenset({"IN_PROGRESS", "STARTED", "CREATED", "QUEUED"})
+
+
 def textract_client(
     region: Optional[str] = None, max_pool_connections: Optional[int] = None
 ):

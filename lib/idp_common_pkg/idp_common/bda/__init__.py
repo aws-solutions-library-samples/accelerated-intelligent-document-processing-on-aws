@@ -32,7 +32,6 @@ MOVED_MODULES = {
     "blueprint_class": "idp_common.blueprints.blueprint_class",
     "blueprint_optimizer": "idp_common.blueprints.optimizer",
     "schema_converter": "idp_common.blueprints.schema_converter",
-    "textract_insights": "idp_common.blueprints.textract_insights",
     "bda_ocr": "idp_common.ocr.bda_ocr",
 }
 

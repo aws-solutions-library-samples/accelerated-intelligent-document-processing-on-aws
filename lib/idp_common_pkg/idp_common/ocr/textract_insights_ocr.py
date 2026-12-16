@@ -31,6 +31,7 @@ import logging
 import time
 from typing import Any, Callable, Dict, Optional
 
+from idp_common.blueprints.textract_insights import NON_TERMINAL_STATUSES
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger(__name__)
@@ -115,7 +116,7 @@ def run_page(
     while True:
         job = client.get_document_insights(JobArn=job_arn)
         status = job.get("Status")
-        if status != "IN_PROGRESS":
+        if str(status).upper() not in NON_TERMINAL_STATUSES:
             break
         if clock() >= deadline:
             raise TextractInsightsOcrError(

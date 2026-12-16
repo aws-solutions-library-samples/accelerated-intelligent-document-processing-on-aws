@@ -14,18 +14,13 @@ from idp_common.blueprints.backend import (
     backend_for_project_arn,
 )
 from idp_common.blueprints.textract_insights import (
+    NON_TERMINAL_STATUSES,
     start_document_insights,
     textract_client,
 )
 from idp_common.ocr.bda_ocr import build_profile_arn
 
 logger = logging.getLogger(__name__)
-
-#: Textract Insights job statuses that are not final, the same set the Blueprint mode
-#: completion function ignores (patterns/unified/src/bda_completion_function).
-_TEXTRACT_NON_TERMINAL_STATUSES = frozenset(
-    {"IN_PROGRESS", "STARTED", "CREATED", "QUEUED"}
-)
 
 
 class BlueprintRuntime:
@@ -132,7 +127,7 @@ class BlueprintRuntime:
                         "Status"
                     ]
                 ).upper()
-                in _TEXTRACT_NON_TERMINAL_STATUSES
+                in NON_TERMINAL_STATUSES
             ):
                 time.sleep(sleep_seconds)
             return

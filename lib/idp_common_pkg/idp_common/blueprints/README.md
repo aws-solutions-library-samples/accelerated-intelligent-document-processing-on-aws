@@ -31,7 +31,7 @@ mode, and lives in `idp_common/ocr/bda_ocr.py`.
 Bedrock Data Automation. It remains importable: each old module name
 (`idp_common.bda.bda_blueprint_service`, `.bda_service`, `.bda_invocation`,
 `.bda_blueprint_creator`, `.blueprint_class`, `.blueprint_optimizer`,
-`.schema_converter`, `.textract_insights`, `.bda_ocr`) resolves to the **same
+`.schema_converter`, `.bda_ocr`) resolves to the **same
 module object** as its new home, so `mock.patch` on an old path still patches
 the running code, and the old class names `BdaBlueprintService`, `BdaService`
 and `BdaInvocation` are aliases of `BlueprintService`, `BlueprintRuntime` and

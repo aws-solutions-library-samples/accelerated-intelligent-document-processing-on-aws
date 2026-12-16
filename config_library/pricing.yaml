@@ -171,7 +171,8 @@ pricing:
         price: "0.01"
 
   # ---------------------------------------------------------------------------
-  # Amazon Textract Insights (Blueprint mode with blueprint_service: textract-insights)
+  # Amazon Textract Insights (Blueprint mode with blueprint_service: textract-insights;
+  # documents-extraction also prices the Pipeline-mode textract-insights OCR backend)
   # ---------------------------------------------------------------------------
   # Published per 1,000 pages: Custom $40.00 (a page matched to a blueprint,
   # 30 fields per blueprint included) and Extraction $8.50 (a page that matched

@@ -117,7 +117,7 @@ def _reader(uri):
 @pytest.mark.unit
 class TestRunPage:
     def test_a_finished_job_returns_its_extraction_output(self):
-        client = _client("IN_PROGRESS", "IN_PROGRESS", "SUCCEEDED")
+        client = _client("QUEUED", "IN_PROGRESS", "SUCCEEDED")
         sleeps = []
         out = tio.run_page(
             client,
