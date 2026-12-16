@@ -15,18 +15,35 @@ import pytest
 PATTERN = "stack-PATTERNSTACK-ABC"
 
 
-def _clients(pattern_resources, env):
+def _not_found(logical_id):
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {
+            "Error": {
+                "Code": "ValidationError",
+                "Message": f"Resource {logical_id} does not exist for stack",
+            }
+        },
+        "DescribeStackResource",
+    )
+
+
+def _clients(pattern_resources, env, with_pattern=True):
     cfn = MagicMock()
-    cfn.describe_stack_resources.side_effect = lambda StackName: {
-        "StackResources": (
-            [{"LogicalResourceId": "PATTERNSTACK", "PhysicalResourceId": PATTERN}]
-            if StackName == "stack"
-            else [
-                {"LogicalResourceId": name, "PhysicalResourceId": f"{name}-id"}
-                for name in pattern_resources
-            ]
-        )
-    }
+
+    def describe(StackName, LogicalResourceId):
+        if StackName == "stack":
+            if LogicalResourceId == "PATTERNSTACK" and with_pattern:
+                return {"StackResourceDetail": {"PhysicalResourceId": PATTERN}}
+            raise _not_found(LogicalResourceId)
+        if LogicalResourceId in pattern_resources:
+            return {
+                "StackResourceDetail": {"PhysicalResourceId": f"{LogicalResourceId}-id"}
+            }
+        raise _not_found(LogicalResourceId)
+
+    cfn.describe_stack_resource.side_effect = describe
     lam = MagicMock()
     lam.get_function_configuration.return_value = {"Environment": {"Variables": env}}
     return lambda service, **_: {"cloudformation": cfn, "lambda": lam}[service]
@@ -98,9 +115,20 @@ def test_a_document_that_does_not_process_fails(probe, monkeypatch):
 
 @pytest.mark.unit
 def test_a_stack_without_its_pattern_stack_or_ocr_function_fails(cbd, monkeypatch):
-    cfn = MagicMock()
-    cfn.describe_stack_resources.return_value = {"StackResources": []}
-    monkeypatch.setattr(cbd.boto3, "client", lambda service, **_: cfn)
+    monkeypatch.setattr(cbd.boto3, "client", _clients([], {}, with_pattern=False))
     assert "PATTERNSTACK" in cbd.validate_ocr_projects_disabled("stack")["error"]
     monkeypatch.setattr(cbd.boto3, "client", _clients([], {}))
     assert "OCRFunction" in cbd.validate_ocr_projects_disabled("stack")["error"]
+
+
+@pytest.mark.unit
+def test_a_lookup_error_other_than_not_found_is_raised(cbd):
+    from botocore.exceptions import ClientError
+
+    cfn = MagicMock()
+    cfn.describe_stack_resource.side_effect = ClientError(
+        {"Error": {"Code": "Throttling", "Message": "slow down"}},
+        "DescribeStackResource",
+    )
+    with pytest.raises(ClientError):
+        cbd._stack_resource_id(cfn, "stack", "PATTERNSTACK")

@@ -11668,6 +11668,24 @@ def validate_jobs_api(stack_name):
     return {"success": True, "jobs_url": jobs_url, **called}
 
 
+def _stack_resource_id(cfn, stack_name, logical_id):
+    """The physical id of one resource of a stack, or None when it has none.
+
+    Looked up by name: ``describe_stack_resources`` returns at most 100
+    resources, and both the main and the pattern stack hold more.
+    """
+    from botocore.exceptions import ClientError
+
+    try:
+        return cfn.describe_stack_resource(
+            StackName=stack_name, LogicalResourceId=logical_id
+        )["StackResourceDetail"]["PhysicalResourceId"]
+    except ClientError as e:
+        if "does not exist" in str(e):
+            return None
+        raise
+
+
 def validate_ocr_projects_disabled(stack_name):
     """Assert a stack deployed with both OCR project switches off works.
 
@@ -11679,29 +11697,16 @@ def validate_ocr_projects_disabled(stack_name):
         uses Textract OCR and so needs neither project.
     """
     cfn = boto3.client("cloudformation")
-    pattern = next(
-        (
-            r["PhysicalResourceId"]
-            for r in cfn.describe_stack_resources(StackName=stack_name)[
-                "StackResources"
-            ]
-            if r["LogicalResourceId"] == "PATTERNSTACK"
-        ),
-        None,
-    )
+    pattern = _stack_resource_id(cfn, stack_name, "PATTERNSTACK")
     if not pattern:
         return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
-    resources = {
-        r["LogicalResourceId"]: r
-        for r in cfn.describe_stack_resources(StackName=pattern)["StackResources"]
-    }
-    present = [n for n in OCR_PROJECT_RESOURCES if n in resources]
+    present = [n for n in OCR_PROJECT_RESOURCES if _stack_resource_id(cfn, pattern, n)]
     if present:
         return {
             "success": False,
             "error": f"switched-off OCR project resources were created: {present}",
         }
-    ocr_function = resources.get("OCRFunction", {}).get("PhysicalResourceId")
+    ocr_function = _stack_resource_id(cfn, pattern, "OCRFunction")
     if not ocr_function:
         return {"success": False, "error": "no OCRFunction in the pattern stack"}
     env = (
