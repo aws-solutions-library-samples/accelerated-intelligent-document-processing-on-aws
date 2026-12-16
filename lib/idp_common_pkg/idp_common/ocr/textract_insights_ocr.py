@@ -124,7 +124,7 @@ def run_page(
                 f"within {timeout_seconds:.0f} seconds"
             )
         sleep(poll_seconds)
-    if status not in ("SUCCEEDED", "PARTIAL_SUCCESS"):
+    if str(status).upper() not in ("SUCCEEDED", "PARTIAL_SUCCESS"):
         raise TextractInsightsOcrError(
             f"Textract Insights job {job_arn} for {image_s3_uri} ended {status}: "
             f"{job.get('ErrorType') or ''} {job.get('ErrorMessage') or ''}".rstrip()

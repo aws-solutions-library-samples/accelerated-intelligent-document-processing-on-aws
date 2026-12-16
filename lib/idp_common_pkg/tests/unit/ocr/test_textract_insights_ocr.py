@@ -117,7 +117,8 @@ def _reader(uri):
 @pytest.mark.unit
 class TestRunPage:
     def test_a_finished_job_returns_its_extraction_output(self):
-        client = _client("QUEUED", "IN_PROGRESS", "SUCCEEDED")
+        # Mixed case is read the same way at every step.
+        client = _client("QUEUED", "in_progress", "Succeeded")
         sleeps = []
         out = tio.run_page(
             client,

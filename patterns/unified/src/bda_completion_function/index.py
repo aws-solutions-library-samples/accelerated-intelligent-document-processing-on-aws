@@ -61,7 +61,7 @@ def get_task_token(object_key: str) -> str:
 def send_task_response(task_token, job_status, job_detail):
     metrics.put_metric('BDAJobsTotal', 1)
     try:
-        if job_status in SUCCESS_STATUSES:
+        if str(job_status).upper() in SUCCESS_STATUSES:
             logger.info(f"Sending task success for token: {task_token}")
             stepfunctions.send_task_success(
                 taskToken=task_token,
