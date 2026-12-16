@@ -5079,6 +5079,9 @@ Resources:
       docsplit: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/docsplit/config.yaml"
       ocr-benchmark: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/ocr-benchmark/config.yaml"
       realkie-fcc-verified: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/realkie-fcc-verified/config.yaml"
+      lending-package-pipeline: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-pipeline/config.yaml"
+      lending-package-bda: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-bda/config.yaml"
+      lending-package-textract-insights: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-textract-insights/config.yaml"
 
 
   ##########################################################################
