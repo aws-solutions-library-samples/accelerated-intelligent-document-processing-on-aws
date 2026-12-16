@@ -151,6 +151,11 @@ _IMMUTABLE_DOC_FIELDS = (
     "output_bucket",
 )
 
+# The configuration profile a run processes under, and the revision of it pinned
+# at queue time. A hook that changes either has it restored rather than refused
+# (see _hold_config_pin), because its real intent is the content change.
+_CONFIG_PIN_FIELDS = ("config_version", "config_revision")
+
 # Ceiling on an inline document dict returned by a hook, before compression.
 # Lambda's own 6MB synchronous response limit is the real gate; this bounds the
 # JSON we will re-serialize and PutObject.
@@ -913,8 +918,30 @@ def _compress_inline_document(
         "num_pages": doc.get("num_pages", 0),
         "sections": [str(s) for s in sections],
         "config_version": doc.get("config_version"),
+        "config_revision": doc.get("config_revision"),
         "compressed": True,
     }, None
+
+
+def _hold_config_pin(doc: Dict[str, Any], previous: Any, feature_id: str) -> None:
+    """Set ``doc``'s profile and revision back to ``previous``'s, in place.
+
+    The two decide the configuration later steps load, and
+    ``config_version`` also resolves this dispatcher's hooks at later points. A
+    field ``previous`` does not carry is left as the hook wrote it.
+    """
+    if not isinstance(previous, dict):
+        return
+    for field in _CONFIG_PIN_FIELDS:
+        if field in previous and doc.get(field) != previous[field]:
+            logger.warning(
+                "Hook %s changed %s (%r -> %r); restoring the inbound value",
+                feature_id,
+                field,
+                previous[field],
+                doc.get(field),
+            )
+            doc[field] = previous[field]
 
 
 def _resolve_updated_document(
@@ -952,42 +979,33 @@ def _resolve_updated_document(
     if reason:
         return None, reason
 
-    prev_version = (
-        previous.get("config_version") if isinstance(previous, dict) else None
-    )
     if candidate.get("compressed") is True:
         reason = _validate_compressed_ref(candidate)
         if reason:
             return None, reason
         resolved = copy.deepcopy(candidate)
     else:
-        # The body a later step decompresses carries the run's references too,
-        # not the hook's: the same rule as the wrapper below.
+        # The body a later step decompresses carries the run's references, profile
+        # and revision too, not the hook's: the same rules as the wrapper below.
         candidate = copy.deepcopy(candidate)
         inbound_refs = previous.get("review_results") if isinstance(previous, dict) else None
         if inbound_refs:
             candidate["review_results"] = inbound_refs
         else:
             candidate.pop("review_results", None)
+        _hold_config_pin(candidate, previous, hook["featureId"])
         resolved, reason = _compress_inline_document(
             candidate, point, hook["featureId"]
         )
         if reason or resolved is None:
             return None, reason or "could not process inline document"
 
-    # config_version drives hook resolution for the REST of the pipeline (this
-    # dispatcher reads it on every invoke), so a hook must not silently drop or
-    # repoint it. Restore the inbound value rather than rejecting the whole
-    # update — the hook's real intent is the document content.
-    if prev_version is not None and resolved.get("config_version") != prev_version:
-        logger.warning(
-            "Hook %s changed config_version (%r -> %r); restoring the inbound "
-            "value",
-            hook["featureId"],
-            prev_version,
-            resolved.get("config_version"),
-        )
-        resolved["config_version"] = prev_version
+    # The profile and revision decide the configuration for the REST of the run,
+    # so a hook must not drop or repoint either. Restore the inbound values rather
+    # than rejecting the whole update, since the hook's real intent is the
+    # document content. A compressed reference points at a body the hook wrote,
+    # so Document.decompress takes both from this wrapper.
+    _hold_config_pin(resolved, previous, hook["featureId"])
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the

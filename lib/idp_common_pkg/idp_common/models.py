@@ -1962,6 +1962,15 @@ class Document:
                 for r in (compressed_data.get("review_results") or [])
                 if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
             ]
+            # The profile and revision the run processes under are the wrapper's
+            # too, for the same reason, when the wrapper carries them. A wrapper
+            # without them keeps the body's.
+            if "config_version" in compressed_data:
+                document.config_version = compressed_data["config_version"]
+            if "config_revision" in compressed_data:
+                document.config_revision = coerce_revision(
+                    compressed_data["config_revision"]
+                )
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

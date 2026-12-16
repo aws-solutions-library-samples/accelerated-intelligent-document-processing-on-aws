@@ -312,6 +312,7 @@ response_data = document.serialize_document(
 - **Automatic Detection**: Utility methods automatically detect compressed vs uncompressed documents
 - **Size Threshold**: Configurable compression threshold (default 0KB - always compress)
 - **Section Preservation**: Section IDs are preserved in compressed payloads for Step Functions Map operations
+- **Profile from the wrapper**: `decompress` takes `config_version` and `config_revision` from the wrapper when it carries them, so the pipeline-hooks dispatcher can hold a run to its profile and revision whatever a hook writes into the body
 - **Transparent Handling**: Lambda functions work seamlessly with both compressed and uncompressed documents
 - **S3 Storage**: Compressed documents are stored in `s3://working-bucket/compressed_documents/{document_id}/`
 
