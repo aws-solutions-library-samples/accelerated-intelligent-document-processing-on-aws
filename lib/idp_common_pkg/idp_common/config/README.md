@@ -55,7 +55,16 @@ Embed v4 profiles), so checking them would refuse a supported configuration, and
 `tests/unit/config/test_model_id_catalog_coverage.py` fails on a model field in
 `IDPConfig` that is not checked by one of those routes and not one of the two. IDs are compared as written, because the
 Bedrock client routes and sends them unchanged. Like the rest of the check, it does
-nothing when `pricing.yaml` is not on disk, as in a Lambda. Two guards, with
+nothing when `pricing.yaml` is not on disk, as in a Lambda.
+Given `region=`, `validate_config`
+also errors on an ID the submitted file names whose cross-Region inference-profile
+prefix that Region cannot call (`_validate_model_regions`, over
+`model_region_findings`, which reads the same fields through `_model_id_targets`
+plus the two embedding fields, and judges a field only when the submission sets it);
+the prefix rule is `idp_common.regional_models.CALLABLE_GEOGRAPHIES`, which the
+deploy-time picklist filter applies too. The save path
+(`ConfigurationManager.handle_update_custom_configuration`) reports the same finding
+as a warning for IDs the save names, using `regional_models.stack_region()`. Neither the Region check nor that warning needs `pricing.yaml`. Two guards, with
 deliberately different
 scopes — both hard errors at config time rather than an obscure mid-processing
 failure:

@@ -899,6 +899,7 @@ def _strip_prompts(data: Any) -> Any:
 def validate_config(
     config: Dict[str, Any],
     pattern: str = "pattern-2",
+    region: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Validate a configuration against system defaults and Pydantic models.
@@ -906,6 +907,11 @@ def validate_config(
     Args:
         config: Configuration dictionary to validate
         pattern: Pattern to validate against
+        region: The Region of the stack the configuration is for. When given, a
+            model ID whose cross-Region inference-profile prefix that Region cannot
+            call (an ``eu.`` profile for ``us-east-1``) is an error; see
+            ``model_region_findings``. When omitted that check does not run,
+            because nothing says where the configuration will be used.
 
     Returns:
         Dictionary with validation results:
@@ -1016,6 +1022,14 @@ def validate_config(
 
     # Enhanced validation checks
     _validate_model_ids(merged, result)
+    if region:
+        # Judged against the file as submitted, in the current format, so a field
+        # the file names under a pre-0.9 key is still the file's own.
+        from idp_common.config.migrations import migrate_config
+
+        _validate_model_regions(
+            merged, result, region, migrate_config(deepcopy(config))
+        )
     _validate_max_tokens(merged, result)
     # The prompt checks judge what is sent: prompt comments ({# ... #}) are removed
     # before a prompt reaches a model, so a placeholder or <<CACHEPOINT>> written
@@ -1255,49 +1269,17 @@ _CATALOG_MODEL_FIELDS: Tuple[str, ...] = (
 )
 
 
-def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -> None:
+def _model_id_targets(merged_config: Dict[str, Any]) -> List[tuple]:
+    """(label, value) for every model ID ``merged_config`` names.
+
+    Each classification call the active strategy makes, every path in
+    ``_CATALOG_MODEL_FIELDS``, the per-class extraction, extraction-escalation and
+    confidence-escalation overrides, and the ``model`` of any field's
+    LLM-comparator method-config. Values are returned as stored, so an empty or
+    non-string value is the caller's to skip. Shared by ``_validate_model_ids``,
+    ``_validate_model_regions`` and the configuration save path
+    (``model_region_findings``), so all three read the same set of fields.
     """
-    Validate Bedrock model IDs against pricing.yaml.
-
-    Checks every model ID the config names: each classification call the active
-    strategy makes, every path in ``_CATALOG_MODEL_FIELDS``, the per-class
-    extraction, extraction-escalation and confidence-escalation overrides, and the
-    ``model`` of any field's LLM-comparator method-config. An ID
-    is compared as written, so surrounding whitespace or upper case is reported
-    like any other typo — the Bedrock client sends it on unchanged.
-
-    A model may be named by ARN rather than by bare model ID — GovCloud
-    requires an account-scoped inference-profile ARN, and provisioned-throughput
-    or application-inference-profile deployments are ARN-only everywhere. ARNs
-    are reduced to the model ID they name before the catalog lookup.
-
-    Three outcomes for a value that doesn't match the catalog:
-
-    - **Bare model ID → error.** That's a typo; nothing else it could be.
-    - **ARN whose resolved resource has model-ID *shape*** (contains a ``.``
-      and isn't a UUID) **→ error.** It looks like a model ID and still doesn't
-      match, so the likely cause is a typo in the ARN's resource-id, partition
-      or account. It is also, by construction, a model with no
-      ``config_library/pricing.yaml`` entry — so cost reporting would be broken
-      for it regardless. To use a model newer than this release, add it to
-      ``config_library/pricing.yaml`` (see ``.claude/skills/add-model/SKILL.md``,
-      which requires that entry anyway).
-    - **ARN whose resolved resource is opaque** (an application-inference-profile
-      UUID, a provisioned-model name — no ``.``, or UUID-shaped) **→ warning.**
-      Its underlying model can't be determined without a Bedrock API call, so
-      it's unverifiable, not wrong.
-
-    Note this whole function is a no-op when ``config_library/pricing.yaml``
-    isn't on disk: ``_load_valid_bedrock_models`` returns an empty set and we
-    return early. So the strict paths above only fire from a repository
-    checkout — the CLI/SDK run from source, and CI — not from a
-    pip-installed ``idp_common`` in a Lambda.
-    """
-    valid_models = _load_valid_bedrock_models()
-    if not valid_models:
-        # Can't validate - skip silently
-        return
-
     from idp_common.config.schema_constants import (
         EVALUATION_METHOD_LLM,
         X_AWS_IDP_CONFIDENCE_ESCALATION_MODEL,
@@ -1359,6 +1341,54 @@ def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -
         ):
             targets.append((f"Class '{class_name}' {key}", cls.get(key)))
         llm_judge_models(cls, "", class_name)
+
+    return targets
+
+
+def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -> None:
+    """
+    Validate Bedrock model IDs against pricing.yaml.
+
+    Checks every model ID the config names: each classification call the active
+    strategy makes, every path in ``_CATALOG_MODEL_FIELDS``, the per-class
+    extraction, extraction-escalation and confidence-escalation overrides, and the
+    ``model`` of any field's LLM-comparator method-config. An ID
+    is compared as written, so surrounding whitespace or upper case is reported
+    like any other typo — the Bedrock client sends it on unchanged.
+
+    A model may be named by ARN rather than by bare model ID — GovCloud
+    requires an account-scoped inference-profile ARN, and provisioned-throughput
+    or application-inference-profile deployments are ARN-only everywhere. ARNs
+    are reduced to the model ID they name before the catalog lookup.
+
+    Three outcomes for a value that doesn't match the catalog:
+
+    - **Bare model ID → error.** That's a typo; nothing else it could be.
+    - **ARN whose resolved resource has model-ID *shape*** (contains a ``.``
+      and isn't a UUID) **→ error.** It looks like a model ID and still doesn't
+      match, so the likely cause is a typo in the ARN's resource-id, partition
+      or account. It is also, by construction, a model with no
+      ``config_library/pricing.yaml`` entry — so cost reporting would be broken
+      for it regardless. To use a model newer than this release, add it to
+      ``config_library/pricing.yaml`` (see ``.claude/skills/add-model/SKILL.md``,
+      which requires that entry anyway).
+    - **ARN whose resolved resource is opaque** (an application-inference-profile
+      UUID, a provisioned-model name — no ``.``, or UUID-shaped) **→ warning.**
+      Its underlying model can't be determined without a Bedrock API call, so
+      it's unverifiable, not wrong.
+
+    Note this whole function is a no-op when ``config_library/pricing.yaml``
+    isn't on disk: ``_load_valid_bedrock_models`` returns an empty set and we
+    return early. So the strict paths above only fire from a repository
+    checkout — the CLI/SDK run from source, and CI — not from a
+    pip-installed ``idp_common`` in a Lambda.
+    """
+    valid_models = _load_valid_bedrock_models()
+    if not valid_models:
+        # Can't validate - skip silently
+        return
+
+    targets = _model_id_targets(merged_config)
 
     for label, model_id in targets:
         if not model_id or not isinstance(model_id, str):
@@ -1427,6 +1457,111 @@ def _validate_model_ids(merged_config: Dict[str, Any], result: Dict[str, Any]) -
             f"Verify the model name is correct and ensure it's enabled in the Bedrock console. "
             f"Check config_library/pricing.yaml for valid model IDs."
         )
+
+
+#: Embedding-model fields, judged by the Region check although the catalog check
+#: leaves them out: they carry geography prefixes like any other model field
+#: (``us.cohere.embed-v4:0``), and the reason they are absent from
+#: ``_CATALOG_MODEL_FIELDS`` (Titan Multimodal Embeddings has no pricing entry) is
+#: about the catalog, not about where a profile can be called from.
+_REGION_ONLY_MODEL_FIELDS: Tuple[str, ...] = (
+    "classification.split_then_classify.section_classification.embeddings.model",
+    "discovery.multi_document.embedding_model_id",
+)
+
+
+def _region_targets(config: Dict[str, Any]) -> List[tuple]:
+    """``_model_id_targets`` plus the embedding fields the Region check reads."""
+    targets = _model_id_targets(config)
+    for path in _REGION_ONLY_MODEL_FIELDS:
+        *parents, leaf = path.split(".")
+        targets.append((path, _dict_at(config, *parents).get(leaf)))
+    return targets
+
+
+def model_region_findings(
+    merged_config: Dict[str, Any], region: Optional[str], written: Any
+) -> List[str]:
+    """One message per model field ``written`` sets to an ID ``region`` cannot call.
+
+    A cross-Region inference profile is callable only from its geography's source
+    Regions, so a configuration naming ``eu.amazon.nova-2-lite-v1:0`` for a stack in
+    ``us-east-1`` fails every call with ``ValidationException: The provided model
+    identifier is invalid``. Which prefixes a Region can call is
+    ``idp_common.regional_models.CALLABLE_GEOGRAPHIES``, the table the deploy-time
+    picklist filter applies. ``global.`` profiles, unprefixed ids, and any Region
+    outside that table produce nothing, as does an empty ``region``.
+
+    The fields are read from ``merged_config``, so only the classification calls
+    the active strategy makes are judged, but a field is judged only when
+    ``written`` (the configuration or delta as submitted, in the current format)
+    sets that same field to that same value. Everything else in ``merged_config``
+    came from defaults the submitter did not choose, and locally those are the
+    shipped ``us.`` system defaults, which a deployed EU stack never uses: its
+    ``default`` profile was rewritten to ``eu.`` ids at deploy time. Matching by
+    value instead of by field would judge, and name, every default that happens to
+    hold a value the file mentions anywhere, even in a description.
+
+    An ARN is reduced to the model ID it names first, as ``_validate_model_ids``
+    does; an application-inference-profile ARN reduces to an opaque id with no
+    prefix and is not judged.
+    """
+    from idp_common.regional_models import uncallable_geography
+
+    if not region or not isinstance(written, dict):
+        return []
+    # (label, value) pairs the submission itself sets. Per-class labels come from
+    # the submitted classes; a dotted label is also looked up by path, because the
+    # submission alone may not select the strategy its classification call uses.
+    submitted = {
+        (label, value)
+        for label, value in _region_targets(written)
+        if isinstance(value, str)
+    }
+    findings: List[str] = []
+    for label, model_id in _region_targets(merged_config):
+        if not model_id or not isinstance(model_id, str):
+            continue
+        if (label, model_id) not in submitted:
+            *parents, leaf = label.split(".")
+            if label.startswith("Class ") or (
+                _dict_at(written, *parents).get(leaf) != model_id
+            ):
+                continue
+        prefix = uncallable_geography(resolve_model_id_from_arn(model_id), region)
+        if prefix is None:
+            continue
+        findings.append(
+            f"{label} names {model_id}, a '{prefix}' cross-Region inference "
+            f"profile, which cannot be called from {region}: every call fails "
+            f"with ValidationException (invalid model identifier). Use the "
+            f"profile for this Region's geography, a 'global.' profile, or the "
+            f"unprefixed model ID."
+        )
+    return findings
+
+
+def _validate_model_regions(
+    merged_config: Dict[str, Any],
+    result: Dict[str, Any],
+    region: Optional[str],
+    written: Any,
+) -> None:
+    """Refuse a model ID whose geography prefix ``region`` cannot call.
+
+    An error rather than a warning, like a retired model: every call made with
+    such an id fails, in every Region of the stack's geography. A configuration
+    can still process documents today while naming one in a field its mode never
+    calls (``chat.model``, the rule-validation models while rule validation is
+    off), and that configuration is now refused, as the catalog check already
+    refuses an unknown id in the same field. The check runs only when the caller
+    names the stack's Region (``validate_config(region=...)``); with none, nothing
+    here is known about where the configuration will run, and nothing is reported.
+    """
+    findings = model_region_findings(merged_config, region, written)
+    if findings:
+        result["valid"] = False
+        result["errors"].extend(findings)
 
 
 def _looks_like_uuid(value: str) -> bool:

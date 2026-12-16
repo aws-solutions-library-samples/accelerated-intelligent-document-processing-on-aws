@@ -32,6 +32,7 @@ from .models import (
 from .merge_utils import (
     deep_update,
     get_diff_dict,
+    model_region_findings,
     overlay_pricing_rows,
 )
 from .constants import (
@@ -2835,6 +2836,7 @@ class ConfigurationManager:
             self._reject_inert_gating_hooks(config, config_dict)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
+            self._collect_model_region_warnings(config, config_dict, warnings)
             if write_guard is not None:
                 write_guard(
                     self._get_full_config_for_version(DEFAULT_VERSION),
@@ -2883,6 +2885,9 @@ class ConfigurationManager:
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
                 )
                 self._collect_routing_warnings(full_config, warnings)
+                self._collect_model_region_warnings(
+                    full_config, config_dict, warnings
+                )
                 if write_guard is not None:
                     write_guard(
                         self._get_full_config_for_version(version) or default_config,
@@ -2907,6 +2912,7 @@ class ConfigurationManager:
                     config, config_dict, routing_queue_lookup, copy_of, warnings
                 )
                 self._collect_routing_warnings(config, warnings)
+                self._collect_model_region_warnings(config, config_dict, warnings)
                 if write_guard is not None:
                     write_guard(self._get_full_config_for_version(version), config, version)
                 self.save_configuration(
@@ -2966,6 +2972,7 @@ class ConfigurationManager:
         self._reject_inert_gating_hooks(updated_config, config_dict)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
+        self._collect_model_region_warnings(updated_config, config_dict, warnings)
         if write_guard is not None:
             write_guard(before_config, updated_config, version)
         self.save_configuration(
@@ -3127,6 +3134,43 @@ class ConfigurationManager:
         from .routing_validation import routing_warnings
 
         warnings.extend(routing_warnings(config))
+
+    @staticmethod
+    def _collect_model_region_warnings(
+        config: IDPConfig, delta: Any, warnings: Optional[List[str]]
+    ) -> None:
+        """Warn about each model ID ``delta`` sets that the stack's Region cannot call.
+
+        The finding ``validate_config(region=...)`` reports as an error
+        (``merge_utils.model_region_findings``): a cross-Region inference profile
+        whose geography prefix the Region cannot call, such as an ``eu.`` profile
+        on a stack in ``us-east-1``, so every call made with it fails. The Region is
+        ``regional_models.stack_region``: ``AWS_REGION`` in the Lambdas, and on the
+        SDK's upload path the Region ``_configure_config_env`` bridged from the
+        stack lookup.
+
+        Only an id that appears in ``delta``, what this write submitted, is
+        reported: the rest of ``config`` is already stored, or is the stack's
+        ``default`` profile, and a save is not the place to re-report it.
+
+        A warning here rather than a refusal. A Save as sends the whole
+        configuration it copies, so a refusal would refuse copying a profile that
+        already holds such an id (stored by an earlier release, or by a write that
+        skipped validation), the shape #2365 fixed for routing rules.
+        ``idp-cli config-upload`` refuses before it gets here, because it
+        validates with the stack's Region first. A caller that passes no list
+        collects nothing.
+        """
+        if warnings is None:
+            return
+        from idp_common.regional_models import stack_region
+
+        region = stack_region()
+        merged = config.model_dump(mode="python")
+        for finding in model_region_findings(merged, region, delta):
+            message = f"{finding} The configuration was saved."
+            logger.warning(message)
+            warnings.append(message)
 
     def _get_full_config_for_version(self, version: str) -> Optional[IDPConfig]:
         """
