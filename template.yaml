@@ -1179,6 +1179,45 @@ Parameters:
       hardened AMI. Ignored when DeployBastionHost=false.
 
   # === Test Sets — one switch per pre-deployed benchmark test set ======
+  EnableTestSetRealKieFccVerified:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to deploy the RealKIE-FCC-Verified test set (id realkie-fcc-verified)
+      from HuggingFace and its managed 'realkie-fcc-verified' configuration profile. Default 'true'.
+      Changing it to 'false' on an existing stack stops the stack refreshing them; the
+      test set, its files and the profile already deployed stay in place.
+
+  EnableTestSetOcrBenchmark:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to deploy the OmniAI-OCR-Benchmark test set (id ocr-benchmark)
+      from HuggingFace and its managed 'ocr-benchmark' configuration profile. Default 'true'.
+      Changing it to 'false' on an existing stack stops the stack refreshing them; the
+      test set, its files and the profile already deployed stay in place.
+
+  EnableTestSetDocSplit:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to deploy the DocSplit-Poly-Seq test set (id docsplit)
+      from HuggingFace and its managed 'docsplit' configuration profile. Default 'true'.
+      Changing it to 'false' on an existing stack stops the stack refreshing them; the
+      test set, its files and the profile already deployed stay in place.
+
+  EnableTestSetFakeW2:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'true' to deploy the Fake-W2-Tax-Forms test set (id fake-w2)
+      from HuggingFace and its managed 'fake-w2' configuration profile. Default 'true'.
+      Changing it to 'false' on an existing stack stops the stack refreshing them; the
+      test set, its files and the profile already deployed stay in place.
   EnableTestSetExtractBenchPro:
     Type: String
     Default: 'false'
@@ -1428,6 +1467,10 @@ Rules:
           integration and does not auto-provision an S3 VPC endpoint).
 
 Conditions:
+  DeployTestSetRealKieFccVerified: !Equals [!Ref EnableTestSetRealKieFccVerified, 'true']
+  DeployTestSetOcrBenchmark: !Equals [!Ref EnableTestSetOcrBenchmark, 'true']
+  DeployTestSetDocSplit: !Equals [!Ref EnableTestSetDocSplit, 'true']
+  DeployTestSetFakeW2: !Equals [!Ref EnableTestSetFakeW2, 'true']
   DeployTestSetExtractBenchPro: !Equals [!Ref EnableTestSetExtractBenchPro, 'true']
   IsTenantIsolationStrict: !Equals [!Ref TenantIsolationMode, "Strict"]
   IsTenantGrantFromIdpClaim: !Equals [!Ref TenantGrantSource, "IdpClaim"]
@@ -1820,6 +1863,10 @@ Metadata:
       - Label:
           default: "Test Sets (Test Studio)"
         Parameters:
+          - EnableTestSetRealKieFccVerified
+          - EnableTestSetOcrBenchmark
+          - EnableTestSetDocSplit
+          - EnableTestSetFakeW2
           - EnableTestSetExtractBenchPro
       - Label:
           default: "Workflows (optional)"
@@ -1841,6 +1888,14 @@ Metadata:
           - ManageApiGatewayAccountSettings
 
     ParameterLabels:
+      EnableTestSetRealKieFccVerified:
+        default: "RealKIE-FCC-Verified (75 FCC invoices)"
+      EnableTestSetOcrBenchmark:
+        default: "OmniAI-OCR-Benchmark (293 document images)"
+      EnableTestSetDocSplit:
+        default: "DocSplit-Poly-Seq (500 multi-page packets)"
+      EnableTestSetFakeW2:
+        default: "Fake-W2-Tax-Forms (2,000 W-2 images)"
       EnableTestSetExtractBenchPro:
         default: "ExtractBench Pro (100 documents, plus a 26-document sample)"
       EnableWorkflows:
@@ -3724,6 +3779,10 @@ Resources:
                   ConfigPath,
                 ]
         ConfigLibraryHash: "<CONFIG_LIBRARY_HASH_TOKEN>"
+        EnableTestSetRealKieFccVerified: !Ref EnableTestSetRealKieFccVerified
+        EnableTestSetOcrBenchmark: !Ref EnableTestSetOcrBenchmark
+        EnableTestSetDocSplit: !Ref EnableTestSetDocSplit
+        EnableTestSetFakeW2: !Ref EnableTestSetFakeW2
         EnableTestSetExtractBenchPro: !Ref EnableTestSetExtractBenchPro
         EnableXRayTracing: !Ref EnableXRayTracing
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
@@ -5027,12 +5086,14 @@ Resources:
   ##########################################################################
 
   FccDatasetDeployerLogGroup:
+    Condition: DeployTestSetRealKieFccVerified
     Type: AWS::Logs::LogGroup
     Properties:
       KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FccDatasetDeployerFunction:
+    Condition: DeployTestSetRealKieFccVerified
     Type: AWS::Serverless::Function
     Metadata:
       BuildMethod: makefile
@@ -5107,6 +5168,7 @@ Resources:
                 - !GetAtt FccDatasetDeployerLogGroup.Arn
 
   FccDatasetDeployment:
+    Condition: DeployTestSetRealKieFccVerified
     Type: Custom::FccDatasetDeployer
     DependsOn:
       - TestSetBucket
@@ -5123,12 +5185,14 @@ Resources:
   ##########################################################################
 
   OcrBenchmarkDeployerLogGroup:
+    Condition: DeployTestSetOcrBenchmark
     Type: AWS::Logs::LogGroup
     Properties:
       KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   OcrBenchmarkDeployerFunction:
+    Condition: DeployTestSetOcrBenchmark
     Type: AWS::Serverless::Function
     Metadata:
       BuildMethod: makefile
@@ -5193,6 +5257,7 @@ Resources:
                 - !GetAtt OcrBenchmarkDeployerLogGroup.Arn
 
   OcrBenchmarkDeployment:
+    Condition: DeployTestSetOcrBenchmark
     Type: Custom::OcrBenchmarkDeployer
     DependsOn:
       - TestSetBucket
@@ -5209,12 +5274,14 @@ Resources:
   ##########################################################################
 
   RvlCdipNmpDeployerLogGroup:
+    Condition: DeployTestSetDocSplit
     Type: AWS::Logs::LogGroup
     Properties:
       KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   RvlCdipNmpDeployerFunction:
+    Condition: DeployTestSetDocSplit
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -5280,6 +5347,7 @@ Resources:
                 - !GetAtt RvlCdipNmpDeployerLogGroup.Arn
 
   RvlCdipNmpDeployment:
+    Condition: DeployTestSetDocSplit
     Type: Custom::RvlCdipNmpDeployer
     DependsOn:
       - TestSetBucket
@@ -5296,12 +5364,14 @@ Resources:
   ##########################################################################
 
   W2DatasetDeployerLogGroup:
+    Condition: DeployTestSetFakeW2
     Type: AWS::Logs::LogGroup
     Properties:
       KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   W2DatasetDeployerFunction:
+    Condition: DeployTestSetFakeW2
     Type: AWS::Serverless::Function
     Metadata:
       BuildMethod: makefile
@@ -5361,6 +5431,7 @@ Resources:
                 - !GetAtt W2DatasetDeployerLogGroup.Arn
 
   W2DatasetDeployment:
+    Condition: DeployTestSetFakeW2
     Type: Custom::W2DatasetDeployer
     DependsOn:
       - TestSetBucket

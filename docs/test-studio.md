@@ -60,7 +60,7 @@ runs as a background job. See the
 
 ## Pre-Deployed Test Sets
 
-The accelerator deploys benchmark datasets from HuggingFace as ready-to-use test sets during stack deployment. The first four are deployed by default; ExtractBench Pro is deployed only when its stack parameter, `EnableTestSetExtractBenchPro`, is `true`:
+The accelerator deploys benchmark datasets from HuggingFace as ready-to-use test sets during stack deployment. The first four are deployed unless their stack parameters turn them off; ExtractBench Pro is deployed only when its parameter, `EnableTestSetExtractBenchPro`, is `true` (see [Choosing which test sets a stack deploys](#choosing-which-test-sets-a-stack-deploys)):
 
 1. **RealKIE-FCC-Verified**: 75 FCC invoice documents
 2. **OmniAI-OCR-Benchmark**: 293 diverse document images across 9 formats
@@ -69,6 +69,20 @@ The accelerator deploys benchmark datasets from HuggingFace as ready-to-use test
 5. **ExtractBench Pro** (opt-in): 100 synthetic documents with hard-to-extract values, as two test sets: all 100 (`ExtractBenchPro`) and a 26-document stratified sample (`ExtractBenchPro-Stratified`)
 
 The deployed datasets need no manual steps. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
+
+### Choosing which test sets a stack deploys
+
+Each pre-deployed test set has a `true`/`false` stack parameter in the **Test Sets (Test Studio)** parameter group. The first four default to `true`, and `EnableTestSetExtractBenchPro` defaults to `false` (see [ExtractBench Pro](#extractbench-pro)). Set one to `false` to deploy a stack without that dataset, for example where the stack cannot reach HuggingFace or the data is not wanted. A Terraform deployment takes the same settings as module variables, named in the table.
+
+| Parameter | Terraform variable | Test set | Managed profile |
+|---|---|---|---|
+| `EnableTestSetRealKieFccVerified` | `enable_test_set_real_kie_fcc_verified` | RealKIE-FCC-Verified (`realkie-fcc-verified`) | `realkie-fcc-verified` |
+| `EnableTestSetOcrBenchmark` | `enable_test_set_ocr_benchmark` | OmniAI-OCR-Benchmark (`ocr-benchmark`) | `ocr-benchmark` |
+| `EnableTestSetDocSplit` | `enable_test_set_doc_split` | DocSplit-Poly-Seq (`docsplit`) | `docsplit` |
+| `EnableTestSetFakeW2` | `enable_test_set_fake_w2` | Fake-W2-Tax-Forms (`fake-w2`) | `fake-w2` |
+| `EnableTestSetExtractBenchPro` | `enable_test_set_extract_bench_pro` | ExtractBenchPro (`extractbenchpro`) and ExtractBenchPro-Stratified (`extractbenchpro-stratified`) | `extractbenchpro` |
+
+A parameter set to `false` leaves out both the dataset's deployer and its managed configuration profile. On an existing stack, changing a parameter from `true` to `false` stops the stack refreshing that test set and profile, but does not remove them: the test set, its files under `TestSetBucket` and the profile stay in place, because results and profiles may refer to them. Delete the test set in Test Studio if you no longer want it. The profile left behind is still marked as stack-managed, so it stays read-only and cannot be deleted from the web UI, and no later update refreshes it until the parameter is `true` again; use **Create profile** for an editable copy. Changing it back to `true` returns the test set to the stack on that update: the deployer keeps a test set that is still in place, and deploys it again if it was deleted.
 
 Each dataset's test set id is fixed: `realkie-fcc-verified`, `ocr-benchmark`, `docsplit`, `fake-w2`, `extractbenchpro` and `extractbenchpro-stratified`. A stack create or update refreshes the stack's own set under that id, but if you created a set with one of those ids yourself, the deployment leaves your set and its folder untouched and does not deploy that dataset; the stack still updates, and the custom resource's response reports `ID_IN_USE`. To get the dataset, delete your set; the deployer runs again only on a stack update that changes it, such as an upgrade to a release with a changed deployer, and deploys the dataset then.
 

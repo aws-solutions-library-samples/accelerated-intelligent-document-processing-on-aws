@@ -59,6 +59,8 @@ The stack automatically deploys **managed configuration profiles** for each pre-
 
 The three have the same classes as the `lending-package-sample` preset; only the mode differs. Before processing with either Blueprint mode profile, an Admin chooses **Sync blueprints** on it, which creates its blueprint project; as with any stack-managed profile, only an Admin can write it. Until it is synced, a document processed with it runs in Pipeline mode instead, and its details record why. A stack update that changes the preset's classes marks these two profiles as needing sync, and the profile page then shows a warning until an Admin syncs again. Processing the same document under each profile shows how the modes differ in confidence, speed and cost; no ground truth ships for this sample, so compare the extracted values by eye or against results you have checked.
 
+A test set turned off with its stack parameter (see [Choosing which test sets a stack deploys](test-studio.md#choosing-which-test-sets-a-stack-deploys)) has no managed profile loaded; the three lending profiles have no test set and are always loaded.
+
 Managed profiles are marked with `managed: true` and have the following behavior:
 
 - **Overwritten on stack updates** — always reflect the latest defaults shipped with the solution (each update that changes one is recorded as a new revision)
@@ -87,7 +89,7 @@ For comprehensive documentation, see [configuration-profiles.md](configuration-p
     - **Dual Format Support**: Automatically detects and imports both `config.yaml` and `config.json` formats
     - **README Preview**: View markdown-formatted documentation before importing to understand configuration purpose and features
     - **Format Indicators**: Visual badges show file format (YAML/JSON) and README availability
-    - **Library Contents**: Includes sample configurations like lending-package-sample, bank-statement-sample and rvl-cdip
+    - **Library Contents**: Includes sample configurations like bank-statement-sample and rvl-cdip. The lending package preset (`lending-package-sample`) is not listed, because every stack already has it as the stack-managed `lending-package-pipeline`, `lending-package-bda` and `lending-package-textract-insights` profiles; to edit one, use **Create profile** on it
   - **Existing profiles are untouched**: the imported configuration becomes a new profile you name in the import dialog.
 
 Configuration changes are validated and applied immediately; to roll back a save, restore an earlier revision from **Configuration revisions…**. See [web-ui.md](web-ui.md) for details on using the administration interface.

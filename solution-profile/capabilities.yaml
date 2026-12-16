@@ -505,9 +505,12 @@ capabilities:
     description: >-
       Test Studio in the web UI manages test sets (documents with ground truth), runs
       them under a chosen configuration profile or revision, and compares runs. A
-      deployment pre-loads four public benchmark test sets (RealKIE-FCC-Verified, 75
-      invoices; OmniAI-OCR-Benchmark, 293 images; DocSplit-Poly-Seq, 500 packets;
-      Fake-W2-Tax-Forms, 2,000 W-2 images), each with a managed configuration profile.
+      deployment pre-loads public benchmark test sets, each with a managed
+      configuration profile and its own true/false stack parameter: four by default
+      (RealKIE-FCC-Verified, 75 invoices; OmniAI-OCR-Benchmark, 293 images;
+      DocSplit-Poly-Seq, 500 packets; Fake-W2-Tax-Forms, 2,000 W-2 images), and
+      ExtractBench Pro (100 documents, plus a 26-document stratified sample) when
+      EnableTestSetExtractBenchPro is true.
       With the Test Set Generator extension installed it can also generate labelled
       synthetic test sets. Adding a zip to an existing test set skips the documents
       the set already holds; a document is replaced by removing it and adding it
@@ -515,6 +518,7 @@ capabilities:
     evidence:
       - docs/test-studio.md
       - docs/test-studio.md#pre-deployed-test-sets
+      - docs/test-studio.md#choosing-which-test-sets-a-stack-deploys
       - docs/test-studio.md#adding-documents-to-existing-test-sets
       - docs/creating-custom-test-sets.md
     tags: [preset:realkie-fcc-verified, preset:ocr-benchmark, preset:docsplit, preset:fake-w2]

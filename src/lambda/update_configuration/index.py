@@ -56,7 +56,9 @@ def resolve_user_profiles_against_default(manager: Any, context: Any) -> int:
     which new documents then run (#1782). It is the only place that does: this
     function's role can write revisions, which a reader's in general cannot.
 
-    Skips `default`, stack-managed profiles (this deployment re-saves them) and
+    Skips `default`, stack-managed profiles (this deployment re-saves them; one
+    whose test set is turned off with its `EnableTestSet*` stack parameter is not
+    re-saved, and stays as it was last deployed, read-only) and
     profiles with no revision history (their documents run the head, and a read
     resolves it already). A profile the resolution does not change is only read,
     so a profile that has converged costs a read on later deployments. Best

@@ -61,7 +61,8 @@ region, and an email address for the first administrator.
 1. Open [Deployment](deployment.md) and choose **Launch Stack** for your region.
 2. Set **AdminEmail** to an address you can read now. Leave the other parameters at
    their defaults for a first deployment. The default **ConfigurationPreset** is
-   `lending-package-sample`, which matches the sample document in step 2.
+   `lending-package-sample`, the lending package configuration the sample document in
+   step 2 is processed with.
 3. Acknowledge the IAM capabilities and choose **Create stack**.
 
 Two emails arrive while the stack deploys, and you need both:
@@ -84,7 +85,8 @@ Other ways to deploy, once you know you need them: [from source with the IDP CLI
 **About 5 minutes.**
 
 1. In the Web UI, choose **Upload Documents**, then **Sample documents**.
-2. Select the lending package and upload it.
+2. Select the lending package and upload it. Its configuration profile,
+   `lending-package-pipeline`, is selected for you.
 3. Open **Document List**. The document moves through its stages and reaches
    `COMPLETED` in a few minutes.
 4. Open the document. Look at three things:
