@@ -135,6 +135,25 @@ describe("a step's hook list", () => {
     ]);
   });
 
+  it('breaks a tie as the dispatcher does: Lambda hooks by feature id, tables as the section lists them', () => {
+    const tied = [
+      { featureId: 'b-hook', arn: 'arn:b', order: 50 },
+      { featureId: 'B-hook', arn: 'arn:c', order: 50 },
+    ];
+    const routing: RoutingConfig = {
+      ...SECTION,
+      tables: [table('zeta', 'post_ocr', { order: 50 }), table('alpha', 'post_ocr', { order: 50 })],
+    };
+
+    expect(hookListOrder(tied, routing, 'post_ocr')).toEqual([
+      // Python sorts by code point, so an upper-case letter comes first.
+      { kind: 'lambda', index: 1, order: 50 },
+      { kind: 'lambda', index: 0, order: 50 },
+      { kind: 'table', index: 0, order: 50 },
+      { kind: 'table', index: 1, order: 50 },
+    ]);
+  });
+
   it('holds no table of another stage, and no off table', () => {
     expect(hookListOrder([], readRouting(SECTION), 'post_classification')).toEqual([]);
   });

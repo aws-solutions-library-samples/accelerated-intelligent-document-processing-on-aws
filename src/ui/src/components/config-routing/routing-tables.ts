@@ -149,16 +149,21 @@ const lambdaOrder = (hook: Record<string, unknown>): number => {
   return hook.order === undefined || hook.order === null || !Number.isFinite(order) ? DEFAULT_TABLE_ORDER : Math.trunc(order);
 };
 
+/** Two names compared by code point, as the dispatcher's Python sort compares them. */
+const byCodePoint = (a: string, b: string): number => {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+};
+
 /**
  * A step's hook list in run order: its Lambda hooks and the enabled routing tables of its
- * stage, by order. At the same order Lambda hooks come first, each kind by its name (the
- * feature id of a Lambda hook, the id of a table), as the dispatcher orders Lambda hooks.
- * After extraction the tables run once, after the section map, so they follow the Lambda
- * hooks (which run per section, as the list holds them) and are not sorted among them.
+ * stage, by order. At the same order Lambda hooks come first, by feature id, then the
+ * tables in the order the section lists them, as the dispatcher orders them. After
+ * extraction the tables run once, after the section map, so they follow the Lambda hooks
+ * (which run per section, as the list holds them) and are not sorted among them.
  */
 export const hookListOrder = (lambdaHooks: readonly Record<string, unknown>[], routing: RoutingConfig, stage: string): HookListEntry[] => {
-  const name = (entry: HookListEntry): string =>
-    entry.kind === 'lambda' ? String(lambdaHooks[entry.index]?.featureId ?? '') : routing.tables[entry.index].id;
+  const featureId = (entry: HookListEntry): string => String(lambdaHooks[entry.index]?.featureId ?? '');
   const lambdas = lambdaHooks.map((hook, index): HookListEntry => ({ kind: 'lambda', index, order: lambdaOrder(hook) }));
   const tables = tablesAtStage(routing, stage).map(
     ({ index, table }): HookListEntry => ({ kind: 'table', index, order: tableOrder(table) }),
@@ -166,7 +171,10 @@ export const hookListOrder = (lambdaHooks: readonly Record<string, unknown>[], r
   if (!usesOrder(stage)) return [...lambdas, ...tables];
   return [...lambdas, ...tables].sort(
     (a, b) =>
-      a.order - b.order || Number(a.kind === 'table') - Number(b.kind === 'table') || name(a).localeCompare(name(b)) || a.index - b.index,
+      a.order - b.order ||
+      Number(a.kind === 'table') - Number(b.kind === 'table') ||
+      (a.kind === 'lambda' ? byCodePoint(featureId(a), featureId(b)) : 0) ||
+      a.index - b.index,
   );
 };
 
