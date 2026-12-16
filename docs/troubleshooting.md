@@ -76,7 +76,11 @@ two further steps identify the shard and the reason:
 2. If that shard reports `Sandbox.Timedout`, the invocation was killed at its
    900-second ceiling. Check its log for a `ReadTimeoutError` /
    `EventLoopException` followed by silence up to the timeout: that pattern is a
-   stalled Bedrock request that consumed the rest of the invocation.
+   stalled Bedrock request that consumed the rest of the invocation. A shard whose
+   agent was still generating near the ceiling instead stops itself with
+   `AgentDeadlineExceeded`, which Step Functions retries as `TransientError`; many of
+   those on one shard mean its agent runs too long for one invocation, and fewer
+   pages per shard (`extraction.agentic.max_pages_per_shard`) is the remedy.
 
 Shards persist their results to S3 as they finish and the Map is retried once, so a
 single transient shard failure re-runs only the incomplete shards and keeps the

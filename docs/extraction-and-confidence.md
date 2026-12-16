@@ -412,6 +412,7 @@ Agentic extraction automatically handles throttling and transient errors:
 - **Bounded by time, not attempts**: each sleep is capped (`AGENT_MAX_BACKOFF_SECONDS`), the sleeps together are capped (`AGENT_MAX_TOTAL_BACKOFF_SECONDS`; once spent the ladder stops and re-raises), and no sleep runs past the Lambda deadline. Both caps live in `idp_common.timeout_budget`
 - **One layer of retries**: the botocore client's own attempts are pinned to the shard time budget (`BOTOCORE_TOTAL_MAX_ATTEMPTS`), so a stalled request is not retried inside the client where the ladder and the deadline check cannot see it
 - **Resumes rather than re-sends**: a retry continues the conversation the failed attempt started, so the prompt is not appended twice and rows already mapped by the table tools are not emitted again
+- **Bounded by the Lambda deadline inside the agent loop**: a streamed model call that is still generating when fewer than 30 seconds of the Lambda invocation remain is stopped, and no call is started inside that window, so the agent ends with a retryable error instead of being killed at the function timeout, and Step Functions retries the step. The usage of the model calls completed before the stop is kept, and for sharded extraction it is added to the shard's metering once a later attempt completes the shard. The one call stopped mid-stream has reported no usage yet, so its tokens are not metered
 - **Step Functions integration**: If retries are exhausted, the error is propagated to Step Functions for workflow-level retry handling
 - **No configuration needed**: Retry logic is transparent
 
@@ -3158,6 +3159,19 @@ failure is raised as `ExtractionInputTooLarge` with an explanation and the remed
 estimated request size, the window, and "use Advanced extraction or split the document")
 in the Step Functions cause and the extraction log, and it is deliberately not retried.
 The pre-flight estimate is logged before the call.
+
+Bedrock also refuses a request whose total **size** is too large, with the same
+*Input is too long* wording and whatever its token count. The accelerator therefore
+holds one request's page images under 25,000,000 base64 bytes, re-encoding them in a
+fixed number of steps (lower JPEG quality at full size first, then smaller) and
+recording each re-encoded page in the section's `metadata.image_downscale`. A section
+that still does not fit fails as `ExtractionInputTooLarge` naming that byte limit, and
+when Bedrock refuses a request whose token estimate is within the window and whose
+images come near that limit, the message also names the request's image bytes and
+says a larger window does not help. The
+figure comes from one measurement on one model in one Region (accepted at 31.1 MB of
+base64 image data, refused at 32.0 MB); see the image library's README for the
+detail.
 
 #### Advanced mode: an empty list is retried when the OCR proves there were rows
 

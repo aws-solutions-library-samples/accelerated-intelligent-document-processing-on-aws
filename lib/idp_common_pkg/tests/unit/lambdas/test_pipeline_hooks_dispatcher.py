@@ -28,6 +28,7 @@ change what the next workflow step consumes):
 """
 
 import importlib
+import io
 import json
 import os
 import re
@@ -575,8 +576,23 @@ def test_post_step_points_do_not_touch_status(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+def _body_named_by_key(Bucket, Key):  # noqa: N803 - boto3's keyword names
+    """A stored document body for a compressed reference, as get_object returns.
+
+    The dispatcher reads the body a reference points at to check its identity
+    (test_pipeline_hooks_identity.py covers that against moto). These tests use
+    hand-written wrappers with no stored body, so this fake serves the document
+    the key names: compress() writes `compressed_documents/<id>/...`, and the
+    body it stores has that id and input_key."""
+    parts = Key.split("/")
+    doc_id = parts[1] if len(parts) > 2 else None
+    body = json.dumps({"id": doc_id, "input_key": doc_id}).encode("utf-8")
+    return {"Body": io.BytesIO(body)}
+
+
 def _mutation_env(monkeypatch, mod, hooks, invoke):
     """Wire the common dispatch fakes for a mutation test."""
+    monkeypatch.setattr(mod._s3, "get_object", _body_named_by_key)
     monkeypatch.setattr(mod, "_read_hooks_from_config", lambda *a, **k: hooks)
     monkeypatch.setattr(mod, "_resolve_active_version", lambda *a, **k: "default")
     monkeypatch.setattr(mod._dynamodb, "Table", lambda name: object())
@@ -663,7 +679,9 @@ def test_unknown_point_and_missing_table_still_return_document(monkeypatch):
 
 def test_compressed_reference_update_passes_through(monkeypatch):
     """A hook that wrote the document itself returns a compressed reference; the
-    dispatcher validates and forwards it without touching S3."""
+    dispatcher validates and forwards it, writing nothing to S3. It reads the
+    body to check its identity, and returns the reference with the run's
+    identity on it."""
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
     mod = _reload()
     inbound = {
@@ -690,7 +708,15 @@ def test_compressed_reference_update_passes_through(monkeypatch):
     out = mod.lambda_handler(
         {"hookPoint": "postClassification", "document": inbound}, None
     )
-    assert out["document"] == new_ref
+    identity = {
+        "input_bucket": None,
+        "input_key": "w2.pdf",
+        "output_bucket": None,
+        "workflow_execution_arn": None,
+        "test_set_id": None,
+        "submission_source": None,
+    }
+    assert out["document"] == {**new_ref, **identity}
     assert out["documentUpdatedBy"] == ["f"]
     assert out["results"][0]["documentUpdated"] is True
     # The bulky document is stripped from the recorded result (SFN history size).

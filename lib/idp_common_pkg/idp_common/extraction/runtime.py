@@ -399,6 +399,19 @@ def shard_result_key(
     return f"{prefix}shard_{page_start}_{page_end}.json"
 
 
+def failed_attempts_key(
+    execution_arn: str, section_id: str, page_start: int, page_end: int
+) -> str:
+    """S3 key of the usage ledger for one shard's failed attempts (#2544).
+
+    Beside :func:`shard_result_key` under the same prefix, so the cleanup that
+    lists that prefix removes it too, and named so it can never be read as a
+    shard result.
+    """
+    prefix = shard_results_prefix(execution_arn, section_id)
+    return f"{prefix}failed_attempts_{page_start}_{page_end}.json"
+
+
 class NoopShardPersistence:
     """No-op persistence (used by standalone/notebook runs with no S3)."""
 
@@ -409,6 +422,16 @@ class NoopShardPersistence:
         self, section_id: str, page_start: int, page_end: int, result: dict
     ) -> None:
         return None
+
+    def record_failed_attempt(
+        self, section_id: str, page_start: int, page_end: int, metering: dict
+    ) -> None:
+        return None
+
+    def load_failed_attempts(
+        self, section_id: str, page_start: int, page_end: int
+    ) -> list[dict]:
+        return []
 
 
 class S3ShardPersistence:
@@ -467,6 +490,136 @@ class S3ShardPersistence:
             logger.info("Saved shard result to s3://%s/%s", self.bucket, key)
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to save shard result: %s", e)
+
+    def _read_failed_attempts(
+        self, section_id: str, page_start: int, page_end: int
+    ) -> list[dict] | None:
+        """The ledger's attempts; ``[]`` when there is none; ``None`` when unreadable."""
+        key = failed_attempts_key(self.execution_arn, section_id, page_start, page_end)
+        try:
+            resp = self.s3.get_object(Bucket=self.bucket, Key=key)
+            data = json.loads(resp["Body"].read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001 - classified below
+            code = (getattr(e, "response", None) or {}).get("Error", {}).get("Code")
+            if type(e).__name__ == "NoSuchKey" or code in ("NoSuchKey", "404"):
+                return []
+            logger.warning(
+                "Could not read the failed-attempt usage at s3://%s/%s: %s",
+                self.bucket,
+                key,
+                e,
+            )
+            return None
+        attempts = data.get("attempts") if isinstance(data, dict) else None
+        return [a for a in attempts or [] if isinstance(a, dict)]
+
+    def load_failed_attempts(
+        self, section_id: str, page_start: int, page_end: int
+    ) -> list[dict]:
+        """The usage recorded for this shard's earlier failed attempts, or ``[]``."""
+        return self._read_failed_attempts(section_id, page_start, page_end) or []
+
+    def record_failed_attempt(
+        self, section_id: str, page_start: int, page_end: int, metering: dict
+    ) -> None:
+        """Append one failed attempt's usage to this shard's ledger.
+
+        Read-modify-write of one object: a shard's attempts run one at a time (the
+        Step Functions retry, or the next in-process retry of the section), so no
+        two writers race on it. Best effort, like :meth:`save`: losing the ledger
+        loses the record of the spend, never the extraction.
+        """
+        import time
+
+        key = failed_attempts_key(self.execution_arn, section_id, page_start, page_end)
+        attempts = self._read_failed_attempts(section_id, page_start, page_end)
+        if attempts is None:
+            # Writing now would replace the attempts already recorded with this one.
+            logger.warning(
+                "Not recording failed-attempt usage for shard pages %d-%d: the "
+                "existing record could not be read, and overwriting it would lose it",
+                page_start,
+                page_end,
+            )
+            return
+        attempts.append(
+            {
+                "metering": metering,
+                "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+        )
+        try:
+            self.s3.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=json.dumps({"attempts": attempts}, default=str).encode("utf-8"),
+                ContentType="application/json",
+            )
+            logger.info(
+                "Recorded failed-attempt usage for shard pages %d-%d at s3://%s/%s",
+                page_start,
+                page_end,
+                self.bucket,
+                key,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to record failed-attempt usage: %s", e)
+
+
+# --------------------------------------------------------------------------- #
+# Usage of failed shard attempts (#2544)
+# --------------------------------------------------------------------------- #
+def _record_failed_attempt_usage(
+    persistence: Any,
+    section_id: str,
+    page_start: int,
+    page_end: int,
+    error: BaseException,
+) -> None:
+    """Record the usage ``error`` carries, if any, in this shard's ledger."""
+    from idp_common.utils.metering import failure_metering
+
+    record = getattr(persistence, "record_failed_attempt", None)
+    if record is None:
+        return
+    metering = failure_metering(error)
+    if not metering:
+        return
+    try:
+        record(section_id, page_start, page_end, metering)
+    except Exception as e:  # noqa: BLE001 - must never mask the shard's own error
+        logger.warning("Could not record failed-attempt usage: %s", e)
+
+
+def _add_failed_attempt_usage(
+    response: dict[str, Any],
+    persistence: Any,
+    section_id: str,
+    page_start: int,
+    page_end: int,
+) -> None:
+    """Add every recorded failed attempt's usage to ``response["metering"]``."""
+    load = getattr(persistence, "load_failed_attempts", None)
+    if load is None:
+        return
+    try:
+        attempts = load(section_id, page_start, page_end)
+    except Exception as e:  # noqa: BLE001 - a missing record costs metering only
+        logger.warning("Could not load failed-attempt usage: %s", e)
+        return
+    if not attempts:
+        return
+    metering = response.setdefault("metering", {})
+    for attempt in attempts:
+        spent = attempt.get("metering")
+        if isinstance(spent, dict):
+            _accumulate_metering(metering, spent)
+    logger.info(
+        "Added the usage of %d failed earlier attempt(s) to shard pages %d-%d",
+        len(attempts),
+        page_start,
+        page_end,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -610,27 +763,43 @@ async def extract_one_shard(
                 "callable). Callers in idp_common pass agentic_idp.default_shard_runner; "
                 "tests inject a fake. This keeps runtime.py strands-free."
             )
-        data, response = await shard_runner(
-            shard_index=shard_index,
-            total_shards=total_shards,
-            payload=payload,
-            model_id=model_id,
-            data_format=data_format,
-            config=config,
-            context=context,
-            max_retries=max_retries,
-            connect_timeout=connect_timeout,
-            read_timeout=read_timeout,
-            max_tokens=max_tokens,
-            checkpoint_callback=checkpoint_callback,
-            custom_instruction=custom_instruction,
-            # Opaque to this module (strands-free): the in-loop full-schema check
-            # the in-process path has always had. Without it a shard had ONLY the
-            # Pydantic guard, and once scalar leaves became nullable (#782) a shard
-            # returning nulls had no self-correction round at all.
-            schema_validator=schema_validator,
-        )
+        try:
+            data, response = await shard_runner(
+                shard_index=shard_index,
+                total_shards=total_shards,
+                payload=payload,
+                model_id=model_id,
+                data_format=data_format,
+                config=config,
+                context=context,
+                max_retries=max_retries,
+                connect_timeout=connect_timeout,
+                read_timeout=read_timeout,
+                max_tokens=max_tokens,
+                checkpoint_callback=checkpoint_callback,
+                custom_instruction=custom_instruction,
+                # Opaque to this module (strands-free): the in-loop full-schema
+                # check the in-process path has always had. Without it a shard had
+                # ONLY the Pydantic guard, and once scalar leaves became nullable
+                # (#782) a shard returning nulls had no self-correction round.
+                schema_validator=schema_validator,
+            )
+        except Exception as e:
+            # #2544: the attempt failed after the model had answered some of its
+            # calls, and that usage rides on the exception (#1923). A failed step
+            # returns no output, so it is recorded here, under this shard, and the
+            # attempt that completes the shard adds it to the shard's metering.
+            _record_failed_attempt_usage(
+                persistence, section_id, page_start, page_end, e
+            )
+            raise
         extracted_fields = data.model_dump(mode="json")
+        # Earlier failed attempts of this shard, folded in once, here, where the
+        # agent actually ran: a resumed or skipped shard reuses persisted metering
+        # that already holds them.
+        _add_failed_attempt_usage(
+            response, persistence, section_id, page_start, page_end
+        )
 
         # B5 — Persist the EXTRACTION checkpoint before assessment runs, flagged
         # ``assessment_pending`` so a crash during the (potentially slow) assessment
@@ -878,10 +1047,56 @@ class InProcessRuntime(ExtractionRuntime):
                 # Re-hydrate into a model instance for the shared merge helper.
                 return data_format(**fields), response
 
-        results = await asyncio.gather(
-            *[_run_one(i, p) for i, p in enumerate(shard_payloads)]
+        results = await _gather_shards(
+            [_run_one(i, p) for i, p in enumerate(shard_payloads)]
         )
         return _finalize_merge(results, data_format)
+
+
+async def _gather_shards(coroutines: list[Awaitable[Any]]) -> list[Any]:
+    """Run the shards concurrently and return their results in shard order.
+
+    A failure that a retry cannot fix ends the section at once: the shards still
+    running are cancelled and that error is raised, as a plain ``gather`` did, so
+    the section is classified by it (a content-filter block fails only this section,
+    an input overflow is not retried) and no sibling keeps spending on a section
+    that has already failed.
+
+    A transient failure — a throttle that outlasted the ladder, or the agent stopped
+    by the Lambda deadline — lets the shards still running finish first (#2544).
+    With a plain ``gather`` they were cancelled, and recorded neither their result
+    nor the usage of their own failed attempt; one deadline is shared by every
+    shard, so a deadline stop reaches all of them at about the same moment. A shard
+    that finishes is persisted, so the Step Functions retry skips it. The first
+    transient failure in time is then raised, unless a later shard failed in a way
+    a retry cannot fix, in which case that one is.
+    """
+    from idp_common.utils.transient_errors import is_transient_error
+
+    tasks = [asyncio.ensure_future(c) for c in coroutines]
+    pending = set(tasks)
+    first_transient: BaseException | None = None
+    try:
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_EXCEPTION
+            )
+            for task in done:
+                if task.cancelled():
+                    continue
+                error = task.exception()
+                if error is None:
+                    continue
+                if not is_transient_error(error):
+                    raise error
+                if first_transient is None:
+                    first_transient = error
+    finally:
+        for task in pending:
+            task.cancel()
+    if first_transient is not None:
+        raise first_transient
+    return [task.result() for task in tasks]
 
 
 def collate_shard_assessments(

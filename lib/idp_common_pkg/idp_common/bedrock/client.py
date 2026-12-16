@@ -2135,7 +2135,9 @@ class BedrockClient:
         # assessment, summarization, OCR, evaluation, few-shot examples); the
         # extraction page-image pool is additionally clamped at load time so the
         # reduction is recorded in section metadata and reaches the Strands
-        # agentic path, which does not route through here.
+        # agentic path, which does not route through here. The same call then
+        # holds the request's images under Bedrock's total request size (#2567),
+        # raising RequestImagePayloadTooLarge when it cannot.
         messages = self._fit_request_images(messages)
 
         # Build converse parameters
@@ -2188,9 +2190,12 @@ class BedrockClient:
         Delegates to ``idp_common.image.fit_images_in_request``, which is a
         no-op unless the request carries more than 20 image/document blocks.
         Imported lazily: Pillow is not in the ``[core]`` extra, and an install
-        without it cannot be attaching images in the first place. Never raises —
-        the guard exists to stop a request failing, so it must not become a new
-        way for one to fail.
+        without it cannot be attaching images in the first place. The
+        many-image fit never raises — the guard exists to stop a request
+        failing, so it must not become a new way for one to fail. The request
+        size fit that follows it (``_fit_request_payload``) raises in exactly one
+        case, a request it cannot bring under budget, which Bedrock would refuse
+        anyway.
 
         Returns the message list to send, which is a COPY whenever an image was
         actually downscaled. ``invoke_model`` is frequently handed the caller's
@@ -2211,14 +2216,53 @@ class BedrockClient:
             counted = image.count_request_image_blocks(messages)
             if (
                 image.max_dimension_for_image_count(counted)
-                >= image.BEDROCK_IMAGE_MAX_DIMENSION
+                < image.BEDROCK_IMAGE_MAX_DIMENSION
             ):
-                return messages
-            candidate = copy.deepcopy(messages)
-            return candidate if image.fit_images_in_request(candidate) else messages
+                candidate = copy.deepcopy(messages)
+                if image.fit_images_in_request(candidate):
+                    messages = candidate
         except Exception as e:  # noqa: BLE001 - best-effort guard
             logger.warning(
                 "Skipped the Bedrock many-image dimension fit (%s); sending the "
+                "request unchanged.",
+                e,
+            )
+        return BedrockClient._fit_request_payload(messages, image)
+
+    @staticmethod
+    def _fit_request_payload(messages: Any, image: Any) -> Any:
+        """Bring this request's images under Bedrock's total request size (#2567).
+
+        Runs after the many-image clamp, which bounds each image's pixels but
+        not the sum of their bytes; Bedrock refuses a request whose payload is
+        too large as "Input is too long for requested model" whatever its token
+        count. Measured without copying first, so a request within budget — the
+        overwhelming majority — copies nothing; over it, the copy is fitted for
+        the same reason as in ``_fit_request_images``.
+
+        ⚠️ Unlike the many-image fit this one RAISES: a
+        ``RequestImagePayloadTooLarge`` from ``fit_request_image_payload`` means
+        the bounded re-encode ladder could not bring the request under budget,
+        and the error names the byte limit, where the request Bedrock would
+        refuse names tokens. Anything else the fit raises is logged and the
+        request is sent as it is.
+        """
+        from idp_common.utils.bedrock_utils import RequestImagePayloadTooLarge
+
+        try:
+            budget = image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES
+            if image.request_image_encoded_bytes(messages) <= budget:
+                return messages
+            candidate = copy.deepcopy(messages)
+            fitted = image.fit_request_image_payload(
+                candidate, max_encoded_bytes=budget
+            )
+            return candidate if fitted else messages
+        except RequestImagePayloadTooLarge:
+            raise
+        except Exception as e:  # noqa: BLE001 - best-effort guard
+            logger.warning(
+                "Skipped the Bedrock request image-size fit (%s); sending the "
                 "request unchanged.",
                 e,
             )

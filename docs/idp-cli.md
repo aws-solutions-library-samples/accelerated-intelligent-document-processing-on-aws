@@ -3042,6 +3042,7 @@ Validate a configuration file against system defaults and Pydantic models. Catch
 - **YAML/JSON Syntax** - Ensures file is well-formed
 - **Schema Validation** - Validates against Pydantic models
 - **Model IDs** - Verifies every Bedrock model ID the configuration names is in `config_library/pricing.yaml`: each section's model, the confidence, escalation, review-agent, chat, agent, discovery, rule-validation and evaluation models, the per-class `x-aws-idp-extraction-model`, `x-aws-idp-extraction-escalation-model` and `x-aws-idp-confidence-escalation-model` overrides, and the `model` in the `x-aws-idp-evaluation-method-config` of any field evaluated with `LLM`. `config-upload` runs the same check unless given `--no-validate`. An ID is compared as written, so one with surrounding spaces or in upper case is reported like any other typo. Embedding-model fields are not checked, because they also take Titan Multimodal Embeddings, which `pricing.yaml` does not price. A model named by an ARN whose underlying model cannot be determined offline is a warning rather than an error
+- **Model Region** - With `--region`, errors on a model ID whose cross-Region inference-profile prefix that Region cannot call, such as an `eu.` profile for `us-east-1`, because every call made with it fails with `ValidationException`. In a `us-` Region only `us.` and `us-gov.` profiles pass, in an `eu-` Region only `eu.` profiles, and in a `ca-` Region only `us.` and `ca.` profiles; `global.` profiles and unprefixed IDs pass everywhere, and a Region outside those three families is not judged. In a GovCloud Region (`us-gov-*`) a `us.` profile is not refused, although GovCloud cannot call one. Only the model fields the file itself sets are checked, not the system defaults it inherits, and the embedding-model fields are checked here although the catalog check above skips them. Without `--region` the check does not run. `config-upload` runs it against the Region it finds the stack in
 - **Placeholder Validation** - Ensures required placeholders are present in custom task_prompts:
   - `ocr.task_prompt` (bedrock only): Requires `{DOCUMENT_IMAGE}`
   - The task prompt of each classification call the strategy makes (for example `classification.combined.page.task_prompt`): Requires `{DOCUMENT_TEXT}` OR `{DOCUMENT_IMAGE}`. `{DOCUMENT_IMAGE}` may appear at most once (comments removed), because classification refuses the prompt otherwise. The prompt is checked as classification builds it: after the placeholder removal `modality.images: false` applies (every `{DOCUMENT_IMAGE}` is removed), and with the class-confidence block (`task_prompt_topk`, `task_prompt_verbalized` and their packet variants) added, so a `{DOCUMENT_IMAGE}` inside that block is counted as classification counts it. An empty prompt is checked as the shipped prompt classification sends in its place. The section-classification prompt is not checked under `method: decision_model` unless `low_confidence.on_low_confidence` is `llm`, because it is not sent otherwise
@@ -3070,6 +3071,7 @@ idp-cli config-validate [OPTIONS]
 - `--config-file`, `-f` (required): Path to configuration file to validate
 - `--show-merged`: Show the full merged configuration
 - `--strict`: Fail validation if config contains unknown or deprecated fields
+- `--region <region>`: The Region of the stack the file is for. A model ID that Region cannot call fails validation (see **Model Region** above)
 - `--emit-migrated <path>`: Write the file converted to the current configuration format to `<path>`, headed by a comment naming the format version and the source file
 
 **Examples:**
@@ -3083,6 +3085,9 @@ idp-cli config-validate --config-file ./config.yaml --show-merged
 
 # Strict mode (fails if config has unknown or deprecated fields — useful for CI/CD)
 idp-cli config-validate --config-file ./config.yaml --strict
+
+# Also refuse model IDs a us-east-1 stack cannot call
+idp-cli config-validate --config-file ./config.yaml --region us-east-1
 ```
 
 **Notes:**
