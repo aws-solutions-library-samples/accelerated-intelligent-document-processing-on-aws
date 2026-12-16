@@ -199,6 +199,12 @@ only up to 5 MB, so for a larger one the tokenizer still writes every
 placeholder, and the hook's result carries `reviewImagesNotRecorded` with the
 reason, which its Lambda also logs as a warning.
 
+A page holding a tokenized word Textract gave no bounding box cannot be fully
+covered. In `masked` mode the hook refuses that document, because models would
+read the uncovered word. In `text_only` mode it writes no review image for that
+page, so reviewers see the placeholder, and the hook's result lists the page under
+`reviewImagesSkipped`.
+
 ⚠️ **Anything the tokenized image does not cover is visible.** That includes a value
 no detection method found, text inside a figure Textract did not report, and
 content OCR did not read, such as handwriting Textract missed or a stamp. In

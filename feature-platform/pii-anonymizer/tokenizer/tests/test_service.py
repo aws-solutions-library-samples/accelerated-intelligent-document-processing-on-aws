@@ -278,6 +278,53 @@ def test_text_only_mode_shows_reviewers_the_tokenized_page(aws):
     assert page["image_uri"].endswith("/pages/1/image.jpg"), "models still read this"
 
 
+def _with_unboxed_words(monkeypatch):
+    import pii_tokenize.service as service
+
+    real = service.tokenize_page
+
+    def unboxed(**kwargs):
+        result = real(**kwargs)
+        result.unboxed_words = 1
+        return result
+
+    monkeypatch.setattr(service, "tokenize_page", unboxed)
+
+
+def test_text_only_mode_skips_the_review_image_of_a_page_it_cannot_cover(
+    aws, monkeypatch
+):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=_jpeg(size=(1000, 500))
+    )
+    _with_unboxed_words(monkeypatch)
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    out = run_post_ocr({"document": ref, "argsMap": {}}, clients, BUCKETS)
+
+    assert out["reviewImagesSkipped"] == ["1"]
+    with pytest.raises(Exception):
+        s3.head_object(Bucket=OUTPUT, Key=f"{DOC}/pages/1/review-image.jpg")
+    model_image = _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/image.jpg")["Body"].read()
+    with Image.open(io.BytesIO(model_image)) as image:
+        assert len(set(image.convert("L").tobytes())) <= 3, "still a placeholder"
+
+
+def test_masked_mode_refuses_a_page_it_cannot_cover(aws, monkeypatch):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": ["Alex Jones"]})
+    s3.put_object(
+        Bucket=OUTPUT, Key=f"{DOC}/pages/1/image.jpg", Body=_jpeg(size=(1000, 500))
+    )
+    _with_unboxed_words(monkeypatch)
+    clients = _clients(s3, vault, entities=[("Alex Jones", "NAME")])
+    with pytest.raises(ValueError, match="no bounding box"):
+        run_post_ocr(
+            {"document": ref, "argsMap": {"image_mode": "masked"}}, clients, BUCKETS
+        )
+
+
 def test_a_document_over_the_inline_limit_reports_its_review_images_unrecorded(
     aws, monkeypatch
 ):
