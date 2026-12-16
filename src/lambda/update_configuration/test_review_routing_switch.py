@@ -78,6 +78,7 @@ def _deploy(
     review_table: Optional[str] = REVIEW_TABLE,
     default: Optional[dict] = None,
     managed: Optional[dict] = None,
+    previous_idp_pattern: str = "",
 ) -> None:
     """Run one deployment through `handler` and require it to report success.
 
@@ -88,7 +89,7 @@ def _deploy(
     properties: dict[str, Any] = {
         "ServiceToken": "service-token",
         "Default": default if default is not None else {"notes": "the stack's preset"},
-        "PreviousIDPPattern": "",
+        "PreviousIDPPattern": previous_idp_pattern,
     }
     if review_table is not None:
         properties[index.REVIEW_TABLE_PROPERTY] = review_table
@@ -132,6 +133,25 @@ def _store(manager, name: str, enabled: bool, *, managed: bool = False) -> None:
         IDPConfig(notes=name, managed=managed, hitl={"enabled": enabled}),
         version=name,
     )
+
+
+@pytest.mark.unit
+def test_a_former_pattern_1_stack_leaves_managed_profiles_in_their_own_mode(
+    manager, monkeypatch
+):
+    """The upgrade from a Pattern-1 stack turns Blueprint mode on for the
+    customer's profiles, not for the stack-managed ones, whose mode is set on
+    purpose (a managed Pipeline mode profile must stay Pipeline mode)."""
+    _store(manager, "mine", False)
+    _deploy(
+        monkeypatch,
+        "Update",
+        managed=_managed("lending-package-pipeline", use_aws_blueprints=False),
+        previous_idp_pattern="Pattern1 - Packet or Media processing with BDA",
+    )
+    assert manager.get_configuration("Config", "mine").use_aws_blueprints is True
+    managed_profile = manager.get_configuration("Config", "lending-package-pipeline")
+    assert managed_profile.use_aws_blueprints is False
 
 
 def _switch(manager, name: str) -> bool:

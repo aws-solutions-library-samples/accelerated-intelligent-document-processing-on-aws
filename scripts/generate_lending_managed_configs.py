@@ -87,7 +87,8 @@ def render(name: str, preset_text: str) -> str:
     ]
     if len(notes_lines) != 1:
         raise ValueError(f"{PRESET} must have exactly one top-level notes line")
-    if not lines[notes_lines[0]].rstrip().split(":", 1)[1].strip().startswith('"'):
+    value = lines[notes_lines[0]].split(":", 1)[1].strip()
+    if not (len(value) >= 2 and value.startswith('"') and value.endswith('"')):
         raise ValueError(f"{PRESET} notes must be one double-quoted line")
     lines[notes_lines[0]] = f"notes: {_quoted(notes)}\n"
     body = "".join(lines).replace(PRESET_MODE_LINE, mode, 1)

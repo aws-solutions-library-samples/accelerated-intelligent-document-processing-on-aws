@@ -1336,6 +1336,11 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                     all_versions = manager.list_config_versions()
                     for ver in all_versions:
                         ver_name = ver.get("versionName", "")
+                        if ver.get("managed"):
+                            # A stack-managed profile's mode is the solution's
+                            # choice (lending-package-pipeline is Pipeline mode
+                            # by design), and the next deployment rewrites it.
+                            continue
                         try:
                             ver_config = manager.get_configuration("Config", ver_name)
                             if ver_config:
