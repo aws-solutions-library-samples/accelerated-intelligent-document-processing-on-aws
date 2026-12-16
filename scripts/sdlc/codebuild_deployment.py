@@ -11668,6 +11668,71 @@ def validate_jobs_api(stack_name):
     return {"success": True, "jobs_url": jobs_url, **called}
 
 
+def validate_ocr_projects_disabled(stack_name):
+    """Assert a stack deployed with both OCR project switches off works.
+
+    EnableBDAOCRProject=false and EnableTextractInsightsOCRProject=false leave out
+    the two stack-scoped OCR projects (issue #2575). Validate:
+      * neither project custom resource is in the pattern stack,
+      * the OCR function's two project ARN variables are empty, and
+      * the lending package processes end to end in Pipeline mode (Step 3), which
+        uses Textract OCR and so needs neither project.
+    """
+    cfn = boto3.client("cloudformation")
+    pattern = next(
+        (
+            r["PhysicalResourceId"]
+            for r in cfn.describe_stack_resources(StackName=stack_name)[
+                "StackResources"
+            ]
+            if r["LogicalResourceId"] == "PATTERNSTACK"
+        ),
+        None,
+    )
+    if not pattern:
+        return {"success": False, "error": "no PATTERNSTACK resource in the stack"}
+    resources = {
+        r["LogicalResourceId"]: r
+        for r in cfn.describe_stack_resources(StackName=pattern)["StackResources"]
+    }
+    present = [n for n in OCR_PROJECT_RESOURCES if n in resources]
+    if present:
+        return {
+            "success": False,
+            "error": f"switched-off OCR project resources were created: {present}",
+        }
+    ocr_function = resources.get("OCRFunction", {}).get("PhysicalResourceId")
+    if not ocr_function:
+        return {"success": False, "error": "no OCRFunction in the pattern stack"}
+    env = (
+        boto3.client("lambda")
+        .get_function_configuration(FunctionName=ocr_function)
+        .get("Environment", {})
+        .get("Variables", {})
+    )
+    set_arns = {k: env.get(k) for k in OCR_PROJECT_ARN_VARIABLES if env.get(k)}
+    if set_arns:
+        return {"success": False, "error": f"OCR project ARNs are set: {set_arns}"}
+    print("✅ Neither OCR project was created, and the OCR function names none")
+    processed = test_step3_default_config(stack_name)
+    if not processed.get("success"):
+        return {
+            "success": False,
+            "error": f"Pipeline mode without the OCR projects: {processed.get('error')}",
+        }
+    return {"success": True}
+
+
+#: The pattern-stack resources the two OCR project switches leave out.
+OCR_PROJECT_RESOURCES = (
+    "BDAOCRProject",
+    "BDAOCRProjectFunction",
+    "TextractInsightsOCRProject",
+    "TextractInsightsOCRProjectFunction",
+)
+OCR_PROJECT_ARN_VARIABLES = ("BDA_OCR_PROJECT_ARN", "TEXTRACT_INSIGHTS_OCR_PROJECT_ARN")
+
+
 def validate_waf_enabled(stack_name):
     """Assert the WAFv2 IP allow-list WebACL deployed and is associated.
 
@@ -12533,6 +12598,20 @@ PROBE_VARIANTS = [
         stack_suffix="tenancy",
         deploy_params={"TenantIsolationMode": "Strict"},
         validate_fn=validate_tenant_isolation,
+        requires_vpc=False,
+    ),
+    # Both deploy-time OCR projects switched off (issue #2575): the stack an
+    # account that denies Bedrock Data Automation or Textract Insights deploys.
+    # Asserts neither project exists, the OCR function names no project, and a
+    # Pipeline mode document processes end to end.
+    Probe(
+        name="OCR projects off (no BDA or Textract Insights project)",
+        stack_suffix="noocrproj",
+        deploy_params={
+            "EnableBDAOCRProject": "false",
+            "EnableTextractInsightsOCRProject": "false",
+        },
+        validate_fn=validate_ocr_projects_disabled,
         requires_vpc=False,
     ),
     # --- Adding a future variant: one row + a validator ----------------------

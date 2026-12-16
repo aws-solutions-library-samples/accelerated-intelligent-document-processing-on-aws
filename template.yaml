@@ -1178,6 +1178,27 @@ Parameters:
       choice for almost all deployments. Only change if you need a custom
       hardened AMI. Ignored when DeployBastionHost=false.
 
+  # === OCR projects — the stack-scoped projects two optional OCR backends use ======
+  EnableBDAOCRProject:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'false' to deploy without the stack-scoped Bedrock Data Automation
+      project the 'bda' OCR backend uses, for an account or VPC where Bedrock Data
+      Automation is denied or has no endpoint. Pipeline mode with any other OCR
+      backend is unaffected, and so is Blueprint mode. Default 'true'.
+
+  EnableTextractInsightsOCRProject:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Set to 'false' to deploy without the stack-scoped Amazon Textract Insights
+      project the 'textract-insights' OCR backend uses, for an account or VPC where
+      Textract Insights is denied or cannot be reached. Other OCR backends and
+      Blueprint mode are unaffected. Default 'true'.
+
   # === Test Sets — one switch per pre-deployed benchmark test set ======
   EnableTestSetRealKieFccVerified:
     Type: String
@@ -1708,6 +1729,8 @@ Metadata:
           - CustomConfigPath
           - Pattern2CustomClassificationModelARN
           - Pattern2CustomExtractionModelARN
+          - EnableBDAOCRProject
+          - EnableTextractInsightsOCRProject
       - Label:
           default: "Evaluation"
         Parameters:
@@ -1908,6 +1931,10 @@ Metadata:
         default: "Custom Classification Model ARN"
       Pattern2CustomExtractionModelARN:
         default: "Custom Extraction Model ARN"
+      EnableBDAOCRProject:
+        default: "Create the Bedrock Data Automation OCR project"
+      EnableTextractInsightsOCRProject:
+        default: "Create the Amazon Textract Insights OCR project"
       ConfigurationPreset:
         default: "Configuration Preset"
       CustomConfigPath:
@@ -3768,6 +3795,8 @@ Resources:
         EnableTestSetOcrBenchmark: !Ref EnableTestSetOcrBenchmark
         EnableTestSetDocSplit: !Ref EnableTestSetDocSplit
         EnableTestSetFakeW2: !Ref EnableTestSetFakeW2
+        EnableBDAOCRProject: !Ref EnableBDAOCRProject
+        EnableTextractInsightsOCRProject: !Ref EnableTextractInsightsOCRProject
         EnableXRayTracing: !Ref EnableXRayTracing
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         ReportingBucket: !If

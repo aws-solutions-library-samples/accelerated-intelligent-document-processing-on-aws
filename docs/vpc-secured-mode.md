@@ -67,6 +67,18 @@ domains.
 > in an environment without outbound internet access. Blueprint mode on Textract
 > Insights, and the `textract-insights` OCR backend, use the `textract` endpoint
 > listed below.
+>
+> ⚠️ **The stack creates two OCR projects at deploy time**, one on Bedrock Data
+> Automation for the `bda` OCR backend and one on Textract Insights for the
+> `textract-insights` backend. Creating the Bedrock Data Automation one calls
+> `bedrock-data-automation`, which the list below does not include, so in a VPC with
+> neither that endpoint nor a NAT route the deployment fails on it. Set
+> **`EnableBDAOCRProject`** to `false` to deploy without it, or add a
+> `com.amazonaws.region.bedrock-data-automation` interface endpoint.
+> **`EnableTextractInsightsOCRProject`** does the same for the Textract Insights
+> project. Either switch leaves only its OCR backend unavailable; Pipeline mode with
+> Textract OCR and Blueprint mode are unaffected. A project that cannot be reached
+> fails the deployment within a few minutes, with a message naming its switch.
 
 #### Gateway Endpoints
 - **S3**: `com.amazonaws.region.s3`
