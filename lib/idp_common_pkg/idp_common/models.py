@@ -1962,6 +1962,23 @@ class Document:
                 for r in (compressed_data.get("review_results") or [])
                 if isinstance(r, dict) and r.get("queue") and r.get("cycle_id")
             ]
+            # The run's configuration pin and its provenance are the wrapper's
+            # too, for the same reason: a hook may hand the next step a body it
+            # wrote itself, and the dispatcher holds these fields to the run's
+            # values on the wrapper only. compress() always writes them; a
+            # wrapper that lacks a key leaves the body's value in place.
+            if "config_version" in compressed_data:
+                document.config_version = compressed_data["config_version"]
+            if "config_revision" in compressed_data:
+                document.config_revision = coerce_revision(
+                    compressed_data["config_revision"]
+                )
+            if "config_source" in compressed_data:
+                document.config_source = compressed_data["config_source"]
+            if "config_mapping_prefix" in compressed_data:
+                document.config_mapping_prefix = compressed_data[
+                    "config_mapping_prefix"
+                ]
 
             logger.info(f"Decompressed document {document.id} from {s3_uri}")
             return document

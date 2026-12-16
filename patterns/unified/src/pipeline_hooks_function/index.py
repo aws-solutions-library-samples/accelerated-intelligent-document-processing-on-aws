@@ -186,6 +186,20 @@ _CONTROL_FIELDS = (
 # hook are constrained to it.
 _COMPRESSED_DOC_PREFIX = "compressed_documents/"
 
+# The run's configuration pin and the provenance that describes it, set at queue
+# time. Later steps load the configuration they name, so a hook may change a
+# document's content but never these.
+# They are held to the inbound document's values on the wrapper the dispatcher
+# returns, in the body it stores for an inline update, and (because a compressed
+# reference points at a body the hook wrote itself) Document.decompress() takes
+# them from the wrapper rather than from the body.
+_RUN_CONFIG_FIELDS = (
+    "config_version",
+    "config_revision",
+    "config_source",
+    "config_mapping_prefix",
+)
+
 # Fields the STATE MACHINE reads straight off the document payload via JSONPath:
 #
 #   $.document.num_pages                        -> CheckExistingBdaData Choice
@@ -912,7 +926,8 @@ def _compress_inline_document(
         "status": status if isinstance(status, str) else str(status or ""),
         "num_pages": doc.get("num_pages", 0),
         "sections": [str(s) for s in sections],
-        "config_version": doc.get("config_version"),
+        # The same configuration fields Document.compress() puts on its wrapper.
+        **{f: doc.get(f) for f in _RUN_CONFIG_FIELDS},
         "compressed": True,
     }, None
 
@@ -952,8 +967,10 @@ def _resolve_updated_document(
     if reason:
         return None, reason
 
-    prev_version = (
-        previous.get("config_version") if isinstance(previous, dict) else None
+    run_config = (
+        {f: previous[f] for f in _RUN_CONFIG_FIELDS if f in previous}
+        if isinstance(previous, dict)
+        else {}
     )
     if candidate.get("compressed") is True:
         reason = _validate_compressed_ref(candidate)
@@ -969,25 +986,27 @@ def _resolve_updated_document(
             candidate["review_results"] = inbound_refs
         else:
             candidate.pop("review_results", None)
+        candidate.update(run_config)
         resolved, reason = _compress_inline_document(
             candidate, point, hook["featureId"]
         )
         if reason or resolved is None:
             return None, reason or "could not process inline document"
 
-    # config_version drives hook resolution for the REST of the pipeline (this
-    # dispatcher reads it on every invoke), so a hook must not silently drop or
-    # repoint it. Restore the inbound value rather than rejecting the whole
-    # update — the hook's real intent is the document content.
-    if prev_version is not None and resolved.get("config_version") != prev_version:
-        logger.warning(
-            "Hook %s changed config_version (%r -> %r); restoring the inbound "
-            "value",
-            hook["featureId"],
-            prev_version,
-            resolved.get("config_version"),
-        )
-        resolved["config_version"] = prev_version
+    # config_version also drives hook resolution for the REST of the pipeline
+    # (this dispatcher reads it on every invoke). Restore the inbound values
+    # rather than rejecting the whole update: the hook's real intent is the
+    # document content. See _RUN_CONFIG_FIELDS for why the body is covered too.
+    for field, value in run_config.items():
+        if field in resolved and resolved[field] != value:
+            logger.warning(
+                "Hook %s changed %s (%r -> %r); restoring the inbound value",
+                hook["featureId"],
+                field,
+                value,
+                resolved[field],
+            )
+        resolved[field] = value
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the
