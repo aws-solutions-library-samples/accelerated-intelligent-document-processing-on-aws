@@ -794,6 +794,24 @@ def test_an_answer_keeps_the_englishs_edges_and_is_nfc():
 @pytest.mark.parametrize(
     "answer, written",
     [
+        (
+            "Profil (<code>use_aws_blueprints: true</code>) : actif",
+            f"Profil (<code>use_aws_blueprints: true</code>){NBSP}: actif",
+        ),
+        (
+            f"Réglez <code>a{NBSP}: b ; c</code> puis validez !",
+            f"Réglez <code>a{NBSP}: b ; c</code> puis validez!",
+        ),
+    ],
+    ids=["colon inside code", "prose around code"],
+)
+def test_text_inside_a_code_span_keeps_its_own_spacing(answer, written):
+    assert MODULE.canadian_spacing(answer) == written
+
+
+@pytest.mark.parametrize(
+    "answer, written",
+    [
         ("Statut : prêt", f"Statut{NBSP}: prêt"),
         ("Statut: prêt", f"Statut{NBSP}: prêt"),
         ("Statut\u202f:", f"Statut{NBSP}:"),

@@ -200,6 +200,9 @@ const htmlToSentence = (html, slots) => {
 const readingOrder = (sentence) =>
   sentence.flatMap((element) => {
     if (element.type === TYPE.literal) return [element];
+    // A <code> span is a setting or a command the reader types, so its text is left as
+    // written (no apostrophe, quote or colon spacing); it reads as a break, like an argument.
+    if (element.type === TYPE.tag && element.value === 'code') return [null];
     if (element.type === TYPE.tag) return readingOrder(element.children);
     return [null];
   });
