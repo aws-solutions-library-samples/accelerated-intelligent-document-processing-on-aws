@@ -18,7 +18,8 @@ merged over system defaults that say ``use_aws_blueprints: false`` — the renam
 has to happen before the merge, not after it.
 
 When both keys are present the new one wins and the old one is dropped, with a
-warning, because a configuration that carries both was edited after the rename.
+warning when the two disagree, because a configuration that carries both was
+edited after the rename.
 The value is moved as it is: stored rows hold it stringified (``"true"``), and
 every reader of the flag already coerces that.
 """
@@ -28,6 +29,8 @@ from __future__ import annotations
 import copy
 import logging
 from typing import Any
+
+from idp_common.config.flags import flag_is_true
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +49,7 @@ def migrate_blueprint_mode(config: Any) -> Any:
     out = copy.copy(config)
     old = out.pop(OLD_KEY)
     if NEW_KEY in out:
-        if out[NEW_KEY] != old:
+        if flag_is_true(out[NEW_KEY]) != flag_is_true(old):
             logger.warning(
                 "Configuration carries both '%s' (%r) and '%s' (%r); using '%s'.",
                 OLD_KEY,

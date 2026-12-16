@@ -39,6 +39,16 @@ class TestTheMigrationStep:
             {"use_bda": True, "use_aws_blueprints": False}
         ) == {"use_aws_blueprints": False}
 
+    def test_a_disagreement_is_warned_about_and_a_stringified_match_is_not(
+        self, caplog
+    ):
+        with caplog.at_level("WARNING"):
+            migrate_blueprint_mode({"use_bda": "true", "use_aws_blueprints": True})
+        assert not [r for r in caplog.records if r.levelname == "WARNING"]
+        with caplog.at_level("WARNING"):
+            migrate_blueprint_mode({"use_bda": True, "use_aws_blueprints": False})
+        assert [r for r in caplog.records if r.levelname == "WARNING"]
+
     def test_it_is_idempotent_and_leaves_other_input_alone(self):
         once = migrate_blueprint_mode({"use_bda": False})
         assert migrate_blueprint_mode(once) == once

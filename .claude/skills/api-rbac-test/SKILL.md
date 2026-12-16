@@ -94,8 +94,8 @@ Notes:
   profile that does not exist yet is Admin-only, so `apply_dynamic_args` creates
   that profile as Admin (removing one an earlier run left, if any) and points
   `updateConfiguration`, `restoreConfigProfileRevision`, `syncBdaIdp`,
-  `syncBlueprints` and `uploadMultiDocDiscoveryZip` at it, with the arguments the expectations file
-  gives them and `__resolved-at-runtime__` replaced. Each call then passes every
+  `syncBlueprints` and `uploadMultiDocDiscoveryZip` at it, with the arguments the
+  expectations file gives them and `__resolved-at-runtime__` replaced. Each call then passes every
   authorization check and changes nothing. Teardown deletes the profile; a run
   that cannot (an expired Admin token, a hard kill) prints a `WARNING` naming it,
   and the profile can then be deleted by hand from the Configuration page.

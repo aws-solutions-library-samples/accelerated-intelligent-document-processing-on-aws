@@ -104,6 +104,19 @@ def test_a_progress_event_neither_resumes_nor_fails_the_execution(completion):
 
 
 @pytest.mark.unit
+def test_an_ocr_page_job_event_is_ignored(completion):
+    """The textract-insights OCR backend's page jobs write to the same bucket the
+    rule matches on, but they are polled and store no task token."""
+    event = json.loads(json.dumps(TEXTRACT_SUCCEEDED))
+    event["detail"]["output_s3_location"]["name"] = (
+        "batch/lending_package.pdf/ocr/textract-insights/1/b5269ad0/0"
+    )
+    assert completion.handler(event, None)["statusCode"] == 200
+    completion.tracking_table.get_item.assert_not_called()
+    completion.stepfunctions.send_task_success.assert_not_called()
+
+
+@pytest.mark.unit
 def test_the_rule_matches_these_events_by_source_detail_type_and_bucket():
     """The EventBridge pattern in the template, applied to the captured events
     with the same matching EventBridge does for these three fields."""

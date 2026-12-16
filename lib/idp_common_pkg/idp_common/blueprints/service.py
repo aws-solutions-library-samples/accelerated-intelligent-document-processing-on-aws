@@ -554,8 +554,8 @@ class BlueprintService:
         """
         # A Textract Insights schema is read in BDA's dialect first: the fixes
         # below look for `definitions` and `instruction`, and on Textract's
-        # `$defs` and `description` they added an `instruction: "-"` that then
-        # replaced the field's real description.
+        # `$defs` and `description` they would add an `instruction: "-"` over
+        # the field's real description.
         schema = deepcopy(self._from_service_schema(blueprint_schema))
 
         # Add $schema if missing (BDA uses draft-07)
