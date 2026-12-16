@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The Workflow tab of the configuration editor comes after Routing Rules when the page
- * asks for it. Clicking a step shows Processing Settings with the step's section
- * expanded and scrolled to. Clicking a routing rule shows the Routing Rules tab with that
- * rule open.
+ * The Workflow tab of the configuration editor comes first, and is where the editor
+ * opens, when the page asks for it. Clicking a step shows Processing Settings with the
+ * step's section expanded and scrolled to. Clicking a routing rule shows the Routing
+ * Rules tab with that rule open. A page that holds the tab (in its URL) is told which tab
+ * and section to show.
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,11 +62,11 @@ const SCHEMA = {
   },
 };
 
-const renderBuilder = (): void => {
+const renderBuilder = (props: Partial<React.ComponentProps<typeof ConfigBuilder>> = {}): void => {
   render(
     <IntlProvider locale="en">
       <MemoryRouter>
-        <ConfigBuilder schema={SCHEMA} formValues={FORM} routing={ROUTING} showRoutingTab showWorkflowTab />
+        <ConfigBuilder schema={SCHEMA} formValues={FORM} routing={ROUTING} showRoutingTab showWorkflowTab {...props} />
       </MemoryRouter>
     </IntlProvider>,
   );
@@ -86,14 +87,15 @@ afterEach(() => {
 });
 
 describe('the Workflow tab in the configuration editor', () => {
-  it('comes after Routing Rules', () => {
+  it('comes first, and is where the editor opens', () => {
     renderBuilder();
 
     expect(
       tabs()
         .findTabLinks()
         .map((tab) => tab.getElement().textContent),
-    ).toEqual(['Processing Settings', 'Document Schema', 'Routing Rules', 'Workflow']);
+    ).toEqual(['Workflow', 'Processing Settings', 'Document Schema', 'Routing Rules']);
+    expect(tabs().findActiveTab()!.getElement().textContent).toBe('Workflow');
   });
 
   it('opens the section of a step in Processing Settings, scrolled to', () => {
@@ -110,12 +112,30 @@ describe('the Workflow tab in the configuration editor', () => {
   it('expands a collapsed section it opens', () => {
     renderBuilder();
     const header = (): Element | null => document.querySelector('[data-config-section="evaluation"] [aria-expanded]');
+    act(() => tabs().findTabLinkById('configuration')!.click());
     expect(header()?.getAttribute('aria-expanded')).toBe('false');
     openWorkflow();
 
     fireEvent.click(screen.getByRole('button', { name: /^Evaluation/ }));
 
     expect(header()?.getAttribute('aria-expanded')).toBe('true');
+    expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('[data-config-section="evaluation"]'));
+  });
+
+  it('asks a page that holds the tab for the tab and the section to show', () => {
+    const onTabChange = vi.fn();
+    renderBuilder({ activeTabId: 'workflow', onTabChange });
+
+    fireEvent.click(screen.getByRole('button', { name: 'OCR, Textract' }));
+    fireEvent.click(screen.getByRole('button', { name: /^1 · Claims/ }));
+
+    expect(onTabChange.mock.calls).toEqual([['configuration', { section: 'ocr' }], ['routing']]);
+  });
+
+  it('opens the section the page names, when it shows Processing Settings', () => {
+    renderBuilder({ activeTabId: 'configuration', activeSectionId: 'evaluation', onTabChange: vi.fn() });
+
+    expect(document.querySelector('[data-config-section="evaluation"] [aria-expanded]')?.getAttribute('aria-expanded')).toBe('true');
     expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('[data-config-section="evaluation"]'));
   });
 

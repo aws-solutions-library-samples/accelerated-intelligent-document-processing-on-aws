@@ -679,7 +679,10 @@ interface ConfigBuilderProps {
   onSchemaChange?: ((schema: unknown, isDirty: boolean) => void) | null;
   onSchemaValidate?: ((isValid: boolean, errors: unknown[]) => void) | null;
   activeTabId?: string;
-  onTabChange?: ((tabId: string) => void) | null;
+  /** Called with a tab to show, and for Processing Settings a section to open; without it the editor holds its own tab. */
+  onTabChange?: ((tabId: string, options?: { section?: string | null }) => void) | null;
+  /** The section of Processing Settings to open, expanded and scrolled to, while that tab is shown. */
+  activeSectionId?: string | null;
   showRuleSchema?: boolean;
   ruleSchema?: Record<string, unknown> | unknown[] | null;
   onRuleSchemaChange?: ((schema: unknown, isDirty: boolean) => void) | null;
@@ -718,6 +721,7 @@ const ConfigBuilder = ({
   onSchemaChange = null,
   onSchemaValidate = null,
   activeTabId: controlledActiveTabId = 'configuration',
+  activeSectionId = null,
   onTabChange = null,
   showRuleSchema = false,
   ruleSchema = null,
@@ -764,27 +768,35 @@ const ConfigBuilder = ({
   // roomy full-height textarea instead of the cramped inline field.
   const [expandEditor, setExpandEditor] = useState<{ path: string; label: string } | null>(null);
 
-  // State for tab selection - use controlled props if provided, otherwise local state
-  const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
-  const activeTabId = onTabChange ? controlledActiveTabId : localActiveTabId;
-  const setActiveTabId = onTabChange || setLocalActiveTabId;
-
-  // What the Workflow tab asked to open: a section of Processing Settings to scroll to
-  // (null for the top), and a routing rule for the Routing Rules tab to open. The
-  // Processing Settings tab scrolls in its own box, marked data-config-settings.
-  const [pendingSection, setPendingSection] = useState<string | null | undefined>(undefined);
-  const [routingOpenRule, setRoutingOpenRule] = useState<{ tableId: string; ruleId: string } | null>(null);
-  useEffect(() => {
-    if (pendingSection === undefined || activeTabId !== 'configuration') return;
-    setPendingSection(undefined);
-    const settings = document.querySelector<HTMLElement>('[data-config-settings]');
-    if (!pendingSection) {
-      if (settings) settings.scrollTop = 0;
-      return;
+  // The tab shown, and the section of Processing Settings to open: the page's (its URL)
+  // when it passes onTabChange, else the editor's own. The Workflow tab, when there is
+  // one, is first and is where the editor opens.
+  const [localTab, setLocalTab] = useState<{ tabId: string; section: string | null }>({
+    tabId: showWorkflowTab ? 'workflow' : 'configuration',
+    section: null,
+  });
+  const activeTabId = onTabChange ? controlledActiveTabId : localTab.tabId;
+  const sectionToOpen = onTabChange ? activeSectionId : localTab.section;
+  const setActiveTabId = (tabId: string, options?: { section?: string | null }): void => {
+    if (onTabChange) {
+      if (options) onTabChange(tabId, options);
+      else onTabChange(tabId);
+    } else {
+      setLocalTab({ tabId, section: options?.section ?? null });
     }
-    const element = settings?.querySelector(`[data-config-section="${CSS.escape(pendingSection)}"]`);
+  };
+
+  // A routing rule the Workflow tab asked the Routing Rules tab to open.
+  const [routingOpenRule, setRoutingOpenRule] = useState<{ tableId: string; ruleId: string } | null>(null);
+  // Open the section to open, expanded and scrolled to, whenever Processing Settings is
+  // shown with one, also on browser Back or Forward to it. The tab scrolls in its own
+  // box, marked data-config-settings.
+  useEffect(() => {
+    if (!sectionToOpen || activeTabId !== 'configuration') return;
+    setExpandedSections((prev) => (prev[sectionToOpen] ? prev : { ...prev, [sectionToOpen]: true }));
+    const element = document.querySelector('[data-config-settings]')?.querySelector(`[data-config-section="${CSS.escape(sectionToOpen)}"]`);
     if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'start' });
-  }, [pendingSection, activeTabId]);
+  }, [sectionToOpen, activeTabId]);
 
   // Opens what a node of the Workflow tab names: its section of Processing Settings,
   // expanded and scrolled to, or the Routing Rules tab with the routing rule open.
@@ -795,10 +807,7 @@ const ConfigBuilder = ({
       setActiveTabId('routing');
       return;
     }
-    const { section } = target;
-    if (section) setExpandedSections((prev) => ({ ...prev, [section]: true }));
-    setPendingSection(section);
-    setActiveTabId('configuration');
+    setActiveTabId('configuration', { section: target.section });
   };
 
   // Component-level function to add a new item with a name
@@ -2195,6 +2204,20 @@ const ConfigBuilder = ({
         activeTabId={activeTabId}
         onChange={({ detail }) => setActiveTabId(detail.activeTabId)}
         tabs={[
+          // The Workflow tab comes first, and is where the page opens.
+          ...(showWorkflowTab
+            ? [
+                {
+                  id: 'workflow',
+                  label: <FormattedMessage {...messages.workflowTab} />,
+                  content: (
+                    <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
+                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} />
+                    </ExtBox>
+                  ),
+                },
+              ]
+            : []),
           {
             id: 'configuration',
             label: 'Processing Settings',
@@ -2293,19 +2316,6 @@ const ConfigBuilder = ({
                         openRule={routingOpenRule}
                         onRuleOpened={() => setRoutingOpenRule(null)}
                       />
-                    </ExtBox>
-                  ),
-                },
-              ]
-            : []),
-          ...(showWorkflowTab
-            ? [
-                {
-                  id: 'workflow',
-                  label: <FormattedMessage {...messages.workflowTab} />,
-                  content: (
-                    <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
-                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} />
                     </ExtBox>
                   ),
                 },

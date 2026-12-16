@@ -585,14 +585,15 @@ you can see; here you compare, activate (only here), import, create and delete
 profiles and open a profile's revision history. Opening a profile goes to its page,
 **Configuration: <profile>** (`#/documents/config/<profile>`), with the breadcrumbs
 **Configuration Profiles › Configuration: <profile>**. The profile page holds its
-tabs (**Processing Settings**, **Document Schema**, where they apply **Policy
-Schema** and **Routing Rules**, and **Workflow**), **Save changes**, the **Actions** menu and an **Active** badge when the
+tabs (**Workflow**, which the page opens on, **Processing Settings**, **Document
+Schema** and, where they apply, **Policy Schema** and **Routing Rules**), **Save changes**, the **Actions** menu and an **Active** badge when the
 profile is the active one. Unsaved changes are guarded: leaving the page, by a link or
 the browser's **Back**, asks first. A profile that is not there shows **Configuration
 profile not found**, with a link to Configuration Profiles. Creating, importing or
 saving edits as a new profile opens the new profile's page. A link in the earlier
 form, `?version=<profile>` with `tab=` and `highlight=`, opens the profile's page on
-the same tab. See
+the same tab. The open tab is part of the page's URL (`?tab=`), so a link can open a
+tab, and browser **Back** and **Forward** move between tabs and keep unsaved edits. See
 [Managing Profiles via Web UI](configuration-profiles.md#managing-profiles-via-web-ui).
 
 The profile page, **Pricing** and **View / Edit Model Limits** switch views with one
@@ -686,9 +687,9 @@ DMN format are described in [Review Routing](review-routing.md).
 
 ## Workflow Tab
 
-The **Workflow** tab on a profile's Configuration page, after **Routing Rules**, draws
-what happens to a document under the profile. It reads the settings on the page,
-unsaved changes included, and changes nothing.
+The **Workflow** tab is the first tab on a profile's Configuration page, and the one
+the page opens on. It draws what happens to a document under the profile. It reads the
+settings on the page, unsaved changes included, and changes nothing.
 
 - The steps appear in the order the pipeline runs them, with their main setting, such
   as the OCR backend or a model. Extraction and assessment sit in a box, since they run
@@ -705,7 +706,8 @@ unsaved changes included, and changes nothing.
 - Steps, hooks and routing rules that are off are left out. **Show disabled** brings
   them back in their place, dashed. The browser keeps the choice.
 - Selecting a step or a hook opens its section in **Processing Settings**. Selecting a
-  routing rule opens it on the **Routing Rules** tab.
+  routing rule opens it on the **Routing Rules** tab. Browser **Back** returns to the
+  Workflow tab.
 - A hook or routing table that the drawing leaves out is listed under it, with the
   reason.
 

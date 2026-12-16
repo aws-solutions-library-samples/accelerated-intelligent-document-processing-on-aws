@@ -591,11 +591,13 @@ Configuration Profiles.
 
 A link from before profiles had their own page, `#/documents/config?version=<profile>`
 with `tab=` and `highlight=`, opens the profile's page on the same tab and highlight,
-and `?tab=` with no profile opens the active profile's page there.
+and `?tab=` with no profile opens the active profile's page there. The open tab is
+part of the page's URL, so browser **Back** and **Forward** move between tabs and keep
+unsaved edits.
 
 When you open a profile's page:
 
-1. The full configuration is loaded and displayed in the form editor
+1. The page opens on the **Workflow** tab, a drawing of what happens to a document under the profile, and **Processing Settings** holds the full configuration in the form editor
 2. Fields that differ from the current `default` are visually highlighted
 3. You can edit any setting — classification, extraction, models, prompts, document classes, etc.
 4. Click **Save changes** to persist the full updated configuration
