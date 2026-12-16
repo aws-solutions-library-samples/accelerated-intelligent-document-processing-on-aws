@@ -599,6 +599,42 @@ ablations:
     datasets: ["realkie", "fake_w2"]
     runs: 3
     metrics: ["weighted_accuracy", "all_fields_right", "extraction_tokens", "total_tokens"]
+  - id: EX-14
+    page: extraction
+    question: "Which schema enforcement should I use?"
+    heading: "Schema enforcement and long lists"
+    takeaway: "Enforcement loses line items unless the schema asks for every row"
+    varies: "schema enforcement, by model"
+    notes: |-
+      Structured output comes from [#1935](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/pull/1935), which isn't merged; these runs used it merged with `develop`.
+
+      On invoices with more than 30 line items, the models sometimes return one row for the whole table ("… 392 spots", with the total as the rate). They do it with the schema in the prompt too, but both kinds of enforcement make it more frequent. Every reply ended normally, so it isn't truncation, and Textract Tables didn't prevent it. The missing rows explain most of enforcement's lower cost: Claude Sonnet 5 kept its rows, and its cost difference was within noise.
+
+      "List every row" adds this to the description of the `LineItems` list: "Return one entry for every row printed in the document, in document order. List every row, however many there are; never combine, total or summarize rows." It brought the cost back up to the prompt's. We haven't tried it with the schema in the prompt.
+
+      Share of RealKIE sections that passed schema validation, counted from each section's validation result (Stickler doesn't report this yet: [awslabs/stickler#731](https://github.com/awslabs/stickler/issues/731)):
+
+      | | Claude Haiku 5.5 | Claude Sonnet 5 | Claude Sonnet 5.5 | Claude Opus 5.5 |
+      |---|---|---|---|---|
+      | Schema in prompt | 0.96 | 0.90 | 0.96 | 0.99 |
+      | Forced tool | 0.80 | 0.86 | — | — |
+      | Structured output | 1.00 | 1.00 | 1.00 | 1.00 |
+
+      Every failure with the prompt was a required field (`Agency` or `Advertiser`) left empty. Structured output can't leave a required field empty: Claude Haiku 5.5 wrote the string `"null"` into `Agency` on two invoices. Mark a field required only if every document has it. The forced tool's failures were numbers returned as the string `"null"`.
+
+      On OmniAI, every mode passed schema validation and weighted accuracy was level. Structured output got more documents fully right with Claude Haiku 5.5 (0.42 against 0.39) and fewer with Claude Sonnet 5.5 (0.46 against 0.47). Delivery notes have more optional fields than structured output allows (20 against 12), so they used the prompt. OmniAI's list recall isn't shown: its nested shift cells match almost nothing in any mode. Counted by employee, Claude Sonnet 5.5 with structured output missed 25 to 30 of 384 employees in 2 of 3 runs; the prompt missed 1.
+    changes: "Schema enforcement (`extraction.schema_enforcement.mode`)"
+    values: ["Schema in prompt · Claude Haiku 5.5", "Structured output · Claude Haiku 5.5", "Forced tool · Claude Haiku 5.5", "Schema in prompt · Claude Sonnet 5", "Structured output · Claude Sonnet 5", "Forced tool · Claude Sonnet 5", "Schema in prompt · Claude Sonnet 5.5", "Structured output · Claude Sonnet 5.5", "Schema in prompt · Claude Opus 5.5", "Structured output · Claude Opus 5.5", "Schema in prompt, Textract Tables · Claude Haiku 5.5", "Structured output, Textract Tables · Claude Haiku 5.5", "Structured output, list every row · Claude Haiku 5.5", "Structured output, list every row · Claude Sonnet 5.5"]
+    set: [{"extraction.model": "us.anthropic.claude-haiku-5-5", "extraction.schema_enforcement.mode": "off"}, {"extraction.model": "us.anthropic.claude-haiku-5-5", "extraction.schema_enforcement.mode": "structured_output"}, {"extraction.model": "us.anthropic.claude-haiku-5-5", "extraction.schema_enforcement.mode": "forced_tool"}, {"extraction.model": "us.anthropic.claude-sonnet-5", "extraction.schema_enforcement.mode": "off"}, {"extraction.model": "us.anthropic.claude-sonnet-5", "extraction.schema_enforcement.mode": "structured_output"}, {"extraction.model": "us.anthropic.claude-sonnet-5", "extraction.schema_enforcement.mode": "forced_tool"}, {"extraction.model": "us.anthropic.claude-sonnet-5-5", "extraction.schema_enforcement.mode": "off"}, {"extraction.model": "us.anthropic.claude-sonnet-5-5", "extraction.schema_enforcement.mode": "structured_output"}, {"extraction.model": "us.anthropic.claude-opus-5-5", "extraction.schema_enforcement.mode": "off"}, {"extraction.model": "us.anthropic.claude-opus-5-5", "extraction.schema_enforcement.mode": "structured_output"}, {"extraction.model": "us.anthropic.claude-haiku-5-5", "extraction.schema_enforcement.mode": "off", "ocr.features": [{"name": "LAYOUT"}, {"name": "TABLES"}]}, {"extraction.model": "us.anthropic.claude-haiku-5-5", "extraction.schema_enforcement.mode": "structured_output", "ocr.features": [{"name": "LAYOUT"}, {"name": "TABLES"}]}, {"extraction.model": "us.anthropic.claude-haiku-5-5", "extraction.schema_enforcement.mode": "structured_output"}, {"extraction.model": "us.anthropic.claude-sonnet-5-5", "extraction.schema_enforcement.mode": "structured_output"}]
+    grid: {"rows": ["Schema in prompt", "Forced tool", "Structured output", "Structured output, list every row", "Schema in prompt, Textract Tables", "Structured output, Textract Tables"], "cols": ["Claude Haiku 5.5", "Claude Sonnet 5", "Claude Sonnet 5.5", "Claude Opus 5.5"]}
+    baseline: recommended
+    transform: [null, null, null, null, null, null, null, null, null, null, null, null, "one_entry_per_row", "one_entry_per_row"]
+    reference: "Structured output · Claude Haiku 5.5"
+    short_values: {"Schema in prompt": "Prompt", "Structured output": "Structured", "Structured output, list every row": "Structured, every row", "Schema in prompt, Textract Tables": "Prompt, Tables", "Structured output, Textract Tables": "Structured, Tables"}
+    datasets: ["realkie_all", "omniai_all"]
+    runs: 3
+    metrics: ["list_recall", "weighted_accuracy", "all_fields_right", "extraction_tokens", "total_tokens"]
+    plot: list_recall
   - id: EX-13
     page: extraction
     question: "How should I extract sections that hold several records?"
