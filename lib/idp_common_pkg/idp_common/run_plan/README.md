@@ -113,6 +113,7 @@ decode(attribute) == plan
 | `sections` | The sections to extract again, when the run starts at `extraction` or `assessment` and not every section needs it. Empty means every section |
 | `reviewed` | The document's last review was completed and this run does not extract or assess again |
 | `cycle_id` | The review cycle the run follows; review kinds only |
+| `overrides` | Settings a routing rule's `run_from` action changed for this run, by dotted key; `routing_rerun` only. At most `MAX_OVERRIDES` (20), with keys of the dotted form and values that are numbers, booleans or text of at most `MAX_OVERRIDE_TEXT_BYTES` (256). The allowlist is checked where they are written (`config.run_overrides`). Left out of the encoded plan while empty, so a plan without them encodes as before |
 
 The model refuses combinations that cannot be meant:
 
@@ -620,17 +621,23 @@ document `QUEUED` and the step's `rerun` block in the execution output, and the
 workflow tracker queues the run that follows once it has written the old run's
 tracking row.
 
-- `rerun_check(document, manager)` returns `check(start_at, profile)`: the
-  eligibility message, or `""` when the document can run again there. It runs
+- `rerun_check(document, manager)` returns `check(start_at, profile, overrides)`:
+  the eligibility message, or `""` when the document can run again there. It runs
   `eligibility.check` with the kind `routing_rerun` against the document as it
   is, and refuses a start that resolves to the beginning in the document's mode.
-  The routing step asks it before it ends the run.
+  With no profile, or the document's own, the run keeps the revision the
+  document is pinned to, which is the one checked. Overrides are checked with
+  `config.run_overrides.override_problem`. The routing step asks it before it
+  ends the run.
 - The `rerun` block of the output (`RerunRequest`, built by `request_for`) holds
-  only what queueing the next run needs: `start_at`, `profile`, `run_kind`
-  (`routing_rerun`), `token` (`rerun_token(execution_arn)`) and `record`, the
-  tracking-row attribute where the routing record is. It holds no value the
-  routing rule read. A block with any other key is refused, and `rerun_of(output)`
-  reads it as none.
+  only what queueing the next run needs: `start_at`, `profile` (`""` keeps the
+  document's), `overrides` (left out while empty), `run_kind` (`routing_rerun`),
+  `token` (`rerun_token(execution_arn)`) and `record`, the tracking-row attribute
+  where the routing record is. It holds no value the routing rule read. The
+  overrides are model ids and numbers, which are not personal data; the routing
+  handler's log line lists their keys. A block with any other key is refused, and
+  `rerun_of(output)` reads it as none. `describe()` names the start, the profile
+  and the override keys for a message.
 - The routing record (`RoutedBy`, with the values the routing rule read) goes onto
   the document's tracking row instead: `store_record(document_service, key, token,
   routed_by)` writes `RoutingRerun = {token, routed_by}` with one targeted update,
@@ -641,17 +648,29 @@ tracking row.
   tracking row names another execution: a redelivered event whose next run has
   started, which the tracker answers by writing nothing.
 - `RoutingRerunSender.send(key, request, *, execution_arn, run_id, at_ms)` reads
-  the row and the routing record, checks again (a refusal raises `RerunRefused`
-  and changes nothing but the record's removal),
-  clears and writes the row through `requeue_for_later_start` under the new
-  profile at its published revision (`config_source` `explicit-request`), and sends
-  a `routing_rerun` plan with `rerun_token(execution_arn)` as the
-  `ResubmitIdempotencyToken`, so the queue processor names the execution after the
-  run that asked and a repeated send starts nothing new. It records
-  `rerun_by_routing` in the document history, keyed on the token, with the start,
-  both profiles and the routing record, then removes `RoutingRerun` from the row.
-  A failed send keeps the record for the repeat. The document keeps its metering,
-  which the queue processor carries into the run's baseline.
+  the row and the routing record, checks again, the overrides included (a refusal
+  raises `RerunRefused` and changes nothing but the record's removal;
+  `OVERRIDES_REFUSED` for overrides, `PLAN_REFUSED` for a plan that cannot be
+  encoded), clears and writes the row through `requeue_for_later_start`, and sends
+  a `routing_rerun` plan that carries the overrides, with
+  `rerun_token(execution_arn)` as the `ResubmitIdempotencyToken`, so the queue
+  processor names the execution after the run that asked and a repeated send
+  starts nothing new. With a profile, the row is written under it at its
+  published revision (`config_source` `explicit-request`). Without one, the row
+  keeps its profile, revision and source. The row's `ConfigOverrides` gets the
+  overrides, or is removed when there are none. It records `rerun_by_routing` in
+  the document history, keyed on the token, with the start, the profiles (the new
+  one only when it changes), the overrides (keys and values) and the routing
+  record, then removes `RoutingRerun` from the row. A failed send keeps the record
+  for the repeat. The document keeps its metering, which the queue processor
+  carries into the run's baseline.
+- The queue processor puts the plan's overrides on the document it starts
+  (`Document.config_overrides`), and `{}` on a document whose plan carries none,
+  so an earlier run's overrides on the row reach no later run. The step Lambdas
+  pass them to `get_config` (see
+  [Run overrides](../config/README.md#run-overrides--run_overridespy)).
+  `requeue_for_later_start(..., overrides=...)` writes them for a routing rerun and
+  `{}` for a reprocess.
 
 ## The processing mode
 

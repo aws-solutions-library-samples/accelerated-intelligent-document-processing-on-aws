@@ -43,8 +43,8 @@ LARGE = "us.anthropic.claude-sonnet-4-6"
 
 
 class TestTheAllowlist:
-    def test_it_is_the_list_the_routing_rule_editor_offers(self):
-        """The web UI's rule editor mirrors this list (``routing-actions.ts``)."""
+    def test_it_is_this_list_in_pipeline_order(self):
+        """A change to the list is a change to what a saved rule may hold."""
         assert [(entry.key, entry.step) for entry in OVERRIDE_KEYS] == [
             ("classification.combined.llm.model", CLASSIFICATION),
             ("classification.combined.llm.temperature", CLASSIFICATION),

@@ -316,6 +316,7 @@ to compare, so this gate says nothing about it.
 | `revisions.py` | `ConfigRevisionStore` — immutable numbered snapshots of a Configuration Profile's configuration. See [Configuration Profiles and revisions](#configuration-profiles-and-revisions). |
 | `routing_models.py` | The `routing` section: `RoutingConfig`, `RoutingTable`, `RoutingRule`, `RoutingCondition`, `RoutingAction`, `RoutingDefaultOutcome`, `builtin_rules()`, and the two helpers every reader of an outcome uses, `review_queue_of()` and `queue_actions()`. See [Review routing](#review-routing--the-routing-section). |
 | `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. `check_routing_condition()` runs the same checks on one condition. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
+| `run_overrides.py` | The settings a routing rule's `run_from` action can override for the run it asks for: `OVERRIDE_KEYS` (the allowlist, with the step a key belongs to), `override_problem()` (the save and run-time checks), `apply_overrides()` (what `get_config` applies) and `schema_model_choices()`. See [Run overrides](#run-overrides--run_overridespy). |
 | `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
 | `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
@@ -765,7 +766,8 @@ config-delete` allows that; the web UI does not) or writing its head directly.
 loads a specific revision's stored body instead of the profile head. Every pipeline
 Lambda passes `document.config_revision`, which the queue processor pins at queue
 time, so a save made mid-flight cannot change the configuration under an in-flight
-document.
+document. `get_config(..., overrides=…)` then applies a run's overrides to what
+loaded (see [Run overrides](#run-overrides--run_overridespy)).
 
 Three deliberate choices:
 
@@ -969,9 +971,10 @@ The default outcome has `actions` and `reason`.
   `overrides`). `ACTION_REVIEW_QUEUE` (`"review_queue"`) sends the document to the
   review queue that `queue` names. `ACTION_RUN_FROM` (`"run_from"`) ends the run and
   runs the document again from `start_at` (one of `RUN_FROM_STARTS`:
-  `classification`, `extraction`, `assessment`, `policy_rule_validation`) under the
-  profile `profile`; `overrides` is reserved for settings changed for that run and
-  is refused by a save. An empty list means the document is not reviewed. A dump
+  `classification`, `extraction`, `assessment`, `policy_rule_validation`), under the
+  profile `profile`, with `overrides` (settings changed for that run, by dotted
+  key; see [Run overrides](#run-overrides--run_overridespy)), or both. An empty
+  list means the document is not reviewed. A dump
   leaves out the fields an action's type does not use, so a `review_queue` action
   is stored as `{type, queue}`.
 - `run_from_of(actions)` is the first `run_from` action, `None` when there is
@@ -1031,11 +1034,13 @@ in this order:
    3. the actions of the default outcome and of every routing rule: each action's
       `type` is `review_queue` or `run_from`, and an outcome holds at most one
       action. A `review_queue` action names a queue whose id has the queue-id form
-      and no `run_from` field. A `run_from` action names no queue and no overrides
-      (not supported yet), a `profile` in the configuration API's name form that is
-      not the profile being saved (`profile=`), and a `start_at` in
-      `RUN_FROM_STARTS` that is not the beginning in this profile's mode (Blueprint
-      mode starts again at `policy_rule_validation` only);
+      and no `run_from` field. A `run_from` action names no queue; a profile,
+      overrides or both; a `profile` in the configuration API's name form that is
+      not the profile being saved (`profile=`); a `start_at` in `RUN_FROM_STARTS`
+      that is not the beginning in this profile's mode (Blueprint mode starts again
+      at `policy_rule_validation` only); and overrides that
+      `run_overrides.override_problem` accepts for that start, with the
+      `model_choices` lookup when one is given;
    4. the reason of the default outcome and of every routing rule (below);
    5. each condition: the input is in the catalogue, it has a path exactly where the
       catalogue needs one, the aggregate fits the input, and the test parses
@@ -1058,7 +1063,13 @@ in this order:
       `routing_allowed_profiles` the configuration resolver gives (the caller's
       `allowedConfigVersions`), so a scoped caller cannot name a profile outside
       the scope for a run that has no caller. Each profile is looked up once per
-      save.
+      save;
+   9. with `model_choices` (`ModelChoices`), an override's model is one the stack
+      offers for that setting. `ConfigurationManager.routing_model_choices()`
+      reads the `enum` of the setting from the stack's `Schema` record, once per
+      save and only when an override names a model. Without it, or for a setting
+      the schema lists no models for, the model id is checked for its form and
+      refused when it reached end of life.
 
 It raises `ConfigurationValidationError` naming the table, the routing rule, and the
 input, the action or the reason placeholder. A refusal of a condition's test also sets
@@ -1095,6 +1106,47 @@ rerouted; a rejected or skipped review returns before the table is read.
 validation. `class_present` (`PATH_CLASS`, boolean) is true when a processed
 section has the class its path names; it is the condition for a package that lacks
 a document it should contain.
+
+### Run overrides — `run_overrides.py`
+
+A `run_from` action's `overrides` change settings for the run it asks for, and for
+no other run. `OVERRIDE_KEYS` is the allowlist, in pipeline order, as
+`OverrideKey(key, step, kind)` entries:
+
+| Keys | Step | Kind |
+|---|---|---|
+| `classification.combined.llm.{model,temperature,top_p,top_k,max_tokens}` | `classification` | model, number, count |
+| `extraction.{model,temperature,top_p,top_k}` | `extraction` | model, number |
+| `extraction.confidence.{model,temperature,top_p,top_k}` | `assessment` | model, number |
+| `summarization.{model,temperature,top_p,top_k,max_tokens}` | `summarization` | model, number, count |
+| `summarization.enabled` | `summarization` | flag |
+
+The keys are the field paths of `models.py`, and a test walks them through the
+models. Extraction has no `max_tokens` field, as it asks for the model's maximum.
+Assessment has no `enabled` field: `extraction.confidence.mode` switches it off.
+
+- `override_problem(overrides, start_at, *, model_choices=None)` is why the
+  overrides cannot apply to a run from `start_at`, or `""`. In order: a mapping of
+  at most `MAX_OVERRIDES` (20) keys; keys on the allowlist; a key's step at or
+  after `start_at`; a value of the kind's JSON type (text for a model, a number,
+  a whole number above 0, a boolean) that passes the configuration model's own
+  field (`model_validate({field: value})` on the model that holds it, so its
+  range and validators apply); a model id of at most 256 bytes that has not
+  reached end of life; and, with `model_choices`, a model the stack offers. The
+  save (`routing_validation`), the routing step and the workflow tracker's sender
+  ask it.
+- `apply_overrides(config, overrides)` is the configuration with the overrides at
+  their dotted keys, validated again as a whole `IDPConfig`. It checks the keys and
+  values first, raises `ConfigurationValidationError` naming the keys and not the
+  values, and returns `config` itself when there are none.
+- `get_config(..., overrides=...)` and `ConfigurationReader.get_merged_configuration`
+  apply them after the pinned profile and revision load, before prompt comments
+  are stripped, and log `event=config_overrides_applied` with the keys. The
+  classification, extraction, assessment and summarization Lambdas pass
+  `document.config_overrides`, which the queue processor sets from the run plan
+  (see [The run a routing rule asks for](../run_plan/README.md#the-run-a-routing-rule-asks-for)).
+- `schema_model_choices(schema, key)` is the `enum` the configuration schema lists
+  for a model setting, or `None`.
 
 ### The reason — `routing_reason.py`
 
