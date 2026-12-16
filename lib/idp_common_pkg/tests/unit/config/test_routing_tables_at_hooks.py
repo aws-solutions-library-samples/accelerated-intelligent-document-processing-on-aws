@@ -494,3 +494,62 @@ class TestHookResultWarnings:
         table = _hook_table(conditions=[_CONDITION_OF["hook_result"]])
 
         validate_routing(_config(table))
+
+
+class TestOverridesAtAHookStage:
+    """A ``run_from`` at a hook stage follows the overrides rules (an override
+    changes a step at or after ``start_at``) and the stage's start limits."""
+
+    def _table(self, stage, start_at, overrides, profile="careful"):
+        action = {"type": "run_from", "start_at": start_at, "overrides": overrides}
+        if profile:
+            action["profile"] = profile
+        return _hook_table(stage=stage, actions=[action])
+
+    def test_a_profile_and_overrides_are_accepted(self):
+        table = self._table(
+            "post_ocr", "classification", {"extraction.temperature": 0.2}
+        )
+
+        validate_routing(_config(table))
+
+    def test_overrides_alone_keep_the_profile(self):
+        table = self._table(
+            "post_classification",
+            "extraction",
+            {"extraction.temperature": 0.2},
+            profile="",
+        )
+
+        validate_routing(_config(table))
+
+    def test_an_override_of_a_step_before_the_start_is_refused(self):
+        overrides = {"classification.combined.llm.temperature": 0.1}
+        table = self._table("post_classification", "extraction", overrides)
+
+        message = _refused(_config(table))
+
+        assert "is a setting of classification, which comes before extraction" in (
+            message
+        )
+
+    def test_the_stage_still_limits_the_start(self):
+        table = self._table(
+            "post_ocr", "extraction", {"extraction.temperature": 0.2}, profile=""
+        )
+
+        message = _refused(_config(table))
+
+        assert "'extraction' needs the output of a step that has not run at" in message
+
+    def test_the_models_the_stack_offers_are_checked_for_a_hook_table(self):
+        overrides = {"extraction.model": "us.anthropic.claude-sonnet-4-6"}
+        config = _config(self._table("post_ocr", "classification", overrides))
+
+        with pytest.raises(ConfigurationValidationError) as raised:
+            validate_routing(config, model_choices=lambda key: ["some-other-model"])
+
+        assert "not a model this deployment offers" in str(raised.value)
+        validate_routing(
+            config, model_choices=lambda key: ["us.anthropic.claude-sonnet-4-6"]
+        )

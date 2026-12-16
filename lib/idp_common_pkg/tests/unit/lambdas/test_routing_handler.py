@@ -677,7 +677,7 @@ class TestAtAHookPoint:
             get_config=lambda **kwargs: cfg or _post_ocr_config(),
             create_document_service=lambda *a, **kw: documents,
             _REVIEW_STORE=review_env.store,
-            rerun_check=lambda document, manager: lambda start_at, profile: check,
+            rerun_check=lambda document, manager: lambda start_at, profile, _: check,
         ):
             return routing_index.handler(event, LAMBDA_CONTEXT), documents
 
@@ -778,3 +778,26 @@ class TestAtAHookPoint:
 
         with pytest.raises(RoutingTableError, match="and it cannot: gone"):
             self._call(review_env, _hook_event(document()), check="gone")
+
+    def test_the_request_carries_the_overrides_and_the_log_their_keys(
+        self, review_env, caplog
+    ):
+        caplog.set_level(logging.INFO)
+        cfg = _post_ocr_config()
+        action = cfg.routing.tables[1].rules[0].actions[0]
+        action.overrides = {"extraction.temperature": 0.35}
+
+        response, documents = self._call(review_env, _hook_event(document()), cfg=cfg)
+
+        assert response["rerun"]["overrides"] == {"extraction.temperature": 0.35}
+        ((_, attributes), _kwargs) = documents.update_review_attributes.call_args
+        assert attributes["RoutingRerun"]["routed_by"]["overrides"] == {
+            "extraction.temperature": 0.35
+        }
+        logged = next(
+            r.getMessage()
+            for r in caplog.records
+            if r.getMessage().startswith("Response")
+        )
+        assert '"overrides": ["extraction.temperature"]' in logged
+        assert "0.35" not in logged

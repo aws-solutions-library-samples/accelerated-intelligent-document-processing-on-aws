@@ -218,7 +218,9 @@ def _handle_at_hook(event, context):
             )
         except Exception as e:
             logger.warning(f"Failed to add Lambda metering for routing: {str(e)}")
-        request = request_for(decision.start_at, decision.profile, execution_arn)
+        request = request_for(
+            decision.start_at, decision.profile, execution_arn, decision.overrides
+        )
         store_record(
             documents,
             document.input_key,
@@ -231,5 +233,5 @@ def _handle_at_hook(event, context):
         response["document"] = document.serialize_document(
             working_bucket, "routing", logger
         )
-    logger.info(f"Response: {json.dumps(response, default=str)}")
+    logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
     return response

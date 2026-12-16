@@ -1119,9 +1119,13 @@ def _done_at_hook(
     rule_id: str = "",
     start_at: str = "",
     profile: str = "",
+    overrides: Optional[Dict[str, Any]] = None,
     routed_by: Optional[RoutedBy] = None,
 ) -> RoutingDecision:
     rerun = f" start_at={start_at} profile={profile}" if decision == RERUN else ""
+    if decision == RERUN and overrides:
+        # The keys only: the values stay in the record and the request.
+        rerun += f" overrides={','.join(sorted(overrides))}"
     logger.info(
         "event=routing_decision stage=%s table=%s decision=%s reason=%s rule=%s%s",
         stage,
@@ -1141,10 +1145,69 @@ def _done_at_hook(
         rule_id=rule_id,
         start_at=start_at,
         profile=profile,
+        overrides=dict(overrides or {}),
         stage=stage,
         table_id=table_id,
         routed_by=routed_by,
     )
+
+
+def _hook_evaluation_failure(
+    table: RoutingTable, stage: str, error: Exception
+) -> Exception:
+    """What a table at a hook point that could not be evaluated raises.
+
+    ``RoutingTableError``, which stops the document, naming the kind of error and,
+    when the table's engine could not answer (``EngineError``), the engine and the
+    reason: such a failure is logged with ``cause=engine`` and counted in
+    ``RoutingEngineErrors``, as at the Review Routing step. An engine that could not
+    be called (``kie`` ``INVOKE_FAILED``) raises ``TransientError`` instead, so the
+    dispatcher or the state tries again before the document stops. No message of
+    the error is logged or kept: an engine's can quote a value the table read.
+    """
+    if isinstance(error, EngineError):
+        logger.error(
+            "event=routing_table_evaluation_failed cause=engine stage=%s table=%s "
+            "engine=%s code=%s",
+            stage,
+            table.id,
+            error.engine,
+            error.code,
+        )
+        _metric(
+            "RoutingEngineErrors",
+            [
+                {"Name": "Engine", "Value": error.engine},
+                {"Name": "Code", "Value": error.code},
+            ],
+        )
+        if error.code == _ENGINE_INVOKE_FAILED:
+            from idp_common.utils.transient_errors import TransientError
+
+            return TransientError(
+                RuntimeError(f"the {error.engine} engine could not be called"),
+                where=f"routing table '{table.id}' at {stage}",
+            )
+        return RoutingTableError(
+            f"Routing table '{table.id}' at {stage} could not be evaluated (the "
+            f"{error.engine} engine could not answer: {error.code})"
+        )
+    # The type only: the message can quote a value the table read.
+    logger.error(
+        "event=routing_table_evaluation_failed stage=%s table=%s error=%s",
+        stage,
+        table.id,
+        type(error).__name__,
+    )
+    return RoutingTableError(
+        f"Routing table '{table.id}' at {stage} could not be evaluated "
+        f"({type(error).__name__})"
+    )
+
+
+#: ``decision_tables.kie.CODE_INVOKE_FAILED`` (not imported: this module does not
+#: load the engine's client code).
+_ENGINE_INVOKE_FAILED = "INVOKE_FAILED"
 
 
 def decide_at_hook(
@@ -1181,9 +1244,10 @@ def decide_at_hook(
        id), the run continues (``no_table``).
     3. On a ``routing_rerun`` run and on the run after a review, ``run_from``
        outcomes are skipped (``without_run_from``): one run again per chain.
-    4. The tables are evaluated in turn. The first whose outcome is ``run_from``
-       decides: ``rerun_check`` is asked, a live review an earlier run left
-       behind is withdrawn, and the answer carries the routing record
+    4. The tables are evaluated in turn, each with its own engine. The first
+       whose outcome is ``run_from`` decides: ``rerun_check`` is asked with its
+       step, profile and overrides, a live review an earlier run left behind is
+       withdrawn, and the answer carries the overrides and the routing record
        (``RoutedBy``). When none does, the run continues.
 
     Raises:
@@ -1234,17 +1298,7 @@ def decide_at_hook(
             ).values
             result = evaluate_table(evaluated, values)
         except Exception as error:  # noqa: BLE001 — fails closed, below
-            # The type only: the message can quote a value the table read.
-            logger.error(
-                "event=routing_table_evaluation_failed stage=%s table=%s error=%s",
-                stage,
-                table.id,
-                type(error).__name__,
-            )
-            raise RoutingTableError(
-                f"Routing table '{table.id}' at {stage} could not be evaluated "
-                f"({type(error).__name__})"
-            ) from None
+            raise _hook_evaluation_failure(table, stage, error) from None
         rule = _rule(evaluated, result.matched_rule_id)
         rule_id = rule.id if rule is not None else ""
         reason = REASON_RULE if rule is not None else REASON_DEFAULT_OUTCOME
@@ -1260,21 +1314,28 @@ def decide_at_hook(
             continue
         start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
         target = str(result.outputs.get(OUTPUT_PROFILE) or "")
-        refusal = _rerun_refusal(rerun_check, start_at, target)
+        try:
+            overrides = overrides_of(result.outputs.get(OUTPUT_OVERRIDES))
+        except ValueError as error:
+            raise _hook_evaluation_failure(table, stage, error) from None
+        refusal = _rerun_refusal(rerun_check, start_at, target, overrides)
         if refusal:
             logger.error(
                 "event=routing_table_rerun_refused stage=%s table=%s rule=%s "
-                "start_at=%s profile=%s",
+                "start_at=%s profile=%s overrides=%s",
                 stage,
                 table.id,
                 rule_id or "-",
                 start_at,
-                target,
+                target or "-",
+                ",".join(sorted(overrides)) or "-",
             )
+            under = f"under the profile '{target}'" if target else "under its profile"
             raise RoutingTableError(
                 f"Routing table '{table.id}' at {stage} runs the document again "
-                f"from {start_at or '-'} under the profile '{target}', and it "
-                f"cannot: {refusal}"
+                f"from {start_at or '-'} {under}"
+                f"{' with overrides' if overrides else ''}, and it cannot: "
+                f"{refusal}"
             )
         if (
             item is not None
@@ -1299,7 +1360,8 @@ def decide_at_hook(
             inputs=_bounded_inputs(values, used),
             evaluated_at=_iso(now),
             start_at=start_at,
-            to_profile=target,
+            to_profile=target or None,
+            overrides=overrides or None,
             stage=stage,
         )
         return _done_at_hook(
@@ -1310,6 +1372,7 @@ def decide_at_hook(
             rule_id=rule_id,
             start_at=start_at,
             profile=target,
+            overrides=overrides,
             routed_by=routed_by,
         )
     return _done_at_hook(

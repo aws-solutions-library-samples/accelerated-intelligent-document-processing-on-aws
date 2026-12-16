@@ -127,7 +127,7 @@ def _scorer(value=SECRET, **more):
 def _at_hook(config, *, stage="post_ocr", table_id="ocr-quality", **kwargs):
     kwargs.setdefault("hook_results", _scorer())
     kwargs.setdefault("run_plan", PLAN)
-    kwargs.setdefault("rerun_check", lambda start_at, profile: "")
+    kwargs.setdefault("rerun_check", lambda start_at, profile, overrides: "")
     return decide_at_hook(
         kwargs.pop("document", None) or _document(),
         config,
@@ -223,7 +223,8 @@ class TestTheValueStaysOut:
 
 class TestFailsClosed:
     def test_a_refused_run_from_stops_the_document_with_the_reason(self):
-        check = lambda start_at, profile: "The profile careful does not exist."  # noqa: E731
+        def check(start_at, profile, overrides):
+            return "The profile careful does not exist."
 
         with pytest.raises(RoutingTableError) as raised:
             _at_hook(_config(_quality_table()), rerun_check=check)
@@ -244,7 +245,7 @@ class TestFailsClosed:
     def test_a_check_that_fails_for_a_moment_is_raised_as_it_is(self):
         """The handler re-raises a transient cause, so the dispatcher tries again."""
 
-        def check(start_at, profile):
+        def check(start_at, profile, overrides):
             raise TimeoutError("read timed out")
 
         with pytest.raises(TimeoutError):
@@ -556,3 +557,168 @@ def test_an_empty_default_outcome_is_no_action_at_a_hook():
     table.default_outcome = RoutingDefaultOutcome()
 
     assert _at_hook(_config(table)).decision == "continue"
+
+
+def _overrides_table(profile="careful", **over):
+    action = RoutingAction(
+        type="run_from",
+        start_at="classification",
+        profile=profile,
+        overrides={"extraction.temperature": 0.25},
+    )
+    return _quality_table(actions=[action], **over)
+
+
+class TestOverrides:
+    """A table at a hook point runs the document again with overrides, as the
+    Review Routing step does: the check, the decision and the record carry them."""
+
+    def test_the_rerun_carries_the_overrides(self, caplog):
+        caplog.set_level(logging.INFO, logger=routing_step.__name__)
+        asked = []
+
+        decision = _at_hook(
+            _config(_overrides_table()),
+            rerun_check=lambda *args: asked.append(args) or "",
+        )
+
+        assert asked == [
+            ("classification", "careful", {"extraction.temperature": 0.25})
+        ]
+        assert decision.overrides == {"extraction.temperature": 0.25}
+        assert decision.routed_by.overrides == {"extraction.temperature": 0.25}
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "routing_decision" in r.getMessage()
+        )
+        # The keys are logged; the values stay in the record.
+        assert line.endswith("overrides=extraction.temperature")
+        assert "0.25" not in line
+
+    def test_overrides_alone_keep_the_documents_profile(self):
+        decision = _at_hook(_config(_overrides_table(profile="")))
+
+        assert (decision.decision, decision.profile) == ("rerun", "")
+        assert decision.routed_by.to_profile is None
+
+    def test_a_refusal_says_the_run_keeps_its_profile(self):
+        with pytest.raises(RoutingTableError) as raised:
+            _at_hook(
+                _config(_overrides_table(profile="")),
+                rerun_check=lambda *args: "The override does not apply.",
+            )
+
+        assert str(raised.value) == (
+            "Routing table 'ocr-quality' at post_ocr runs the document again from "
+            "classification under its profile with overrides, and it cannot: The "
+            "override does not apply."
+        )
+
+
+def _kie_answer(outcome="run_from", start_at="classification", profile="careful"):
+    """What the kie engine answers for the table's model, its first rule matched."""
+    matched = ["rule_1"] if outcome == "run_from" else []
+    result = {"outcome": outcome, "queue": "", "reason": ""}
+    result.update(
+        start_at=start_at if outcome == "run_from" else "",
+        profile=profile if outcome == "run_from" else "",
+    )
+    return {
+        "ok": True,
+        "decisions": [
+            {
+                "id": "decision",
+                "name": "decision",
+                "status": "SUCCEEDED",
+                "result": result,
+            }
+        ],
+        "trace": [
+            {
+                "kind": "decision_table",
+                "node": "decision",
+                "matchedRules": matched,
+                "selectedRules": matched,
+            }
+        ],
+        "messages": [],
+    }
+
+
+class TestOnTheKieEngine:
+    """A table at a hook point runs in the Review Routing function, so
+    ``engine: kie`` evaluates it as it evaluates the Review Routing step's table.
+    An engine that could not answer stops the document, counted as at the step,
+    and one that could not be called is tried again."""
+
+    def _engine(self, monkeypatch, answer):
+        from idp_common.decision_tables.engine import ENGINES
+        from idp_common.decision_tables.kie import KieEngine
+
+        requests = []
+
+        def invoke(request):
+            requests.append(request)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setitem(ENGINES, "kie", KieEngine(invoke=invoke))
+        return requests
+
+    def test_the_engine_decides_the_rerun(self, monkeypatch):
+        requests = self._engine(monkeypatch, _kie_answer())
+
+        decision = _at_hook(_config(_quality_table(engine="kie")))
+
+        assert (decision.decision, decision.rule_id, decision.profile) == (
+            "rerun",
+            "low-quality-scan",
+            "careful",
+        )
+        # The hook's value went to the engine, and nowhere else.
+        [request] = requests
+        assert SECRET in str(request["context"])
+
+    def test_the_engine_lets_the_run_continue(self, monkeypatch):
+        self._engine(monkeypatch, _kie_answer(outcome="no_review"))
+
+        decision = _at_hook(_config(_quality_table(engine="kie")))
+
+        assert (decision.decision, decision.reason) == ("continue", "default_outcome")
+
+    def test_an_engine_that_cannot_answer_stops_the_document(
+        self, monkeypatch, caplog, metrics
+    ):
+        failed = _kie_answer()
+        failed["decisions"][0]["status"] = "FAILED"
+        failed["decisions"][0]["messages"] = [{"text": f"cannot compare {SECRET}"}]
+        self._engine(monkeypatch, failed)
+        caplog.set_level(logging.DEBUG)
+
+        with pytest.raises(RoutingTableError) as raised:
+            _at_hook(_config(_quality_table(engine="kie")))
+
+        assert str(raised.value) == (
+            "Routing table 'ocr-quality' at post_ocr could not be evaluated (the kie "
+            "engine could not answer: EVALUATION_FAILED)"
+        )
+        assert (
+            "RoutingEngineErrors",
+            [
+                {"Name": "Engine", "Value": "kie"},
+                {"Name": "Code", "Value": "EVALUATION_FAILED"},
+            ],
+        ) in metrics
+        assert "cause=engine" in caplog.text
+        # The engine's message quoted the value; it is neither logged nor kept.
+        assert SECRET not in caplog.text and SECRET not in str(raised.value)
+
+    def test_an_engine_that_cannot_be_called_is_tried_again(self, monkeypatch):
+        from idp_common.utils.transient_errors import TransientError
+
+        self._engine(monkeypatch, ConnectionError("engine unreachable"))
+
+        with pytest.raises(TransientError, match="the kie engine could not be called"):
+            _at_hook(_config(_quality_table(engine="kie")))

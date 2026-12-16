@@ -1367,8 +1367,11 @@ event=routing_decision stage=post_ocr table=ocr-quality decision=rerun reason=ru
 Its `reason` is `rule`, `default_outcome`, `test_studio`, or `no_table` when the
 revision the document is processed with has no table on with that id. A table that
 can't be evaluated logs `event=routing_table_evaluation_failed` with the kind of
-error, and one whose `run_from` the document can't follow logs
-`event=routing_table_rerun_refused`. The document then ends as `FAILED`, and the
+error. When its engine couldn't answer, the line says `cause=engine` with the
+engine and the reason, and `RoutingEngineErrors` counts it, as at the Review
+Routing step. An engine that couldn't be called is tried again before the document
+stops. A table whose `run_from` the document can't follow logs
+`event=routing_table_rerun_refused`, with the keys of its overrides. The document then ends as `FAILED`, and the
 execution history names the table and the reason. The pipeline hooks dispatcher
 records the table's decision in the point's `$.HookResults` entry, with no value the
 table read.

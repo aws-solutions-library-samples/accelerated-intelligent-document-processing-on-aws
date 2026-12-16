@@ -592,7 +592,7 @@ class TestAPoorScanAfterOcr:
         monkeypatch.setattr(
             handler,
             "rerun_check",
-            lambda document, manager: lambda start_at, profile: "",
+            lambda document, manager: lambda start_at, profile, _: "",
         )
         return handler, documents
 

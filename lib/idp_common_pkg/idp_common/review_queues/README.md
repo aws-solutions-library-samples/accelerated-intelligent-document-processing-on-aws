@@ -507,7 +507,12 @@ it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
 It fails closed: an evaluation error, a stored `review_queue` outcome and a
 `rerun_check` refusal raise `RoutingTableError`, whose message names the table, the
 stage and the kind of error, and no value the table read (it reaches the execution
-history). A check that raises for a transient cause is re-raised as it is, so the
+history). A table whose engine could not answer (`EngineError`) is logged with
+`cause=engine` and counted in `RoutingEngineErrors`, as at the Review Routing step,
+and one whose engine could not be called (`kie` `INVOKE_FAILED`) raises
+`TransientError` instead, so the dispatcher or the state tries again. A `run_from`
+carries its overrides: `rerun_check` gets them, and the decision and the routed-by
+record keep them, as `decide` does. A check that raises for a transient cause is re-raised as it is, so the
 dispatcher tries again. Hook-stage decisions are logged as `event=routing_decision
 stage=… table=… decision=… reason=… rule=…` and counted in `RoutingDecisions` with
 the dimensions `Decision` and `Stage`. It does not read the Review Routing switch,
