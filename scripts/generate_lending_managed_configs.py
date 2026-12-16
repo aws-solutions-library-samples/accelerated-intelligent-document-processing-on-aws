@@ -79,12 +79,16 @@ def render(name: str, preset_text: str) -> str:
     mode, description, notes = PROFILES[name]
     if preset_text.count(PRESET_MODE_LINE) != 1:
         raise ValueError(f"{PRESET} must set {PRESET_MODE_LINE.strip()!r} exactly once")
+    if any(line.startswith("description:") for line in preset_text.splitlines()):
+        raise ValueError(f"{PRESET} has a description; it would override the profile's")
     lines = preset_text.splitlines(keepends=True)
     notes_lines = [
         i for i, line in enumerate(lines) if line.startswith(PRESET_NOTES_PREFIX)
     ]
     if len(notes_lines) != 1:
         raise ValueError(f"{PRESET} must have exactly one top-level notes line")
+    if not lines[notes_lines[0]].rstrip().split(":", 1)[1].strip().startswith('"'):
+        raise ValueError(f"{PRESET} notes must be one double-quoted line")
     lines[notes_lines[0]] = f"notes: {_quoted(notes)}\n"
     body = "".join(lines).replace(PRESET_MODE_LINE, mode, 1)
     # The licence header stays first, as in every other file.

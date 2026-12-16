@@ -100,7 +100,7 @@ Configuration profiles fall into two categories, indicated by a **Type** badge i
 
 | Type | Badge | Description |
 |------|-------|-------------|
-| **Managed** | 🔵 Blue | Stack-deployed profiles that ship with the solution (e.g., `fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`). Each corresponds to a pre-deployed test set. |
+| **Managed** | 🔵 Blue | Stack-deployed profiles that ship with the solution (e.g., `fake-w2`, `docsplit`, `ocr-benchmark`, `realkie-fcc-verified`, which each correspond to a pre-deployed test set, and `lending-package-pipeline`, `lending-package-bda` and `lending-package-textract-insights`, which process the lending package sample in each mode). |
 | **Custom** | ⚪ Grey | User-created profiles — fully editable and under your control. |
 
 **Managed profiles** have special protections:

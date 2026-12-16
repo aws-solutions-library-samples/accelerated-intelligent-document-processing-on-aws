@@ -66,3 +66,18 @@ def test_a_stale_file_is_reported(tmp_path, monkeypatch):
     assert gen.main(["--check"]) == 1
     assert gen.main([]) == 0
     assert gen.main(["--check"]) == 0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "preset",
+    [
+        "use_aws_blueprints: false\nnotes: >-\n  folded\n",
+        'use_aws_blueprints: false\nnotes: "x"\ndescription: "y"\n',
+        'notes: "x"\n',
+    ],
+    ids=["block-scalar-notes", "preset-description", "no-mode-line"],
+)
+def test_a_preset_the_generator_cannot_rewrite_safely_is_refused(preset):
+    with pytest.raises(ValueError):
+        gen.render("lending-package-bda", preset)
