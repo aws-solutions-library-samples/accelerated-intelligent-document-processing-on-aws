@@ -309,6 +309,7 @@ class TestTheAttribute:
             "sections",
             "reviewed",
             "cycle_id",
+            "overrides",
         }
 
     def test_an_oversized_plan_cannot_be_encoded(self):
@@ -391,6 +392,65 @@ print(
     )
 )
 """
+
+
+_ESCALATION = {
+    "extraction.model": "us.anthropic.claude-sonnet-4-6",
+    "extraction.temperature": 0.25,
+    "summarization.enabled": False,
+    "summarization.max_tokens": 2048,
+}
+
+
+class TestOverrides:
+    """The settings a routing rule changed for the run it asks for."""
+
+    def test_a_routing_rerun_plan_carries_them(self):
+        plan = RunPlan(kind="routing_rerun", start="extraction", overrides=_ESCALATION)
+
+        assert decode(encode(plan)) == plan
+        assert decode(encode(plan)).overrides == _ESCALATION
+
+    def test_a_plan_without_them_encodes_as_before(self):
+        """A queue processor of the release before reads the plan it always did."""
+        plan = RunPlan(kind="routing_rerun", start="extraction")
+
+        assert "overrides" not in json.loads(encode(plan))
+        assert decode(encode(plan)).overrides == {}
+
+    def test_they_encode_in_key_order(self):
+        reordered = dict(reversed(list(_ESCALATION.items())))
+
+        assert encode(
+            RunPlan(kind="routing_rerun", start="extraction", overrides=_ESCALATION)
+        ) == encode(
+            RunPlan(kind="routing_rerun", start="extraction", overrides=reordered)
+        )
+
+    @pytest.mark.parametrize("kind", ["reprocess", "review_completed", "new_upload"])
+    def test_only_a_routing_rerun_carries_them(self, kind):
+        start = {"new_upload": "beginning", "review_completed": "extraction"}.get(
+            kind, "extraction"
+        )
+
+        with pytest.raises(ValidationError, match="only a routing_rerun run carries"):
+            RunPlan(kind=kind, start=start, overrides=_ESCALATION)
+
+    @pytest.mark.parametrize(
+        ("overrides", "message"),
+        [
+            ({f"extraction.k{n}": 1 for n in range(21)}, "at most 20 overrides"),
+            ({"Extraction.Model": "m"}, "is not a setting key"),
+            ({"model": "m"}, "is not a setting key"),
+            ({"extraction.model": ["m"]}, "is not a number, true or false, or a text"),
+            ({"extraction.model": None}, "is not a number, true or false, or a text"),
+            ({"extraction.model": "m" * 257}, "of at most 256 bytes"),
+            ({"extraction.top_p": float("inf")}, "is not a number"),
+        ],
+    )
+    def test_their_form_is_checked(self, overrides, message):
+        with pytest.raises(ValidationError, match=message):
+            RunPlan(kind="routing_rerun", start="extraction", overrides=overrides)
 
 
 def test_the_plan_modules_load_only_pydantic_and_the_standard_library():

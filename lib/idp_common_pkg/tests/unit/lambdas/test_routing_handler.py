@@ -427,7 +427,7 @@ class TestARerun:
                 {"runPlan": PLAN},
                 cfg=_rescan_config(),
                 create_document_service=lambda *a, **kw: documents,
-                rerun_check=lambda document, manager: lambda start_at, profile: "",
+                rerun_check=lambda document, manager: lambda start_at, profile, _: "",
             )
         return response, documents
 
@@ -491,7 +491,7 @@ class TestARerun:
                 {"runPlan": PLAN},
                 cfg=_rescan_config(),
                 create_document_service=lambda *a, **kw: documents,
-                rerun_check=lambda document, manager: lambda start_at, profile: "",
+                rerun_check=lambda document, manager: lambda start_at, profile, _: "",
             )
 
     def test_the_profile_check_reads_the_configuration_only_when_asked(
@@ -507,7 +507,9 @@ class TestARerun:
         monkeypatch.setattr(
             routing_index,
             "rerun_check",
-            lambda document, manager: lambda start_at, profile: f"{start_at}>{profile}",
+            lambda document, manager: (
+                lambda start_at, profile, overrides: f"{start_at}>{profile}>{overrides}"
+            ),
         )
 
         def decide(doc, cfg, **kwargs):
@@ -518,8 +520,69 @@ class TestARerun:
         (kwargs,) = calls
         assert built == []
 
-        assert kwargs["rerun_check"]("extraction", "careful") == "extraction>careful"
+        assert (
+            kwargs["rerun_check"]("extraction", "careful") == "extraction>careful>None"
+        )
         assert built == [1]
+
+
+#: The larger model a routing rule escalates extraction to.
+_LARGE_MODEL = "us.anthropic.claude-sonnet-4-6"
+
+
+def _escalation_config():
+    """A profile whose routing rule extracts again on a larger model."""
+    config = _rescan_config()
+    action = config.routing.tables[0].rules[0].actions[0]
+    action.profile = ""
+    action.overrides = {"extraction.model": _LARGE_MODEL, "extraction.top_k": 3}
+    return config
+
+
+class TestARerunWithOverrides:
+    """The overrides travel in the answer, and the log names their keys only."""
+
+    @pytest.fixture(autouse=True)
+    def no_configuration_table(self, monkeypatch):
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+
+    def test_the_answer_carries_them_and_the_log_does_not(self, review_env, caplog):
+        documents = MagicMock()
+        doc = document(
+            section(
+                review_env,
+                "1",
+                result={"inference_result": {"Vendor": _READ_VALUE, "Total": 100}},
+            )
+        )
+        checked = []
+
+        with caplog.at_level(logging.INFO):
+            response, _ = _run(
+                review_env,
+                doc,
+                {"runPlan": PLAN},
+                cfg=_escalation_config(),
+                create_document_service=lambda *a, **kw: documents,
+                rerun_check=lambda document, manager: (
+                    lambda *args: checked.append(args) or ""
+                ),
+            )
+
+        overrides = {"extraction.model": _LARGE_MODEL, "extraction.top_k": 3}
+        assert response["rerun"]["overrides"] == overrides
+        assert response["rerun"]["profile"] == ""
+        assert checked == [("extraction", "", overrides)]
+        logged = [record.getMessage() for record in caplog.records]
+        (answer,) = [m for m in logged if m.startswith("Response: ")]
+        assert '"overrides": ["extraction.model", "extraction.top_k"]' in answer
+        assert not [m for m in logged if _LARGE_MODEL in m]
+        # The routing record on the row holds them too, for the history entry.
+        ((_, attributes), _kwargs) = documents.update_review_attributes.call_args
+        assert attributes["RoutingRerun"]["routed_by"]["overrides"] == overrides
 
 
 class _nothing:

@@ -5,13 +5,15 @@
 
 The Review Routing step answers ``rerun`` when the outcome that applies is a
 ``run_from`` action: run the document again from a step, under another
-configuration profile. The state machine ends the run there, the way a review
-hold ends it, and puts what the tracker needs to queue the next run in the
-execution output under ``rerun`` (:class:`RerunRequest`): the step, the profile,
-the run kind, the resubmit token and where the routing record is. The workflow
-tracker reads it when the run has ended and queues the run that follows
-(:class:`RoutingRerunSender`), after its own write of the tracking row, so
-nothing the old run writes can overwrite the queued document.
+configuration profile, with settings overridden (``config.run_overrides``), or
+both. The state machine ends the run there, the way a review hold ends it, and
+puts what the tracker needs to queue the next run in the execution output under
+``rerun`` (:class:`RerunRequest`): the step, the profile, the overrides, the run
+kind, the resubmit token and where the routing record is. The overrides are
+model ids and numbers, which are not personal data; logs name their keys only.
+The workflow tracker reads it when the run has ended and queues the run that
+follows (:class:`RoutingRerunSender`), after its own write of the tracking row,
+so nothing the old run writes can overwrite the queued document.
 
 The routing record (``review_queues.models.RoutedBy``) holds the values the
 routing rule read, which can be extracted values. It never travels through the
@@ -23,8 +25,11 @@ left behind and removes it from the row.
 The run that follows has the kind ``routing_rerun``. It keeps the document's id,
 input key and tracking row, the output of the steps before its start (OCR
 always) and the document's metering, which the queue processor carries into the
-run's baseline. The run left behind gets the document history entry
-``rerun_by_routing``.
+run's baseline. Without a profile it keeps the profile and revision it was
+pinned to. Its plan carries the overrides, which the queue processor puts on the
+document for that run only, and the tracking row records them
+(``ConfigOverrides``). The run left behind gets the document history entry
+``rerun_by_routing``, with the overrides.
 
 Both halves ask :func:`rerun_check` whether the document can run again there:
 the routing step before it ends the run, and the sender before it queues the
@@ -36,7 +41,13 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Literal, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
 from .eligibility import Eligibility, EligibilityContext, ReprocessRequest, check
 from .mode import ProcessingMode, resolve_processing_mode
@@ -48,6 +59,8 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "HISTORY_EVENT",
     "OUTPUT_KEY",
+    "OVERRIDES_REFUSED",
+    "PLAN_REFUSED",
     "RECORD_ATTRIBUTE",
     "RerunRefused",
     "RerunRequest",
@@ -72,6 +85,10 @@ _CONFIG_SOURCE = "explicit-request"
 #: The tracking-row attribute that holds the routing record until the run that
 #: follows is queued: ``{"token": <resubmit token>, "routed_by": {...}}``.
 RECORD_ATTRIBUTE = "RoutingRerun"
+#: Refusal codes of the sender's own checks (``RerunRefused.code``): overrides
+#: that do not apply to the run, and a plan that cannot be built or sent.
+OVERRIDES_REFUSED = "OVERRIDES_REFUSED"
+PLAN_REFUSED = "PLAN_REFUSED"
 
 
 class RerunRefused(Exception):
@@ -93,7 +110,11 @@ class RerunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     start_at: str
-    profile: str
+    #: The profile to run under; ``""`` keeps the document's profile and revision.
+    profile: str = ""
+    #: Settings changed for the run that follows, by dotted key. Left out of the
+    #: block while empty, so a request without them is written as before.
+    overrides: Dict[str, Any] = Field(default_factory=dict)
     run_kind: Literal["routing_rerun"] = RunKind.ROUTING_RERUN.value
     #: The resubmit token the queue processor names the next execution after
     #: (:func:`rerun_token`).
@@ -101,11 +122,36 @@ class RerunRequest(BaseModel):
     #: Where the routing record is: the tracking-row attribute.
     record: str = RECORD_ATTRIBUTE
 
+    @model_serializer(mode="wrap")
+    def _omit_empty_overrides(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and not data.get("overrides"):
+            data.pop("overrides", None)
+        return data
 
-def request_for(start_at: str, profile: str, execution_arn: str) -> RerunRequest:
+    def describe(self) -> str:
+        """Where and how the document runs again, for a message: the start, the
+        profile, and the override keys without their values."""
+        parts = [f"from {self.start_at}"]
+        if self.profile:
+            parts.append(f"under the profile '{self.profile}'")
+        if self.overrides:
+            parts.append(f"with overrides of {', '.join(sorted(self.overrides))}")
+        return " ".join(parts)
+
+
+def request_for(
+    start_at: str,
+    profile: str,
+    execution_arn: str,
+    overrides: Optional[Mapping[str, Any]] = None,
+) -> RerunRequest:
     """The request the routing step of ``execution_arn`` puts in the output."""
     return RerunRequest(
-        start_at=start_at, profile=profile, token=rerun_token(execution_arn)
+        start_at=start_at,
+        profile=profile,
+        overrides=dict(overrides or {}),
+        token=rerun_token(execution_arn),
     )
 
 
@@ -202,14 +248,24 @@ def _context(document: Any, manager: Any) -> EligibilityContext:
     )
 
 
+def _keeps_its_profile(document: Any, profile: str) -> bool:
+    """Whether the run stays under the document's profile: none is named, or the
+    one named is the document's."""
+    return not profile or profile == getattr(document, "config_version", None)
+
+
 def _eligibility(
     document: Any, start_at: str, profile: str, context: EligibilityContext
 ) -> Eligibility:
+    """The reprocess eligibility answer for the run. A run that keeps its profile
+    is checked at the revision the document is pinned to, which it keeps."""
+    keeps = _keeps_its_profile(document, profile)
     answer = check(
         ReprocessRequest(
             object_key=document.input_key,
             start=start_at,
-            version=profile,
+            version=None if keeps else profile,
+            revision=getattr(document, "config_revision", None) if keeps else None,
             kind=RunKind.ROUTING_RERUN,
         ),
         context,
@@ -231,23 +287,41 @@ def _eligibility(
     return answer
 
 
-def rerun_check(document: Any, manager: Any) -> Callable[[str, str], str]:
-    """``check(start_at, profile)`` for one document: why it cannot run again
-    from ``start_at`` under ``profile``, or ``""`` when it can.
+def _overrides_refusal(overrides: Mapping[str, Any], start_at: str) -> str:
+    """Why the overrides cannot be applied to a run from ``start_at``, as a
+    sentence; ``""`` when they can (``config.run_overrides.override_problem``)."""
+    if not overrides:
+        return ""
+    from idp_common.config.run_overrides import override_problem
+
+    problem = override_problem(overrides, start_at)
+    return f"{problem[:1].upper()}{problem[1:]}." if problem else ""
+
+
+def rerun_check(document: Any, manager: Any) -> Callable[..., str]:
+    """``check(start_at, profile, overrides)`` for one document: why it cannot run
+    again from ``start_at`` under ``profile`` with ``overrides``, or ``""`` when it
+    can.
 
     The reprocess eligibility rules of a later start under another profile
     (``eligibility.check`` with the kind ``routing_rerun``): the outputs the
     start reads are there, and the profile, at its published revision, can be
-    read, processes in the document's mode and has no preprocessing hook. A start
-    that would be the beginning in the document's mode is refused too.
+    read, processes in the document's mode and has no preprocessing hook. With no
+    profile, or the document's own, the run keeps its pinned revision. A start
+    that would be the beginning in the document's mode is refused too, and so are
+    overrides a save would refuse.
 
     ``manager`` is a ``ConfigurationManager``.
     """
     context = _context(document, manager)
 
-    def answer(start_at: str, profile: str) -> str:
+    def answer(
+        start_at: str, profile: str, overrides: Optional[Mapping[str, Any]] = None
+    ) -> str:
         found = _eligibility(document, start_at, profile, context)
-        return "" if found.ok else found.message
+        if not found.ok:
+            return found.message
+        return _overrides_refusal(overrides or {}, found.start)
 
     return answer
 
@@ -319,19 +393,25 @@ class RoutingRerunSender:
         """Queue the run, record it, and return the message id.
 
         In this order: the tracking row and the routing record the routing step
-        left on it are read; the request is checked again; the plan is built; the
-        outputs of the start step and later are cleared and the row written under
-        the new profile; the message is sent; the run left behind records
-        ``rerun_by_routing`` with the routing record (``run_id`` and ``at_ms``
-        are that run's, so a repeat writes the same entry); the record is removed
-        from the row.
+        left on it are read; the request is checked again, its overrides
+        included; the plan is built, carrying the overrides; the outputs of the
+        start step and later are cleared and the row written under the profile,
+        with the overrides (``ConfigOverrides``); the message is sent; the run
+        left behind records ``rerun_by_routing`` with the routing record and the
+        overrides (``run_id`` and ``at_ms`` are that run's, so a repeat writes the
+        same entry); the record is removed from the row.
+
+        A request with no profile, or the document's own, keeps the profile, the
+        revision it is pinned to and where they came from. One with another
+        profile runs under that profile's published revision.
 
         The token is the one ``execution_arn`` gives, which the routing step
         put in the request.
 
         Raises:
-            RerunRefused: the document cannot run again there now. Nothing was
-                changed but the record's removal.
+            RerunRefused: the document cannot run again there now, or the plan
+                cannot carry what the request asks for. Nothing was changed but
+                the record's removal.
             LookupError: the document has no tracking row.
         """
         from idp_common.utils.execution_names import RESUBMIT_TOKEN_ATTRIBUTE
@@ -346,17 +426,29 @@ class RoutingRerunSender:
             raise LookupError(f"{object_key} has no tracking row to run again")
         routed_by = read_record(self._documents, object_key, token)
         from_profile = getattr(document, "config_version", None)
+        keeps = _keeps_its_profile(document, request.profile)
         context = _context(document, self._manager)
         answer = _eligibility(document, request.start_at, request.profile, context)
         if not answer.ok:
             self._drop_record(object_key)
             raise RerunRefused(answer.code, answer.message)
-        plan = RunPlan(
-            kind=RunKind.ROUTING_RERUN,
-            start=answer.start,
-            sections=list(answer.sections),
-        )
-        encode(plan)
+        refusal = _overrides_refusal(request.overrides, answer.start)
+        if refusal:
+            self._drop_record(object_key)
+            raise RerunRefused(OVERRIDES_REFUSED, refusal)
+        try:
+            plan = RunPlan(
+                kind=RunKind.ROUTING_RERUN,
+                start=answer.start,
+                sections=list(answer.sections),
+                overrides=dict(request.overrides),
+            )
+            encode(plan)
+        except ValueError as error:
+            # Too many sections and overrides for one message, or a value the
+            # plan does not carry.
+            self._drop_record(object_key)
+            raise RerunRefused(PLAN_REFUSED, f"The run cannot be queued: {error}")
 
         from .clearing import requeue_for_later_start
 
@@ -368,11 +460,21 @@ class RoutingRerunSender:
             s3=self._s3,
             input_bucket=self._input_bucket,
             output_bucket=self._output_bucket,
-            version=request.profile,
-            # The revision the check judged: the profile's published one.
-            revision=context.published_revision(request.profile),
-            source=_CONFIG_SOURCE,
-            mapping_prefix=None,
+            version=from_profile if keeps else request.profile,
+            # The revision the check judged: the pinned one when the run keeps its
+            # profile, else the named profile's published one.
+            revision=(
+                getattr(document, "config_revision", None)
+                if keeps
+                else context.published_revision(request.profile)
+            ),
+            source=getattr(document, "config_source", None)
+            if keeps
+            else _CONFIG_SOURCE,
+            mapping_prefix=(
+                getattr(document, "config_mapping_prefix", None) if keeps else None
+            ),
+            overrides=plan.overrides,
             before_delete=lambda uri: self._carry_edits(object_key, uri),
         )
         message_id = send_run(
@@ -385,10 +487,14 @@ class RoutingRerunSender:
             prefix=MESSAGE_PREFIX,
             extra_attributes={RESUBMIT_TOKEN_ATTRIBUTE: token},
         )
+        from idp_common.config.run_overrides import key_names
+
         logger.info(
-            "event=routing_rerun_queued start_at=%s to_profile=%s message=%s",
+            "event=routing_rerun_queued start_at=%s to_profile=%s overrides=%s "
+            "message=%s",
             plan.start,
-            request.profile,
+            request.profile or "-",
+            key_names(plan.overrides),
             message_id,
         )
         self._record(
@@ -397,6 +503,7 @@ class RoutingRerunSender:
             plan,
             routed_by=routed_by,
             from_profile=from_profile,
+            to_profile=None if keeps else request.profile,
             token=token,
             run_id=run_id,
             at_ms=at_ms,
@@ -426,11 +533,16 @@ class RoutingRerunSender:
         *,
         routed_by: Mapping[str, Any],
         from_profile: Optional[str],
+        to_profile: Optional[str],
         token: str,
         run_id: Optional[str],
         at_ms: Optional[int],
     ) -> None:
-        """``rerun_by_routing`` on the run left behind. Never raises."""
+        """``rerun_by_routing`` on the run left behind. Never raises.
+
+        ``to_profile`` is ``None`` when the run keeps the document's profile. The
+        overrides are the plan's, keys and values.
+        """
         if self._history is None:
             return
         try:
@@ -439,7 +551,8 @@ class RoutingRerunSender:
             details: Dict[str, Any] = {
                 "start_at": plan.start,
                 "from_profile": from_profile,
-                "to_profile": request.profile,
+                "to_profile": to_profile,
+                "overrides": dict(plan.overrides) or None,
                 "routed_by": dict(routed_by) or None,
             }
             self._history.record(

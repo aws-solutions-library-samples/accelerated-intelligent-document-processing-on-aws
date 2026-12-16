@@ -190,11 +190,13 @@ class RoutedBy(_Record):
     #: the first of them, and how many there are in all.
     policy_failures: list[PolicyFailure] = Field(default_factory=list)
     policy_failure_count: int = 0
-    #: For an outcome that runs the document again (``run_from``): the step and
-    #: the profile it names. ``None`` for any other outcome, so a placement is
-    #: stored as before.
+    #: For an outcome that runs the document again (``run_from``): the step, the
+    #: profile it names, and the settings it changes for that run (keys and
+    #: values). ``None`` for any other outcome, and for a part the outcome does
+    #: not name, so a placement is stored as before.
     start_at: Optional[str] = None
     to_profile: Optional[str] = None
+    overrides: Optional[dict[str, Any]] = None
 
 
 class ReviewResultEntry(_Record):

@@ -42,7 +42,7 @@ pip install -e "lib/idp_common_pkg[review_queues]"
 | `routing.py` | `review_mode` (the `hitl.enabled` and Default-queue gate), `default_queue` (the Default queue's definition; `strict=True` raises `TransientError` for a read that failed for a moment), `recognize_finalize` (is this the finalize run of a disposed item), `place_for_review` (writes the `HOLDING` item) and `route_for_review`, which composes the two for a run on a state machine definition with no routing step |
 | `routing_inputs.py` | `build_inputs`: the values a routing table reads from a document, the section results and the policy rule validation summary. `InputReader` holds one evaluation's reads, so the table's inputs, a reason's placeholders (`value`) and the failed policy rules (`failed_policy_rules`) read no object twice |
 | `routing_step.py` | `decide`: the routing decision after policy rule validation (`hold`, `continue` or `rejected`), with the reason the reviewer reads and the failed policy rules of a document it places. `evaluate_table` and `test_table`, which `testRoutingTable` uses, and `fallback_text`, the generated reason |
-| `routing_dmn.py` | A routing table as a decision table and as DMN XML: `to_decision_table`, `export_xml`, `import_xml`. The table's outputs are `outcome`, `queue` and `reason` |
+| `routing_dmn.py` | A routing table as a decision table and as DMN XML: `to_decision_table`, `export_xml`, `import_xml`. The table's outputs are `outcome`, `queue` and `reason`, then `start_at`, `profile` and `overrides` when an outcome runs the document again |
 | `apply_review.py` | `apply_review_changes`: the step of the run after a completed review that applies it. Writes the corrections, records the review on every section result, clears the alerts. For a section the run extracted again it sets the corrections on the new result (`merge_corrections`) and records it as not confirmed (`extracted_review_record`) |
 | `draft_diff.py` | `leaf_values` (every leaf of a section result by its field path) and `changed_fields` (the leaf paths under `inference_result` that differ between two results). Standard library only, so `apply_review` compares a draft with a result without loading the service |
 | `tracker.py` | WorkflowTracker integration: activation after phase 1 and completion after the finalize run |
@@ -354,8 +354,11 @@ matches it.
 outputs are `outcome` (`KIND_QUEUE` or `KIND_NO_REVIEW`), `queue` (the queue of the
 outcome's `review_queue` action, read with `routing_models.review_queue_of`) and
 `reason` (the reason as written, placeholders unfilled), with the default outcome as
-their defaults. DMN export writes all of them; DMN import accepts a file with
-`outcome` and `queue` alone, whose routing rules then have no reason.
+their defaults. A table with a `run_from` action has the outputs `start_at` and
+`profile` too, and a table whose `run_from` action has overrides a sixth,
+`overrides`: the overrides as a JSON object in a string (`overrides_text`), read
+back with `overrides_of`. DMN export writes all of them; DMN import accepts a file
+with `outcome` and `queue` alone, whose routing rules then have no reason.
 
 `routing_inputs.build_inputs(document, config, table, mode=..., reader=...)` computes
 the inputs the table's enabled routing rules use, and only those. The catalogue is
@@ -418,11 +421,14 @@ log line (`reason=`):
    (`without_run_from`): a routing rule with one is left out and evaluation goes on
    to the next, and a default outcome with one is no review. So a document runs
    again once per chain, and a reviewed document is not extracted again.
-   A `run_from` outcome asks `rerun_check(start_at, profile)` (the handler builds it
-   with `run_plan.routing_rerun.rerun_check`). With no refusal the answer is
-   `rerun`, with `start_at`, `profile` and the routed-by record (`start_at` and
-   `to_profile` set, no queue), and a live review of an earlier run is withdrawn
-   (`superseded_rerun`). With one, the document goes to the Default queue with
+   A `run_from` outcome asks `rerun_check(start_at, profile, overrides)` (the
+   handler builds it with `run_plan.routing_rerun.rerun_check`). The overrides
+   come from the table's `overrides` output (`routing_dmn.overrides_of`). With no
+   refusal the answer is `rerun`, with `start_at`, `profile` (`""` keeps the
+   document's), `overrides` and the routed-by record (`start_at`, `to_profile` and
+   `overrides` set where the outcome names them, no queue), and a live review of an
+   earlier run is withdrawn (`superseded_rerun`). The decision line names the
+   override keys, not their values. With one, the document goes to the Default queue with
    `fallback_reason = rerun_unavailable`, a generated reason that says why, and the
    decision reason `rerun_unavailable`. A check that raises is re-raised, so the
    state retries.
@@ -482,7 +488,7 @@ stored on the item as the map `RoutedBy`, with PascalCase keys.
 | `reason` | What the reviewer reads: the reason with the document's values in it, at most `MAX_RENDERED_REASON_BYTES` (1000) bytes |
 | `reason_template` | The reason as written, placeholders unfilled; empty when the outcome has none. Kept also when it could not be rendered |
 | `reason_source` | `admin` (the reason as written, rendered) or `fallback` (generated). Empty on an item stored before routing rules had a reason |
-| `start_at`, `to_profile` | For a `run_from` outcome: the step and the profile it names. Absent for any other outcome, so a placement is stored as before. For a `rerun` decision the routing handler keeps the record on the document's tracking row (`RoutingRerun`), never in the execution, and the run left behind moves it into its `rerun_by_routing` history entry; a `rerun_unavailable` placement keeps them on the item |
+| `start_at`, `to_profile`, `overrides` | For a `run_from` outcome: the step, the profile it names and the settings it overrides (keys and values). Absent for any other outcome, and for a part the outcome does not name, so a placement is stored as before. For a `rerun` decision the routing handler keeps the record on the document's tracking row (`RoutingRerun`), never in the execution, and the run left behind moves it into its `rerun_by_routing` history entry; a `rerun_unavailable` placement keeps them on the item |
 | `policy_failures` | The first `MAX_POLICY_FAILURES` (10) policy rules the document failed, each a `PolicyFailure` |
 | `policy_failure_count` | How many policy rules the document failed in all |
 

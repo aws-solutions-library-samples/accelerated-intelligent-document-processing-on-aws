@@ -180,6 +180,10 @@ class TestTheSavedTable:
                 "Invoices over 10,000: Field value Invoice:Total > 10000 (found 12000)"
             ),
             "reasonSource": "fallback",
+            # What a run_from outcome would name; a queue outcome names none.
+            "startAt": None,
+            "profile": None,
+            "overrides": None,
         }
 
     def test_the_answer_carries_the_reason_the_reviewer_would_read(self, module):

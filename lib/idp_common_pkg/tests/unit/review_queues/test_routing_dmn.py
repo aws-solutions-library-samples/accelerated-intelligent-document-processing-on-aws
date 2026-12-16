@@ -773,12 +773,11 @@ class TestRunFrom:
 
         assert back.tables == routing.tables
 
-    def test_overrides_are_refused_by_the_export(self):
-        routing = _run_from_table()
-        routing.tables[0].rules[0].actions[0].overrides = {"extraction.model": "m"}
+    def test_a_run_from_table_without_overrides_keeps_five_outputs(self):
+        """A file exported before overrides existed has the same shape."""
+        decision = to_decision_table(_run_from_table().tables[0])
 
-        with pytest.raises(DecisionTableError, match="overrides cannot be written"):
-            export_xml(routing)
+        assert "overrides" not in [output.name for output in decision.outputs]
 
     def test_a_run_from_row_needs_the_start_and_profile_outputs(self):
         decision = _decision()
@@ -812,6 +811,109 @@ class TestRunFrom:
         assert table.rules[0].actions == [
             RoutingAction(type="run_from", start_at="", profile="careful")
         ]
+
+
+#: Model escalation, as a routing rule writes it.
+_ESCALATION = {
+    "extraction.model": "us.anthropic.claude-sonnet-4-6",
+    "extraction.temperature": 0.25,
+    "summarization.enabled": False,
+    "summarization.max_tokens": 2048,
+}
+
+
+def _overrides_table() -> RoutingConfig:
+    """``_run_from_table`` with overrides on its first rule only."""
+    routing = _run_from_table()
+    routing.tables[0].rules[0].actions[0].profile = ""
+    routing.tables[0].rules[0].actions[0].overrides = dict(_ESCALATION)
+    return routing
+
+
+class TestRunFromOverrides:
+    """A run_from outcome's overrides in the decision table, and through DMN XML."""
+
+    def test_a_table_with_overrides_has_a_sixth_output(self):
+        decision = to_decision_table(_overrides_table().tables[0])
+
+        assert [output.name for output in decision.outputs] == [
+            "outcome",
+            "queue",
+            "reason",
+            "start_at",
+            "profile",
+            "overrides",
+        ]
+        written = decision.rules[0].output_entries
+        assert written[:5] == ['"run_from"', '""', '""', '"extraction"', '""']
+        assert sfeel.parse_literal(written[5]) == (
+            '{"extraction.model":"us.anthropic.claude-sonnet-4-6",'
+            '"extraction.temperature":0.25,"summarization.enabled":false,'
+            '"summarization.max_tokens":2048}'
+        )
+        # Another outcome writes an empty entry, and the default outcome has none.
+        assert decision.rules[1].output_entries[5] == '""'
+        assert decision.outputs[5].default == '""'
+
+    def test_evaluation_answers_the_overrides(self):
+        from idp_common.review_queues.routing_dmn import overrides_of
+
+        decision = to_decision_table(_overrides_table().tables[0])
+
+        matched = evaluate(decision, {"page_count": 30, "confidence_alert_count": 0})
+        held = evaluate(decision, {"page_count": 2, "confidence_alert_count": 3})
+
+        assert matched.outputs["outcome"] == KIND_RUN_FROM
+        assert overrides_of(matched.outputs["overrides"]) == _ESCALATION
+        assert overrides_of(held.outputs["overrides"]) == {}
+
+    @pytest.mark.parametrize("dmn_version", ["1.5", "1.3"])
+    def test_they_round_trip(self, dmn_version):
+        routing = _overrides_table()
+
+        xml = export_xml(routing, dmn_version=dmn_version)
+        back = import_xml(xml)
+
+        assert back.tables == routing.tables
+        assert back.tables[0].rules[0].actions[0].overrides == _ESCALATION
+
+    def test_overrides_on_the_default_outcome_round_trip(self):
+        routing = _run_from_table()
+        routing.tables[0].default_outcome.actions[0].overrides = {
+            "summarization.model": "us.anthropic.claude-sonnet-4-6"
+        }
+
+        back = import_xml(export_xml(routing))
+
+        assert back.tables == routing.tables
+
+    @pytest.mark.parametrize(
+        "entry", ['"[1, 2]"', '"not json"', '"\\"extraction.model\\""', "12"]
+    )
+    def test_an_entry_that_is_not_a_json_object_is_refused(self, entry):
+        decision = to_decision_table(_overrides_table().tables[0])
+        decision.rules[0].output_entries[5] = entry
+
+        with pytest.raises(DmnImportError, match="overrides|string in quotes"):
+            from_decision_table(decision)
+
+    def test_overrides_on_a_queue_row_are_refused(self):
+        decision = to_decision_table(_overrides_table().tables[0])
+        decision.rules[1].output_entries[5] = '"{\\"extraction.model\\":\\"m\\"}"'
+
+        with pytest.raises(
+            DmnImportError, match='outputs are for a "run_from" outcome only'
+        ):
+            from_decision_table(decision)
+
+    def test_keys_off_the_allowlist_come_back_for_the_save_to_refuse(self):
+        """Like a queue id, an override key is checked when the profile is saved."""
+        decision = to_decision_table(_overrides_table().tables[0])
+        decision.rules[0].output_entries[5] = '"{\\"ocr.model_id\\":\\"m\\"}"'
+
+        table = from_decision_table(decision)
+
+        assert table.rules[0].actions[0].overrides == {"ocr.model_id": "m"}
 
 
 def _decision(**changes) -> DecisionTable:
