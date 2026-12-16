@@ -321,7 +321,9 @@ def run_bda(service, store):
         "Body": io.BytesIO(json.dumps(job_metadata).encode())
     }
 
-    def _sections(bucket, prefix, output_bucket, object_key, document, threshold, cfg):
+    def _sections(
+        bucket, prefix, output_bucket, object_key, document, threshold, cfg, **_kw
+    ):
         document.sections = [
             Section(section_id="1", classification="invoice", page_ids=["1"])
         ]

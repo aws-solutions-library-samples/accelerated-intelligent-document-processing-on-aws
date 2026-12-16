@@ -7,10 +7,12 @@ agent,agent,Noun in this UI (AI agent); masculine generic. Alternative: agent co
 agent chat,clavardage avec l’agent,Noun phrase; clavardage per OQLF.
 Amazon Athena,Amazon Athena,"Product name, unchanged."
 Amazon Bedrock,Amazon Bedrock,"Product name, unchanged."
+Amazon Bedrock Data Automation,Amazon Bedrock Data Automation,"Product name, unchanged; one of the two services Blueprint mode runs on."
 Amazon Cognito,Amazon Cognito,"Product name, unchanged."
 Amazon GuardDuty,Amazon GuardDuty,"Product name, unchanged."
 Amazon S3,Amazon S3,"Product name, unchanged."
 Amazon Textract,Amazon Textract,"Product name, unchanged."
+Amazon Textract Insights,Amazon Textract Insights,"Product name, unchanged; one of the two services Blueprint mode runs on."
 annotator,annotateur,Noun; masculine generic; alternative: annotateur ou annotatrice.
 annotators,annotateurs,"Noun, plural; masculine generic. Translate matches whole terms, so plurals get their own row."
 API key,clé d’API,Noun phrase; alternative: clé API.
@@ -25,6 +27,9 @@ AWS Secrets Manager,AWS Secrets Manager,"Product name, unchanged."
 AWS Step Functions,AWS Step Functions,"Product name, unchanged."
 background job,travail en arrière-plan,Noun phrase; alternative: traitement en arrière-plan.
 Bedrock Data Automation,Bedrock Data Automation,"Product name, unchanged."
+blueprint,plan,"Noun; a document class as an AWS managed blueprint service (Amazon Bedrock Data Automation or Amazon Textract Insights) holds it, as in Confiance du plan."
+Blueprint mode,mode Plans,"Noun phrase; the processing mode that runs on an AWS managed blueprint service, beside Pipeline mode. Plans takes the capital, as the mode's name."
+blueprint project,projet de plans,"Noun phrase; the project, on Amazon Bedrock Data Automation or Amazon Textract Insights, that holds a configuration profile's blueprints."
 bounding box,zone de délimitation,Noun phrase; alternative: cadre de délimitation.
 bounding boxes,zones de délimitation,"Noun phrase, plural."
 breadcrumbs,chemin de navigation,"Noun, UI nav; alternative: fil d’Ariane."

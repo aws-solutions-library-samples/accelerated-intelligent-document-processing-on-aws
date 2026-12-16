@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for the BdaBlueprintService class.
+Unit tests for the BlueprintService class.
 """
 
 # ruff: noqa: E402, I001
@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, patch
 from botocore.exceptions import ClientError
 
 # Import application modules
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService
+from idp_common.blueprints.service import BlueprintService
 
 
 def build_json_schema(
@@ -50,7 +50,7 @@ def build_json_schema(
 
 @pytest.mark.unit
 class TestBdaBlueprintService:
-    """Tests for the BdaBlueprintService class."""
+    """Tests for the BlueprintService class."""
 
     @pytest.fixture
     def mock_custom_configuration(self):
@@ -147,12 +147,12 @@ class TestBdaBlueprintService:
 
     @pytest.fixture
     def service(self):
-        """Fixture providing a BdaBlueprintService instance with mocked dependencies."""
+        """Fixture providing a BlueprintService instance with mocked dependencies."""
         with (
             patch("boto3.resource") as mock_dynamodb,
             patch("boto3.client") as mock_boto_client,
             patch(
-                "idp_common.bda.bda_blueprint_service.ConfigurationManager"
+                "idp_common.blueprints.service.ConfigurationManager"
             ) as mock_config_manager,
             patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
         ):
@@ -169,7 +169,7 @@ class TestBdaBlueprintService:
             mock_manager_instance.get_configuration.return_value = None
             mock_manager_instance.handle_update_custom_configuration.return_value = True
 
-            service = BdaBlueprintService(
+            service = BlueprintService(
                 dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test-project"
             )
 
@@ -186,7 +186,7 @@ class TestBdaBlueprintService:
             return service
 
     def test_init(self):
-        """Test initialization of BdaBlueprintService."""
+        """Test initialization of BlueprintService."""
         with (
             patch("boto3.resource") as mock_dynamodb,
             patch("boto3.client") as mock_boto_client,
@@ -198,7 +198,7 @@ class TestBdaBlueprintService:
                 },
             ),
         ):
-            service = BdaBlueprintService(
+            service = BlueprintService(
                 dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test-project"
             )
 
@@ -1866,13 +1866,13 @@ class TestBlueprintNameSanitization:
         with (
             patch("boto3.resource"),
             patch("boto3.client"),
-            patch("idp_common.bda.bda_blueprint_service.ConfigurationManager"),
+            patch("idp_common.blueprints.service.ConfigurationManager"),
             patch.dict(
                 "os.environ",
                 {"CONFIGURATION_TABLE_NAME": "test-config-table", "STACK_NAME": "idp"},
             ),
         ):
-            svc = BdaBlueprintService(
+            svc = BlueprintService(
                 dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test-project"
             )
             svc.blueprint_creator = MagicMock()

@@ -1796,7 +1796,7 @@ class ConfigurationManager:
 
         Not subject to `_reject_inert_gating_hooks` (#982), for the same reason
         reset-to-default is not: the whole revision body is restored atomically, so
-        `use_bda` and any pipeline hook travel together and no combination is created
+        `use_aws_blueprints` and any pipeline hook travel together and no combination is created
         that was not once live in this profile. Refusing would also make a revision
         unrestorable with no way to edit it first. The dispatcher's runtime audit
         still reports an inert hook on every document.
@@ -2271,7 +2271,7 @@ class ConfigurationManager:
         Region (``syncBdaIdp`` links an explicit ARN), so it alone does not say
         the project belongs to this profile. The projects this deployment creates
         are recorded in a ``BdaProject#<version>`` row
-        (``BdaBlueprintService.get_or_create_project_for_version``). The project
+        (``BlueprintService.get_or_create_project_for_version``). The project
         is owned when that row names ``arn`` and no other ``Config#`` head records
         it as ``BdaProjectArn``. Deleting a profile deletes its linked project
         only when this is True.
@@ -2281,8 +2281,21 @@ class ConfigurationManager:
         """
         if not arn:
             return False
+        # Textract Insights projects are recorded under their own prefix (see
+        # BlueprintService._tracking_prefix), so the row is chosen by the
+        # service the ARN names.
+        from idp_common.blueprints.backend import (
+            BACKEND_TEXTRACT_INSIGHTS,
+            backend_for_project_arn,
+        )
+
+        prefix = (
+            "TextractInsightsProject#"
+            if backend_for_project_arn(arn) == BACKEND_TEXTRACT_INSIGHTS
+            else "BdaProject#"
+        )
         row = self.table.get_item(
-            Key={"Configuration": f"BdaProject#{version}"},
+            Key={"Configuration": f"{prefix}{version}"},
             ConsistentRead=True,
         ).get("Item")
         if not isinstance(row, dict) or row.get("ProjectArn") != arn:
@@ -2978,7 +2991,7 @@ class ConfigurationManager:
 
         Three hook points — postOcr, postClassification, postExtraction — exist
         only on the Pipeline branch of the state machine, so with
-        ``use_bda: true`` a hook registered at one of them is never invoked and
+        ``use_aws_blueprints: true`` a hook registered at one of them is never invoked and
         its `onError: fail` policy never gates anything (#982). Accepting that
         save is fail-open: the config record shows the hook, the UI shows the
         hook, and the execution history shows nothing, because the dispatcher was
@@ -2995,7 +3008,7 @@ class ConfigurationManager:
         `skip-remaining`) is logged and saved — a config may legitimately carry an
         observing hook for a mode it will be switched to later — and the
         dispatcher repeats the whole audit at runtime into
-        `$.HookResults.preprocessing`, which is what covers both a `use_bda` flip
+        `$.HookResults.preprocessing`, which is what covers both a `use_aws_blueprints` flip
         and a hook that was already stored when this check arrived.
 
         This is the WRITE boundary only. It is deliberately NOT an IDPConfig
@@ -3652,7 +3665,7 @@ class BdaRouting:
     """Which branch of the unified workflow a document is routed to.
 
     ``version`` is the profile the routing was read for, ``requested`` that
-    profile's ``use_bda``, and ``project_arn`` the BDA project linked to it (read
+    profile's ``use_aws_blueprints``, and ``project_arn`` the BDA project linked to it (read
     only when BDA is requested).
     """
 
@@ -3684,7 +3697,7 @@ def bda_routing(
     change to those suites.
 
     The rule: an unpinned document is processed under the ACTIVE profile (the
-    queue processor pins it before routing). ``use_bda`` is read from the revision
+    queue processor pins it before routing). ``use_aws_blueprints`` is read from the revision
     the document is pinned to (``config_revision``), or from the profile head when
     it has none, and the run goes down the BDA branch when it is set and a BDA
     project is linked to the profile — a profile that asks for BDA with no project
@@ -3723,7 +3736,7 @@ def bda_routing(
                 f"profile '{version}' for routing: {e}. Routing from the profile head."
             )
             config = manager.get_merged_configuration(version)
-    requested = bool(getattr(config, "use_bda", False)) if config else False
+    requested = bool(getattr(config, "use_aws_blueprints", False)) if config else False
     if not requested:
         return BdaRouting(version=version, requested=False)
     return BdaRouting(

@@ -7,7 +7,7 @@ This directory contains the rule validation configuration for the GenAI IDP Acce
 
 ## Processing Mode
 
-**Default Mode**: Pipeline (use_bda: false) — Uses Amazon Textract for OCR, then Bedrock LLM for classification, extraction, and rule validation. Set use_bda: true for BDA mode.
+**Default Mode**: Pipeline (use_aws_blueprints: false) — Uses Amazon Textract for OCR, then Bedrock LLM for classification, extraction, and rule validation. Set use_aws_blueprints: true for Blueprint mode.
 
 ## Validation Level
 

@@ -349,7 +349,7 @@ r8, and the result would correspond to no single configuration. The pinned
 revision is recorded as `ConfigRevision` on the document and shown next to the
 configuration profile in the document list, document details, and exports.
 
-The choice between BDA mode and Pipeline mode (`use_bda`) is read from the pinned
+The choice between Blueprint mode and Pipeline mode (`use_aws_blueprints`) is read from the pinned
 revision as well, and so is the class list the reporting step writes, so both agree
 with the configuration the rest of the pipeline uses. Those two reads differ from a
 processing step in one way: if the pinned revision cannot be read, they use the
@@ -362,19 +362,19 @@ BDA job has run. A pinned read that fails only briefly can therefore send a docu
 down the branch the current configuration selects while the later steps process it
 under its pinned revision; the queue processor logs a warning naming the revision
 when it falls back. The reporting step runs last, and falls back so that the report
-keeps its class and pricing data. The BDA project a BDA-mode document is sent to is
+keeps its class and pricing data. The BDA project a Blueprint-mode document is sent to is
 always the one currently linked to the profile, because no per-revision project is
 recorded.
 
-A profile that sets `use_bda: true` needs a BDA project linked to it, which **Sync to
-BDA** on the Configuration page, `idp-cli config-sync-bda` and `config-activate`
+A profile that sets `use_aws_blueprints: true` needs a BDA project linked to it, which **Sync to
+BDA** on the Configuration page, `idp-cli config-sync-blueprints` and `config-activate`
 create and link. With no project linked, its documents are processed in Pipeline
 mode instead, because there is no project to send them to. They complete normally,
 so each one records a **warning processing issue**
 (`routing_bda_project_not_linked`) that names the profile and is shown beside its
 configuration in the Document Details panel, and the queue processor logs a warning
 naming the document. Sync the profile to BDA and reprocess the document to process it
-in BDA mode.
+in Blueprint mode.
 
 A pinned revision that has been deleted, pruned or expired **fails the step**
 rather than falling back to the profile's current configuration: a run that

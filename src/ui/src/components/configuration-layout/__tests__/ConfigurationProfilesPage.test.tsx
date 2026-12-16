@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * The Configuration Profiles list is where a profile is activated. A profile in BDA mode
- * is synced to BDA first, after the user confirms in the shared BDA sync dialog; any other
+ * The Configuration Profiles list is where a profile is activated. A profile in Blueprint
+ * mode is synced to its blueprint project first, after the user confirms in the shared
+ * blueprint sync dialog; any other
  * profile is activated at once. Opening or creating a profile goes to its own page.
  */
 
@@ -87,7 +88,13 @@ const renderPage = () =>
     </IntlProvider>,
   );
 
-const raw = (useBda: boolean) => ({ schema: {}, default: JSON.stringify({ use_bda: useBda }), custom: '' });
+const raw = (useBlueprints: boolean, extra: Record<string, unknown> = {}) => ({
+  schema: {},
+  default: JSON.stringify({ use_aws_blueprints: useBlueprints, ...extra }),
+  custom: '',
+});
+/** A configuration from an older stack's API, which names the flag `use_bda`. */
+const rawLegacy = (useBda: boolean) => ({ schema: {}, default: JSON.stringify({ use_bda: useBda }), custom: '' });
 
 /** The dialogs open now (Cloudscape keeps a closed dialog in the document, hidden). */
 const openDialogs = () =>
@@ -111,7 +118,7 @@ beforeEach(() => {
 });
 
 describe('activating a profile on the Configuration Profiles list', () => {
-  it('activates a profile that does not use BDA at once, with no dialog', async () => {
+  it('activates a profile that is not in Blueprint mode at once, with no dialog', async () => {
     state.fetchVersion.mockResolvedValue(raw(false));
     renderPage();
     await act(async () => {
@@ -123,9 +130,9 @@ describe('activating a profile on the Configuration Profiles list', () => {
     expect(state.graphql).not.toHaveBeenCalled();
   });
 
-  it('asks to confirm a BDA profile, then syncs it to BDA and activates it', async () => {
+  it('asks to confirm a Blueprint-mode profile, then syncs it and activates it', async () => {
     state.fetchVersion.mockResolvedValue(raw(true));
-    state.graphql.mockResolvedValue({ data: { syncBdaIdp: { success: true, message: 'ok' } } });
+    state.graphql.mockResolvedValue({ data: { syncBlueprints: { success: true, message: 'ok' } } });
     renderPage();
     await act(async () => {
       await state.table.onActivateVersion('bda-profile');
@@ -138,6 +145,8 @@ describe('activating a profile on the Configuration Profiles list', () => {
     await flush();
 
     expect(state.graphql).toHaveBeenCalledTimes(1);
+    expect(String(state.graphql.mock.calls[0][0].query)).toContain('syncBlueprints(');
+    expect(String(state.graphql.mock.calls[0][0].query)).not.toContain('syncBdaIdp');
     expect(state.graphql.mock.calls[0][0].variables).toEqual({
       versionName: 'bda-profile',
       direction: 'idp_to_bda',
@@ -145,12 +154,47 @@ describe('activating a profile on the Configuration Profiles list', () => {
       saveArn: true,
     });
     expect(state.setActiveVersion).toHaveBeenCalledWith('bda-profile');
-    expect(screen.queryByText('BDA/IDP sync error')).not.toBeInTheDocument();
+    expect(screen.queryByText('Blueprint sync error')).not.toBeInTheDocument();
+  });
+
+  it('asks to confirm a profile whose older configuration names the flag use_bda', async () => {
+    state.fetchVersion.mockResolvedValue(rawLegacy(true));
+    renderPage();
+    await act(async () => {
+      await state.table.onActivateVersion('bda-profile');
+    });
+
+    expect(openDialog('Confirm Activate Profile')).toBeDefined();
+    expect(state.setActiveVersion).not.toHaveBeenCalled();
+  });
+
+  it('activates at once when use_aws_blueprints is off, whatever an earlier use_bda says', async () => {
+    state.fetchVersion.mockResolvedValue({ schema: {}, default: JSON.stringify({ use_aws_blueprints: false, use_bda: true }), custom: '' });
+    renderPage();
+    await act(async () => {
+      await state.table.onActivateVersion('plain');
+    });
+
+    expect(openDialog('Confirm Activate Profile')).toBeUndefined();
+    expect(state.setActiveVersion).toHaveBeenCalledWith('plain');
+  });
+
+  it.each([
+    [{}, 'Amazon Bedrock Data Automation'],
+    [{ blueprint_service: 'textract-insights' }, 'Amazon Textract Insights'],
+  ])('names the service the profile selects in the confirmation (%j)', async (service, name) => {
+    state.fetchVersion.mockResolvedValue(raw(true, service));
+    renderPage();
+    await act(async () => {
+      await state.table.onActivateVersion('bda-profile');
+    });
+
+    expect(openDialog('Confirm Activate Profile')!.getElement().textContent).toContain(`to blueprints in ${name}`);
   });
 
   it('shows a failed sync and still activates, as the page did before the split', async () => {
     state.fetchVersion.mockResolvedValue(raw(true));
-    state.graphql.mockResolvedValue({ data: { syncBdaIdp: { success: false, error: { message: 'BDA refused' } } } });
+    state.graphql.mockResolvedValue({ data: { syncBlueprints: { success: false, error: { message: 'BDA refused' } } } });
     renderPage();
     await act(async () => {
       await state.table.onActivateVersion('bda-profile');
@@ -158,7 +202,7 @@ describe('activating a profile on the Configuration Profiles list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Activate' }));
     await flush();
 
-    expect(screen.getByText('BDA/IDP sync error')).toBeInTheDocument();
+    expect(screen.getByText('Blueprint sync error')).toBeInTheDocument();
     expect(screen.getByText('BDA refused')).toBeInTheDocument();
     expect(state.setActiveVersion).toHaveBeenCalledWith('bda-profile');
   });

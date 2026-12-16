@@ -1935,26 +1935,37 @@ def test_step3_default_config(stack_name):
 
 def test_step4_bda_mode(stack_name):
     """Step 4: Upload and test BDA config (sync without activation for parallel execution)"""
-    print("Step 4: Testing with BDA mode...")
+    print("Step 4: Testing with Blueprint mode...")
     config_version = "test-bda"
     config_path = "config_library/unified/lending-package-sample/config.yaml"
 
     with open(config_path, "r") as f:
         config_content = f.read()
 
-    bda_config_content = config_content.replace("use_bda: false", "use_bda: true")
+    # Blueprint mode on the default service (Bedrock Data Automation). The flag
+    # is `use_aws_blueprints`, formerly `use_bda`; either spelling is flipped, and
+    # a preset carrying neither fails here rather than letting this step run
+    # Pipeline mode under a BDA label.
+    bda_config_content = config_content.replace(
+        "use_aws_blueprints: false", "use_aws_blueprints: true"
+    ).replace("use_bda: false", "use_aws_blueprints: true")
+    if "use_aws_blueprints: true" not in bda_config_content:
+        raise RuntimeError(
+            f"{config_path} sets neither use_aws_blueprints nor use_bda to false, "
+            "so the BDA step cannot switch it to Blueprint mode"
+        )
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
         tmp.write(bda_config_content)
         bda_config_path = tmp.name
 
     try:
-        print("Uploading BDA config (use_bda: true)")
+        print("Uploading BDA config (use_aws_blueprints: true)")
         cmd = f"idp-cli config-upload --stack-name {stack_name} --config-file {regional_config_file(bda_config_path)} --config-version {config_version}"
         run_command(cmd)
 
         print("Syncing BDA config to create blueprints (without activation)")
-        cmd = f"idp-cli config-sync-bda --stack-name {stack_name} --config-version {config_version}"
+        cmd = f"idp-cli config-sync-blueprints --stack-name {stack_name} --config-version {config_version}"
         run_command(cmd)
         print("✅ BDA config synced (will use --config-version for inference)")
 
@@ -2010,6 +2021,232 @@ def test_step4_bda_mode(stack_name):
         return {"success": True}
     finally:
         os.unlink(bda_config_path)
+
+
+#: The answer Amazon Textract Insights gives an account outside its access list.
+_TEXTRACT_INSIGHTS_NOT_ALLOWLISTED = "allow listed"
+
+
+def textract_insights_unavailable(client=None):
+    """Why Amazon Textract Insights cannot be used here, or None when it can.
+
+    Textract Insights is available in fewer Regions than the stack, and an account
+    can need access before it answers. The weekly regional runs deploy where it
+    does not answer, so the steps that need it skip there instead of failing for a
+    reason that is not a defect. Only the service's own refusals count: any other
+    error is raised, so a real failure is not reported as a skip.
+    """
+    from botocore.exceptions import ClientError, EndpointConnectionError
+
+    client = client or boto3.client("textract")
+    if not hasattr(client, "list_blueprints"):
+        return "this botocore has no Amazon Textract Insights operations"
+    try:
+        client.list_blueprints(ResourceOwner="SERVICE", MaxResults=1)
+    except EndpointConnectionError as e:
+        return f"no Amazon Textract Insights endpoint here ({e})"
+    except ClientError as e:
+        err = e.response.get("Error", {})
+        if err.get("Code") == "AccessDeniedException" and (
+            _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED in (err.get("Message") or "")
+        ):
+            return f"this account has no Amazon Textract Insights access here: {err.get('Message')}"
+        raise
+    return None
+
+
+def _textract_insights_preset(blueprint_mode: bool) -> str:
+    """The lending preset as a Textract Insights profile, written to a temp file.
+
+    ``blueprint_mode`` True gives Blueprint mode on Textract Insights; False gives
+    Pipeline mode with the Textract Insights OCR backend. Set through the parsed
+    YAML rather than a string replacement, so a preset that spells the flag either
+    way, or not at all, still gets the setting under test.
+    """
+    path = "config_library/unified/lending-package-sample/config.yaml"
+    with open(path, "r") as f:
+        config = yaml.safe_load(f)
+    config.pop("use_bda", None)
+    config["use_aws_blueprints"] = blueprint_mode
+    if blueprint_mode:
+        config["blueprint_service"] = "textract-insights"
+    else:
+        config.setdefault("ocr", {})["backend"] = "textract-insights"
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as tmp:
+        yaml.safe_dump(config, tmp, sort_keys=False)
+        return tmp.name
+
+
+def _document_metering(stack_name: str, document_key: str) -> dict:
+    """The metering the tracking table records for ``document_key``."""
+    cf = boto3.client("cloudformation")
+    table = cf.describe_stack_resource(
+        StackName=stack_name, LogicalResourceId="TrackingTable"
+    )["StackResourceDetail"]["PhysicalResourceId"]
+    item = (
+        boto3.client("dynamodb")
+        .get_item(
+            TableName=table,
+            Key={"PK": {"S": f"doc#{document_key}"}, "SK": {"S": "none"}},
+        )
+        .get("Item")
+        or {}
+    )
+    raw = (item.get("Metering") or {}).get("S") or "{}"
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return {}
+
+
+def _metering_check(stack_name, document_key, prefix, what):
+    """An error naming what ran instead, or None when ``prefix`` keys are metered."""
+    metering = _document_metering(stack_name, document_key)
+    if any(key.startswith(prefix) for key in metering):
+        return None
+    return (
+        f"the document was not metered as {what} (no {prefix}* key); metering "
+        f"keys were {sorted(metering)}"
+    )
+
+
+def test_step18_textract_insights_blueprint_mode(stack_name):
+    """Step 18: Blueprint mode on Amazon Textract Insights.
+
+    Syncs the lending preset to a Textract Insights project, processes the lending
+    package on it, and checks both the extraction and that the document really ran
+    on Textract Insights: a profile whose project is not on Textract Insights would
+    still extract, on Bedrock Data Automation or in Pipeline mode.
+    """
+    print("Step 18: Testing Blueprint mode on Amazon Textract Insights...")
+    reason = textract_insights_unavailable()
+    if reason:
+        print(f"  ⏭️  SKIPPED: {reason}")
+        return {"success": True, "skipped": True, "reason": reason}
+
+    config_version = "test-textract-insights"
+    config_path = _textract_insights_preset(blueprint_mode=True)
+    try:
+        cmd = (
+            f"idp-cli config-upload --stack-name {stack_name} "
+            f"--config-file {regional_config_file(config_path)} "
+            f"--config-version {config_version}"
+        )
+        run_command(cmd)
+        run_command(
+            f"idp-cli config-sync-blueprints --stack-name {stack_name} "
+            f"--config-version {config_version} --direction idp-to-bda"
+        )
+        batch_id = "test-textract-insights"
+        sample_file = "lending_package.pdf"
+
+        def verify_extraction(json_data):
+            inference_result = json_data.get("inference_result", {})
+            populated = sum(
+                1 for v in inference_result.values() if v not in [None, "", [], {}]
+            )
+            if len(inference_result) < 3 or populated == 0:
+                return False, (
+                    f"{populated}/{len(inference_result)} fields populated; expected "
+                    "at least 3 fields with data"
+                )
+            return True, f"{populated}/{len(inference_result)} fields populated"
+
+        outcome = run_inference_test(
+            stack_name,
+            sample_file,
+            batch_id,
+            "ANYTOWN, USA 12345",
+            "pages/1/parsedResult.json",
+            "text",
+            config_version,
+            "samples",
+            [("Extraction verification", "sections/1/result.json", verify_extraction)],
+        )
+        if not outcome:
+            return {
+                "success": False,
+                "error": "Textract Insights Blueprint mode test failed: "
+                f"{inference_failure_reason(outcome)}",
+            }
+        error = _metering_check(
+            stack_name,
+            f"{batch_id}/{sample_file}",
+            "TextractInsights/",
+            "Amazon Textract Insights Blueprint mode",
+        )
+        if error:
+            return {
+                "success": False,
+                "error": f"Textract Insights Blueprint mode: {error}",
+            }
+        return {"success": True}
+    finally:
+        os.unlink(config_path)
+
+
+def test_step19_textract_insights_ocr(stack_name):
+    """Step 19: Pipeline mode with the Amazon Textract Insights OCR backend.
+
+    Processes the lending package with ``ocr.backend: textract-insights`` and checks
+    the page text, the extraction, and that the pages were metered as Textract
+    Insights OCR rather than by another backend.
+    """
+    print("Step 19: Testing the Amazon Textract Insights OCR backend...")
+    reason = textract_insights_unavailable()
+    if reason:
+        print(f"  ⏭️  SKIPPED: {reason}")
+        return {"success": True, "skipped": True, "reason": reason}
+
+    config_version = "test-textract-insights-ocr"
+    config_path = _textract_insights_preset(blueprint_mode=False)
+    try:
+        cmd = (
+            f"idp-cli config-upload --stack-name {stack_name} "
+            f"--config-file {regional_config_file(config_path)} "
+            f"--config-version {config_version}"
+        )
+        run_command(cmd)
+        batch_id = "test-textract-insights-ocr"
+        sample_file = "lending_package.pdf"
+
+        def verify_extraction(json_data):
+            inference_result = json_data.get("inference_result", {})
+            populated = sum(
+                1 for v in inference_result.values() if v not in [None, "", [], {}]
+            )
+            if populated == 0:
+                return False, "No fields contain extracted data"
+            return True, f"{populated}/{len(inference_result)} fields populated"
+
+        outcome = run_inference_test(
+            stack_name,
+            sample_file,
+            batch_id,
+            "ANYTOWN, USA 12345",
+            "pages/1/result.json",
+            "text",
+            config_version,
+            "samples",
+            [("Extraction verification", "sections/1/result.json", verify_extraction)],
+        )
+        if not outcome:
+            return {
+                "success": False,
+                "error": "Textract Insights OCR test failed: "
+                f"{inference_failure_reason(outcome)}",
+            }
+        error = _metering_check(
+            stack_name,
+            f"{batch_id}/{sample_file}",
+            "OCR/textract-insights/",
+            "Amazon Textract Insights OCR",
+        )
+        if error:
+            return {"success": False, "error": f"Textract Insights OCR: {error}"}
+        return {"success": True}
+    finally:
+        os.unlink(config_path)
 
 
 def test_step5_rule_validation(stack_name):
@@ -4832,7 +5069,24 @@ PARALLEL_TEST_STEPS = [
         "Default config",
         "Default config inference (Pipeline mode)",
     ),
-    (test_step4_bda_mode, "Step 4", "BDA mode", "BDA mode config and inference"),
+    (
+        test_step4_bda_mode,
+        "Step 4",
+        "Blueprint mode",
+        "Blueprint mode config and inference",
+    ),
+    (
+        test_step18_textract_insights_blueprint_mode,
+        "Step 18",
+        "Textract Insights Blueprint mode",
+        "Blueprint mode on Amazon Textract Insights: sync and inference",
+    ),
+    (
+        test_step19_textract_insights_ocr,
+        "Step 19",
+        "Textract Insights OCR",
+        "Pipeline mode with the Amazon Textract Insights OCR backend",
+    ),
     (
         test_step5_rule_validation,
         "Step 5",

@@ -141,6 +141,7 @@ export default defineConfig({
           label: "Processing Modes",
           items: [
             { label: "BDA Mode Reference", slug: "pattern-1" },
+            { label: "Amazon Textract Insights", slug: "textract-insights" },
             { label: "Pipeline Mode Reference", slug: "pattern-2" },
             { label: "Discovery", slug: "discovery" },
             { label: "Policy Discovery", slug: "policy-discovery" },

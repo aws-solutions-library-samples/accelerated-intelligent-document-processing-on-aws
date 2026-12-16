@@ -846,14 +846,14 @@ def _print_orphaned_blueprints(arns: Optional[List[str]]) -> None:
     if not arns:
         return
     console.print(
-        f"  [yellow]⚠ {len(arns)} blueprint(s) were removed from the BDA project but "
+        f"  [yellow]⚠ {len(arns)} blueprint(s) were removed from the blueprint project but "
         f"could not be deleted, so they remain in the account:[/yellow]"
     )
     for arn in arns:
         console.print(f"    • {arn}")
     console.print(
         "  [yellow]They are removed by the orphaned-blueprint cleanup: run "
-        "`idp-cli config-sync-bda --stack-name <stack> --direction cleanup-orphaned` "
+        "`idp-cli config-sync-blueprints --stack-name <stack> --direction cleanup-orphaned` "
         "(or the syncBdaIdp API operation with direction 'cleanup_orphaned'). The "
         "cleanup is account-wide and deletes every prefixed blueprint the profile "
         "does not account for, so pass the same --config-profile.[/yellow]"
@@ -2949,7 +2949,7 @@ def reprocess(
     optional step out: its existing output is kept.
 
     Not every step exists in both processing modes: 'assessment' is a Pipeline
-    mode step, and in BDA mode 'classification' and 'extraction' mean the
+    mode step, and in Blueprint mode 'classification' and 'extraction' mean the
     beginning.
 
     Document ID Format: Use the S3 key format (e.g., "batch-id/document.pdf")
@@ -3178,7 +3178,7 @@ def rerun_inference(
 
 
 def _mode_name(mode: str) -> str:
-    return "BDA mode" if mode == run_steps.BDA else "Pipeline mode"
+    return "Blueprint mode" if mode == run_steps.BDA else "Pipeline mode"
 
 
 def _print_cleared_and_kept(
@@ -6626,7 +6626,7 @@ def config_activate(
     Sets the specified configuration profile as the active one.
     All new document processing will use this configuration.
 
-    If the configuration has use_bda enabled, it will automatically sync
+    If the configuration has use_aws_blueprints enabled, it will automatically sync
     to BDA before activation (matching UI behavior).
 
     Examples:
@@ -7000,7 +7000,7 @@ def config_delete(
         sys.exit(1)
 
 
-@cli.command(name="config-sync-bda")
+@cli.command(name="config-sync-blueprints")
 @click.option(
     "--stack-name",
     required=True,
@@ -7039,7 +7039,7 @@ def config_delete(
     ),
 )
 @click.option("--region", help="AWS region (optional)")
-def config_sync_bda(
+def config_sync_blueprints(
     stack_name: str,
     direction: str,
     mode: str,
@@ -7048,15 +7048,20 @@ def config_sync_bda(
     region: Optional[str],
 ):
     """
-    Synchronize IDP document classes with BDA blueprints
+    Synchronize IDP document classes with the profile's blueprints
 
     Performs bidirectional or one-way synchronization between the IDP
-    configuration's document classes and BDA (Bedrock Data Automation) blueprints.
+    configuration's document classes and the blueprints of its Blueprint mode
+    project, on the service the profile's blueprint_service selects: Amazon
+    Bedrock Data Automation (default) or Amazon Textract Insights. A profile
+    with no linked project, or linked to a project on the other service, gets a
+    new project on the selected service. config-sync-bda is this command's
+    former name and still works.
 
-    Sync directions:
+    Sync directions ("bda" names the blueprint service, whichever it is):
       bidirectional:    Full two-way sync (default)
-      bda-to-idp:       Import BDA blueprints into IDP config
-      idp-to-bda:       Push IDP classes to BDA blueprints
+      bda-to-idp:       Import the project's blueprints into IDP config
+      idp-to-bda:       Push IDP classes to the project's blueprints
       cleanup-orphaned: Delete orphaned blueprints (see below)
 
     Sync modes:
@@ -7079,19 +7084,19 @@ def config_sync_bda(
     Examples:
 
       # Bidirectional sync (default)
-      idp-cli config-sync-bda --stack-name my-stack
+      idp-cli config-sync-blueprints --stack-name my-stack
 
       # Import BDA blueprints to IDP
-      idp-cli config-sync-bda --stack-name my-stack --direction bda-to-idp
+      idp-cli config-sync-blueprints --stack-name my-stack --direction bda-to-idp
 
       # Push IDP to BDA (merge mode)
-      idp-cli config-sync-bda --stack-name my-stack --direction idp-to-bda --mode merge
+      idp-cli config-sync-blueprints --stack-name my-stack --direction idp-to-bda --mode merge
 
       # Sync specific config profile
-      idp-cli config-sync-bda --stack-name my-stack --config-profile v2
+      idp-cli config-sync-blueprints --stack-name my-stack --config-profile v2
 
       # Delete blueprints a previous sync left orphaned
-      idp-cli config-sync-bda --stack-name my-stack --direction cleanup-orphaned \\
+      idp-cli config-sync-blueprints --stack-name my-stack --direction cleanup-orphaned \\
           --config-profile v2
     """
     try:
@@ -7137,7 +7142,9 @@ def config_sync_bda(
                     console.print("[yellow]Cleanup cancelled[/yellow]")
                     sys.exit(1)
         else:
-            console.print(f"[bold blue]BDA Sync for stack: {stack_name}[/bold blue]")
+            console.print(
+                f"[bold blue]Blueprint sync for stack: {stack_name}[/bold blue]"
+            )
             console.print(f"Direction: {direction}")
             console.print(f"Mode: {mode}")
             if config_version:
@@ -7152,7 +7159,7 @@ def config_sync_bda(
             else "[cyan]Synchronizing with BDA...[/cyan]"
         )
         with console.status(status_message):
-            result = client.config.sync_bda(
+            result = client.config.sync_blueprints(
                 direction=sdk_direction,
                 mode=mode,
                 config_version=config_version,
@@ -7179,7 +7186,7 @@ def config_sync_bda(
             return
 
         if result.success:
-            console.print("[green]✓ BDA sync completed successfully[/green]")
+            console.print("[green]✓ Blueprint sync completed successfully[/green]")
             console.print(f"  Classes synced: {result.classes_synced}")
             if result.processed_classes:
                 for cls_name in result.processed_classes:
@@ -7188,7 +7195,7 @@ def config_sync_bda(
             _print_unsent_classes(result.unsent_classes)
             _print_orphaned_blueprints(result.orphaned_blueprint_arns)
         else:
-            console.print("[yellow]⚠ BDA sync completed with issues[/yellow]")
+            console.print("[yellow]⚠ Blueprint sync completed with issues[/yellow]")
             console.print(f"  Classes synced: {result.classes_synced}")
             console.print(f"  Classes failed: {result.classes_failed}")
             if result.error:
@@ -7201,6 +7208,19 @@ def config_sync_bda(
         logger.error(f"Error syncing BDA: {e}", exc_info=True)
         console.print(f"[red]✗ Error: {e}[/red]")
         sys.exit(1)
+
+
+#: ``config-sync-blueprints`` under its name from before Blueprint mode served two
+#: services. The same options and behaviour; listed in the help as deprecated.
+cli.add_command(
+    click.Command(
+        name="config-sync-bda",
+        params=config_sync_blueprints.params,
+        callback=config_sync_blueprints.callback,
+        help="DEPRECATED: use 'config-sync-blueprints', which this runs.",
+        short_help="DEPRECATED: use 'config-sync-blueprints'",
+    )
+)
 
 
 @cli.command(name="discover")

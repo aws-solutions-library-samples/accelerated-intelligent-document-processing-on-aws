@@ -528,7 +528,7 @@ storyboards:
     - Accuracy and cost are measured before a change ships
     - Open source and serverless, in your own AWS account
     not_shown:
-    - BDA mode (one configuration switch; named in the Configuration chapter)
+    - Blueprint mode (one configuration switch; named in the Configuration chapter)
     - Discovery, deployment, GovCloud and Terraform (named in the closing only)
     - The CLI and SDK in a terminal (the recorder captures the browser; the page embeds the
       existing IDP CLI video)

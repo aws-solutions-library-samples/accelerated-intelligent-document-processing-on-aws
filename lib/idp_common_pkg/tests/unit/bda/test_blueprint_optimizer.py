@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from idp_common.bda.blueprint_optimizer import (
+from idp_common.blueprints.optimizer import (
     BlueprintOptimizer,
     OptimizationMetrics,
     OptimizationStatus,
@@ -284,7 +284,7 @@ class TestUploadOptimizationAssets:
 class TestInvokeOptimization:
     """Tests for BlueprintOptimizer._invoke_optimization."""
 
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_payload_structure(self, mock_boto3, optimizer, mock_bedrock_client):
         """Verify the optimization API payload matches the BDA schema."""
         mock_sts = MagicMock()
@@ -324,7 +324,7 @@ class TestInvokeOptimization:
         assert "dataAutomationProfileArn" in call_kwargs
         assert result == "arn:aws:bedrock:us-east-1:123456789012:invocation/inv-123"
 
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_raises_on_api_failure(self, mock_boto3, optimizer, mock_bedrock_client):
         """Should propagate exceptions from the BDA API."""
         mock_sts = MagicMock()
@@ -349,7 +349,7 @@ class TestInvokeOptimization:
 class TestPollOptimizationStatus:
     """Tests for BlueprintOptimizer._poll_optimization_status."""
 
-    @patch("idp_common.bda.blueprint_optimizer.time")
+    @patch("idp_common.blueprints.optimizer.time")
     def test_returns_on_success(self, mock_time, optimizer, mock_bedrock_client):
         """Should return immediately when first response is Success."""
         mock_time.time.return_value = 0
@@ -366,7 +366,7 @@ class TestPollOptimizationStatus:
         )
         mock_time.sleep.assert_not_called()
 
-    @patch("idp_common.bda.blueprint_optimizer.time")
+    @patch("idp_common.blueprints.optimizer.time")
     def test_returns_on_service_error(self, mock_time, optimizer, mock_bedrock_client):
         """Should return on ServiceError terminal state."""
         mock_time.time.return_value = 0
@@ -378,7 +378,7 @@ class TestPollOptimizationStatus:
         result = optimizer._poll_optimization_status("arn:inv-1")
         assert result["status"] == "ServiceError"
 
-    @patch("idp_common.bda.blueprint_optimizer.time")
+    @patch("idp_common.blueprints.optimizer.time")
     def test_returns_on_client_error(self, mock_time, optimizer, mock_bedrock_client):
         """Should return on ClientError terminal state."""
         mock_time.time.return_value = 0
@@ -390,7 +390,7 @@ class TestPollOptimizationStatus:
         result = optimizer._poll_optimization_status("arn:inv-1")
         assert result["status"] == "ClientError"
 
-    @patch("idp_common.bda.blueprint_optimizer.time")
+    @patch("idp_common.blueprints.optimizer.time")
     def test_polls_through_non_terminal_states(
         self, mock_time, optimizer, mock_bedrock_client
     ):
@@ -411,7 +411,7 @@ class TestPollOptimizationStatus:
         assert mock_bedrock_client.get_blueprint_optimization_status.call_count == 3
         assert mock_time.sleep.call_count == 2
 
-    @patch("idp_common.bda.blueprint_optimizer.time")
+    @patch("idp_common.blueprints.optimizer.time")
     def test_exponential_backoff_intervals(
         self, mock_time, optimizer, mock_bedrock_client
     ):
@@ -437,7 +437,7 @@ class TestPollOptimizationStatus:
         assert sleep_calls[2] == 20  # 5 * 2^2
         assert sleep_calls[3] == 30  # min(5 * 2^3, 30) = 30
 
-    @patch("idp_common.bda.blueprint_optimizer.time")
+    @patch("idp_common.blueprints.optimizer.time")
     def test_timeout_raises_error(self, mock_time, optimizer, mock_bedrock_client):
         """Should raise TimeoutError when polling exceeds max duration."""
         # First call: start_time = 0, second call (elapsed check): 901 > 900
@@ -767,9 +767,9 @@ class TestApplyOptimizedSchemaPreservesAuthoredSettings:
 class TestOptimize:
     """Tests for BlueprintOptimizer.optimize end-to-end."""
 
-    @patch("idp_common.bda.blueprint_optimizer.uuid")
-    @patch("idp_common.bda.blueprint_optimizer.time")
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.uuid")
+    @patch("idp_common.blueprints.optimizer.time")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_improved_path(
         self,
         mock_boto3,
@@ -837,9 +837,9 @@ class TestOptimize:
         callback.assert_any_call("Creating BDA blueprint for optimization...")
         callback.assert_any_call("Optimizing blueprint with ground truth data...")
 
-    @patch("idp_common.bda.blueprint_optimizer.uuid")
-    @patch("idp_common.bda.blueprint_optimizer.time")
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.uuid")
+    @patch("idp_common.blueprints.optimizer.time")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_no_improvement_path(
         self,
         mock_boto3,
@@ -904,9 +904,9 @@ class TestOptimize:
         assert result.status == OptimizationStatus.FAILED
         assert "Project creation failed" in result.error_message
 
-    @patch("idp_common.bda.blueprint_optimizer.uuid")
-    @patch("idp_common.bda.blueprint_optimizer.time")
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.uuid")
+    @patch("idp_common.blueprints.optimizer.time")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_timeout_path(
         self,
         mock_boto3,
@@ -941,9 +941,9 @@ class TestOptimize:
         assert result.status == OptimizationStatus.TIMED_OUT
         assert result.blueprint_arn is not None
 
-    @patch("idp_common.bda.blueprint_optimizer.uuid")
-    @patch("idp_common.bda.blueprint_optimizer.time")
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.uuid")
+    @patch("idp_common.blueprints.optimizer.time")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_service_error_path(
         self,
         mock_boto3,
@@ -978,8 +978,8 @@ class TestOptimize:
         assert result.status == OptimizationStatus.FAILED
         assert "Internal service error" in result.error_message
 
-    @patch("idp_common.bda.blueprint_optimizer.uuid")
-    @patch("idp_common.bda.blueprint_optimizer.boto3")
+    @patch("idp_common.blueprints.optimizer.uuid")
+    @patch("idp_common.blueprints.optimizer.boto3")
     def test_invoke_optimization_failure(
         self,
         mock_boto3,

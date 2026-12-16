@@ -100,7 +100,7 @@ in the Amazon Bedrock User Guide.
 
 Canada stacks use the `na.data-automation-v1` cross-Region profile — AWS names
 the Canada (Central) profile `na.`, and `ca.data-automation-v1` is not a valid
-profile — so BDA mode (`use_bda`, which calls the asynchronous API) works.
+profile — so Blueprint mode (`use_aws_blueprints`, which calls the asynchronous API) works.
 
 The BDA **OCR backend** (`ocr.backend: bda`) does not. It needs a stack-scoped
 SYNC document project, and BDA's synchronous API rejects that project in

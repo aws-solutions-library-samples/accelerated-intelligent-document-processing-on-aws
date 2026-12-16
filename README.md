@@ -59,7 +59,7 @@ Concierge support for customization, deployment, and integration of production u
 - **Serverless Architecture**: Built entirely on AWS serverless technologies including Lambda, Step Functions, SQS, and DynamoDB
 - **Two processing modes, one stack**: A single unified pattern stack runs either
   Bedrock Data Automation end to end or a Textract-plus-Bedrock pipeline, selected by
-  the `use_bda` configuration flag — no separate stack to pick between
+  the `use_aws_blueprints` configuration flag — no separate stack to pick between
 - **Command Line Interface**: Programmatic batch processing with evaluation framework, analytics integration, and interactive Agent Chat
 - **Advanced Classification**: Classify a page at a time or a whole packet at a time
   (classification granularity `page` or `packet`), in one call or in a separate
@@ -86,9 +86,9 @@ Concierge support for customization, deployment, and integration of production u
 
 The solution uses a modular architecture with nested CloudFormation stacks, with one unified pattern stack doing the document processing and common infrastructure for queueing, tracking, and monitoring.
 
-The unified pattern supports two processing modes, controlled by the `use_bda` configuration flag:
+The unified pattern supports two processing modes, controlled by the `use_aws_blueprints` configuration flag:
 - **Pipeline mode** (default): OCR → Bedrock Classification (`page` or `packet` granularity) → Bedrock Extraction → Assessment → Rule Validation → Summarization
-- **BDA mode**: End-to-end processing with Bedrock Data Automation (BDA) → Rule Validation → Summarization
+- **Blueprint mode**: End-to-end processing on an AWS managed blueprint service, Amazon Bedrock Data Automation (BDA) or [Amazon Textract Insights](./docs/textract-insights.md), chosen with `blueprint_service` → Rule Validation → Summarization
 
 ## Quick Start
 
@@ -193,7 +193,7 @@ To update an existing GenAIIDP stack to a new version:
 7. For detailed instructions, see the [Deployment Guide](./docs/deployment.md#updating-an-existing-stack)
 
 For testing, use these sample files:
-   - Use [samples/lending_package.pdf](./samples/lending_package.pdf) for both Pipeline and BDA modes
+   - Use [samples/lending_package.pdf](./samples/lending_package.pdf) for both Pipeline and Blueprint modes
 
 For detailed deployment and testing instructions, see the [Deployment Guide](./docs/deployment.md).
 
@@ -239,8 +239,9 @@ For detailed deployment and testing instructions, see the [Deployment Guide](./d
 
 ### Processing Modes
 
-- [Architecture](./docs/architecture.md) - Unified pattern with BDA and Pipeline processing modes
-- [BDA Mode Reference](./docs/pattern-1.md) - Bedrock Data Automation (BDA) concepts and behavior
+- [Architecture](./docs/architecture.md) - Unified pattern with Blueprint and Pipeline processing modes
+- [Blueprint Mode Reference](./docs/pattern-1.md) - Bedrock Data Automation (BDA), the default Blueprint mode service: concepts and behavior
+- [Amazon Textract Insights](./docs/textract-insights.md) - the other Blueprint mode service, chosen with `blueprint_service: textract-insights`
 - [Pipeline Mode Reference](./docs/pattern-2.md) - Textract + Bedrock classification and extraction
 - [Few-Shot Examples](./docs/few-shot-examples.md) - Implementing few-shot examples for improved accuracy
 

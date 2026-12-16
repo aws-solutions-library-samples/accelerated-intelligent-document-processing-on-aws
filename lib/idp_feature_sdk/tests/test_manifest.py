@@ -39,7 +39,9 @@ def test_pipeline_hooks_and_config_preset_are_parsed(
     manifest sections, then asserts they round-trip into the dataclass."""
     preset_dir = demo_feature_project / "config-preset"
     preset_dir.mkdir()
-    (preset_dir / "claims-config.yaml").write_text("use_bda: false\n", encoding="utf-8")
+    (preset_dir / "claims-config.yaml").write_text(
+        "use_aws_blueprints: false\n", encoding="utf-8"
+    )
     mf = demo_feature_project / "feature.yaml"
     mf.write_text(
         mf.read_text()

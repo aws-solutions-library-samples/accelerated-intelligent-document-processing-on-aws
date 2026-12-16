@@ -77,7 +77,35 @@ def test_every_hook_entry_runs_the_tokenizer_with_on_error_fail() -> None:
     for entry in entries:
         assert entry["arn"] == ARN and entry["onError"] == "fail", entry
         assert entry["featureId"] == "pii-anonymizer"
-    assert config["use_bda"] is False
+    assert config["use_aws_blueprints"] is False
+    assert "use_bda" not in config
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"use_aws_blueprints": True},
+        {"use_bda": True},
+        # A profile saved after the rename carries only the new name; one written by
+        # an older client can carry both, and the new name decides.
+        {"use_aws_blueprints": True, "use_bda": False},
+    ],
+    ids=["current-name", "former-name", "both-names"],
+)
+@pytest.mark.unit
+def test_a_blueprint_mode_base_is_switched_to_pipeline_mode_with_a_warning(
+    flags: dict,
+) -> None:
+    out = _profile({"ocr": {"backend": "textract"}, **flags})
+    assert out["config"]["use_aws_blueprints"] is False
+    assert "use_bda" not in out["config"]
+    assert any("Blueprint mode" in w for w in out["warnings"]), out["warnings"]
+
+
+@pytest.mark.unit
+def test_a_pipeline_mode_base_gets_no_mode_warning() -> None:
+    out = _profile({"ocr": {"backend": "textract"}, "use_aws_blueprints": False})
+    assert not any("Blueprint mode" in w for w in out["warnings"])
 
 
 @pytest.mark.unit

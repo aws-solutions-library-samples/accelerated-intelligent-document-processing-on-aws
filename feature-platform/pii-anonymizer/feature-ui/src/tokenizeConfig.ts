@@ -92,13 +92,23 @@ function checkCustomPatterns(text: string): { problems: string[]; warnings: stri
   return { problems, warnings };
 }
 
+/**
+ * Whether a configuration selects Blueprint mode. The flag is `use_aws_blueprints`;
+ * `use_bda` is its former name, which a profile saved before the rename still carries.
+ * The new name wins when both are present, as it does in the configuration migration.
+ */
+export function usesAwsBlueprints(config: Json): boolean {
+  const value = 'use_aws_blueprints' in config ? config.use_aws_blueprints : config.use_bda;
+  return value === true || String(value).toLowerCase() === 'true';
+}
+
 /** The profile, and what the wizard changed in the base that the admin should know. */
 export function tokenizeProfile(base: Json, tokenizerArn: string, opts: TokenizeOptions): { config: Json; warnings: string[] } {
   const warnings: string[] = [];
   const hook = { arn: tokenizerArn, featureId: TOKENIZE_FEATURE_ID, onError: 'fail' };
   const ocr = { ...((base.ocr as Json | undefined) ?? {}) };
 
-  if (base.use_bda === true) warnings.push('The base runs in BDA mode; this profile runs in Pipeline mode.');
+  if (usesAwsBlueprints(base)) warnings.push('The base runs in Blueprint mode; this profile runs in Pipeline mode.');
   const backend = String(ocr.backend ?? 'textract');
   if (backend !== 'textract') warnings.push(`The base uses the ${backend} OCR backend; this profile uses Textract.`);
   ocr.backend = 'textract';
@@ -157,10 +167,12 @@ export function tokenizeProfile(base: Json, tokenizerArn: string, opts: Tokenize
     warnings.push(`The base's preprocessing hook (${String(previousPre.featureId || previousPre.arn)}) is replaced by the tokenizer.`);
   }
 
+  // Drop the former flag name so it cannot disagree with the current one.
+  const { use_bda: _formerFlag, ...rest } = base;
   return {
     config: {
-      ...base,
-      use_bda: false,
+      ...rest,
+      use_aws_blueprints: false,
       preprocessing: { enabled: true, ...hook, args: [] },
       ocr,
       postprocessing: { enabled: true, ...hook, args: [] },

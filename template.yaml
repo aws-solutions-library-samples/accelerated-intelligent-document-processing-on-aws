@@ -2926,6 +2926,15 @@ Resources:
             - Effect: Allow
               Action: dynamodb:BatchGetItem
               Resource: !GetAtt TrackingTable.Arn
+            # The batch tools build an IDPClient, which validates the stack and
+            # reads its outputs and resources from CloudFormation before serving.
+            - Effect: Allow
+              Action:
+                - cloudformation:DescribeStackResources
+                - cloudformation:DescribeStacks
+                - cloudformation:ListStackResources
+              Resource:
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
             - Effect: Allow
               Action:
                 - lambda:InvokeFunction
@@ -9975,7 +9984,7 @@ Resources:
           MAX_CONCURRENT: !Ref MaxConcurrentWorkflows
           WORKING_BUCKET: !Ref WorkingBucket
           CONFIG_TABLE: !Ref ConfigurationTable
-          # Read the body of the revision a document is pinned to, so use_bda
+          # Read the body of the revision a document is pinned to, so use_aws_blueprints
           # routing follows that revision rather than the profile head (#1619).
           CONFIGURATION_BUCKET: !Ref ConfigurationBucket
           CIRCUIT_BREAKER_ENABLED: !If [CircuitBreakerEnabledCondition, "true", "false"]
@@ -10026,7 +10035,7 @@ Resources:
               Resource: !Sub
                 - "arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${StateMachineName}:*"
                 - StateMachineName: !GetAtt PATTERNSTACK.Outputs.StateMachineName
-        # Pinned revision bodies, for use_bda routing (#1619). Same grant the
+        # Pinned revision bodies, for use_aws_blueprints routing (#1619). Same grant the
         # pattern functions that read a pinned revision carry.
         - Statement:
             - Effect: Allow

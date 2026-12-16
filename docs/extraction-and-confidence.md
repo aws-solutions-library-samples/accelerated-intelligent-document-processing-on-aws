@@ -1358,7 +1358,7 @@ lists every document it touched so that work is visible.
 | Analytics agent | told about `record_index` for flagged classes |
 | Z3 rules | address a record explicitly: `…inference_result.instances[0].NetPay`. A rule whose path no longer resolves logs what to write instead — a miss otherwise reads as "optional parameter absent" and the rule quietly stops firing |
 | Public SDK | `fields` is unchanged (the raw shape), plus a new `instances` list; `confidence` now walks lists and groups |
-| BDA mode | not applicable — this is a pipeline-mode (`use_bda: false`) feature |
+| Blueprint mode | not applicable — this is a pipeline-mode (`use_aws_blueprints: false`) feature |
 | Advanced (agentic) extraction | the wrapper applies; the #753 detection probe runs on the **single-agent** path (a section short enough not to be sharded) and not yet on sharded sections, where per-shard counts have no sound reconciliation (#772) |
 
 #### What DEGRADES with the flag on — read this before turning it on
@@ -1799,7 +1799,7 @@ extraction:
 Geometry gives each extracted field a **bounding box** locating it in the
 document, which the Web UI renders as an overlay linking form fields to their
 place on the page. Geometry is an output of extraction, configured under
-`extraction.geometry`. The UI-compatible geometry format matches BDA mode:
+`extraction.geometry`. The UI-compatible geometry format matches Blueprint mode:
 `geometry` is an array of `{ boundingBox: {top, left, width, height}, page }`
 with normalized 0–1 coordinates and 1-based page numbers, supporting nested
 group attributes and list items recursively.
@@ -2276,7 +2276,7 @@ field whose value is absent keeps its `confidence` and `confidence_reason` in
 section's confidence alerts. So it does not count in the document's
 `ConfidenceAlertCount`, it does not trigger legacy HITL, and it does not become a
 review reason in review-queue mode. The rule is the same in every confidence mode
-(`separate`, `integrated`) and in BDA mode, with one exception: when Advanced
+(`separate`, `integrated`) and in Blueprint mode, with one exception: when Advanced
 (agentic) extraction is sharded and `separate` confidence runs inside the shards,
 the stored alerts on list rows are numbered from the start of each shard, so they
 cannot be matched to the row they describe. Those row alerts are kept as they are,
@@ -2377,7 +2377,7 @@ Resolution order for any field is:
 2. The `x-aws-idp-confidence-threshold` on the array attribute itself, if set.
 3. `hitl.confidence_threshold`.
 
-This applies to both processing modes. In BDA mode, per-field thresholds are
+This applies to both processing modes. In Blueprint mode, per-field thresholds are
 resolved for the blueprint-driven `custom_output` (the section results that match
 your class schema). Page-level `standard_output` confidence is generic document
 analysis rather than named schema fields, so it uses `hitl.confidence_threshold`.

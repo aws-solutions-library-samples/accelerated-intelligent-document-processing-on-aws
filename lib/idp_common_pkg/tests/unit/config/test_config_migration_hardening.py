@@ -66,7 +66,7 @@ def _discover_full_configs():
 
 def _pattern_for(raw: dict) -> str:
     """Pick the merge pattern the way deployment does: BDA -> pattern-1."""
-    return "pattern-1" if raw.get("use_bda") else "pattern-2"
+    return "pattern-1" if raw.get("use_aws_blueprints") else "pattern-2"
 
 
 def _surviving_legacy_markers(merged: dict) -> list:

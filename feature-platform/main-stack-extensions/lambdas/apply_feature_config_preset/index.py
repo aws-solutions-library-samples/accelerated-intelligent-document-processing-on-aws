@@ -373,8 +373,8 @@ def _apply(payload: Dict[str, Any]) -> Dict[str, Any]:
     # already stored in the host default.
     #
     # Checked on BOTH write paths. The merged path can judge the preset against the
-    # host's `use_bda`; the sparse fallback (unreadable or non-validating
-    # `Config#default`) cannot, but a preset that sets `use_bda: true` AND registers
+    # host's `use_aws_blueprints`; the sparse fallback (unreadable or non-validating
+    # `Config#default`) cannot, but a preset that sets `use_aws_blueprints: true` AND registers
     # such a hook is self-contradictory on its own evidence, and that case must not
     # be lost just because the default row could not be read.
     _reject_inert_gating_hooks(merged if merged is not None else config, config)

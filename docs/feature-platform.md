@@ -483,7 +483,7 @@ passes every hook point:
 | A reprocess from a later step | The points of the start step and of every later step. `preprocessing` is not among them |
 | The run after a **completed review** | `postRuleValidation`, `postSummarization`, `postprocessing` |
 | The run after a **completed review** that extracts sections again (Pipeline mode: the reviewer added a section or changed a section's pages, or a section has no extracted values) | `postExtraction` for each section it extracts, then `postRuleValidation`, `postSummarization`, `postprocessing` |
-| The run after a review is **sent back** | The points of classification and of every later step in Pipeline mode; every point in BDA mode, where the run starts at the beginning |
+| The run after a review is **sent back** | The points of classification and of every later step in Pipeline mode; every point in Blueprint mode, where the run starts at the beginning |
 | The run after a review is removed or skipped | `postRuleValidation`, `postSummarization`, `postprocessing` |
 | A **rejected** review | None: the document is recorded as rejected without a Lambda invocation |
 
@@ -515,11 +515,11 @@ that run starts at `apply_review_changes`, and `false` when it starts at
 ### Not every hook point exists in every processing mode
 
 Three of the seven points exist **only on the Pipeline branch** of the state
-machine. In BDA mode (`use_bda: true`) there is no state to invoke the
+machine. In Blueprint mode (`use_aws_blueprints: true`) there is no state to invoke the
 dispatcher from, so a hook registered at one of them **never runs at all** —
 including a hook that declares `onError: fail`.
 
-| Hook point | Pipeline mode (`use_bda: false`) | BDA mode (`use_bda: true`) |
+| Hook point | Pipeline mode (`use_aws_blueprints: false`) | Blueprint mode (`use_aws_blueprints: true`) |
 |---|---|---|
 | `preprocessing` | ✅ runs (first, before the routing decision, on a run that starts at the beginning) | ✅ runs |
 | `postOcr` | ✅ runs | ❌ **no such state — hook never invoked** |
@@ -532,21 +532,21 @@ including a hook that declares `onError: fail`.
 BDA performs OCR, classification and extraction inside a single Bedrock Data
 Automation invocation, so the workflow has no separate OCR, classification or
 extraction step to hook after. A hook at one of those three points still **does
-not run** in BDA mode — that part is inherent to the architecture. What the
+not run** in Blueprint mode — that part is inherent to the architecture. What the
 system does is tell you, in three places, rather than leave the registration
 looking healthy:
 
 | When | What happens |
 |---|---|
-| A feature stack registers a hook (`registerFeatureHooks`) while the active config has `use_bda: true` | **`onError: fail` is refused** — the registration errors and the feature stack's install fails, naming the point and the remedies. Any other policy is accepted with a warning on the response and in the install log. A hook registered `enabled: false` is not a gate anywhere, so it is not refused. |
+| A feature stack registers a hook (`registerFeatureHooks`) while the active config has `use_aws_blueprints: true` | **`onError: fail` is refused** — the registration errors and the feature stack's install fails, naming the point and the remedies. Any other policy is accepted with a warning on the response and in the install log. A hook registered `enabled: false` is not a gate anywhere, so it is not refused. |
 | A feature installs a hook inside its **config preset** (`applyFeatureConfigPreset`) — the path both bundled extensions use, so that the hook travels with the classes it belongs to | Same split, judged against the preset merged over the host default: a `fail` registration at an unreachable point fails the install, an advisory one warns. |
-| A configuration is saved through the Configuration UI / `updateConfiguration`, or validated by `idp-cli config-validate` / `config-upload` | Same split. The save-time check is scoped to **what the write changes** — the hook registration for that point, or `use_bda` itself. Editing an unrelated field does not fail because of a hook that was already stored, and the automated BDA blueprint↔class synchronisation (which sends only `classes`) is unaffected. |
-| Every document, at runtime | The `preprocessing` dispatch — the one invocation ahead of the routing decision, so it happens in both modes — lists every hook the chosen branch will not reach at `$.HookResults.preprocessing.Payload.unreachableHooks`, and logs each one. It reads the mode from the **document**, the same value the routing Choice switches on, so a `use_bda` flip made *after* the hook was registered is caught here. |
+| A configuration is saved through the Configuration UI / `updateConfiguration`, or validated by `idp-cli config-validate` / `config-upload` | Same split. The save-time check is scoped to **what the write changes** — the hook registration for that point, or `use_aws_blueprints` itself. Editing an unrelated field does not fail because of a hook that was already stored, and the automated BDA blueprint↔class synchronisation (which sends only `classes`) is unaffected. |
+| Every document, at runtime | The `preprocessing` dispatch — the one invocation ahead of the routing decision, so it happens in both modes — lists every hook the chosen branch will not reach at `$.HookResults.preprocessing.Payload.unreachableHooks`, and logs each one. It reads the mode from the **document**, the same value the routing Choice switches on, so a `use_aws_blueprints` flip made *after* the hook was registered is caught here. |
 
 Three write paths are deliberately outside the refusal, and the runtime report is
 what covers them. **Resetting a profile to `default`** and **restoring a profile
 revision** both replay a configuration that was already stored as a whole, so
-`use_bda` and the hook travel together and no new combination is created; refusing
+`use_aws_blueprints` and the hook travel together and no new combination is created; refusing
 either would also make the escape hatch unusable — there is no way to edit a
 `default` row or a stored revision before replaying it. The **`CustomConfigPath`
 custom resource** at stack create/update is the third, where a refusal would fail
@@ -679,7 +679,7 @@ without a gate, because whether a gate exists is then unknown. See the
 involved.
 
 ⚠️ **"Every hook point" means every point that exists in the mode you are
-running.** In BDA mode (`use_bda: true`) the state machine has no `postOcr`,
+running.** In Blueprint mode (`use_aws_blueprints: true`) the state machine has no `postOcr`,
 `postClassification` or `postExtraction` state, so the dispatcher is never
 invoked for those points and a `fail` policy registered there cannot abort
 anything. Registering one is refused outright, and any hook the running branch
@@ -778,8 +778,10 @@ absent one fails the execution outright rather than degrading. The dispatcher
 back-fills these from the inbound document, and a hook that sets one explicitly
 keeps its own value:
 
-- `use_bda`, `bda_project_arn` — the BDA/pipeline routing Choice and the BDA
-  invoke parameters.
+- `use_bda`, `bda_project_arn` — the Blueprint/Pipeline routing Choice and the
+  blueprint invoke parameters. The same values are also carried under their
+  names since the rename, `use_aws_blueprints` and `blueprint_project_arn`, which
+  the state machine reads from the next release.
 - `num_pages`, `status`, `sections` — the compressed wrapper's own metadata,
   read by `CheckExistingBdaData` and by the states that list the sections for
   `ProcessSections`. The

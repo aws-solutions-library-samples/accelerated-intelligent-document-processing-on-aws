@@ -1168,13 +1168,13 @@ def test_s3_put_failure_degrades_to_passive(monkeypatch):
 
 
 def test_workflow_control_fields_survive_a_hook_round_trip(monkeypatch):
-    """`use_bda` / `bda_project_arn` are injected onto the document payload by
+    """`use_aws_blueprints` / `bda_project_arn` are injected onto the document payload by
     the queue processor for the state machine's JSONPath reads, but are NOT
     Document model fields — so a hook that does the natural
     load -> mutate -> return through idp_common drops them.
 
-    Regression: dropping `use_bda` failed the execution outright at
-    CheckProcessingMode with "Invalid path '$.document.use_bda'". The
+    Regression: dropping `use_aws_blueprints` failed the execution outright at
+    CheckProcessingMode with "Invalid path '$.document.use_aws_blueprints'". The
     dispatcher must carry them forward onto the hook's document.
     """
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
@@ -1183,8 +1183,8 @@ def test_workflow_control_fields_survive_a_hook_round_trip(monkeypatch):
         "compressed": True,
         "s3_uri": "s3://wb/compressed_documents/w2.pdf/v0.json",
         "document_id": "w2.pdf",
-        "use_bda": False,
-        "bda_project_arn": "arn:aws:bedrock:us-west-2:1:data-automation-project/p",
+        "use_aws_blueprints": False,
+        "blueprint_project_arn": "arn:aws:bedrock:us-west-2:1:data-automation-project/p",
     }
     # A faithful stand-in for idp_common's round-trip: control fields absent.
     _mutation_env(
@@ -1205,8 +1205,8 @@ def test_workflow_control_fields_survive_a_hook_round_trip(monkeypatch):
     assert (
         out["document"]["s3_uri"] == "s3://wb/compressed_documents/w2.pdf/v1.json"
     )  # mutation applied
-    assert out["document"]["use_bda"] is False
-    assert out["document"]["bda_project_arn"] == inbound["bda_project_arn"]
+    assert out["document"]["use_aws_blueprints"] is False
+    assert out["document"]["blueprint_project_arn"] == inbound["blueprint_project_arn"]
 
 
 def test_hook_may_deliberately_change_a_control_field(monkeypatch):
@@ -1219,7 +1219,7 @@ def test_hook_may_deliberately_change_a_control_field(monkeypatch):
         "compressed": True,
         "s3_uri": "s3://wb/compressed_documents/w2.pdf/v0.json",
         "document_id": "w2.pdf",
-        "use_bda": True,
+        "use_aws_blueprints": True,
     }
     _mutation_env(
         monkeypatch,
@@ -1231,13 +1231,13 @@ def test_hook_may_deliberately_change_a_control_field(monkeypatch):
                     "compressed": True,
                     "s3_uri": "s3://wb/compressed_documents/w2.pdf/v1.json",
                     "document_id": "w2.pdf",
-                    "use_bda": False,
+                    "use_aws_blueprints": False,
                 }
             }
         ),
     )
     out = mod.lambda_handler({"hookPoint": "preprocessing", "document": inbound}, None)
-    assert out["document"]["use_bda"] is False
+    assert out["document"]["use_aws_blueprints"] is False
 
 
 def test_control_fields_carried_across_a_hook_chain(monkeypatch):
@@ -1249,12 +1249,12 @@ def test_control_fields_carried_across_a_hook_chain(monkeypatch):
         "compressed": True,
         "s3_uri": "s3://wb/compressed_documents/w2.pdf/v0.json",
         "document_id": "w2.pdf",
-        "use_bda": False,
+        "use_aws_blueprints": False,
     }
     seen = []
 
     def _invoke(h, payload):
-        seen.append(payload["document"].get("use_bda"))
+        seen.append(payload["document"].get("use_aws_blueprints"))
         return _ok(
             {
                 "updatedDocument": {
@@ -1270,7 +1270,7 @@ def test_control_fields_carried_across_a_hook_chain(monkeypatch):
     out = mod.lambda_handler({"hookPoint": "postOcr", "document": inbound}, None)
     # Hook #2 saw the control field even though hook #1's document lacked it.
     assert seen == [False, False]
-    assert out["document"]["use_bda"] is False
+    assert out["document"]["use_aws_blueprints"] is False
 
 
 def test_inline_document_update_preserves_control_fields(monkeypatch):
@@ -1283,7 +1283,7 @@ def test_inline_document_update_preserves_control_fields(monkeypatch):
         "compressed": True,
         "s3_uri": "s3://wb/compressed_documents/w2.pdf/v0.json",
         "document_id": "w2.pdf",
-        "use_bda": False,
+        "use_aws_blueprints": False,
     }
     monkeypatch.setattr(mod._s3, "put_object", lambda **kw: {})
     _mutation_env(
@@ -1296,7 +1296,7 @@ def test_inline_document_update_preserves_control_fields(monkeypatch):
     )
     out = mod.lambda_handler({"hookPoint": "preprocessing", "document": inbound}, None)
     assert out["document"]["compressed"] is True
-    assert out["document"]["use_bda"] is False
+    assert out["document"]["use_aws_blueprints"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -1425,7 +1425,7 @@ def test_foreign_bucket_check_is_skipped_when_working_bucket_unset(monkeypatch):
 # ---------------------------------------------------------------------------
 # Wrapper fields the STATE MACHINE reads by JSONPath. An absent one is not a
 # survivable hook error: an unresolvable ItemsPath/Choice path fails the whole
-# execution with States.Runtime (the same class of bug as the dropped use_bda).
+# execution with States.Runtime (the same class of bug as the dropped use_aws_blueprints).
 # ---------------------------------------------------------------------------
 
 
@@ -1852,7 +1852,7 @@ def test_postprocessing_hook_sees_hitl_status(monkeypatch):
 # Hooks registered at a point the chosen processing branch never reaches (#982).
 #
 # `postOcr`, `postClassification` and `postExtraction` are states on the Pipeline
-# branch only, so in BDA mode the dispatcher is never invoked for them: the hook
+# branch only, so in Blueprint mode the dispatcher is never invoked for them: the hook
 # does not run, its `onError: fail` policy does not gate, and NOTHING appears in
 # the execution history, because the component that would report it was never
 # called. The `preprocessing` invocation runs ahead of the routing Choice in both
@@ -1901,7 +1901,10 @@ def test_unreachable_gating_hook_is_recorded_in_hook_results_in_bda_mode(monkeyp
     _audit_env(monkeypatch, mod, _GATING_OCR_HOOK_CONFIG)
 
     out = mod.lambda_handler(
-        {"hookPoint": "preprocessing", "document": {"id": "d1", "use_bda": True}},
+        {
+            "hookPoint": "preprocessing",
+            "document": {"id": "d1", "use_aws_blueprints": True},
+        },
         None,
     )
 
@@ -1925,16 +1928,19 @@ def test_reachable_hooks_are_never_reported_in_pipeline_mode(monkeypatch):
     _audit_env(monkeypatch, mod, _GATING_OCR_HOOK_CONFIG)
 
     out = mod.lambda_handler(
-        {"hookPoint": "preprocessing", "document": {"id": "d1", "use_bda": False}},
+        {
+            "hookPoint": "preprocessing",
+            "document": {"id": "d1", "use_aws_blueprints": False},
+        },
         None,
     )
     assert "unreachableHooks" not in out
 
 
 def test_the_mode_is_read_from_the_document_and_never_from_the_config(monkeypatch):
-    """A config saying `use_bda: true` must NOT make the audit speak.
+    """A config saying `use_aws_blueprints: true` must NOT make the audit speak.
 
-    `CheckProcessingMode` switches on `$.document.use_bda`. With that key absent
+    `CheckProcessingMode` switches on `$.document.use_aws_blueprints`. With that key absent
     the Choice cannot select the BDA branch, so every hook point is in fact about to
     be reached, and consulting the config row — which a hand-started execution or a
     redrive can easily disagree with — could only produce a report naming hooks that
@@ -1942,7 +1948,9 @@ def test_the_mode_is_read_from_the_document_and_never_from_the_config(monkeypatc
     """
     monkeypatch.setenv("CONFIGURATION_TABLE_NAME", "ConfigTable")
     mod = _reload()
-    _audit_env(monkeypatch, mod, {**_GATING_OCR_HOOK_CONFIG, "use_bda": "true"})
+    _audit_env(
+        monkeypatch, mod, {**_GATING_OCR_HOOK_CONFIG, "use_aws_blueprints": "true"}
+    )
 
     out = mod.lambda_handler(
         {"hookPoint": "preprocessing", "document": {"id": "d1"}}, None
@@ -1970,7 +1978,10 @@ def test_a_stringified_document_flag_is_understood(monkeypatch):
     _audit_env(monkeypatch, mod, _GATING_OCR_HOOK_CONFIG)
 
     out = mod.lambda_handler(
-        {"hookPoint": "preprocessing", "document": {"id": "d1", "use_bda": "true"}},
+        {
+            "hookPoint": "preprocessing",
+            "document": {"id": "d1", "use_aws_blueprints": "true"},
+        },
         None,
     )
     assert [e["hookPoint"] for e in out["unreachableHooks"]] == ["postOcr"]
@@ -1992,7 +2003,7 @@ def test_audit_runs_only_at_preprocessing(monkeypatch):
     out = mod.lambda_handler(
         {
             "hookPoint": "postRuleValidation",
-            "document": {"id": "d1", "use_bda": True},
+            "document": {"id": "d1", "use_aws_blueprints": True},
         },
         None,
     )
@@ -2017,7 +2028,10 @@ def test_audit_rides_on_the_result_when_a_preprocessing_hook_also_runs(monkeypat
     monkeypatch.setattr(mod, "_invoke_hook", lambda h, p: _ok({}, h["featureId"]))
 
     out = mod.lambda_handler(
-        {"hookPoint": "preprocessing", "document": {"id": "d1", "use_bda": True}},
+        {
+            "hookPoint": "preprocessing",
+            "document": {"id": "d1", "use_aws_blueprints": True},
+        },
         None,
     )
     assert out["invoked"] == 1
@@ -2045,7 +2059,10 @@ def test_disabled_and_arnless_unreachable_hooks_are_not_reported(monkeypatch):
     _audit_env(monkeypatch, mod, config)
 
     out = mod.lambda_handler(
-        {"hookPoint": "preprocessing", "document": {"id": "d1", "use_bda": True}},
+        {
+            "hookPoint": "preprocessing",
+            "document": {"id": "d1", "use_aws_blueprints": True},
+        },
         None,
     )
     assert "unreachableHooks" not in out
@@ -2056,7 +2073,7 @@ def test_disabled_and_arnless_unreachable_hooks_are_not_reported(monkeypatch):
 # ---------------------------------------------------------------------------
 
 _PLANNED_RUN = {
-    "document": {"use_bda": False},
+    "document": {"use_aws_blueprints": False},
     "runPlan": {
         "v": 1,
         "kind": "saved_edits",
@@ -2107,7 +2124,7 @@ def test_hook_payload_carries_the_run_plan_fields(monkeypatch):
         _ABSENT,
         None,
         {},
-        {"document": {"use_bda": False}},
+        {"document": {"use_aws_blueprints": False}},
         {"runPlan": None},
         {"runPlan": {}},
         {"runPlan": "not an object"},
@@ -2146,7 +2163,7 @@ def test_a_completed_review_that_extracts_again_is_not_a_reviewed_run(monkeypatc
     )
 
     (payload,) = _hook_payloads(
-        monkeypatch, {"document": {"use_bda": False}, "runPlan": plan}
+        monkeypatch, {"document": {"use_aws_blueprints": False}, "runPlan": plan}
     )
 
     assert plan["startAt"] == "pipeline.extraction_sections"

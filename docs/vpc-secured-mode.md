@@ -57,13 +57,16 @@ domains.
 
 > **Note:** VPC-secured deployment is not tied to a processing mode. `DeployInVPC`,
 > `VpcId`, `PrivateSubnetIds`, `LambdaSubnetIds` and `LambdaSecurityGroupId` are
-> top-level stack parameters, and no condition derives from the `use_bda`
-> configuration flag — so both pipeline mode and BDA mode can run in the VPC.
+> top-level stack parameters, and no condition derives from the `use_aws_blueprints`
+> configuration flag — so both pipeline mode and Blueprint mode can run in the VPC.
 > ⚠️ The endpoint list below, and the [automated script](#automated-endpoint-creation),
-> cover **pipeline mode** (Textract plus the Bedrock runtime). BDA mode calls
+> cover **pipeline mode** (Textract plus the Bedrock runtime). Blueprint mode on
+> Bedrock Data Automation (`blueprint_service: bedrock-data-automation`) calls
 > `bedrock-data-automation-runtime`, which neither the list nor the script
-> includes; add an interface endpoint for it before processing documents with
-> `use_bda: true` in an environment without outbound internet access.
+> includes; add an interface endpoint for it before processing documents that way
+> in an environment without outbound internet access. Blueprint mode on Textract
+> Insights, and the `textract-insights` OCR backend, use the `textract` endpoint
+> listed below.
 
 #### Gateway Endpoints
 - **S3**: `com.amazonaws.region.s3`

@@ -23,8 +23,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from idp_common.bda.bda_blueprint_service import BdaBlueprintService, classes_not_sent
-from idp_common.bda.blueprint_class import from_blueprint_class
+from idp_common.blueprints.blueprint_class import from_blueprint_class
+from idp_common.blueprints.service import BlueprintService, classes_not_sent
 from tests.unit.bda.test_blueprint_text_characters import (
     PRESET_CLASSES,
     PROBED_CHARS,
@@ -51,10 +51,10 @@ def service():
     with (
         patch("boto3.resource"),
         patch("boto3.client"),
-        patch("idp_common.bda.bda_blueprint_service.ConfigurationManager"),
+        patch("idp_common.blueprints.service.ConfigurationManager"),
         patch.dict("os.environ", {"CONFIGURATION_TABLE_NAME": "test-config-table"}),
     ):
-        service = BdaBlueprintService(
+        service = BlueprintService(
             dataAutomationProjectArn="arn:aws:bedrock:us-west-2:123456789012:project/test"
         )
         service.blueprint_creator = MagicMock()

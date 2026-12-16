@@ -73,7 +73,7 @@ The `Literal` on `PipelineHook.onError` stops a bad value being WRITTEN through
 `IDPConfig`; it cannot retro-validate a record already in the table.
 
 `onError: fail` also cannot gate at a hook point the active processing mode never
-reaches: in BDA mode the state machine has no postOcr/postClassification/
+reaches: in Blueprint mode the state machine has no postOcr/postClassification/
 postExtraction state, so the dispatcher is never invoked there at all (#982).
 Because nothing runs at those points, nothing there can report the problem
 either — so the `preprocessing` invocation, which happens ahead of the routing
@@ -164,13 +164,21 @@ _MAX_INLINE_DOC_BYTES = 5 * 1024 * 1024
 #   $.document.use_bda          -> CheckProcessingMode Choice
 #   $.document.bda_project_arn  -> InvokeDataAutomationStep Parameters
 #
+# and the same values under their names since the rename (use_aws_blueprints,
+# blueprint_project_arn), which the state machine reads from the next release.
+#
 # Because they are not Document fields, a hook doing the natural
 # load -> mutate -> return round-trip through idp_common drops them. Losing
-# `use_bda` makes CheckProcessingMode fail the execution outright
+# the routing flag makes CheckProcessingMode fail the execution outright
 # ("Invalid path '$.document.use_bda'"), so the dispatcher carries them forward
 # from the inbound payload onto any hook-returned document. A hook that
 # deliberately sets one keeps its value; only absent keys are back-filled.
-_CONTROL_FIELDS = ("use_bda", "bda_project_arn")
+_CONTROL_FIELDS = (
+    "use_aws_blueprints",
+    "blueprint_project_arn",
+    "use_bda",
+    "bda_project_arn",
+)
 
 # S3 key prefix for compressed document state, matching what the step Lambdas
 # use (idp_common.models.Document.compress) and what the dispatcher's IAM policy
@@ -641,7 +649,7 @@ def _coerce_bool(raw: Any) -> Optional[bool]:
     """A stored config flag as a bool, or None when it is not a boolean at all.
 
     Config rows are written with their values STRINGIFIED (see
-    ConfigurationRecord.to_dynamodb_item), so `use_bda` arrives as `"true"` or
+    ConfigurationRecord.to_dynamodb_item), so `use_aws_blueprints` arrives as `"true"` or
     `"false"` as often as a real bool. Returning None for anything else keeps the
     audit below silent rather than guessing a processing mode from a value it does
     not understand — a wrong guess would name the wrong set of hooks as inert.
@@ -668,13 +676,17 @@ def _resolve_use_bda(document: Any) -> Optional[bool]:
     The configuration is deliberately NOT a fallback. With the key absent from the
     document the Choice cannot select the BDA branch — it takes `Default`, and if
     the unresolvable path fails the execution outright then no branch runs at all —
-    so a config row saying `use_bda: true` would name hooks as unreachable that are
+    so a config row saying `use_aws_blueprints: true` would name hooks as unreachable that are
     in fact about to run. That is the wrong answer in the only situation the
     fallback could apply to (a hand-started execution or a redrive), so `None` and
     silence is the honest result.
     """
     if isinstance(document, dict):
-        return _coerce_bool(document.get("use_bda"))
+        # `use_bda` first: it is the field CheckProcessingMode reads in this
+        # release (see the queue processor), so it is the branch taken.
+        return _coerce_bool(
+            document.get("use_bda", document.get("use_aws_blueprints"))
+        )
     return None
 
 
@@ -687,7 +699,7 @@ def _unreachable_hook_report(
     Pipeline branch of the state machine: BDA performs OCR, classification and
     extraction inside one Bedrock Data Automation invocation, so there is no
     separate state to hook after. A hook registered at one of them under
-    `use_bda: true` is never invoked — and neither is its `onError: fail` gate,
+    `use_aws_blueprints: true` is never invoked — and neither is its `onError: fail` gate,
     which is the fail-open in #982. Nothing else can report it: the dispatcher is
     the only component that runs, and at those points it does not.
 
@@ -979,7 +991,7 @@ def _resolve_updated_document(
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the
-    # document through idp_common. Without this, losing `use_bda` fails the
+    # document through idp_common. Without this, losing `use_aws_blueprints` fails the
     # execution at CheckProcessingMode.
     #
     # Same treatment for the wrapper fields the state machine reads via JSONPath

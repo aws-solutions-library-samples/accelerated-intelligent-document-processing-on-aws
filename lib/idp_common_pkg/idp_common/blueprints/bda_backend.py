@@ -1,5 +1,13 @@
-"""
-Create Bedrock Document Analysis (BDA) blueprints based on extracted labels.
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Amazon Bedrock Data Automation as a Blueprint mode service.
+
+``BDABlueprintCreator`` is the ``BlueprintBackend``
+(``idp_common.blueprints.backend``) for Bedrock Data Automation: projects and
+blueprints through the ``bedrock-data-automation`` client. Schemas are already
+in BDA's blueprint dialect, so ``to_service_schema`` and ``from_service_schema``
+return them unchanged.
 """
 
 import json
@@ -8,23 +16,45 @@ import logging
 import boto3
 from botocore.exceptions import ClientError
 
+from idp_common.blueprints.backend import BACKEND_BDA
+
 logger = logging.getLogger(__name__)
 
 
 class BDABlueprintCreator:
+    backend = BACKEND_BDA
+
     def __init__(self, region=None):
         """Initialize Bedrock client.
 
         Args:
             region: Optional AWS region. ``None`` defers to boto3's own
                 resolution, which is correct in Lambda. An out-of-region caller
-                (``idp-cli config-sync-bda --region …``) must pass it, or the
+                (``idp-cli config-sync-blueprints --region …``) must pass it, or the
                 blueprints are created against the wrong region's BDA project.
         """
         self.region = region
         self.bedrock_client = boto3.client(
             service_name="bedrock-data-automation", region_name=region
         )
+
+    @staticmethod
+    def to_service_schema(schema):
+        """BDA stores BDA's dialect: ``schema`` as a dict, unchanged."""
+        return json.loads(schema) if isinstance(schema, str) else schema
+
+    @staticmethod
+    def from_service_schema(schema):
+        return json.loads(schema) if isinstance(schema, str) else schema
+
+    def get_project(self, project_arn: str):
+        """The project, or ``ClientError`` (``ResourceNotFoundException`` when gone)."""
+        return self.bedrock_client.get_data_automation_project(
+            projectArn=project_arn, projectStage="LIVE"
+        )
+
+    def delete_project(self, project_arn: str) -> None:
+        self.bedrock_client.delete_data_automation_project(projectArn=project_arn)
 
     def update_data_automation_project(self, projectArn: str, blueprint):
         """
@@ -498,7 +528,7 @@ class BDABlueprintCreator:
             )
             raise e
 
-    def delete_blueprint(self, blueprint_arn, blueprint_version):
+    def delete_blueprint(self, blueprint_arn, blueprint_version=None):
         """
         Delete a BDA blueprint and all its versions.
 
@@ -512,8 +542,10 @@ class BDABlueprintCreator:
             bool: True if deletion succeeded, False otherwise
         """
         try:
-            # Delete all versions including the current one (range is exclusive of end)
-            for version in range(1, int(blueprint_version) + 1):
+            # Delete all versions including the current one (range is exclusive of end).
+            # With no version known (a blueprint never versioned, such as the
+            # project bootstrap), only the base blueprint below is deleted.
+            for version in range(1, int(blueprint_version or 0) + 1):
                 try:
                     logger.info(
                         f"Deleting blueprint version {version}: {blueprint_arn}"

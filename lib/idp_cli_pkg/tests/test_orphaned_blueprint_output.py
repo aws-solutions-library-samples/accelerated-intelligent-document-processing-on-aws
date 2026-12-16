@@ -32,7 +32,7 @@ ORPHAN_TWO = "arn:aws:bedrock:us-west-2:123456789012:blueprint/idp-Payslip-bbbb"
 
 def _client(*, sync_result=None, activate_result=None):
     client = MagicMock()
-    client.config.sync_bda.return_value = sync_result
+    client.config.sync_blueprints.return_value = sync_result
     client.config.activate.return_value = activate_result
     return patch("idp_sdk.IDPClient", return_value=client)
 
@@ -69,7 +69,7 @@ class TestConfigSyncBdaOutput:
             run = _run(SYNC_ARGS)
 
         assert run.exit_code == 0
-        assert "BDA sync completed successfully" in _flat(run)
+        assert "Blueprint sync completed successfully" in _flat(run)
         assert "could not be deleted" in _flat(run)
         assert ORPHAN_ONE in _flat(run)
         assert "cleanup" in _flat(run)

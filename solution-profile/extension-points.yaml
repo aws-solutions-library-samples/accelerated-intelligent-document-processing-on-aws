@@ -50,7 +50,7 @@ extension_points:
       others), chosen at deploy time with the Configuration Preset parameter or
       loaded later. A preset holds only what differs from the system defaults, so a
       new configuration can be a short override file. No preset is BDA-specific:
-      BDA mode is a flag set on whichever preset is chosen.
+      Blueprint mode is a flag set on whichever preset is chosen.
     evidence:
       - config_library/README.md
       - config_library/README.md#system-defaults-and-configuration-inheritance
@@ -93,7 +93,7 @@ extension_points:
       prompt does not carry, such as domain terminology or a disambiguation rule.
     constraints:
       - >-
-        Prompts drive pipeline mode only; BDA mode classifies and extracts inside
+        Prompts drive pipeline mode only; Blueprint mode classifies and extracts inside
         Bedrock Data Automation against its blueprints.
       - >-
         Releases change prompt handling (v0.6.15 made text between {# and #}
@@ -136,7 +136,7 @@ extension_points:
         A class's extraction prompts are overridden with
         x-aws-idp-extraction-system-prompt and x-aws-idp-extraction-task-prompt.
       - >-
-        In BDA mode classes are synchronised to BDA blueprints, which do not accept
+        In Blueprint mode classes are synchronised to BDA blueprints, which do not accept
         nested objects within objects or arrays of objects inside an object.
     effort: M
     upgrade_risk: low
@@ -217,7 +217,7 @@ extension_points:
         failure, invalid response, function error or timeout fails the extraction
         (fail-fast).
       - >-
-        Read only on the LLM extraction path, so it has no effect in BDA mode.
+        Read only on the LLM extraction path, so it has no effect in Blueprint mode.
       - >-
         Not applied to sharded Advanced sections, whose shards are built from the
         class or configured extraction prompt; each such section logs a warning.
@@ -234,7 +234,7 @@ extension_points:
     category: hook
     description: >-
       A single customer Lambda function invoked first in the Step Functions
-      workflow, ahead of the BDA or pipeline routing decision, on the source
+      workflow, ahead of the Blueprint or Pipeline routing decision, on the source
       document before any OCR output exists. It can replace the document it
       returns and can end the execution by returning halt true, which is how the
       PII anonymisation extension redacts a copy and stops the original. It is the
@@ -246,7 +246,7 @@ extension_points:
       - lib/idp_common_pkg/idp_common/config/hook_point_reachability.py
     when_to_use: >-
       Screen, redact, convert or reject a document before any model sees it, for
-      example PII redaction or a policy gate that must hold in BDA mode as well.
+      example PII redaction or a policy gate that must hold in Blueprint mode as well.
     constraints:
       - One hook per profile at this point; the host refuses a registration that would overwrite another feature's hook.
       - Invoked synchronously (RequestResponse) through the pipeline-hooks dispatcher.
@@ -290,8 +290,8 @@ extension_points:
       second OCR engine, before classification and extraction read it.
     constraints:
       - >-
-        Pipeline mode only. In BDA mode there is no post-OCR state, so a hook here
-        never runs; registering one with onError fail under use_bda true is
+        Pipeline mode only. In Blueprint mode there is no post-OCR state, so a hook here
+        never runs; registering one with onError fail under use_aws_blueprints true is
         refused.
       - Invoked synchronously (RequestResponse); all hooks at the point share one dispatcher invocation with a 900-second Lambda timeout.
       - >-
@@ -326,8 +326,8 @@ extension_points:
       or route sections away from extraction, before any extraction is paid for.
     constraints:
       - >-
-        Pipeline mode only. In BDA mode there is no post-classification state, so a
-        hook here never runs; registering one with onError fail under use_bda true
+        Pipeline mode only. In Blueprint mode there is no post-classification state, so a
+        hook here never runs; registering one with onError fail under use_aws_blueprints true
         is refused.
       - Invoked synchronously (RequestResponse); all hooks at the point share one dispatcher invocation with a 900-second Lambda timeout.
       - onError is continue, skip-remaining or fail; fail aborts the document in a terminal Fail state.
@@ -358,8 +358,8 @@ extension_points:
       identifiers or checking an account number against a system of record.
     constraints:
       - >-
-        Pipeline mode only. In BDA mode there is no post-extraction state, so a
-        hook here never runs; registering one with onError fail under use_bda true
+        Pipeline mode only. In Blueprint mode there is no post-extraction state, so a
+        hook here never runs; registering one with onError fail under use_aws_blueprints true
         is refused.
       - Runs once per section; top-level and page-level changes made here are discarded.
       - Invoked synchronously (RequestResponse); all hooks at the point share one dispatcher invocation with a 900-second Lambda timeout.
@@ -390,7 +390,7 @@ extension_points:
       Turn rule-validation results into a business decision, such as an approve or
       refer status, or enrich the document with values derived from those results.
     constraints:
-      - Runs in both BDA and pipeline modes.
+      - Runs in both Blueprint and pipeline modes.
       - Invoked synchronously (RequestResponse); all hooks at the point share one dispatcher invocation with a 900-second Lambda timeout.
       - onError is continue, skip-remaining or fail; fail aborts the document in a terminal Fail state (PostStepHookFailed).
       - Inline returned documents are capped at 5 MB; use a compressed reference above that.
@@ -415,7 +415,7 @@ extension_points:
       Post-process or augment the generated summary, or attach derived metadata,
       before evaluation and output.
     constraints:
-      - Runs in both BDA and pipeline modes.
+      - Runs in both Blueprint and pipeline modes.
       - Invoked synchronously (RequestResponse); all hooks at the point share one dispatcher invocation with a 900-second Lambda timeout.
       - onError is continue, skip-remaining or fail; fail aborts the document in a terminal Fail state (PostStepHookFailed).
     effort: S
@@ -629,7 +629,7 @@ extension_points:
       The planned peak volume or latency target needs more model throughput than
       the account's default quotas allow.
     constraints:
-      - The capacity planner sizes pipeline mode only and is disabled for a BDA-mode profile.
+      - The capacity planner sizes pipeline mode only and is disabled for a Blueprint-mode profile.
       - >-
         The RPM row for Claude Sonnet 5 and Sonnet 5.5 is a placeholder (AWS
         publishes no RPM quota for them); read the TPM rows.

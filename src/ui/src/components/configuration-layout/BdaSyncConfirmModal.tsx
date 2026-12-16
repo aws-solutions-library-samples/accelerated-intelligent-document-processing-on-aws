@@ -2,24 +2,27 @@
 // SPDX-License-Identifier: MIT-0
 
 /**
- * Syncing a configuration profile's document classes to BDA blueprints, and the dialog
- * that confirms it. Two places sync to BDA: activating a BDA profile on the
- * Configuration Profiles list, which syncs first and then activates, and Sync to BDA on
- * a profile's page, which asks which BDA project to sync to. Both confirm in this
- * dialog and send the request through `requestBdaSync`, so the two cannot drift.
+ * Syncing a configuration profile's document classes to the blueprints of its project
+ * on the Blueprint service the profile selects (Amazon Bedrock Data Automation or
+ * Amazon Textract Insights), and the dialog that confirms it. Two places sync:
+ * activating a Blueprint-mode profile on the Configuration Profiles list, which syncs
+ * first and then activates, and Sync blueprints to project on a profile's page, which
+ * asks which blueprint project to sync to. Both confirm in this dialog and send the
+ * request through `requestBdaSync`, so the two cannot drift.
  */
 
 import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, FormField, Input, Modal, RadioGroup, SpaceBetween } from '@cloudscape-design/components';
-import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMessageValues } from 'react-intl';
+import { defineMessages, FormattedMessage, useIntl, type IntlShape, type MessageTag, type NoMessageValues } from 'react-intl';
 
 import { generateClient } from '../../api/client-shim';
-import { syncBdaIdp } from '../../graphql/generated';
-import type { SyncBdaIdpMutation } from '../../graphql/generated/operation-types';
+import { syncBlueprints } from '../../graphql/generated';
+import type { SyncBlueprintsMutation } from '../../graphql/generated/operation-types';
+import { blueprintServiceName, DEFAULT_BLUEPRINT_SERVICE, type BlueprintService } from '../../utils/blueprint-mode';
 
 const client = generateClient();
 
-/** The `bdaProjectArn` that asks the server to create a new BDA project for the profile. */
+/** The `bdaProjectArn` that asks the server to create a new blueprint project for the profile. */
 export const CREATE_NEW_BDA_PROJECT = 'CREATE_NEW';
 
 /** Which way a sync runs: classes to blueprints, blueprints to classes, or both. */
@@ -35,7 +38,7 @@ export interface BdaSyncRequest {
 }
 
 /** The server's answer to a sync. */
-export type BdaSyncResult = NonNullable<SyncBdaIdpMutation['syncBdaIdp']>;
+export type BdaSyncResult = NonNullable<SyncBlueprintsMutation['syncBlueprints']>;
 
 /** Sends one sync. The project ARN the server uses is always saved on the profile. */
 export const requestBdaSync = async ({
@@ -46,49 +49,51 @@ export const requestBdaSync = async ({
 }: BdaSyncRequest): Promise<BdaSyncResult | null> => {
   const variables: Record<string, unknown> = { versionName, direction, syncMode, saveArn: true };
   if (bdaProjectArn) variables.bdaProjectArn = bdaProjectArn;
-  const result = await client.graphql({ query: syncBdaIdp, variables });
-  return (result.data.syncBdaIdp as BdaSyncResult | null | undefined) ?? null;
+  const result = await client.graphql({ query: syncBlueprints, variables });
+  return (result.data.syncBlueprints as BdaSyncResult | null | undefined) ?? null;
 };
 
 const messages = defineMessages<{
   cancel: NoMessageValues;
   activateHeader: NoMessageValues;
-  activateBody: { readonly profile: string; readonly strong: MessageTag };
+  activateBody: { readonly profile: string; readonly service: string; readonly strong: MessageTag };
   activateNoProfile: NoMessageValues;
   confirmActivate: NoMessageValues;
   syncHeader: NoMessageValues;
-  syncBody: { readonly profile: string; readonly strong: MessageTag };
+  syncBody: { readonly profile: string; readonly service: string; readonly strong: MessageTag };
   projectLabel: NoMessageValues;
   projectDescription: NoMessageValues;
   linkedLabel: NoMessageValues;
   linkedDescription: { readonly arn: string };
   noLinkedProject: NoMessageValues;
   createLabel: NoMessageValues;
-  createDescription: NoMessageValues;
+  createDescription: { readonly service: string };
   existingLabel: NoMessageValues;
-  existingDescription: NoMessageValues;
+  existingDescription: { readonly service: string };
   arnLabel: NoMessageValues;
-  arnDescription: NoMessageValues;
+  arnDescription: { readonly service: string };
   arnPlaceholder: NoMessageValues;
+  arnPlaceholderTextractInsights: NoMessageValues;
   arnInvalid: NoMessageValues;
   confirmSync: NoMessageValues;
 }>({
   cancel: {
     id: 'configuration.bdaSync.cancel',
     defaultMessage: 'Cancel',
-    description: 'Button that closes the BDA sync confirmation dialog without syncing or activating anything.',
+    description: 'Button that closes the blueprint sync confirmation dialog without syncing or activating anything.',
   },
   activateHeader: {
     id: 'configuration.bdaSync.activateHeader',
     defaultMessage: 'Confirm Activate Profile',
-    description: 'Header of the dialog that confirms activating a configuration profile in BDA mode, which first syncs it to BDA.',
+    description:
+      'Header of the dialog that confirms activating a configuration profile in Blueprint mode, which first syncs its blueprints to its project.',
   },
   activateBody: {
     id: 'configuration.bdaSync.activateBody',
     defaultMessage:
-      'Activating version <strong>{profile}</strong> will first sync your IDP document classes to BDA blueprints, then set it as the active configuration profile.',
+      'Activating version <strong>{profile}</strong> will first sync your IDP document classes to blueprints in {service}, then set it as the active configuration profile.',
     description:
-      'Warning in the dialog that confirms activating a configuration profile in BDA mode. {profile} is the profile name; <strong> marks it in bold.',
+      'Warning in the dialog that confirms activating a configuration profile in Blueprint mode. {profile} is the profile name; <strong> marks it in bold. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
   },
   activateNoProfile: {
     id: 'configuration.bdaSync.activateNoProfile',
@@ -98,105 +103,127 @@ const messages = defineMessages<{
   confirmActivate: {
     id: 'configuration.bdaSync.confirmActivate',
     defaultMessage: 'Confirm Activate',
-    description: 'Button that syncs the configuration profile to BDA and then activates it.',
+    description: "Button that syncs the configuration profile's blueprints to its project and then activates it.",
   },
   syncHeader: {
     id: 'configuration.bdaSync.syncHeader',
-    defaultMessage: 'Sync to BDA',
-    description: "Header of the dialog that syncs a configuration profile's document classes to BDA blueprints.",
+    defaultMessage: 'Sync blueprints to project',
+    description:
+      "Header of the dialog that syncs a configuration profile's document classes to the blueprints of its blueprint project, opened from the Actions menu item of the same name.",
   },
   syncBody: {
     id: 'configuration.bdaSync.syncBody',
-    defaultMessage: 'This will sync your IDP document classes as BDA blueprints for version <strong>{profile}</strong>.',
-    description: 'Information in the Sync to BDA dialog. {profile} is the configuration profile name; <strong> marks it in bold.',
+    defaultMessage: 'This will sync your IDP document classes as blueprints in {service} for version <strong>{profile}</strong>.',
+    description:
+      'Information in the Sync blueprints to project dialog. {profile} is the configuration profile name; <strong> marks it in bold. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
   },
   projectLabel: {
     id: 'configuration.bdaSync.projectLabel',
-    defaultMessage: 'BDA Project',
-    description: 'Label of the choice, in the Sync to BDA dialog, of which BDA project to sync to.',
+    defaultMessage: 'Blueprint project',
+    description: 'Label of the choice, in the Sync blueprints to project dialog, of which blueprint project to sync to.',
   },
   projectDescription: {
     id: 'configuration.bdaSync.projectDescription',
-    defaultMessage: 'Choose how to sync your configuration to BDA.',
-    description: 'Hint under the BDA Project choice in the Sync to BDA dialog.',
+    defaultMessage: 'Choose which blueprint project to sync your configuration to.',
+    description: 'Hint under the Blueprint project choice in the Sync blueprints to project dialog.',
   },
   linkedLabel: {
     id: 'configuration.bdaSync.linkedLabel',
     defaultMessage: 'Sync to linked project',
-    description: 'Sync to BDA dialog: the option that updates the BDA project already linked to the profile.',
+    description: 'Sync blueprints to project dialog: the option that updates the blueprint project already linked to the profile.',
   },
   linkedDescription: {
     id: 'configuration.bdaSync.linkedDescription',
     defaultMessage: 'Update blueprints in the linked project: {arn}',
-    description: 'Hint of the "Sync to linked project" option. {arn} is the ARN of the linked BDA project.',
+    description: 'Hint of the "Sync to linked project" option. {arn} is the ARN of the linked blueprint project.',
   },
   noLinkedProject: {
     id: 'configuration.bdaSync.noLinkedProject',
-    defaultMessage: 'No BDA project is linked to this version.',
-    description: 'Hint of the disabled "Sync to linked project" option when the profile has no linked BDA project.',
+    defaultMessage: 'No blueprint project is linked to this version.',
+    description: 'Hint of the disabled "Sync to linked project" option when the profile has no linked blueprint project.',
   },
   createLabel: {
     id: 'configuration.bdaSync.createLabel',
-    defaultMessage: 'Create a new BDA project',
-    description: 'Sync to BDA dialog: the option that creates a new BDA project for the profile.',
+    defaultMessage: 'Create a new blueprint project',
+    description: 'Sync blueprints to project dialog: the option that creates a new blueprint project for the profile.',
   },
   createDescription: {
     id: 'configuration.bdaSync.createDescription',
-    defaultMessage: 'A new BDA project will be automatically created for this configuration profile.',
-    description: 'Hint of the "Create a new BDA project" option in the Sync to BDA dialog.',
+    defaultMessage: 'A new {service} project will be created automatically for this configuration profile.',
+    description:
+      'Hint of the "Create a new blueprint project" option in the Sync blueprints to project dialog. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
   },
   existingLabel: {
     id: 'configuration.bdaSync.existingLabel',
-    defaultMessage: 'Use a different BDA project',
-    description: 'Sync to BDA dialog: the option that syncs to another existing BDA project, given by its ARN.',
+    defaultMessage: 'Use a different blueprint project',
+    description: 'Sync blueprints to project dialog: the option that syncs to another existing blueprint project, given by its ARN.',
   },
   existingDescription: {
     id: 'configuration.bdaSync.existingDescription',
-    defaultMessage: 'Enter the ARN of an existing BDA project to sync to.',
-    description: 'Hint of the "Use a different BDA project" option in the Sync to BDA dialog.',
+    defaultMessage: 'Enter the ARN of an existing {service} project to sync to.',
+    description:
+      'Hint of the "Use a different blueprint project" option in the Sync blueprints to project dialog. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
   },
   arnLabel: {
     id: 'configuration.bdaSync.arnLabel',
-    defaultMessage: 'BDA Project ARN',
-    description: 'Label of the field, in the Sync to BDA dialog, for the ARN of the BDA project to sync to.',
+    defaultMessage: 'Blueprint project ARN',
+    description: 'Label of the field, in the Sync blueprints to project dialog, for the ARN of the blueprint project to sync to.',
   },
   arnDescription: {
     id: 'configuration.bdaSync.arnDescription',
-    defaultMessage: 'Enter the ARN of the existing BDA Data Automation project.',
-    description: 'Hint under the BDA Project ARN field in the Sync to BDA dialog.',
+    defaultMessage: 'Enter the ARN of the existing {service} project.',
+    description:
+      'Hint under the Blueprint project ARN field in the Sync blueprints to project dialog. {service} is the AWS service the profile selects: Amazon Bedrock Data Automation or Amazon Textract Insights.',
   },
   arnPlaceholder: {
     id: 'configuration.bdaSync.arnPlaceholder',
     defaultMessage: 'arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...',
-    description: 'Placeholder of the BDA Project ARN field: the shape of a BDA project ARN. Keep it as is.',
+    description:
+      'Placeholder of the Blueprint project ARN field when the profile selects Amazon Bedrock Data Automation: the shape of its project ARN. Keep it as is.',
+  },
+  arnPlaceholderTextractInsights: {
+    id: 'configuration.bdaSync.arnPlaceholderTextractInsights',
+    defaultMessage: 'arn:aws:textract:us-east-1:123456789012:project/...',
+    description:
+      'Placeholder of the Blueprint project ARN field when the profile selects Amazon Textract Insights: the shape of its project ARN. Keep it as is.',
   },
   arnInvalid: {
     id: 'configuration.bdaSync.arnInvalid',
     defaultMessage: 'ARN must start with arn:aws',
-    description: 'Error under the BDA Project ARN field when the value is not an ARN. "arn:aws" is literal text.',
+    description: 'Error under the Blueprint project ARN field when the value is not an ARN. "arn:aws" is literal text.',
   },
   confirmSync: {
     id: 'configuration.bdaSync.confirmSync',
     defaultMessage: 'Confirm Sync',
-    description: "Button in the Sync to BDA dialog that syncs the profile's document classes to the chosen BDA project.",
+    description:
+      "Button in the Sync blueprints to project dialog that syncs the profile's document classes to the chosen blueprint project.",
   },
 });
 
 const strong = (chunks: React.ReactNode[]): React.JSX.Element => <strong>{chunks}</strong>;
+
+/** The placeholder of a blueprint project ARN field: the shape of a project ARN on `service`. */
+export const projectArnPlaceholder = (service: BlueprintService, intl: IntlShape): string =>
+  intl.formatMessage(service === 'textract-insights' ? messages.arnPlaceholderTextractInsights : messages.arnPlaceholder);
+
+/** The error under a blueprint project ARN field whose value is not an ARN. */
+export const projectArnInvalid = (intl: IntlShape): string => intl.formatMessage(messages.arnInvalid);
 
 type ProjectChoice = 'linked' | 'create' | 'existing';
 
 export interface BdaSyncConfirmModalProps {
   visible: boolean;
   /**
-   * `activate`: activating a BDA profile, which syncs it to its linked project first.
-   * `sync`: Sync to BDA on the profile's page, which asks which project to sync to.
+   * `activate`: activating a Blueprint-mode profile, which syncs it to its linked project first.
+   * `sync`: Sync blueprints to project on the profile's page, which asks which project to sync to.
    */
   purpose: 'activate' | 'sync';
   /** The profile to sync. */
   profileName: string | null;
-  /** The BDA project linked to the profile, if any. */
+  /** The blueprint project linked to the profile, if any. */
   linkedProjectArn?: string | null;
+  /** The Blueprint service the profile selects, named in the dialog; the default when omitted. */
+  service?: BlueprintService;
   loading?: boolean;
   onDismiss: () => void;
   /**
@@ -211,6 +238,7 @@ const BdaSyncConfirmModal = ({
   purpose,
   profileName,
   linkedProjectArn = null,
+  service = DEFAULT_BLUEPRINT_SERVICE,
   loading = false,
   onDismiss,
   onConfirm,
@@ -237,6 +265,7 @@ const BdaSyncConfirmModal = ({
   };
 
   const activating = purpose === 'activate';
+  const serviceName = blueprintServiceName(service, intl);
   const confirmDisabled = activating ? !profileName : choice === 'existing' && !arnInput.trim();
 
   return (
@@ -260,7 +289,7 @@ const BdaSyncConfirmModal = ({
       {activating ? (
         <Alert type="warning">
           {profileName ? (
-            <FormattedMessage {...messages.activateBody} values={{ profile: profileName, strong }} />
+            <FormattedMessage {...messages.activateBody} values={{ profile: profileName, service: serviceName, strong }} />
           ) : (
             <FormattedMessage {...messages.activateNoProfile} />
           )}
@@ -268,7 +297,7 @@ const BdaSyncConfirmModal = ({
       ) : (
         <SpaceBetween size="m">
           <Alert type="info">
-            <FormattedMessage {...messages.syncBody} values={{ profile: profileName ?? '', strong }} />
+            <FormattedMessage {...messages.syncBody} values={{ profile: profileName ?? '', service: serviceName, strong }} />
           </Alert>
           <FormField label={intl.formatMessage(messages.projectLabel)} description={intl.formatMessage(messages.projectDescription)}>
             <RadioGroup
@@ -290,12 +319,12 @@ const BdaSyncConfirmModal = ({
                 {
                   value: 'create',
                   label: intl.formatMessage(messages.createLabel),
-                  description: intl.formatMessage(messages.createDescription),
+                  description: intl.formatMessage(messages.createDescription, { service: serviceName }),
                 },
                 {
                   value: 'existing',
                   label: intl.formatMessage(messages.existingLabel),
-                  description: intl.formatMessage(messages.existingDescription),
+                  description: intl.formatMessage(messages.existingDescription, { service: serviceName }),
                 },
               ]}
             />
@@ -303,13 +332,13 @@ const BdaSyncConfirmModal = ({
           {choice === 'existing' && (
             <FormField
               label={intl.formatMessage(messages.arnLabel)}
-              description={intl.formatMessage(messages.arnDescription)}
+              description={intl.formatMessage(messages.arnDescription, { service: serviceName })}
               errorText={arnInput && !arnInput.startsWith('arn:aws') ? intl.formatMessage(messages.arnInvalid) : ''}
             >
               <Input
                 value={arnInput}
                 onChange={({ detail }) => setArnInput(detail.value)}
-                placeholder={intl.formatMessage(messages.arnPlaceholder)}
+                placeholder={projectArnPlaceholder(service, intl)}
               />
             </FormField>
           )}

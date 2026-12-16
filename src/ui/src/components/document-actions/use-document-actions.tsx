@@ -23,7 +23,7 @@ import { claimReview, skipAllSectionsReview } from '../../graphql/generated';
 import useUserRole from '../../hooks/use-user-role';
 import { documentEditHref } from '../../routes/constants';
 import { getErrorMessage } from '../../utils/errorUtils';
-import { isBdaModeConfig } from '../../utils/processing-mode';
+import { usesAwsBlueprints } from '../../utils/blueprint-mode';
 import type { ActionBarControl, ActionBarMenu, ActionBarMenuItem } from '../common/ActionBar';
 import { copyDocumentToBaseline } from '../common/copy-to-baseline';
 import ReasonModal from '../common/ReasonModal';
@@ -499,7 +499,7 @@ export const useDocumentActions = (input: DocumentActionsInput): DocumentActions
       holdsReview:
         (!!item.hitlReviewOwner && item.hitlReviewOwner === user?.username) ||
         (!!item.hitlReviewOwnerEmail && item.hitlReviewOwnerEmail.toLowerCase() === (user?.signInDetails?.loginId ?? '').toLowerCase()),
-      bdaMode: isBdaModeConfig(mergedConfig),
+      bdaMode: usesAwsBlueprints(mergedConfig),
       configLoading,
       baselineRequestInFlight,
       defaultQueueEnabled: reviewSettings.defaultQueueEnabled,

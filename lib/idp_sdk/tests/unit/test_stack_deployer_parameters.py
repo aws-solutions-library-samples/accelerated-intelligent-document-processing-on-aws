@@ -838,19 +838,19 @@ def test_an_empty_config_file_uploads_an_empty_mapping(
 @pytest.mark.parametrize(
     ("config_body", "expected_pattern"),
     [
-        ({"use_bda": True}, "pattern-1"),
-        ({"use_bda": False}, "pattern-2"),
+        ({"use_aws_blueprints": True}, "pattern-1"),
+        ({"use_aws_blueprints": False}, "pattern-2"),
         # ⚠️ The STRING spellings are the cases plain truthiness gets wrong, and
         # "false" is the one that matters: a YAML, DynamoDB or UI round-trip can
-        # deliver this flag as a string, and `if config.get("use_bda")` reads
+        # deliver this flag as a string, and `if config.get("use_aws_blueprints")` reads
         # "false" as True — merging a pipeline configuration onto the BDA
         # defaults, which is the opposite of the harmless direction.
-        ({"use_bda": "false"}, "pattern-2"),
-        ({"use_bda": "False"}, "pattern-2"),
-        ({"use_bda": "true"}, "pattern-1"),
+        ({"use_aws_blueprints": "false"}, "pattern-2"),
+        ({"use_aws_blueprints": "False"}, "pattern-2"),
+        ({"use_aws_blueprints": "true"}, "pattern-1"),
         # An unrecognised string is NOT truthy either: a typo must not opt a
         # deployment into the wrong pattern (see `config.flags.flag_is_true`).
-        ({"use_bda": "yes please"}, "pattern-2"),
+        ({"use_aws_blueprints": "yes please"}, "pattern-2"),
         ({"classification": {"granularity": "page"}}, "pattern-2"),
         ({}, "pattern-2"),
     ],
@@ -867,7 +867,7 @@ def test_the_pattern_is_auto_detected_from_use_bda(
     operator never wrote — a BDA config merged with pattern-2 defaults gains an
     OCR/Textract section that does not apply, and vice versa.
 
-    Detection reads `use_bda`, the flag the pipeline itself branches on. It
+    Detection reads `use_aws_blueprints`, the flag the pipeline itself branches on. It
     sniffed `classification.classificationMethod == "bda"` until config format
     0.8 — a THIRD value that key never legitimately held (its enum was
     multimodalPageLevel/textbasedHolistic), which nothing in the product wrote,
@@ -920,7 +920,7 @@ def test_an_explicit_pattern_overrides_auto_detection(
     # format 0.8 is a value nothing produces and nothing reads — the assertion
     # (that an explicit `pattern=` short-circuits detection) stayed valid while
     # the fixture stopped expressing anything.
-    cfg.write_text(yaml.dump({"use_bda": True}))
+    cfg.write_text(yaml.dump({"use_aws_blueprints": True}))
 
     with mock_aws():
         upload_local_config(str(cfg), "us-east-1", pattern="pattern-2")

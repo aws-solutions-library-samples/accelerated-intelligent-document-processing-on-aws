@@ -215,7 +215,7 @@ untouched.
 | Specialized OCR model | *Bedrock LLM* | *LambdaHook* and your function's ARN | Depends on the model |
 | Images only | *None — images only* | None | No |
 
-These settings apply in pipeline mode. In BDA mode (`use_bda: true`), Bedrock Data Automation
+These settings apply in pipeline mode. In Blueprint mode (`use_aws_blueprints: true`), Bedrock Data Automation
 reads the pages as part of its own processing, and the editor hides the *OCR* section. See
 [Pattern 1](../pattern-1.md).
 

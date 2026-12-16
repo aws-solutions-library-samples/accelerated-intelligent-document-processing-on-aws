@@ -959,16 +959,16 @@ entry to be removed.
 The unified pattern stack creates one dashboard covering both processing modes, and
 the `DashboardMerger` Lambda combines it with the main stack's dashboard. Both
 branches are always deployed, so the widgets for both are always present — which of
-them carries data depends on the `use_bda` configuration flag the documents were
+them carries data depends on the `use_aws_blueprints` configuration flag the documents were
 processed under. A mode you are not using reads as flat rather than as missing.
 
-**BDA mode** (`use_bda: true`) widgets cover the BDA API — *BDA API Request
+**Blueprint mode** (`use_aws_blueprints: true`) widgets cover the BDA API — *BDA API Request
 Status*, *BDA API Request Retries*, *BDA Job Executions* — plus duration,
 long-running-invocation and error widgets for *InvokeBDAFunction* and
 *ProcessResults*. The branch's completion-handling function has no widget of its
 own; its failures surface on the state machine and in its log group.
 
-**Pipeline mode** (`use_bda: false`, the default) widgets cover OCR throttling and
+**Pipeline mode** (`use_aws_blueprints: false`, the default) widgets cover OCR throttling and
 errors, the Bedrock token, request-status, retry and latency series, and duration,
 long-running-invocation and error widgets per step for OCR, Classification,
 Extraction, Assessment and Summarization.
@@ -1466,7 +1466,7 @@ against 6) to have any effect: if the BDA bound is the larger of the two, the
 execution-level bound fires first and the document simply ends `TIMED_OUT`, instead of
 the BDA step failing with a catchable `States.Timeout` that the pipeline can record.
 
-In BDA mode (`use_bda: true`) the `InvokeDataAutomationStep` step uses the Step
+In Blueprint mode (`use_aws_blueprints: true`) the `InvokeDataAutomationStep` step uses the Step
 Functions `.waitForTaskToken` integration: it blocks until something outside the
 state machine returns the token. The return path is
 BDA job → EventBridge (`BDAEventRule`) → `BDACompletionFunction` → task token

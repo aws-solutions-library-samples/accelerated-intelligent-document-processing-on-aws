@@ -236,7 +236,7 @@ class TestConfigOperationsMocked:
 
         # Mock file content with managed: true
         yaml_content = """managed: true
-use_bda: false
+use_aws_blueprints: false
 classes: []
 """
         mock_open.return_value.__enter__.return_value = io.StringIO(yaml_content)
@@ -280,7 +280,7 @@ classes: []
         mock_manager.handle_update_custom_configuration.return_value = True
 
         # Mock file content without managed field
-        yaml_content = """use_bda: false
+        yaml_content = """use_aws_blueprints: false
 classes: []
 """
         mock_open.return_value.__enter__.return_value = io.StringIO(yaml_content)
@@ -321,7 +321,7 @@ classes: []
         ]
 
         # Mock JSON file content with managed: true
-        json_content = '{"managed": true, "use_bda": false, "classes": []}'
+        json_content = '{"managed": true, "use_aws_blueprints": false, "classes": []}'
         mock_open.return_value.__enter__.return_value = io.StringIO(json_content)
 
         # Test
@@ -353,7 +353,7 @@ classes: []
             }
         ]
         mock_open.return_value.__enter__.return_value = io.StringIO(
-            "use_bda: false\nclasses: []\n"
+            "use_aws_blueprints: false\nclasses: []\n"
         )
 
         def save(config, *, warnings, **kwargs):

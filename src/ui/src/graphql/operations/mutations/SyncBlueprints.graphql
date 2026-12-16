@@ -1,11 +1,11 @@
-mutation SyncBdaIdp(
+mutation SyncBlueprints(
   $direction: String,
   $versionName: String,
   $bdaProjectArn: String,
   $saveArn: Boolean,
   $syncMode: String
 ) {
-  syncBdaIdp(
+  syncBlueprints(
     direction: $direction,
     versionName: $versionName,
     bdaProjectArn: $bdaProjectArn,

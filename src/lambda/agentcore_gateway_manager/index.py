@@ -111,7 +111,7 @@ IDP_TOOLS_SCHEMA = [
                         "Pipeline step to start at. One of: "
                         + ", ".join(REPROCESS_START_VALUES)
                         + ". 'ocr' is the beginning; 'resume' starts each document at"
-                        " the first step it has no output for. In BDA mode"
+                        " the first step it has no output for. In Blueprint mode"
                         " 'classification' and 'extraction' mean the beginning, and"
                         " 'assessment' does not exist."
                     )

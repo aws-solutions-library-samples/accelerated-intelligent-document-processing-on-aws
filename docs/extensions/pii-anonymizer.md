@@ -127,7 +127,7 @@ redaction modes in three ways:
 
 | Hook point | What the tokenizer does |
 |---|---|
-| `preprocessing` | Refuses the document if it cannot be protected: BDA mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
+| `preprocessing` | Refuses the document if it cannot be protected: Blueprint mode, an OCR backend other than Textract, or a profile whose `preprocessing`, `ocr.postHook` or `postprocessing` entry does not run the tokenizer with `onError: fail`, or one where another `ocr.postHook` entry sorts ahead of the tokenizer (hooks run by `order`, then `featureId`) and would read untokenized text. The refusal stops the document only when the `preprocessing` entry itself declares `onError: fail`; with any other value it is logged and the document goes on, which is why the profile must set it. |
 | `postOcr` (`ocr.postHook`) | Detects PII on every page, replaces each value with its token in all four OCR artifacts (`result.json`, `textConfidence.json`, `pageData.json`, `rawText.json`), and replaces the page image (see below). It then checks every artifact for each detected value and fails the document if one survives. |
 | `postprocessing` | Writes a restored copy of each section's `result.json` to the extension's restricted bucket. A section with no extraction result is skipped, logged and listed as `skippedSections` in the hook's output. |
 
@@ -275,7 +275,7 @@ creates one non-active profile, `<base>__pii_tokens`, with no companion. The wiz
 checks custom patterns as you type: invalid JSON, a missing name, an over-long pattern
 or a nested quantifier blocks saving, and a pattern the browser cannot compile is only a
 warning, because the tokenizer's regex engine accepts syntax JavaScript does not. The
-tokenizer checks every pattern again, with timing probes, when a document is processed. It warns about what it overrides in the base: BDA mode, another OCR backend,
+tokenizer checks every pattern again, with timing probes, when a document is processed. It warns about what it overrides in the base: Blueprint mode, another OCR backend,
 another feature's `preprocessing` or `postprocessing` hook. Other post-OCR hooks are kept
 and run after the tokenizer, so they see tokens only.
 

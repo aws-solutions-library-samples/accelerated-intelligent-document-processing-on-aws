@@ -45,7 +45,7 @@ Review queues, routing rules and an Annotator working a queue, end to end (~6 mi
 https://github.com/user-attachments/assets/b92530a9-bbd4-409c-a478-6ad830d581bb
 
 **Supported processing modes:** both.
-- BDA mode: Amazon Bedrock Data Automation processing with HITL review
+- Blueprint mode: Amazon Bedrock Data Automation processing with HITL review
 - Pipeline mode: Textract or LLM-based OCR + Bedrock processing with HITL review
 
 **Key Features:**
@@ -174,7 +174,7 @@ When the review ends, the document finishes:
 | Outcome | Document status |
 |---|---|
 | **Process Changes** › **Complete review** | `COMPLETED`, with the corrected data, after the run that applies the review. A routing rule can place the document in a queue again |
-| **Process Changes** › **Send back** | Processed again from classification (from the beginning in BDA mode); the review's corrections and any page regrouping are discarded, and the document can return to a queue |
+| **Process Changes** › **Send back** | Processed again from classification (from the beginning in Blueprint mode); the review's corrections and any page regrouping are discarded, and the document can return to a queue |
 | **Reject** | `REJECTED`, with the machine output unchanged |
 | An Admin's **Skip review…** | `COMPLETED`, with the machine output unchanged; the review status object says `not_reviewed` |
 
@@ -201,7 +201,7 @@ document for other reasons and in another queue; see
     [Where a failed section shows up](extraction-and-confidence.md#where-a-failed-section-shows-up)
   - **Confidence alerts.** A field's confidence is under its own threshold
     (`x-aws-idp-confidence-threshold` in the class schema), or under
-    `hitl.confidence_threshold` when it has none; or, in BDA mode, the matched
+    `hitl.confidence_threshold` when it has none; or, in Blueprint mode, the matched
     blueprint's confidence is under `hitl.confidence_threshold` or unusable
   - **Missing required fields.** A field the class schema marks `required` has no
     extracted value, while `hitl.route_missing_required_fields` is on (the
@@ -250,7 +250,7 @@ are never held in a Production queue.
    the review with a reroute reason (for example "Reroute to Fraud team"), so a
    routing rule can place the document in another queue. **Send back** discards
    your corrections and has the document processed again from classification (from
-   the beginning in BDA mode). You choose no step for any of them. When the queue
+   the beginning in Blueprint mode). You choose no step for any of them. When the queue
    lists reasons for the ending, pick one, and add an optional **Review note** on
    every ending: the result, reason and note are recorded as the
    [review result](review-queues.md#review-results), which the next reviewer and
@@ -349,7 +349,7 @@ review.
 **Send back** ends a review without keeping it: the review is withdrawn, its
 corrections and any page regrouping are discarded, and the document is processed
 again from classification, which keeps the page text and splits the document into
-sections again. In BDA mode, and for a document whose page text is missing, the run
+sections again. In Blueprint mode, and for a document whose page text is missing, the run
 starts at the beginning. The reviewer chooses no step and may add a review note, which is
 kept with the `sent_back` review result. When the new run reaches the Review Routing step the
 document is routed as one that was never reviewed, so it can return to a queue. See
@@ -484,7 +484,7 @@ The **Document Editor** panel holds the editor: the page images beside the field
 with a **Section** dropdown at its top left listing each section with its class, and
 **Show Fields** set to **Confidence alerts only** when the item has review reasons.
 Changing a section's class isn't available for a Production document in review;
-regrouping pages is, with **Edit Page Grouping**, in Pipeline mode. In BDA mode Edit
+regrouping pages is, with **Edit Page Grouping**, in Pipeline mode. In Blueprint mode Edit
 Page Grouping is disabled with the reason.
 
 #### Navigation Controls

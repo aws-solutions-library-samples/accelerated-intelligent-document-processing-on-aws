@@ -847,6 +847,14 @@
     "message": "Ouvrir le panneau d’aide",
     "sourceHash": "b80b66fedb3cb3c9"
   },
+  "blueprints.service.bedrockDataAutomation": {
+    "message": "Amazon Bedrock Data Automation",
+    "sourceHash": "b0995c673db479d1"
+  },
+  "blueprints.service.textractInsights": {
+    "message": "Amazon Textract Insights",
+    "sourceHash": "ae446139a7c5caa8"
+  },
   "breadcrumbs.configuration.ariaLabel": {
     "message": "Chemin de navigation",
     "sourceHash": "73667278486b9c9d"
@@ -1010,6 +1018,14 @@
   "breadcrumbs.uploadDocument.upload": {
     "message": "Téléverser des documents",
     "sourceHash": "82076a78def897d0"
+  },
+  "capacityPlanning.blueprintMode.noQuotaCause": {
+    "message": "Le profil de configuration s’exécute en mode Plans, que la planification de la capacité ne prend pas en charge",
+    "sourceHash": "f0f11bbb4834dfcd"
+  },
+  "capacityPlanning.blueprintMode.notSupported": {
+    "message": "<strong>⚠️ Le mode Plans n’est pas pris en charge.</strong> Ce profil de configuration traite les documents avec {service} (<code>use_aws_blueprints : true</code>). La planification de la capacité dimensionne uniquement les étapes du mode Pipeline (OCR, classification, extraction, évaluation de la confiance, synthèse); ses exigences de quotas ne s’appliquent donc pas à ce profil, et Calculer les exigences de capacité est désactivé.",
+    "sourceHash": "76c487c6e6d2d0a5"
   },
   "capacityPlanning.escalationRate.description": {
     "message": "Proportion des documents présumés échouer à la validation et être réextraits avec le modèle d’escalade. Utilisée uniquement jusqu’à ce qu’il y ait suffisamment de documents traités pour mesurer le taux à partir du mesurage. Les résultats indiquent quel taux a été utilisé.",
@@ -2348,8 +2364,8 @@
     "sourceHash": "2fff39d09ab7745f"
   },
   "configuration.bdaSync.activateBody": {
-    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans BDA, puis en fera le profil de configuration actif.",
-    "sourceHash": "4afd779d3b677c02"
+    "message": "L’activation de la version <strong>{profile}</strong> synchronisera d’abord vos classes de document IDP avec les plans de {service}, puis en fera le profil de configuration actif.",
+    "sourceHash": "d7c26447133433d7"
   },
   "configuration.bdaSync.activateHeader": {
     "message": "Confirmer l’activation du profil",
@@ -2360,20 +2376,24 @@
     "sourceHash": "af621dfc40168240"
   },
   "configuration.bdaSync.arnDescription": {
-    "message": "Entrez l’ARN du projet BDA Data Automation existant.",
-    "sourceHash": "4d55dcd6aad036c7"
+    "message": "Entrez l’ARN du projet {service} existant.",
+    "sourceHash": "bf7f3d31e1b8317a"
   },
   "configuration.bdaSync.arnInvalid": {
     "message": "L’ARN doit commencer par arn:aws",
     "sourceHash": "dfee048fcf036884"
   },
   "configuration.bdaSync.arnLabel": {
-    "message": "ARN du projet BDA",
-    "sourceHash": "7b25c17f2ac78fbe"
+    "message": "ARN du projet de plans",
+    "sourceHash": "328e0614c37aecbb"
   },
   "configuration.bdaSync.arnPlaceholder": {
     "message": "arn:aws:bedrock:us-east-1:123456789012:data-automation-project/...",
     "sourceHash": "8c581d31d97fa0f6"
+  },
+  "configuration.bdaSync.arnPlaceholderTextractInsights": {
+    "message": "arn:aws:textract:us-east-1:123456789012:project/...",
+    "sourceHash": "524a83b15485d3a7"
   },
   "configuration.bdaSync.cancel": {
     "message": "Annuler",
@@ -2388,20 +2408,20 @@
     "sourceHash": "674bfd708a237edd"
   },
   "configuration.bdaSync.createDescription": {
-    "message": "Un nouveau projet BDA sera créé automatiquement pour ce profil de configuration.",
-    "sourceHash": "f1b1f656315b679f"
+    "message": "Un nouveau projet {service} sera créé automatiquement pour ce profil de configuration.",
+    "sourceHash": "e1eaf2ec4ba5c35d"
   },
   "configuration.bdaSync.createLabel": {
-    "message": "Créer un nouveau projet BDA",
-    "sourceHash": "93c5407b95aef106"
+    "message": "Créer un nouveau projet de plans",
+    "sourceHash": "f4c0b567909b22d6"
   },
   "configuration.bdaSync.existingDescription": {
-    "message": "Entrez l’ARN d’un projet BDA existant avec lequel synchroniser.",
-    "sourceHash": "c3b1471394194bce"
+    "message": "Entrez l’ARN d’un projet {service} existant avec lequel synchroniser.",
+    "sourceHash": "ed6164f681af55c0"
   },
   "configuration.bdaSync.existingLabel": {
-    "message": "Utiliser un autre projet BDA",
-    "sourceHash": "07051443dc35f242"
+    "message": "Utiliser un autre projet de plans",
+    "sourceHash": "fe270ce3d10eb859"
   },
   "configuration.bdaSync.linkedDescription": {
     "message": "Mettre à jour les plans du projet lié : {arn}",
@@ -2412,24 +2432,160 @@
     "sourceHash": "d319f47773f33d20"
   },
   "configuration.bdaSync.noLinkedProject": {
-    "message": "Aucun projet BDA n’est lié à cette version.",
-    "sourceHash": "e559b2fd6443c4ce"
+    "message": "Aucun projet de plans n’est lié à cette version.",
+    "sourceHash": "7e75f1fe2a916a79"
   },
   "configuration.bdaSync.projectDescription": {
-    "message": "Choisissez comment synchroniser votre configuration avec BDA.",
-    "sourceHash": "33e0c14c704ac806"
+    "message": "Choisissez le projet de plans avec lequel synchroniser votre configuration.",
+    "sourceHash": "fb8b68724083045e"
   },
   "configuration.bdaSync.projectLabel": {
-    "message": "Projet BDA",
-    "sourceHash": "7dc65527312cc60c"
+    "message": "Projet de plans",
+    "sourceHash": "144d038d3c860b01"
   },
   "configuration.bdaSync.syncBody": {
-    "message": "Vos classes de document IDP seront synchronisées comme plans BDA pour la version <strong>{profile}</strong>.",
-    "sourceHash": "3a05831f56584bdc"
+    "message": "Vos classes de document IDP seront synchronisées comme plans de {service} pour la version <strong>{profile}</strong>.",
+    "sourceHash": "3d7ec21eb913f84f"
   },
   "configuration.bdaSync.syncHeader": {
-    "message": "Synchroniser avec BDA",
-    "sourceHash": "bca9acd39bf9963e"
+    "message": "Synchroniser les plans vers le projet",
+    "sourceHash": "f948c293a851622a"
+  },
+  "configuration.blueprints.creatingBody": {
+    "message": "Création d’un projet {service} et synchronisation des plans... Cela peut prendre quelques instants. L’ARN du projet s’affichera une fois la création terminée.",
+    "sourceHash": "98276c5d72852f73"
+  },
+  "configuration.blueprints.creatingHeader": {
+    "message": "Création du projet de plans en cours",
+    "sourceHash": "e004fd322b2a57ac"
+  },
+  "configuration.blueprints.fromArnLabel": {
+    "message": "ARN du projet de plans",
+    "sourceHash": "328e0614c37aecbb"
+  },
+  "configuration.blueprints.fromArnOptional": {
+    "message": "Facultatif — laissez vide pour utiliser le projet lié.",
+    "sourceHash": "7268386c12490b47"
+  },
+  "configuration.blueprints.fromArnRequired": {
+    "message": "Entrez l’ARN du projet {service} à partir duquel synchroniser.",
+    "sourceHash": "2e48cbab0af26785"
+  },
+  "configuration.blueprints.fromCancel": {
+    "message": "Annuler",
+    "sourceHash": "19766ed6ccb2f4a3"
+  },
+  "configuration.blueprints.fromConfirm": {
+    "message": "Synchroniser les plans",
+    "sourceHash": "66de5e58894b1c71"
+  },
+  "configuration.blueprints.fromHeader": {
+    "message": "Synchroniser les plans à partir du projet",
+    "sourceHash": "24f4121cb80173e6"
+  },
+  "configuration.blueprints.fromLinkedProject": {
+    "message": "Synchronisation à partir du projet lié : <code>{arn}</code>. Vous pouvez entrer un autre ARN ci-dessous pour le remplacer.",
+    "sourceHash": "d1ba3e3045b24c79"
+  },
+  "configuration.blueprints.fromMergeDescription": {
+    "message": "Importer les plans du projet dans le profil de configuration. Les classes existantes seront conservées.",
+    "sourceHash": "fc243063c2cfede7"
+  },
+  "configuration.blueprints.fromMergeLabel": {
+    "message": "Fusionner",
+    "sourceHash": "8851aaa7d08ca1ae"
+  },
+  "configuration.blueprints.fromModeDescription": {
+    "message": "Choisissez comment les plans sont appliqués à votre profil de configuration.",
+    "sourceHash": "c0422f438752b5c2"
+  },
+  "configuration.blueprints.fromModeLabel": {
+    "message": "Mode de synchronisation",
+    "sourceHash": "41b7d2112ca18e7d"
+  },
+  "configuration.blueprints.fromNoLinkedProject": {
+    "message": "Aucun projet de plans n’est actuellement lié à ce profil de configuration. Entrez l’ARN du projet {service} à partir duquel importer les plans. Le projet sera lié à cette version pour les synchronisations futures.",
+    "sourceHash": "a66c347d80062391"
+  },
+  "configuration.blueprints.fromReplaceDescription": {
+    "message": "Aligner le profil de configuration sur le projet de plans. Les classes absentes du projet seront supprimées.",
+    "sourceHash": "11371261d7861b3b"
+  },
+  "configuration.blueprints.fromReplaceLabel": {
+    "message": "Remplacer",
+    "sourceHash": "95e154398a4bc009"
+  },
+  "configuration.blueprints.fromReplaceWarning": {
+    "message": "Le mode <strong>Remplacer</strong> supprimera de ce profil de configuration toutes les classes de document qui ne sont pas dans le projet de plans.",
+    "sourceHash": "a55388e6707b68d1"
+  },
+  "configuration.blueprints.lastSynced": {
+    "message": "— Dernière synchronisation : {time}",
+    "sourceHash": "0ddbebc5ded54c78"
+  },
+  "configuration.blueprints.linkedHeader": {
+    "message": "Projet de plans lié",
+    "sourceHash": "8fcd8c2f91b95de8"
+  },
+  "configuration.blueprints.linkedNeedsSyncHeader": {
+    "message": "Projet de plans lié — synchronisation requise",
+    "sourceHash": "d6c892e5a72ee0c8"
+  },
+  "configuration.blueprints.linkedProject": {
+    "message": "Projet de plans ({service}) :",
+    "sourceHash": "7f7db197e52609d4"
+  },
+  "configuration.blueprints.menuSyncFrom": {
+    "message": "Synchroniser les plans à partir du projet…",
+    "sourceHash": "f418e8679ded9eb0"
+  },
+  "configuration.blueprints.menuSyncTo": {
+    "message": "Synchroniser les plans vers le projet…",
+    "sourceHash": "d596c8b0de1a8b66"
+  },
+  "configuration.blueprints.needsSyncBody": {
+    "message": "La configuration et le projet de plans ne sont peut-être plus synchronisés. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour envoyer vos classes de configuration comme plans, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans existants du projet comme classes de configuration.",
+    "sourceHash": "a3f7869ef6264349"
+  },
+  "configuration.blueprints.noProjectBody": {
+    "message": "Le mode Plans est activé, avec {service}, mais aucun projet de plans n’est lié à cette version. Utilisez <strong>Synchroniser les plans vers le projet</strong> pour créer ou lier un projet, ou <strong>Synchroniser les plans à partir du projet</strong> pour importer les plans d’un projet existant.",
+    "sourceHash": "6d025391ef2418bd"
+  },
+  "configuration.blueprints.noProjectHeader": {
+    "message": "Mode Plans activé — aucun projet lié",
+    "sourceHash": "3cfc5b6c5ff8d9be"
+  },
+  "configuration.blueprints.syncErrorHeader": {
+    "message": "Erreur de synchronisation des plans",
+    "sourceHash": "666bd81195c88cb8"
+  },
+  "configuration.blueprints.syncStatus": {
+    "message": "— Statut : <strong>{status}</strong>",
+    "sourceHash": "d6974952e7eeb909"
+  },
+  "configuration.blueprints.syncSucceededHeader": {
+    "message": "Synchronisation des plans réussie",
+    "sourceHash": "bdbed836c3ce31c7"
+  },
+  "configuration.blueprints.syncedBoth": {
+    "message": "Les classes de document ont été synchronisées dans les deux sens.",
+    "sourceHash": "d6c729e4e7662dc8"
+  },
+  "configuration.blueprints.syncedFrom": {
+    "message": "Les classes de document ont été synchronisées à partir du projet de plans.",
+    "sourceHash": "214958ee1e03b3ec"
+  },
+  "configuration.blueprints.syncedTo": {
+    "message": "Les classes de document ont été synchronisées vers le projet de plans.",
+    "sourceHash": "cfdbdb62e4f09863"
+  },
+  "configuration.builder.blueprintModeOff": {
+    "message": "La désactivation du mode Plans rétablit le pipeline OCR / classification / extraction et masque les paramètres du mode Plans. Enregistrez pour conserver cette modification.",
+    "sourceHash": "e103f92fff460a25"
+  },
+  "configuration.builder.blueprintModeOn": {
+    "message": "Le passage au mode Plans remplace les étapes OCR / classification / extraction par {service}. Ces sections sont masquées et les paramètres du mode Plans s’appliquent à la place. Enregistrez pour conserver cette modification.",
+    "sourceHash": "e59ac56c95179a8f"
   },
   "configuration.builder.generateWritersOnly": {
     "message": "La génération d’un jeu de tests est réservée aux administrateurs et aux auteurs.",
@@ -2472,8 +2628,8 @@
     "sourceHash": "3db87faf4115ea44"
   },
   "configuration.layout.syncAction": {
-    "message": "synchroniser ce profil avec BDA",
-    "sourceHash": "2115867b350cf835"
+    "message": "synchroniser les plans de ce profil",
+    "sourceHash": "7a32c40ab5d40b93"
   },
   "configuration.layout.unsavedChanges": {
     "message": "Vous avez des modifications de configuration non enregistrées. Voulez-vous vraiment quitter cette page?",
@@ -2708,12 +2864,12 @@
     "sourceHash": "caac75677dca32c1"
   },
   "configuration.profiles.syncAction": {
-    "message": "synchroniser ce profil vers BDA",
-    "sourceHash": "cb737f8d4e29cde9"
+    "message": "synchroniser les plans de ce profil",
+    "sourceHash": "7a32c40ab5d40b93"
   },
   "configuration.profiles.syncErrorHeader": {
-    "message": "Erreur de synchronisation BDA/IDP",
-    "sourceHash": "f836086ad018c780"
+    "message": "Erreur de synchronisation des plans",
+    "sourceHash": "666bd81195c88cb8"
   },
   "configuration.profiles.syncFailedGeneric": {
     "message": "L’opération de synchronisation a échoué",
@@ -3075,6 +3231,10 @@
     "message": "L’onglet <strong>Paramètres de traitement</strong> contient les paramètres des étapes de traitement (OCR, classification, extraction, évaluation, synthèse, acheminement des révisions, etc.). Utilisez les onglets <strong>Schéma de document</strong> et <strong>Schéma de politique</strong> pour modifier les classes de document et les règles de validation, et le bouton <strong>Prévisualiser les invites</strong> pour voir ce que contient l’invite de chaque étape, avec vos valeurs de configuration intégrées. L’aperçu montre quels espaces réservés une étape contient et lesquels elle laisse vides; il ne reproduit pas exactement les octets de la requête.",
     "sourceHash": "45526c37ae89f806"
   },
+  "configuration.toolsPanel.savingAndActions": {
+    "message": "<strong>Enregistrer les modifications</strong> enregistre vos modifications dans une version modifiable. <strong>Actualiser</strong> recharge la configuration enregistrée à partir du serveur. Les autres actions (Exporter, Enregistrer comme valeur par défaut, Restaurer les valeurs par défaut (tout) et les synchronisations de plans du mode Plans) se trouvent dans le menu <strong>Actions</strong>.",
+    "sourceHash": "02ec09b99d60c5b7"
+  },
   "discovery.policyGroup.constraint": {
     "message": "Jusqu’à {maxLength} caractères : lettres, chiffres, espaces, traits de soulignement, traits d’union et points. Les règles sont ajoutées au groupe, jamais remplacées.",
     "sourceHash": "7eb879e423e0868d"
@@ -3356,8 +3516,8 @@
     "sourceHash": "17b872f770ad53c1"
   },
   "documentActions.reasons.bdaReprocess": {
-    "message": "Non disponible en mode BDA : le retraitement laisserait les sections modifiées sans données extraites.",
-    "sourceHash": "417e59a58bf5c00c"
+    "message": "Non disponible en mode Plans : le retraitement laisserait les sections modifiées sans données extraites.",
+    "sourceHash": "25fcd9da544ab381"
   },
   "documentActions.reasons.choosePages": {
     "message": "Choisissez au moins une page",
@@ -5687,6 +5847,10 @@
     "message": "Afficher le texte de la page",
     "sourceHash": "0ef7093837dff0a3"
   },
+  "documents.panel.field.blueprintService": {
+    "message": "Service de plans",
+    "sourceHash": "be4037b597a98aed"
+  },
   "documents.panel.field.completed": {
     "message": "Terminé",
     "sourceHash": "22a970d2e5b1cc23"
@@ -5800,8 +5964,8 @@
     "sourceHash": "f83df5a033c2a0b5"
   },
   "documents.processingFlow.beginningBda": {
-    "message": "Bedrock Data Automation",
-    "sourceHash": "5abb5985c31e1e88"
+    "message": "Traitement par plans",
+    "sourceHash": "8a6da41fb74e3a54"
   },
   "documents.processingFlow.beginningPipeline": {
     "message": "OCR",
@@ -6628,8 +6792,8 @@
     "sourceHash": "e2f79e5b60330bba"
   },
   "documents.reprocessModal.bdaNote": {
-    "message": "<strong>REMARQUE :</strong> Pour vous assurer que les plans de projet BDA sont alignés avec votre profil de configuration sélectionné, assurez-vous d’exécuter « Synchroniser vers BDA » pour votre profil de configuration à partir de la page Afficher/Modifier la configuration.",
-    "sourceHash": "7594b90f5fc2e9c7"
+    "message": "<strong>REMARQUE :</strong> Pour vous assurer que les plans du projet {service} sont alignés avec votre profil de configuration sélectionné, assurez-vous d’exécuter « Synchroniser les plans vers le projet » pour votre profil de configuration à partir de la page Afficher/Modifier la configuration.",
+    "sourceHash": "8c46dcf62f2735a2"
   },
   "documents.reprocessModal.cancel": {
     "message": "Annuler",
@@ -7944,8 +8108,8 @@
     "sourceHash": "e76fd2add01005ae"
   },
   "editScreen.documentStatus.bdaRegroup": {
-    "message": "Le regroupement de pages ne peut pas être modifié pour un document traité avec Bedrock Data Automation (BDA). Les valeurs des champs peuvent toujours être modifiées.",
-    "sourceHash": "c7dcfe72e542ef1c"
+    "message": "Le regroupement de pages ne peut pas être modifié pour un document traité en mode Plans. Les valeurs des champs peuvent toujours être modifiées.",
+    "sourceHash": "74b9a6c7516e613b"
   },
   "editScreen.documentStatus.inReviewShort": {
     "message": "Ce document est dans une file d’attente de révision",
@@ -8804,8 +8968,8 @@
     "sourceHash": "35b569f47c55efee"
   },
   "editScreen.toolsPanel.button.processChangesQueueItem": {
-    "message": "Pour un élément de file d’attente, on vous demande comment la révision se termine et les étapes de l’exécution qui suit sont listées. <b>Terminer la révision</b> conserve vos corrections; une section dont vous avez modifié les pages est d’abord extraite de nouveau. <b>Renvoyer pour retraitement</b> abandonne vos corrections et tout regroupement de pages, et le document est traité de nouveau à partir de la classification (depuis le début en mode BDA).",
-    "sourceHash": "480cb5d62ad20ce5"
+    "message": "Pour un élément de file d’attente, on vous demande comment la révision se termine et les étapes de l’exécution qui suit sont listées. <b>Terminer la révision</b> conserve vos corrections; une section dont vous avez modifié les pages est d’abord extraite de nouveau. <b>Renvoyer pour retraitement</b> abandonne vos corrections et tout regroupement de pages, et le document est traité de nouveau à partir de la classification (depuis le début en mode Plans).",
+    "sourceHash": "aefc3a559dfb3c25"
   },
   "editScreen.toolsPanel.button.processChangesTestStudio": {
     "message": "Sur un document du Studio de test, il enregistre aussi les étiquettes comme vérité terrain révisée. Si aucune version brouillon du jeu n’est ouverte, il demande d’abord une confirmation, puis ouvre la version suivante sans modifier la version actuelle.",
@@ -12180,8 +12344,8 @@
     "sourceHash": "a7b87f6843ab4ba3"
   },
   "reviewQueues.completionModal.discardWarning": {
-    "message": "Les corrections et tout regroupement de pages sont abandonnés, et le document est traité de nouveau à partir de la classification (depuis le début en mode BDA).",
-    "sourceHash": "c50ac9b8c5288ea8"
+    "message": "Les corrections et tout regroupement de pages sont abandonnés, et le document est traité de nouveau à partir de la classification (depuis le début en mode Plans).",
+    "sourceHash": "9841d1bdafce0201"
   },
   "reviewQueues.completionModal.errorHeader": {
     "message": "Le document n’a pas été renvoyé",

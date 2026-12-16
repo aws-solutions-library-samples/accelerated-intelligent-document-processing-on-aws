@@ -132,6 +132,10 @@ BARE_ARN_ATTR = "Arn without suffix"
 # in the standard template.
 TERRAFORM_DIRECTORY_READERS: dict[str, str] = {
     "DataMartRollupFunction": "data_mart_rollup enumerates the stack tree",
+    "AgentCoreMCPHandlerFunction": (
+        "the MCP batch tools build an IDPClient, which validates the stack and "
+        "reads its outputs and resources"
+    ),
 }
 DIRECTORY_PSEUDO = "IDP::TerraformResourceDirectory"
 DIRECTORY_KEY = "terraform/cfn-resource-directory.json"

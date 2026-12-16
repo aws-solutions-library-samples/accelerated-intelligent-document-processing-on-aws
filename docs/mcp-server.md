@@ -239,7 +239,7 @@ CLI do, so it offers the same steps and refuses the same requests (see
 {
   "step": {
     "type": "string",
-    "description": "Pipeline step to start at. One of: beginning, classification, extraction, assessment, policy_rule_validation, summarization, evaluation, ocr, resume. 'ocr' is the beginning; 'resume' starts each document at the first step it has no output for. In BDA mode 'classification' and 'extraction' mean the beginning, and 'assessment' does not exist."
+    "description": "Pipeline step to start at. One of: beginning, classification, extraction, assessment, policy_rule_validation, summarization, evaluation, ocr, resume. 'ocr' is the beginning; 'resume' starts each document at the first step it has no output for. In Blueprint mode 'classification' and 'extraction' mean the beginning, and 'assessment' does not exist."
   },
   "skip": {
     "type": "array",

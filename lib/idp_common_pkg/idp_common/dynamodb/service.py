@@ -356,7 +356,7 @@ def serialize_page_ocr_locations(page: Any) -> Dict[str, Any]:
     (``_sibling_ocr_output``), which ``get_document`` derives. That is every page
     the standard OCR path writes, so those items stay byte-identical to what
     older code wrote. What is stored is what the derivation cannot reach: a
-    location in another layout, such as BDA mode's raw ``result.json`` beside
+    location in another layout, such as Blueprint mode's raw ``result.json`` beside
     ``parsedResult.json``, or a confidence location replaced after OCR.
     ``RawTextUri`` is also omitted when it equals ``TextUri``; for a ``TextUri``
     in the OCR layout the reader then returns the derived ``rawText.json``, not
@@ -402,7 +402,7 @@ def _sibling_ocr_output(text_uri: Any, page_id: str, filename: str) -> Optional[
     stores neither when they are these siblings, so removing this derivation
     would leave every such page without them again (#2258). Derived only when
     ``text_uri`` has the OCR step's own layout for this page id, so a location
-    written by anything else (BDA mode stores ``parsedResult.json``) is never
+    written by anything else (Blueprint mode stores ``parsedResult.json``) is never
     guessed at.
     """
     if not isinstance(text_uri, str):

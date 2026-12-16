@@ -225,7 +225,7 @@ export class SendBackRefused extends Error {
 
 /**
  * Send back: withdraw the review and process the document again. The server decides
- * where the run starts: at classification, or at the beginning in BDA mode. The
+ * where the run starts: at classification, or at the beginning in Blueprint mode. The
  * corrections and any page regrouping made in the review are discarded. The item's
  * holder may, and an Admin on an item that is open or held. `reviewNote` is recorded
  * with the review result. Throws SendBackRefused when the server queued no run.

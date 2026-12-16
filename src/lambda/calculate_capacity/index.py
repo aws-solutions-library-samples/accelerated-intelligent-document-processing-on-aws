@@ -2347,7 +2347,7 @@ def lambda_handler(event: Dict[str, Any], context) -> Dict[str, Any]:
             print(f"❌ Unsupported pattern: {pattern}")
             error_result = {
                 "success": False,
-                "errorMessage": f"Capacity planning supports pipeline mode (Textract + Bedrock) only; BDA mode is not supported. Received pattern: {pattern}",
+                "errorMessage": f"Capacity planning supports pipeline mode (Textract + Bedrock) only; Blueprint mode is not supported. Received pattern: {pattern}",
                 "metrics": [
                     {"label": "Status", "value": "Unsupported Pattern"},
                     {"label": "Pattern", "value": pattern},

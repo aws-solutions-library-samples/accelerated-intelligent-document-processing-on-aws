@@ -80,12 +80,12 @@ export interface DocumentContext {
 /**
  * Map the raw IDPPattern setting to the user-facing processing-mode label the
  * bug form's "Accelerator Processing Mode" field asks for — which is one of
- * `Pipeline mode`, `BDA mode` or both.
+ * `Pipeline mode`, `Blueprint mode` or both.
  *
  * ⚠️ Returns '' when the setting is not one of those, and `Unified` is the case
  * that matters: every current stack sets `IDPPattern` to exactly that, because
  * the unified pattern can run either branch and which one a document takes is
- * decided per configuration by the `use_bda` flag, which is not knowable here.
+ * decided per configuration by the `use_aws_blueprints` flag (formerly `use_bda`), which is not knowable here.
  * Echoing `Unified` into that field would answer the form's question with the
  * stack's pattern name, and a field that looks answered stops the triager
  * asking. The raw value is reported as the stack pattern instead, where it is a
@@ -94,7 +94,7 @@ export interface DocumentContext {
 const toProcessingMode = (pattern?: string): string => {
   if (!pattern) return '';
   const p = pattern.toLowerCase();
-  if (p.includes('bda') || p.includes('pattern1')) return 'BDA mode';
+  if (p.includes('bda') || p.includes('pattern1')) return 'Blueprint mode';
   if (p.includes('pipeline') || p.includes('pattern2')) return 'Pipeline mode';
   return '';
 };

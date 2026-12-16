@@ -17,12 +17,12 @@ The Configuration Library:
 
 ## Processing Modes
 
-The unified architecture supports two processing modes, controlled by the `use_bda` flag:
+The unified architecture supports two processing modes, controlled by the `use_aws_blueprints` flag:
 
-- **Pipeline mode** (`use_bda: false`, default) — Uses Amazon Textract for OCR, then Bedrock LLM (Nova or Claude) for classification, extraction, assessment, and summarization step by step.
-- **BDA mode** (`use_bda: true`) — Uses Bedrock Data Automation for end-to-end processing.
+- **Pipeline mode** (`use_aws_blueprints: false`, default) — Uses Amazon Textract for OCR, then Bedrock LLM (Nova or Claude) for classification, extraction, assessment, and summarization step by step.
+- **Blueprint mode** (`use_aws_blueprints: true`) — Uses an AWS managed blueprint service for end-to-end processing: Amazon Bedrock Data Automation (the default) or Amazon Textract Insights, chosen with `blueprint_service` (see [Textract Insights](../docs/textract-insights.md)).
 
-All presets default to pipeline mode. To switch to BDA mode, simply set `use_bda: true` in your configuration — the same class schemas work with both modes.
+All presets default to pipeline mode. To switch to Blueprint mode, simply set `use_aws_blueprints: true` in your configuration — the same class schemas work with both modes.
 
 ## System Defaults and Configuration Inheritance
 
@@ -36,7 +36,7 @@ Configurations in this library **inherit from system defaults**, meaning you onl
 
 ```yaml
 # All settings inherit from system defaults
-use_bda: false
+use_aws_blueprints: false
 notes: "My document processing configuration"
 
 classes:
@@ -72,7 +72,7 @@ classes:
 System defaults are located in:
 ```
 lib/idp_common_pkg/idp_common/config/system_defaults/
-├── pattern-1.yaml    # BDA mode defaults
+├── pattern-1.yaml    # Blueprint mode defaults
 ├── pattern-2.yaml    # Pipeline mode defaults
 ```
 
@@ -97,7 +97,7 @@ Each configuration's README.md should include its validation level and supportin
 config_library/
 ├── README.md                      # This file
 ├── TEMPLATE_README.md             # Template for new configuration READMEs
-├── unified/                       # Configuration presets (use_bda toggles BDA vs pipeline)
+├── unified/                       # Configuration presets (use_aws_blueprints toggles Blueprint vs Pipeline mode)
 │   ├── README.md
 │   ├── bank-statement-sample/
 │   ├── docsplit/
@@ -128,7 +128,7 @@ To add a new configuration to the library:
 
 2. **Create a minimal configuration** - Start with just `notes` and `classes`:
    ```yaml
-   use_bda: false
+   use_aws_blueprints: false
    notes: "Description of your use case"
    
    classes:

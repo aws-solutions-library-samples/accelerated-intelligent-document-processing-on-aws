@@ -7,9 +7,11 @@ SPDX-License-Identifier: MIT-0
 
 # Pattern 1: Bedrock Data Automation (BDA) Workflow
 
-> **⚠️ DEPRECATED**: Pattern 1 has been superseded by the **Unified Pattern**, which combines both BDA and pipeline processing modes into a single deployment. The `use_bda` configuration flag (set via the UI) controls whether documents are processed via BDA or the step-by-step pipeline. See [architecture.md](./architecture.md) for details on the unified architecture.
+> **⚠️ DEPRECATED**: Pattern 1 has been superseded by the **Unified Pattern**, which combines both Blueprint and pipeline processing modes into a single deployment. The `use_aws_blueprints` configuration flag (set via the UI) controls whether documents are processed via BDA or the step-by-step pipeline. See [architecture.md](./architecture.md) for details on the unified architecture.
 >
-> This document is retained as a reference for BDA-specific concepts and behavior that still apply when `use_bda: true` is set in the unified pattern.
+> This document is retained as a reference for Bedrock Data Automation concepts and behavior that still apply in Blueprint mode (`use_aws_blueprints: true`) when the profile's `blueprint_service` is `bedrock-data-automation`, the default.
+>
+> Bedrock Data Automation is one of the two services Blueprint mode runs on. The other is Amazon Textract Insights, selected per profile with `blueprint_service: textract-insights`; see [Amazon Textract Insights](./textract-insights.md).
 
 This pattern implements an intelligent document processing workflow using Amazon Bedrock Data Automation (BDA) for orchestrating ML-powered document processing tasks. It leverages BDA's ability to extract insights from documents using pre-configured templates and workflows.
 
@@ -71,7 +73,7 @@ InvokeDataAutomationStep (with waitForTaskToken)
 ```
 
 The shared tail is the same in both modes: policy rule validation, `RoutingStep`
-(Review Routing), summarization and evaluation. A reprocess of a BDA-mode document can
+(Review Routing), summarization and evaluation. A reprocess of a Blueprint-mode document can
 start at the beginning or at a step of the shared tail (see
 [Reprocessing](./document-versions.md#reprocessing)).
 
@@ -87,7 +89,7 @@ start at the beginning or at a step of the shared tail (see
 
 **Stack Deployment Parameters:**
 
-BDA mode has no deployment parameters of its own. The stack is deployed with the
+Blueprint mode has no deployment parameters of its own. The stack is deployed with the
 main template's parameters, and the starting configuration is chosen with
 `ConfigurationPreset` (a directory under `config_library/unified/`) or
 `CustomConfigPath` (the S3 URI of your own configuration file). The BDA project is
@@ -96,14 +98,14 @@ not a stack parameter: it is linked to each configuration profile (see
 the configuration's `summarization.enabled` property.
 
 **Configuration Management:**
-- The presets are the directories under `config_library/unified/`. None is specific to BDA mode: set `use_bda: true` on whichever you choose
+- The presets are the directories under `config_library/unified/`. None is specific to Blueprint mode: set `use_aws_blueprints: true` on whichever you choose
 - Configuration can be updated through the Web UI without stack redeployment
 - Summarization functionality is controlled through the configuration file `summarization.enabled` property rather than CloudFormation parameters
 
 **Note on BDA Configuration:**
-In BDA mode, classification and extraction are performed by BDA, using the
+In Blueprint mode, classification and extraction are performed by BDA, using the
 blueprints of the BDA project linked to the configuration profile. Those blueprints
-correspond to the profile's document classes, and **Sync to BDA…** and **Sync from
+correspond to the profile's document classes, and **Sync blueprints…** and **Sync from
 BDA…** on the Configuration page keep the two in step in either direction, so the classes
 can be defined in the solution's configuration and pushed to BDA, or defined in BDA
 and pulled into the configuration. See [discovery.md](./discovery.md#bdaidp-sync-feature).
@@ -230,11 +232,11 @@ For comprehensive HITL documentation including workflow details, configuration s
 
 ## Editing BDA Documents
 
-A document processed in BDA mode (its configuration profile sets `use_bda`) is corrected
+A document processed in Blueprint mode (its configuration profile sets `use_aws_blueprints`) is corrected
 on its edit page, without re-invoking Bedrock Data Automation. The Web UI decides this
 from the document's configuration profile, and the `processChanges` operation refuses any
 section or page change to such a document for every role; see
-[BDA-mode documents offer data-only editing](./web-ui.md#bda-mode-documents-offer-data-only-editing).
+[Blueprint-mode documents offer data-only editing](./web-ui.md#blueprint-mode-documents-offer-data-only-editing).
 
 ### Capabilities
 
@@ -255,7 +257,7 @@ section or page change to such a document for every role; see
 ### Limitations
 
 BDA splits the document into sections, classifies them and extracts their data, so
-the document page's structural and re-extraction actions are disabled in BDA mode: **Edit
+the document page's structural and re-extraction actions are disabled in Blueprint mode: **Edit
 Page Class** (on the document page and the edit page), **Save and Re-extract**,
 **Re-extract Sections**, **Edit Page Text** and **Reset Page Class** show the reason.
 Correct values with **Edit Data** (the edit page) instead.
@@ -285,7 +287,7 @@ This is useful for:
 
 ## Best Practices
 1. **BDA Project Configuration**:
-   - Define the document classes in the configuration profile, or in the BDA project's blueprints, and keep the two in step with **Sync to BDA…** and **Sync from BDA…**
+   - Define the document classes in the configuration profile, or in the BDA project's blueprints, and keep the two in step with **Sync blueprints…** and **Sync from BDA…**
    - Use BDA's built-in capabilities for document type detection and field extraction
    - Test BDA configuration thoroughly before integrating with IDP stack
 

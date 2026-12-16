@@ -238,7 +238,7 @@ result**, **Review reason** and, for a reroute, **Review target**: the latest
 An action your role can never perform is not shown. One your role may perform but that
 doesn't apply now is shown disabled, and hovering it says why: you are viewing a past
 version, the document is in a review queue or still processing, its configuration is
-still loading, it ran in BDA mode, or there is no report to show. Who may do what:
+still loading, it ran in Blueprint mode, or there is no report to show. Who may do what:
 
 | Action | Roles |
 |---|---|
@@ -402,7 +402,7 @@ match. **Save and Re-extract** first lists the sections it will extract again an
 you to confirm, then saves the grouping and re-extracts those sections; their classes are
 recorded as confirmed. If the grouping is saved but the re-extract fails, a dialog says
 so, with **Re-extract again**. It is unavailable when only the page order changed (there
-is nothing to re-extract), while a changed section has no class, and in BDA mode, where
+is nothing to re-extract), while a changed section has no class, and in Blueprint mode, where
 the pipeline's extraction does not run. The edit page's own **Process Changes** starts
 at policy rule validation when every section has its values, so it keeps the values too
 (see [What Process Changes runs](#what-process-changes-runs)).
@@ -413,7 +413,7 @@ progress; on the document page Edit Page Grouping is disabled with the reason, a
 server refuses a save anyway, the arrangement you made stays on the board with the
 message.
 
-In BDA mode Edit Page Grouping is disabled with the reason; see [BDA-mode documents](#bda-mode-documents-offer-data-only-editing).
+In Blueprint mode Edit Page Grouping is disabled with the reason; see [Blueprint-mode documents](#blueprint-mode-documents-offer-data-only-editing).
 
 Every page must end up in exactly one section, and a section with no pages blocks the
 save rather than vanishing — deleting a section discards its extracted values, so it
@@ -436,7 +436,7 @@ sections keep their values, and OCR and classification are not repeated.
 ![Document Details page for a six-page lending package, showing the Document Sections panel with each section's class, pages, low-confidence field count and status](../images/webui-document-sections.png)
 
 Admins and Reviewers can re-extract. It is disabled with the reason for a past version,
-for a document in a review queue or still processing, and in BDA mode: there, Bedrock
+for a document in a review queue or still processing, and in Blueprint mode: there, Bedrock
 Data Automation produced the values, and the workflow skips it for any document that
 still has sections, so a re-extracted section would come back with no values. To correct
 a value in any mode, use **Edit Data** in the section row's ⋮ menu: it opens the edit
@@ -450,7 +450,7 @@ selected in the Document List, open the **Reprocess** dialog.
 - **Start at** chooses the step the run begins with: **OCR (beginning)**,
   **Classification**, **Extraction**, **Assessment**, **Policy Rule Validation**,
   **Summarization** or **Evaluation** in Pipeline mode; the beginning, Policy Rule
-  Validation, Summarization or Evaluation in BDA mode. The run does that step and every
+  Validation, Summarization or Evaluation in Blueprint mode. The run does that step and every
   later step again, and keeps what the earlier steps produced. A step that is not
   available is greyed out with the reason: the document does not have the output of the
   earlier steps, it is being processed, or the configuration you chose allows the
@@ -469,18 +469,18 @@ selected in the Document List, open the **Reprocess** dialog.
 Reprocessing a document that waits in a review queue withdraws its review. See
 [Document Versions](document-versions.md#reprocessing) for what each start step clears.
 
-## BDA-mode documents offer data-only editing
+## Blueprint-mode documents offer data-only editing
 
-A document is in **BDA mode** when its configuration profile routes it to Bedrock Data
-Automation: the profile sets `use_bda` and a BDA project is linked to it. A profile that
-sets `use_bda` with no linked project processes in pipeline mode. The Web UI reads the
-profile's `use_bda` alone, so for such a profile it offers data-only editing although the
+A document is in **Blueprint mode** when its configuration profile routes it to its blueprint service (Bedrock Data
+Automation or Amazon Textract Insights): the profile sets `use_aws_blueprints` and a project of that service is linked to it. A profile that
+sets `use_aws_blueprints` with no linked project processes in pipeline mode. The Web UI reads the
+profile's `use_aws_blueprints` alone, so for such a profile it offers data-only editing although the
 server would accept the change. The Web UI reads the profile as it is now. The server
-reads `use_bda` from the configuration revision the document is pinned to, which is the
+reads `use_aws_blueprints` from the configuration revision the document is pinned to, which is the
 revision the requeued run is routed by, and reads the profile as it is now only for a
-document with no pinned revision. So after a profile's `use_bda` changes, the Web UI can
+document with no pinned revision. So after a profile's `use_aws_blueprints` changes, the Web UI can
 offer or withhold an edit that the server decides the other way for a document pinned to
-an earlier revision. For a BDA-mode document the Web UI disables, with the reason, the
+an earlier revision. For a Blueprint-mode document the Web UI disables, with the reason, the
 edits that change its structure or text:
 
 - **Edit Page Grouping**, on the document page's **More Actions** and on the edit page.
@@ -495,12 +495,12 @@ a document whose profile routes it to BDA, for every role including Admin, with 
 beginning `BDA_MODE:`, and nothing about the document is changed. A request with no
 section or page changes — field values already saved, and a run from policy rule
 validation on — is accepted. The same holds in a review queue: the page grouping of a
-BDA-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
-document whose profile sets `use_bda` with no BDA project linked takes section and page
+Blueprint-mode document cannot be changed from its queue item. The mode is the one the requeued run will take, so a
+document whose profile sets `use_aws_blueprints` with no BDA project linked takes section and page
 changes. If the profile or the document's pinned revision cannot be read, a section or
 page change is refused rather than assumed to be safe.
 
-The reason is how a BDA-mode document is reprocessed. Bedrock Data Automation decided the
+The reason is how a Blueprint-mode document is reprocessed. Bedrock Data Automation decided the
 section boundaries and the extracted values in the first place, and a structural or text
 edit clears the values of the sections it touches before the document is requeued. The
 workflow then skips Bedrock Data Automation for any document that still has at least one
@@ -508,12 +508,12 @@ section, whatever state that section's extraction data is in, and nothing else i
 BDA branch extracts values. So an edited section would come back with its values gone and
 nothing to replace them.
 
-⚠️ **The Web UI can only tell that a document is in BDA mode when it can read the
+⚠️ **The Web UI can only tell that a document is in Blueprint mode when it can read the
 document's configuration profile.** Users in none of the **Admin**, **Author** and
 **Viewer** groups — a **Reviewer**, for example, or a **Reviewer** who is also an
 **Annotator** — receive only a profile's class list, so for them these actions stay
 enabled, and the server then refuses the reprocess with the `BDA_MODE:` error, which the
-page shows; nothing is lost. A reviewer correcting a BDA-mode document should use **Edit
+page shows; nothing is lost. A reviewer correcting a Blueprint-mode document should use **Edit
 Data** on the section row, which writes the value without touching the structure. The
 page-grouping save keeps the extracted values and does not reprocess, and the server does
 not refuse it.
@@ -572,7 +572,7 @@ hold it.
 ### When they are unavailable
 
 Edit Page Text and Reset Page Class are disabled with the reason for a past version, for
-a document in a review queue or still processing, and in BDA mode: Bedrock Data
+a document in a review queue or still processing, and in Blueprint mode: Bedrock Data
 Automation produced the values, and the workflow skips it for any document that still
 has sections, so the affected sections would come back empty. **View Page Text** is
 always available and changes nothing.
@@ -1071,7 +1071,7 @@ be read, the dialog says so with **Retry**, and the review can still be finished
   the sections that were added or whose pages were changed, with Apply Review
   Changes after it. Policy rule validation, Review Routing, summarization and
   evaluation follow.
-- **Send back** starts at **Classification** (the beginning in BDA mode). The
+- **Send back** starts at **Classification** (the beginning in Blueprint mode). The
   dialog warns that the corrections and any page regrouping are discarded.
 
 The runs are tabled in [How a review ends](review-queues.md#how-a-review-ends).
