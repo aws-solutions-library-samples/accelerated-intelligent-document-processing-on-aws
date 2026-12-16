@@ -1620,6 +1620,13 @@ CloudFormation deployment of the same version, but these things differ:
   named `<stack>-cfn-bridge`, its role, log group and an S3 bucket), the label stack
   with its template and resource directory in that bucket, and the IAM-propagation
   waits.
+- The Cognito app client's callback and logout URLs have one writer, the
+  `WebUIClientOAuthUrls` custom resource, in every hosting mode. The client ignores
+  later changes to those lists, and the custom resource writes the URLs the template
+  declares, plus the API Gateway Web UI's URLs with `WebUIHosting=APIGateway`. So a
+  module with `WebUIHosting=CloudFront` also creates that custom resource's function,
+  role and log group, which a CloudFormation stack creates only for API Gateway
+  hosting. See [API Gateway hosting](apigateway-hosting.md#oauth--cognito-callbacks).
 - A failed apply is not rolled back, as described under [Deploying](#deploying).
 - The template's `Rules` are checked at plan rather than at submit, and a rule whose
   inputs are not known until apply is checked during the apply; see

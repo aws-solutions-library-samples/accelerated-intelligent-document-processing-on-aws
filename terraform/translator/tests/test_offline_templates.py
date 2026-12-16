@@ -862,3 +862,10 @@ def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
         "count           = local.c_terraform_writes_o_auth_urls ? 1 : 0" in invocation
     )
     assert '"DeclaredOAuthUrls"' in invocation
+    # The lifecycle entry also makes the client a stateful address, so a plan
+    # that would replace it (and change the client id the UI is built with) is
+    # refused.
+    manifest = json.loads((variant_trees(variant) / "idp-terraform.json").read_text())
+    assert (
+        "aws_cognito_user_pool_client.user_pool_client" in manifest["statefulAddresses"]
+    )

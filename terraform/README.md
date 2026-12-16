@@ -51,6 +51,11 @@ tier of the Terraform documentation; the user guide is
    - `awscc` for everything else in the comparison modes, generated from the `awscc`
      schema.
    Resources whose `DeletionPolicy` is anything but `Delete` are recorded as retained.
+   Before planning, `oauth_urls.custom_resource_writes_oauth_urls` rewrites the
+   translator's copy of a template holding the `WebUIClientOAuthUrls` custom
+   resource, so that one writer owns the Cognito client's OAuth URL lists (see
+   `LIFECYCLE_OVERRIDES` below). It fails the translation with `OAuthUrlsShapeError`
+   when the template no longer has the shape it expects.
 4. **Render.** Each plan is emitted as HCL, and conditions, mappings, parameters and
    outputs become `locals.tf`, `variables.tf` and `outputs.tf`. Intrinsic functions are
    translated to Terraform expressions.
@@ -554,8 +559,14 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
 - **`LIFECYCLE_OVERRIDES`**, keyed by `(type, logical ID)`. CloudFormation never
   notices that a resource has a second writer; Terraform does, and reverts it. Each
   entry gives the attributes for `lifecycle { ignore_changes = [...] }` and the reason.
-  The one entry today is `SettingsParameter`, whose value the `UpdateSettings` custom
-  resource rewrites at deploy time. An entry naming a resource the standard template
+  `SettingsParameter` is one: the `UpdateSettings` custom resource rewrites its value
+  at deploy time. `UserPoolClient` is another: under Terraform the
+  `WebUIClientOAuthUrls` custom resource writes its `callback_urls` and
+  `logout_urls` in every hosting mode, adding the API Gateway Web UI's URL, which the
+  client cannot reference because the API resolvers module waits for the feature
+  platform module that uses the client (`idp_tf/oauth_urls.py`). An entry also makes
+  its resource a stateful address (`safety.stateful_reason`), so a plan that would
+  replace it is refused. An entry naming a resource the standard template
   no longer has is reported, and `tests/test_upgrade_safety.py` fails on it, so an
   override cannot outlive what it described.
 - **`UPDATED_BY_REPLACEMENT`**, keyed by type. Cloud Control applies an update's

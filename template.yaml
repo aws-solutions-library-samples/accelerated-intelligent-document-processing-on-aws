@@ -15066,7 +15066,10 @@ Resources:
   # exist and merges the API Gateway URLs into the existing client via a
   # read-modify-write (describe -> add URLs -> update). Nothing depends on this
   # resource, so it introduces no cycle. It also removes the creation-time
-  # localhost placeholder. Only created for APIGateway hosting.
+  # localhost placeholder. Only created for APIGateway hosting. The Terraform
+  # module creates it in every hosting mode and passes the client's declared
+  # lists as DeclaredOAuthUrls (terraform/translator/idp_tf/oauth_urls.py, which
+  # fails the translation if these resources or their properties change shape).
   ##########################################################################
   WebUIClientOAuthUrlsRole:
     Type: AWS::IAM::Role

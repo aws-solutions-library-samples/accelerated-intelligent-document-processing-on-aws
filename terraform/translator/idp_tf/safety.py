@@ -89,7 +89,8 @@ NOT_STATEFUL: dict[str, str] = {
     "AWS::Glue::Database": "metadata, recreated from the template",
     "AWS::SSM::Parameter": (
         "written from the template, except a parameter with a second writer, "
-        "which is stateful through LIFECYCLE_OVERRIDES (see stateful_reason)"
+        "which is stateful through LIFECYCLE_OVERRIDES (see stateful_reason); "
+        "so is any other resource with an entry there, such as UserPoolClient"
     ),
 }
 
