@@ -359,9 +359,8 @@ Resources:
               Blueprint mode runs documents on Amazon Bedrock Data Automation or
               Amazon Textract Insights, chosen below. The service does OCR,
               splitting, classification and extraction in one step, using a
-              project of blueprints built from this profile's classes. Choose Sync
-              blueprints after changing it. Off runs the step-by-step Pipeline
-              mode.
+              project of blueprints built from this profile's classes. Off runs
+              the step-by-step Pipeline mode.
             default: false
           enable_blueprint_optimization:
             order: 1.5
