@@ -286,11 +286,32 @@ class TestConvertRoutingDmn:
         assert type(refused.value) is ValueError
 
     def test_a_section_that_cannot_be_written_is_refused(self, stack):
-        """A DMN file holds one decision table."""
-        two = {"tables": [{"rules": []}, {"id": "second", "rules": []}]}
+        """A DMN file holds one decision table: the Review Routing step's, which a
+        section of two tables at hook points does not have."""
+        two = {
+            "tables": [
+                {"id": "first", "stage": "post_ocr", "rules": []},
+                {"id": "second", "stage": "post_ocr", "rules": []},
+            ]
+        }
 
-        with pytest.raises(ValueError, match="INVALID_ROUTING: .*exactly one table"):
+        with pytest.raises(
+            ValueError, match="INVALID_ROUTING: .*no table at the Review Routing step"
+        ):
             self._to_dmn(two)
+
+    def test_the_review_routing_table_of_several_is_written(self, stack):
+        """The tab sends the section with its tables at hook points."""
+        section = {
+            "tables": [
+                {"id": "after-ocr", "stage": "post_ocr", "rules": []},
+                {"id": "review-routing", "rules": []},
+            ]
+        }
+
+        xml = self._to_dmn(section)["xml"]
+
+        assert 'idp:stage="after_policy_rule_validation"' in xml
 
     def test_a_dmn_version_that_cannot_be_written_is_refused(self, stack):
         with pytest.raises(ValueError, match="INVALID_ROUTING: .*1.1"):

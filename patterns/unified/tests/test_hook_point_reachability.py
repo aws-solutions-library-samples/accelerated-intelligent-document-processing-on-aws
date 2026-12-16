@@ -111,7 +111,7 @@ PLAN_ENTRY_TARGETS = {
     "pipeline.extraction": "StartAtExtraction",
     "pipeline.extraction_sections": "StartAtExtractionForSections",
     "pipeline.assessment": "StartAtAssessment",
-    "apply_review_changes": "ApplyReviewChangesStep",
+    "apply_review_changes": "StartAtApplyReviewChanges",
     "policy_rule_validation": "StartAtPolicyRuleValidation",
     "rejected": "SetRejectedStatus",
 }

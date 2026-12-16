@@ -100,6 +100,22 @@ and the returned payload always names the version actually used.
 Returns immediately when the requested step has no `postHook` entries, keeping
 the no-vertical-pack overhead at one DDB GetItem — two at `preprocessing`, which
 re-reads the row for the unreachable-hook audit described above.
+
+Routing tables at hook points: the profile's `routing.tables` with a `stage` of
+`post_ocr`, `post_classification` or `post_rule_validation` run at that point as
+built-in entries among its Lambda hooks, by `order` (lower first; on a tie the
+Lambda hooks run first). The dispatcher does not evaluate a table: it invokes
+the Review Routing function (`ROUTING_FUNCTION_ARN`) with the table id, the
+stage, and the results of the hooks before it (those of this point, and the
+earlier points' results the state machine passes as `hookResults`), so the
+inputs, the engine and the decision record are the Review Routing step's. A
+table entry fails closed: one that cannot be evaluated raises HookFatalError,
+whatever the hooks around it declare, and a policy check counts it as a gate.
+A table that answers `rerun` ends the point there: later entries do not run,
+and the result carries `routing` (the decision, the document and the `rerun`
+request), which the state machine's Check<Point>Routing Choice reads to end
+the run as the Review Routing step's `rerun` does. A point with no enabled
+table invokes nothing new.
 """
 
 from __future__ import annotations
@@ -131,6 +147,8 @@ _WORKING_BUCKET = os.environ.get("WORKING_BUCKET", "")
 # The review table, read for the results a run after a questionnaire review
 # carries references to (review_results.py). Empty on a stack with no queues.
 _HITL_TABLE = os.environ.get("HITL_TABLE_NAME", "")
+# The Review Routing function, invoked for each routing table at a hook point.
+_ROUTING_FUNCTION_ARN = os.environ.get("ROUTING_FUNCTION_ARN", "")
 
 # The key a hook sets to hand a modified document to the next workflow step.
 # Deliberately NOT "document": no existing hook returns `updatedDocument`, so a
@@ -254,6 +272,35 @@ _HALT_CAPABLE_POINTS = frozenset({"preprocessing"})
 def _is_flat_hook_point(point: str) -> bool:
     """True when the point's config section is itself a single hook (no list)."""
     return point in _FLAT_HOOK_POINTS
+
+
+# The routing-table stage of each point where tables run among the Lambda hooks
+# (idp_common.config.routing_models.HOOK_STAGES, restated: this package is
+# boto3-only). `postExtraction` is absent on purpose: its hooks run once per
+# section, and a table there runs once per document after the section map, in a
+# state of its own.
+_HOOK_TO_STAGE = {
+    "postOcr": "post_ocr",
+    "postClassification": "post_classification",
+    "postRuleValidation": "post_rule_validation",
+}
+
+# The `kind` of a routing-table entry in a point's list; Lambda hooks have none.
+_TABLE_ENTRY = "routing_table"
+# A table's place when it names no `order`, as for a hook.
+_DEFAULT_ORDER = 100
+
+# The points whose hook results a table can read, in run order
+# (idp_common.review_queues.hook_results.HOOK_POINT_ORDER, restated).
+_RESULT_POINTS = ("preprocessing", "postOcr", "postClassification", "postRuleValidation")
+
+# Errors of a routing-table invocation worth another attempt: the Review Routing
+# function re-raises a transient cause under `TransientError`, and an invoke that
+# did not complete (throttled, a service fault) raises in the client. Anything
+# else is an answer, and a table that cannot be evaluated fails closed.
+_TABLE_ATTEMPTS = 3
+_TABLE_RETRY_SECONDS = 1.0
+_TRANSIENT_TABLE_ERRORS = frozenset({"TransientError"})
 
 
 _CONFIG_METADATA_FIELDS = {
@@ -637,8 +684,80 @@ def _hooks_from_payload(
             raise HookConfigUnreadable(f"Config {step}.postHook is not a list")
         return []
     valid = [n for n in (_normalize_hook(h) for h in raw) if n]
+    tables = _tables_from_payload(payload, point, strict=strict)
+    # Lower order first; on a tie the Lambda hooks run before a table, the hooks
+    # by featureId and the tables in the order the section lists them.
     valid.sort(key=lambda h: (h["order"], h["featureId"]))
-    return valid
+    entries = [(h["order"], 0, h["featureId"], 0, h) for h in valid]
+    entries += [(t["order"], 1, "", t["position"], t) for t in tables]
+    entries.sort(key=lambda entry: entry[:4])
+    return [entry[4] for entry in entries]
+
+
+def _table_order(raw: Any) -> Optional[int]:
+    """A stored `order` as an int (rows store numbers as text), else None."""
+    if raw is None or raw == "":
+        return _DEFAULT_ORDER
+    if isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _tables_from_payload(
+    payload: Dict[str, Any], point: str, strict: bool = False
+) -> List[Dict[str, Any]]:
+    """The enabled routing tables at `point`'s stage, as entries of its list.
+
+    Each is `{kind, featureId, tableId, order, position, onError}`. `onError` is
+    always `fail`: a table entry fails closed, and a policy check counts it as a
+    gate. `strict` raises :class:`HookConfigUnreadable` for a routing section or a
+    table at this stage of the wrong shape; a table there that cannot be read is
+    not a table that is not there.
+    """
+    stage = _HOOK_TO_STAGE.get(point)
+    if stage is None:
+        return []
+    routing = payload.get("routing")
+    if routing is None:
+        return []
+    tables = routing.get("tables") if isinstance(routing, dict) else None
+    if not isinstance(tables, list):
+        if strict:
+            raise HookConfigUnreadable("Config routing.tables is not a list")
+        return []
+    found: List[Dict[str, Any]] = []
+    for position, table in enumerate(tables):
+        if not isinstance(table, dict) or table.get("stage") != stage:
+            continue
+        if table.get("enabled") is False:
+            continue
+        table_id = table.get("id")
+        order = _table_order(table.get("order"))
+        if not isinstance(table_id, str) or not table_id or order is None:
+            if strict:
+                raise HookConfigUnreadable(
+                    f"Config routing table #{position + 1} at {stage} has no id or "
+                    f"no whole-number order"
+                )
+            continue
+        found.append(
+            {
+                "kind": _TABLE_ENTRY,
+                "featureId": f"routing-table:{table_id}",
+                "tableId": table_id,
+                "stage": stage,
+                "order": order,
+                "position": position,
+                "onError": "fail",
+                "onErrorInvalid": None,
+                "arn": "",
+                "args": [],
+            }
+        )
+    return found
 
 
 def _read_hooks_from_config(
@@ -729,6 +848,9 @@ def _unreachable_hook_report(
     report: List[Dict[str, Any]] = []
     for point in sorted(unreachable_hook_points(use_bda)):
         for hook in _hooks_from_payload(config_payload, point):
+            if hook.get("kind") == _TABLE_ENTRY:
+                # A save refuses a table at a stage the mode does not reach.
+                continue
             report.append(
                 {
                     "hookPoint": point,
@@ -1077,6 +1199,117 @@ def _invoke_hook(hook: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any
         }
 
 
+def _prior_hook_results(
+    state: Any, point: str, results: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """What the hooks before a table returned, in run order.
+
+    The earlier points' results from the state machine's `$.HookResults` (the
+    `hookResults` of the event), then this point's so far. Only what reading a
+    `hook_result` needs: the point, the featureId, whether it succeeded and its
+    result. Tables' own entries are left out.
+    """
+    prior: List[Dict[str, Any]] = []
+    earlier = _RESULT_POINTS[: _RESULT_POINTS.index(point)] if point in _RESULT_POINTS else ()
+    for earlier_point in earlier:
+        block = state.get(earlier_point) if isinstance(state, dict) else None
+        payload = block.get("Payload") if isinstance(block, dict) else None
+        listed = payload.get("results") if isinstance(payload, dict) else None
+        for entry in listed if isinstance(listed, list) else []:
+            prior.extend(_result_view(earlier_point, entry))
+    for entry in results:
+        prior.extend(_result_view(point, entry))
+    return prior
+
+
+def _result_view(point: str, entry: Any) -> List[Dict[str, Any]]:
+    if not isinstance(entry, dict) or entry.get("routingTable"):
+        return []
+    return [
+        {
+            "hookPoint": point,
+            "featureId": entry.get("featureId"),
+            "ok": entry.get("ok") is True,
+            "result": entry.get("result"),
+        }
+    ]
+
+
+def _table_failure(table: Dict[str, Any], point: str, why: str) -> HookFatalError:
+    return HookFatalError(
+        f"Routing table {table['tableId']} at {point} could not be evaluated, and a "
+        f"routing table fails closed: {why}"
+    )
+
+
+def _invoke_table(
+    table: Dict[str, Any],
+    event: Dict[str, Any],
+    point: str,
+    document: Any,
+    prior: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Have the Review Routing function evaluate one table; its answer.
+
+    A transient failure is tried again, up to `_TABLE_ATTEMPTS` times. Any other
+    failure, and a transient one that outlasts the attempts, raises
+    :class:`HookFatalError`. The error is named by its type and message only:
+    the function's message names no value the table read, and its stack trace
+    is not copied into the execution history.
+    """
+    if not _ROUTING_FUNCTION_ARN:
+        raise _table_failure(table, point, "ROUTING_FUNCTION_ARN is not set")
+    payload = {
+        "hook_stage": table["stage"],
+        "table_id": table["tableId"],
+        "execution_arn": event.get("executionArn"),
+        "execution_input": event.get("executionInput"),
+        "document": document,
+        "hook_results": prior,
+    }
+    body = json.dumps(payload, default=str).encode("utf-8")
+    why = ""
+    for attempt in range(1, _TABLE_ATTEMPTS + 1):
+        try:
+            resp = _lambda.invoke(
+                FunctionName=_ROUTING_FUNCTION_ARN,
+                InvocationType="RequestResponse",
+                Payload=body,
+            )
+        except Exception as exc:  # noqa: BLE001 — the invoke did not complete
+            why, transient = f"{type(exc).__name__}: {exc}", True
+        else:
+            raw = resp.get("Payload")
+            try:
+                parsed = json.loads(raw.read().decode("utf-8")) if raw is not None else None
+            except Exception:  # noqa: BLE001
+                parsed = None
+            if not resp.get("FunctionError"):
+                if not isinstance(parsed, dict) or parsed.get("decision") not in (
+                    "continue",
+                    "rerun",
+                ):
+                    raise _table_failure(table, point, "the answer has no decision")
+                return parsed
+            error_type = parsed.get("errorType") if isinstance(parsed, dict) else None
+            message = parsed.get("errorMessage") if isinstance(parsed, dict) else None
+            why = f"{error_type or 'Unhandled'}: {message or ''}".strip()
+            transient = error_type in _TRANSIENT_TABLE_ERRORS
+        logger.warning(
+            "Routing table %s at %s, attempt %d of %d: %s",
+            table["tableId"],
+            point,
+            attempt,
+            _TABLE_ATTEMPTS,
+            why,
+        )
+        if not transient:
+            break
+        if attempt < _TABLE_ATTEMPTS:
+            time.sleep(_TABLE_RETRY_SECONDS * attempt)
+    raise _table_failure(table, point, why)
+
+
 def _noop(point: Any, document: Any, version: Optional[str] = None) -> Dict[str, Any]:
     """An empty dispatch result.
 
@@ -1255,7 +1488,60 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
         working_bucket=_WORKING_BUCKET,
         table_name=_HITL_TABLE,
     )
+    # Set when a routing table answers `rerun`: the run ends after this point.
+    routing: Optional[Dict[str, Any]] = None
+    # Set by a hook that failed with onError=skip-remaining. The Lambda hooks
+    # after it are skipped; a routing table still runs, as the profile's
+    # routing does not depend on a hook's policy.
+    skipping = False
     for h in hooks:
+        if skipping and h.get("kind") != _TABLE_ENTRY:
+            continue
+        if h.get("kind") == _TABLE_ENTRY:
+            answer = _invoke_table(
+                h,
+                event,
+                str(point),
+                current_document,
+                _prior_hook_results(event.get("hookResults"), str(point), results),
+            )
+            results.append(
+                {
+                    "featureId": h["featureId"],
+                    "routingTable": h["tableId"],
+                    "ok": True,
+                    # The decision only: never a value the table read.
+                    "result": {
+                        "decision": answer["decision"],
+                        "reason": answer.get("reason"),
+                        "rule_id": answer.get("rule_id"),
+                    },
+                }
+            )
+            if answer["decision"] == "rerun":
+                if not isinstance(answer.get("document"), dict) or not isinstance(
+                    answer.get("rerun"), dict
+                ):
+                    raise _table_failure(
+                        h, str(point), "a rerun answer carries no document or request"
+                    )
+                routing = {
+                    "decision": "rerun",
+                    "stage": h["stage"],
+                    "table_id": h["tableId"],
+                    "rule_id": answer.get("rule_id"),
+                    "reason": answer.get("reason"),
+                    "document": answer["document"],
+                    "rerun": answer["rerun"],
+                }
+                logger.info(
+                    "Routing table %s at %s runs the document again; the entries "
+                    "after it do not run",
+                    h["tableId"],
+                    point,
+                )
+                break
+            continue
         # Provide args both as the raw list and a flattened {key: value} map for
         # hook convenience. Values are strings; the hook parses as needed.
         args_list = h.get("args") or []
@@ -1336,10 +1622,11 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
             )
         if not r["ok"] and h["onError"] == "skip-remaining":
             logger.warning(
-                "Hook %s reported failure with onError=skip-remaining; stopping",
+                "Hook %s reported failure with onError=skip-remaining; skipping the "
+                "hooks after it",
                 h["featureId"],
             )
-            break
+            skipping = True
 
     # Aggregate a top-level `halt` flag so the state machine's post-hook
     # Choice can read a STABLE path ($.HookResults.<point>.Payload.halt)
@@ -1383,4 +1670,6 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
         out["haltIgnored"] = True
     if unreachable:
         out["unreachableHooks"] = unreachable
+    if routing is not None:
+        out["routing"] = routing
     return out

@@ -334,8 +334,10 @@ the routing Lambda installs only the `review_queues`, `decision_tables` and
 
 ### The routing table and its inputs
 
-A profile's `routing` configuration holds one decision table
-(`idp_common.config.routing_models`): ordered routing rules, each with conditions
+A profile's `routing` configuration holds its routing tables
+(`idp_common.config.routing_models`). The Review Routing step evaluates the one at
+its stage (see [Tables at hook points](#tables-at-hook-points) for the others). A
+table is a decision table: ordered routing rules, each with conditions
 that must all hold, a list of `actions` and a `reason`, and a default outcome with
 the same two. The one action type, `review_queue`, sends the document to a review
 queue; an empty list means no review. The first routing rule that matches decides.
@@ -478,6 +480,60 @@ log line (`reason=`):
   `reason_source` where the reviewer's reason came from. `RoutingDecision`, which
   the handler logs, holds no text a reviewer reads.
 
+### Tables at hook points
+
+`routing_step.decide_at_hook(document, config, *, stage, table_id, mode,
+execution_arn, run_plan, hook_results, ...)` evaluates the tables of a hook stage
+(`routing_models.HOOK_STAGES`). The routing handler calls it for an event with
+`hook_stage`: the pipeline-hooks dispatcher sends one for a table it runs among a
+point's Lambda hooks (`table_id` set, `hook_results` the list of the hooks before
+it), and `PostExtractionRoutingStep` sends one for the `post_extraction` tables
+(no `table_id`, `hook_results` the run's `$.HookResults`). It answers `continue` or
+`rerun`, in this order:
+
+1. A Test Studio document continues (`test_studio`).
+2. With no enabled table at the stage in the document's revision, or none with
+   `table_id`, the run continues (`no_table`). The dispatcher reads the profile's
+   current tables, so a table added after the document was pinned is not there.
+3. On a `routing_rerun` run, on a `review_completed` run and on the finalize run of
+   a review, the tables are evaluated with their `run_from` outcomes skipped
+   (`without_run_from`).
+4. The tables are evaluated in the section's order, with one `InputReader` (and so
+   one read of a section result) for the tables. The first whose outcome is
+   `run_from` decides: `rerun_check` is asked, a live review of an earlier run is
+   withdrawn (`superseded_rerun`), and the answer carries the routed-by record with
+   `stage` set. With none, the run continues.
+
+It fails closed: an evaluation error, a stored `review_queue` outcome and a
+`rerun_check` refusal raise `RoutingTableError`, whose message names the table, the
+stage and the kind of error, and no value the table read (it reaches the execution
+history). A check that raises for a transient cause is re-raised as it is, so the
+dispatcher tries again. Hook-stage decisions are logged as `event=routing_decision
+stage=… table=… decision=… reason=… rule=…` and counted in `RoutingDecisions` with
+the dimensions `Decision` and `Stage`. It does not read the Review Routing switch,
+the review store's queues or the Default queue: a table there holds no document.
+
+`hook_results.HookResults` is what `hook_result` reads: `from_event` takes the
+dispatcher's list of `{hookPoint, featureId, ok, result}` or the state machine's
+`$.HookResults`, keeps the results of the hooks that succeeded by `featureId` (a
+later one replaces an earlier one, and the per-section `postExtraction` results and
+the dispatcher's own table entries are left out), and `value(path)` walks
+`<featureId>.<key>[.<key>]` to text, a number or true/false. Text over
+`MAX_HOOK_RESULT_BYTES` and anything else read as no value, and the reader notes the
+path as a stale reference. The value reaches the routed-by record's `inputs`, and
+no log line, metric or answer.
+
+`runs_tables_at(document, config, stage)` is true when the profile has an enabled
+table at `stage` and the document is not a Test Studio document. The Pipeline mode
+assembly sets `post_extraction_routing: true` when it holds for `post_extraction`
+(and leaves the key out otherwise, so its answer is unchanged), which the
+state machine reads to skip `PostExtractionRoutingStep`.
+
+`routing_table(config)` is the Review Routing step's table: the enabled one at
+`after_policy_rule_validation`; the built-in table when the profile has none there;
+`None` when its tables there are off, and `decide` then continues
+(`table_off`).
+
 ### The routed-by record
 
 `RoutedBy` (`models.py`) is what a placement records about the decision. It is
@@ -495,6 +551,7 @@ stored on the item as the map `RoutedBy`, with PascalCase keys.
 | `reason_template` | The reason as written, placeholders unfilled; empty when the outcome has none. Kept also when it could not be rendered |
 | `reason_source` | `admin` (the reason as written, rendered) or `fallback` (generated). Empty on an item stored before routing rules had a reason |
 | `start_at`, `to_profile`, `overrides` | For a `run_from` outcome: the step, the profile it names and the settings it overrides (keys and values). Absent for any other outcome, and for a part the outcome does not name, so a placement is stored as before. For a `rerun` decision the routing handler keeps the record on the document's tracking row (`RoutingRerun`), never in the execution, and the run left behind moves it into its `rerun_by_routing` history entry; a `rerun_unavailable` placement keeps them on the item |
+| `stage` | For a table at a hook point, its stage (`post_ocr` and the others). Absent for the Review Routing step's table |
 | `policy_failures` | The first `MAX_POLICY_FAILURES` (10) policy rules the document failed, each a `PolicyFailure` |
 | `policy_failure_count` | How many policy rules the document failed in all |
 

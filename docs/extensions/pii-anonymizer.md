@@ -142,6 +142,12 @@ document instead of letting it continue. If the hook dispatcher itself times out
 fails at one of these points, the document fails as well (see
 [pipeline hooks](../feature-platform.md#pipeline-hooks)).
 
+A [routing table at `post_ocr`](../review-routing.md#tables-at-hook-points) runs
+among the `ocr.postHook` hooks, and the `preprocessing` check doesn't see it: the
+check reads the hooks, and a table is in the `routing` section. Give such a table an
+`order` at or above the tokenizer's, so it runs on tokenized text. A table that runs
+first and runs the document again sends untokenized OCR output to the next run.
+
 ### Tokens
 
 - **One token per value per upload.** The same value gets the same token on every

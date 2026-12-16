@@ -8,7 +8,13 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "section_classes",
@@ -18,7 +24,13 @@
       "is_list": true,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "class_present",
@@ -28,7 +40,13 @@
       "is_list": false,
       "path_kind": "class",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "page_count",
@@ -38,7 +56,14 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_ocr",
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "section_count",
@@ -48,7 +73,13 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "confidence_alert_count",
@@ -58,7 +89,12 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "missing_required_field_count",
@@ -68,7 +104,12 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "extraction_failed_count",
@@ -78,7 +119,12 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "route_missing_required_fields",
@@ -88,7 +134,14 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_ocr",
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "field_value",
@@ -98,7 +151,12 @@
       "is_list": true,
       "path_kind": "field",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "policy_rule_verdict",
@@ -113,6 +171,10 @@
         "fail",
         "not_found",
         "unknown"
+      ],
+      "stages": [
+        "post_rule_validation",
+        "after_policy_rule_validation"
       ]
     },
     {
@@ -123,7 +185,11 @@
       "is_list": false,
       "path_kind": "policy_type",
       "path_optional": true,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "reviewed",
@@ -133,7 +199,12 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "review_result",
@@ -146,6 +217,9 @@
       "choices": [
         "accepted",
         "rerouted"
+      ],
+      "stages": [
+        "after_policy_rule_validation"
       ]
     },
     {
@@ -156,7 +230,10 @@
       "is_list": false,
       "path_kind": "",
       "path_optional": false,
-      "choices": []
+      "choices": [],
+      "stages": [
+        "after_policy_rule_validation"
+      ]
     },
     {
       "name": "processing_mode",
@@ -169,6 +246,13 @@
       "choices": [
         "pipeline",
         "bda"
+      ],
+      "stages": [
+        "post_ocr",
+        "post_classification",
+        "post_extraction",
+        "post_rule_validation",
+        "after_policy_rule_validation"
       ]
     }
   ],

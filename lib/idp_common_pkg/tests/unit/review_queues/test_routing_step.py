@@ -1080,6 +1080,8 @@ class TestTheReasonTheReviewerReads:
             "start_at",
             "profile",
             "overrides",
+            "stage",
+            "table_id",
         }
         assert "ZETA" not in decision.model_dump_json()
         assert decision.reason == "rule"

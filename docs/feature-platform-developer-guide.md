@@ -538,7 +538,9 @@ arrives as the full document only on a stack running without a working bucket.
 `args` is the hook entry's generic key/value settings (string values, opaque to
 the platform); `argsMap` is the same list flattened to `{key: value}` for
 convenience. Do your work and return any JSON result (surfaced to the workflow
-under `$.HookResults`). A `preprocessing` hook may return `"halt": true` to
+under `$.HookResults`). A [routing table](./review-routing.md#reading-a-hooks-result)
+that runs after your hook can test a key of a JSON object result, as
+`hook_result` with the path `<featureId>.<key>`. A `preprocessing` hook may return `"halt": true` to
 short-circuit the execution — the document ends in a terminal state instead of
 being processed (e.g. `REDACTED_SUPERSEDED` when the hook spawned a redacted
 copy). The Lambda **must** be tagged `idp:feature-id=<featureId>` (the host's

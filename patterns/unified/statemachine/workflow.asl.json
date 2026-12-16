@@ -70,7 +70,7 @@
               "StringEquals": "apply_review_changes"
             }
           ],
-          "Next": "ApplyReviewChangesStep"
+          "Next": "StartAtApplyReviewChanges"
         },
         {
           "And": [
@@ -103,16 +103,19 @@
     },
     "StartAtClassification": {
       "Type": "Pass",
-      "Comment": "Entry for a run that starts at classification (Pipeline mode). $ is the execution input here. The queued document keeps its pages; this puts it where ClassificationStep reads it.",
+      "Comment": "Entry for a run that starts at classification (Pipeline mode). $ is the execution input here. The queued document keeps its pages; this puts it where ClassificationStep reads it. No hook has run yet in a run that starts here, so $.HookResults starts empty: the hook states pass it to the dispatcher for the routing tables that read an earlier hook's result.",
       "Parameters": {
-        "document.$": "$.document"
+        "document.$": "$.document",
+        "OCRResult": {
+          "document.$": "$.document"
+        },
+        "HookResults": {}
       },
-      "ResultPath": "$.OCRResult",
       "Next": "ClassificationStep"
     },
     "StartAtExtraction": {
       "Type": "Pass",
-      "Comment": "Entry for a run that starts at extraction for every section (Pipeline mode). Builds what ProcessSections and the assembly step read: the queued document as the classification result, and the section ids to process, which are the sections list of the document the queue processor stored.",
+      "Comment": "Entry for a run that starts at extraction for every section (Pipeline mode). Builds what ProcessSections and the assembly step read: the queued document as the classification result, and the section ids to process, which are the sections list of the document the queue processor stored. No hook has run yet in a run that starts here, so $.HookResults starts empty: the hook states pass it to the dispatcher for the routing tables that read an earlier hook's result.",
       "Parameters": {
         "document.$": "$.document",
         "ClassificationResult": {
@@ -121,13 +124,14 @@
         "SectionItems": {
           "ids.$": "$.document.sections",
           "start": "extraction"
-        }
+        },
+        "HookResults": {}
       },
       "Next": "ProcessSections"
     },
     "StartAtExtractionForSections": {
       "Type": "Pass",
-      "Comment": "Entry for a run that extracts only the sections its plan names (Pipeline mode). As StartAtExtraction, with the section ids taken from the plan. Reached only through a CheckRunPlan rule, so the plan path exists. The other sections stay as they are: the assembly step merges the results over the document's sections by id.",
+      "Comment": "Entry for a run that extracts only the sections its plan names (Pipeline mode). As StartAtExtraction, with the section ids taken from the plan. Reached only through a CheckRunPlan rule, so the plan path exists. The other sections stay as they are: the assembly step merges the results over the document's sections by id. No hook has run yet in a run that starts here, so $.HookResults starts empty: the hook states pass it to the dispatcher for the routing tables that read an earlier hook's result.",
       "Parameters": {
         "document.$": "$.document",
         "ClassificationResult": {
@@ -136,13 +140,14 @@
         "SectionItems": {
           "ids.$": "$$.Execution.Input.runPlan.sections",
           "start": "extraction"
-        }
+        },
+        "HookResults": {}
       },
       "Next": "ProcessSections"
     },
     "StartAtAssessment": {
       "Type": "Pass",
-      "Comment": "Entry for a run that starts at assessment (Pipeline mode). As StartAtExtraction, with every section starting at AssessmentStep (CheckSectionStart), which assesses its stored extraction result again.",
+      "Comment": "Entry for a run that starts at assessment (Pipeline mode). As StartAtExtraction, with every section starting at AssessmentStep (CheckSectionStart), which assesses its stored extraction result again. No hook has run yet in a run that starts here, so $.HookResults starts empty: the hook states pass it to the dispatcher for the routing tables that read an earlier hook's result.",
       "Parameters": {
         "document.$": "$.document",
         "ClassificationResult": {
@@ -151,7 +156,8 @@
         "SectionItems": {
           "ids.$": "$.document.sections",
           "start": "assessment"
-        }
+        },
+        "HookResults": {}
       },
       "Next": "ProcessSections"
     },
@@ -484,7 +490,8 @@
           "hookPoint": "postOcr",
           "executionArn.$": "$$.Execution.Id",
           "executionInput.$": "$$.Execution.Input",
-          "document.$": "$.OCRResult.document"
+          "document.$": "$.OCRResult.document",
+          "hookResults.$": "$.HookResults"
         }
       },
       "ResultPath": "$.HookResults.postOcr",
@@ -615,7 +622,34 @@
       "Comment": "Copy the (possibly hook-modified) document into $.OCRResult.document, which ClassificationStep reads. No-op copy when no hook modified it. On a dispatcher/hook error the Catch above routes to the policy check, which echoes the pre-hook document under the same path when no hook at this point gates, so this copy leaves $.OCRResult at its pre-hook value.",
       "InputPath": "$.HookResults.postOcr.Payload.document",
       "ResultPath": "$.OCRResult.document",
-      "Next": "ClassificationStep"
+      "Next": "CheckPostOcrRouting"
+    },
+    "CheckPostOcrRouting": {
+      "Type": "Choice",
+      "Comment": "A routing table at this hook point (idp_common.review_queues.routing_step.decide_at_hook) can answer rerun: its run_from action runs the document again from a step under another profile. The dispatcher then stops at that table and returns routing, and the run ends as RoutingStep's rerun ends it, through MarkRoutingRerun. Anything else goes on to ClassificationStep. The rule tests that the path is present before reading it: a point with no table, and the policy check, return no routing.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postOcr.Payload.routing.decision",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postOcr.Payload.routing.decision",
+              "StringEquals": "rerun"
+            }
+          ],
+          "Next": "SelectPostOcrRoutingResult"
+        }
+      ],
+      "Default": "ClassificationStep"
+    },
+    "SelectPostOcrRoutingResult": {
+      "Type": "Pass",
+      "Comment": "Puts the table's answer (the routing decision, the document and the rerun request) where MarkRoutingRerun reads RoutingStep's.",
+      "InputPath": "$.HookResults.postOcr.Payload.routing",
+      "ResultPath": "$.RoutingResult",
+      "Next": "MarkRoutingRerun"
     },
     "ClassificationStep": {
       "Type": "Task",
@@ -674,7 +708,8 @@
           "hookPoint": "postClassification",
           "executionArn.$": "$$.Execution.Id",
           "executionInput.$": "$$.Execution.Input",
-          "document.$": "$.ClassificationResult.document"
+          "document.$": "$.ClassificationResult.document",
+          "hookResults.$": "$.HookResults"
         }
       },
       "ResultPath": "$.HookResults.postClassification",
@@ -805,7 +840,34 @@
       "Comment": "Copy the (possibly hook-modified) document into $.ClassificationResult.document. This is the most powerful mutation point: SelectAllSections takes the section ids ProcessSections iterates from ITS sections list, and Pipeline_AssembleDocumentStep rebuilds the final document from it \u2014 so section adds/removes/relabels made here propagate through the whole rest of the pipeline. No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
       "InputPath": "$.HookResults.postClassification.Payload.document",
       "ResultPath": "$.ClassificationResult.document",
-      "Next": "SelectAllSections"
+      "Next": "CheckPostClassificationRouting"
+    },
+    "CheckPostClassificationRouting": {
+      "Type": "Choice",
+      "Comment": "A routing table at this hook point (idp_common.review_queues.routing_step.decide_at_hook) can answer rerun: its run_from action runs the document again from a step under another profile. The dispatcher then stops at that table and returns routing, and the run ends as RoutingStep's rerun ends it, through MarkRoutingRerun. Anything else goes on to SelectAllSections. The rule tests that the path is present before reading it: a point with no table, and the policy check, return no routing.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postClassification.Payload.routing.decision",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postClassification.Payload.routing.decision",
+              "StringEquals": "rerun"
+            }
+          ],
+          "Next": "SelectPostClassificationRoutingResult"
+        }
+      ],
+      "Default": "SelectAllSections"
+    },
+    "SelectPostClassificationRoutingResult": {
+      "Type": "Pass",
+      "Comment": "Puts the table's answer (the routing decision, the document and the rerun request) where MarkRoutingRerun reads RoutingStep's.",
+      "InputPath": "$.HookResults.postClassification.Payload.routing",
+      "ResultPath": "$.RoutingResult",
+      "Next": "MarkRoutingRerun"
     },
     "SelectAllSections": {
       "Type": "Pass",
@@ -1387,7 +1449,92 @@
           "BackoffRate": 2.5
         }
       ],
-      "Next": "CheckReviewToApply"
+      "Next": "CheckPostExtractionRouting"
+    },
+    "CheckPostExtractionRouting": {
+      "Type": "Choice",
+      "Comment": "Routing tables at post_extraction run once per document here, after the section map (extraction and assessment of every section) and before policy rule validation. The assembly step answers post_extraction_routing true only when the profile has an enabled table there and the document is not a Test Studio document, so a profile without one invokes nothing here. The rule tests that the path is present before reading it: an assembly answer from before this state has none.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.Result.post_extraction_routing",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.Result.post_extraction_routing",
+              "BooleanEquals": true
+            }
+          ],
+          "Next": "PostExtractionRoutingStep"
+        }
+      ],
+      "Default": "CheckReviewToApply"
+    },
+    "PostExtractionRoutingStep": {
+      "Type": "Task",
+      "Comment": "Evaluates the profile's routing tables at post_extraction (idp_common.review_queues.routing_step.decide_at_hook), in the order the profile lists them. They are not among the per-section postExtraction hooks, which run once per section, so their order is not used. They read the section inputs of RoutingStep and the results of the earlier hooks ($.HookResults). The answer is continue or rerun. No Catch: a table that cannot be evaluated fails the run, as a routing table fails closed.",
+      "Resource": "${RoutingLambdaArn}",
+      "Parameters": {
+        "execution_arn.$": "$$.Execution.Id",
+        "document.$": "$.Result.document",
+        "execution_input.$": "$$.Execution.Input",
+        "hook_stage": "post_extraction",
+        "hook_results.$": "$.HookResults"
+      },
+      "ResultPath": "$.RoutingResult",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "Comment": "A Lambda timeout is deterministic, not transient: every retry would burn another full timeout and fail the same way while holding a concurrency slot (#917). One attempt, then fail.",
+          "ErrorEquals": [
+            "Sandbox.Timedout",
+            "States.Timeout"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 1,
+          "BackoffRate": 1.0
+        },
+        {
+          "Comment": "TransientError is the name the handler re-raises a transient cause under (idp_common.utils.transient_errors).",
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "ServiceQuotaExceededException",
+            "ThrottlingException",
+            "ProvisionedThroughputExceededException",
+            "RequestLimitExceeded",
+            "ServiceUnavailableException",
+            "TransientError"
+          ],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 8,
+          "BackoffRate": 2.5
+        }
+      ],
+      "Next": "CheckPostExtractionRoutingDecision"
+    },
+    "CheckPostExtractionRoutingDecision": {
+      "Type": "Choice",
+      "Comment": "rerun ends the run as RoutingStep's rerun does, through MarkRoutingRerun; anything else goes on to CheckReviewToApply.",
+      "Choices": [
+        {
+          "Variable": "$.RoutingResult.decision",
+          "StringEquals": "rerun",
+          "Next": "MarkRoutingRerun"
+        }
+      ],
+      "Default": "CheckReviewToApply"
     },
     "CheckReviewToApply": {
       "Type": "Choice",
@@ -1414,6 +1561,15 @@
       "Comment": "Puts the assembled document where ApplyReviewChangesStep reads it ($.document), as the run plan entry does for a run that starts at that step; the rest of the state is kept.",
       "InputPath": "$.Result.document",
       "ResultPath": "$.document",
+      "Next": "ApplyReviewChangesStep"
+    },
+    "StartAtApplyReviewChanges": {
+      "Type": "Pass",
+      "Comment": "Entry for a run that follows a completed review and extracts no section again: ApplyReviewChangesStep reads the queued document. No hook has run yet in a run that starts here, so $.HookResults starts empty: the hook states pass it to the dispatcher for the routing tables that read an earlier hook's result.",
+      "Parameters": {
+        "document.$": "$.document",
+        "HookResults": {}
+      },
       "Next": "ApplyReviewChangesStep"
     },
     "ApplyReviewChangesStep": {
@@ -1469,12 +1625,15 @@
     },
     "StartAtPolicyRuleValidation": {
       "Type": "Pass",
-      "Comment": "Entry for a run that starts at policy rule validation, and for one that starts at summarization or evaluation (those skip the steps before them through the plan's skip flags, and still pass RoutingStep). Builds what the assembly steps return: the queued document and whether the configuration has policy rule validation on, which the queue processor resolved into the plan. Reached only through a CheckRunPlan rule, so the plan path exists.",
+      "Comment": "Entry for a run that starts at policy rule validation, and for one that starts at summarization or evaluation (those skip the steps before them through the plan's skip flags, and still pass RoutingStep). Builds what the assembly steps return: the queued document and whether the configuration has policy rule validation on, which the queue processor resolved into the plan. Reached only through a CheckRunPlan rule, so the plan path exists. No hook has run yet in a run that starts here, so $.HookResults starts empty: the hook states pass it to the dispatcher for the routing tables that read an earlier hook's result.",
       "Parameters": {
         "document.$": "$.document",
-        "rule_validation_enabled.$": "$$.Execution.Input.runPlan.policyRuleValidationEnabled"
+        "Result": {
+          "document.$": "$.document",
+          "rule_validation_enabled.$": "$$.Execution.Input.runPlan.policyRuleValidationEnabled"
+        },
+        "HookResults": {}
       },
-      "ResultPath": "$.Result",
       "Next": "CheckPolicyRuleValidationEnabled"
     },
     "CheckPolicyRuleValidationEnabled": {
@@ -1689,7 +1848,8 @@
           "hookPoint": "postRuleValidation",
           "executionArn.$": "$$.Execution.Id",
           "executionInput.$": "$$.Execution.Input",
-          "document.$": "$.RuleValidationOrchestrationResult.document"
+          "document.$": "$.RuleValidationOrchestrationResult.document",
+          "hookResults.$": "$.HookResults"
         }
       },
       "ResultPath": "$.HookResults.postRuleValidation",
@@ -1820,7 +1980,34 @@
       "Comment": "Copy the (possibly hook-modified) document into $.RuleValidationOrchestrationResult.document, which RoutingStep reads. This is the last whole-document mutation point (the Map fan-out is done, so mutations here reach review routing, summarization, evaluation, and the final workflow output). No-op copy when no hook modified it; on a dispatcher/hook error the policy check echoes the pre-hook document under the same path when no hook gates, so this copy is a no-op then too.",
       "InputPath": "$.HookResults.postRuleValidation.Payload.document",
       "ResultPath": "$.RuleValidationOrchestrationResult.document",
-      "Next": "RoutingStep"
+      "Next": "CheckPolicyRuleValidationRouting"
+    },
+    "CheckPolicyRuleValidationRouting": {
+      "Type": "Choice",
+      "Comment": "A routing table at this hook point (idp_common.review_queues.routing_step.decide_at_hook) can answer rerun: its run_from action runs the document again from a step under another profile. The dispatcher then stops at that table and returns routing, and the run ends as RoutingStep's rerun ends it, through MarkRoutingRerun. Anything else goes on to RoutingStep. The rule tests that the path is present before reading it: a point with no table, and the policy check, return no routing.",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.HookResults.postRuleValidation.Payload.routing.decision",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.HookResults.postRuleValidation.Payload.routing.decision",
+              "StringEquals": "rerun"
+            }
+          ],
+          "Next": "SelectPolicyRuleValidationRoutingResult"
+        }
+      ],
+      "Default": "RoutingStep"
+    },
+    "SelectPolicyRuleValidationRoutingResult": {
+      "Type": "Pass",
+      "Comment": "Puts the table's answer (the routing decision, the document and the rerun request) where MarkRoutingRerun reads RoutingStep's.",
+      "InputPath": "$.HookResults.postRuleValidation.Payload.routing",
+      "ResultPath": "$.RoutingResult",
+      "Next": "MarkRoutingRerun"
     },
     "RoutingStep": {
       "Type": "Task",
@@ -1875,7 +2062,7 @@
     },
     "CheckRoutingDecision": {
       "Type": "Choice",
-      "Comment": "Reads RoutingStep's decision. hold ends the run as HITL_IN_PROGRESS, rejected ends it as REJECTED and rerun ends it as QUEUED for the run a routing rule asked for; anything else continues to summarization.",
+      "Comment": "Reads RoutingStep's decision. hold ends the run as HITL_IN_PROGRESS, rejected ends it as REJECTED and rerun ends it as QUEUED for the run a routing rule asked for; anything else continues to summarization. A routing table at a hook point that answers rerun reaches MarkRoutingRerun the same way, through its point's Check\u2026Routing Choice.",
       "Choices": [
         {
           "Variable": "$.RoutingResult.decision",
@@ -1912,7 +2099,7 @@
     },
     "MarkRoutingRerun": {
       "Type": "Pass",
-      "Comment": "A routing rule's run_from action (idp_common.run_plan.routing_rerun): the run ends here, the way a review hold ends it, so nothing that produces final output runs (summarization, evaluation, the postprocessing hook, the post-processing Lambda) and the execution frees its concurrency slot. The output carries RoutingStep's rerun block (the start step, the profile and the routing decision). The workflow tracker reads it when the execution has ended and queues the run that follows, after its own write of the tracking row, so that write cannot overwrite the queued document.",
+      "Comment": "A routing rule's run_from action (idp_common.run_plan.routing_rerun): the run ends here, the way a review hold ends it, so nothing that produces final output runs (summarization, evaluation, the postprocessing hook, the post-processing Lambda) and the execution frees its concurrency slot. Reached from RoutingStep and from a routing table at a hook point (the Check\u2026Routing Choices after PostOcrHook, PostClassificationHook and PostRuleValidationHook, and after PostExtractionRoutingStep), each of which puts its answer at $.RoutingResult. The output carries the rerun block (the start step, the profile and the routing decision). The workflow tracker reads it when the execution has ended and queues the run that follows, after its own write of the tracking row, so that write cannot overwrite the queued document.",
       "Parameters": {
         "document.$": "$.RoutingResult.document",
         "rerun.$": "$.RoutingResult.rerun"
