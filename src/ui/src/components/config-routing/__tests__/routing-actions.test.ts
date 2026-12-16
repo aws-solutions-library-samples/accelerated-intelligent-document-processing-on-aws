@@ -15,11 +15,13 @@ import {
   outcomeKindsFor,
   outcomeOf,
   outcomeProblems,
+  outcomeSupported,
   outcomeValid,
   overrideKeysFor,
   parseOverrideValue,
   sameOutcome,
   startStepsFor,
+  UNSUPPORTED_OUTCOME_KINDS,
   type OutcomeDraft,
 } from '../routing-actions';
 import { HOOK_RESULT_PATH_PATTERN, inputsForStage, routingInput } from '../routing-types';
@@ -259,6 +261,18 @@ describe('what the editor refuses', () => {
       { key: 'required', value: 'required' },
     ]);
     expect(outcomeValid(problems)).toBe(false);
+  });
+
+  it('is an override, which the server does not carry out yet, at a stage that takes one', () => {
+    const problems = outcomeProblems(
+      draft({ kind: 'override', overrides: [{ key: 'summarization.enabled', value: 'false' }] }),
+      'post_ocr',
+    );
+
+    expect(problems.kind).toBe('notSupported');
+    expect(outcomeValid(problems)).toBe(false);
+    expect(UNSUPPORTED_OUTCOME_KINDS).toEqual(['override']);
+    expect(outcomeSupported('run_from')).toBe(true);
   });
 
   it('is an outcome the stage does not take', () => {

@@ -15119,6 +15119,10 @@
     "defaultMessage": "A table that runs here cannot take this outcome. Choose another, or change when the table runs.",
     "description": "Error under the outcome choice when the chosen outcome is not one the table can take where it runs."
   },
+  "routing.outcome.kindNotSupported": {
+    "defaultMessage": "This outcome is not supported yet. Choose another.",
+    "description": "Error under the outcome choice when the chosen outcome is one the server does not carry out yet (Override settings): a save of the profile refuses it."
+  },
   "routing.outcome.noAction": {
     "defaultMessage": "No action",
     "description": "Outcome of a routing rule in a table that runs after OCR, classification or policy rule validation: nothing happens."
@@ -15126,6 +15130,10 @@
   "routing.outcome.noActionDescription": {
     "defaultMessage": "Processing continues.",
     "description": "Help under the No action outcome of a routing rule."
+  },
+  "routing.outcome.notSupported": {
+    "defaultMessage": "Not supported yet.",
+    "description": "Help under an outcome of a routing rule that is shown but cannot be chosen (Override settings), because the server does not carry it out yet."
   },
   "routing.outcome.override": {
     "defaultMessage": "Override settings",

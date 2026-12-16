@@ -8,7 +8,8 @@
 // - `run_from`: end this run and run the document again from `start_at`, under `profile`
 //   and/or with `overrides`. Any stage; one of `profile` and `overrides` is required.
 // - `override`: change settings of steps that have not run yet, in this run. Hook stages
-//   only.
+//   only. The server refuses it on save as not supported yet, so the editor shows it
+//   unavailable (UNSUPPORTED_OUTCOME_KINDS) and refuses an outcome that holds one.
 //
 // No action means no review at the Review Routing step, and nothing at a hook point.
 // What is checked here is what the editor can tell; the server checks a saved outcome
@@ -152,6 +153,14 @@ export const sameOutcome = (a: OutcomeDraft, b: OutcomeDraft): boolean => JSON.s
 export const outcomeKindsFor = (stage: string = REVIEW_ROUTING_STAGE): OutcomeKind[] =>
   isHookStage(stage) ? ['no_review', 'run_from', 'override'] : ['queue', 'no_review', 'run_from'];
 
+/**
+ * The outcomes the server does not carry out yet: a save refuses an `override` action as
+ * "not supported yet". The editor lists them unavailable, with that reason.
+ */
+export const UNSUPPORTED_OUTCOME_KINDS: readonly OutcomeKind[] = ['override'];
+
+export const outcomeSupported = (kind: OutcomeKind): boolean => !UNSUPPORTED_OUTCOME_KINDS.includes(kind);
+
 /** The steps a `run_from` action at this stage can start at: the step after the stage, or an earlier one. */
 export const startStepsFor = (stage: string = REVIEW_ROUTING_STAGE): string[] => {
   const next = nextStepIndex(stage);
@@ -176,8 +185,8 @@ export interface OverrideRowProblems {
 
 /** What is wrong with an outcome, as message keys; empty when it can be kept. */
 export interface OutcomeProblems {
-  /** The outcome is not one a table at this stage can take. */
-  kind?: 'notHere';
+  /** The outcome is not one a table at this stage can take, or not one the server carries out yet. */
+  kind?: 'notHere' | 'notSupported';
   queue?: 'required';
   startAt?: 'required' | 'notHere';
   /** A `run_from` action names neither a profile nor an override. */
@@ -203,6 +212,7 @@ const rowProblems = (rows: readonly OverrideRow[], allowed: readonly OverrideKey
 export const outcomeProblems = (draft: OutcomeDraft, stage: string = REVIEW_ROUTING_STAGE): OutcomeProblems => {
   const problems: OutcomeProblems = { rows: [] };
   if (!outcomeKindsFor(stage).includes(draft.kind)) problems.kind = 'notHere';
+  else if (!outcomeSupported(draft.kind)) problems.kind = 'notSupported';
   if (draft.kind === 'queue' && !draft.queue) problems.queue = 'required';
   if (draft.kind === 'run_from') {
     if (!draft.startAt) problems.startAt = 'required';

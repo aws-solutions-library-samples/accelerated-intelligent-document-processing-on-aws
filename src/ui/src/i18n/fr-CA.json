@@ -15119,6 +15119,10 @@
     "message": "Une table qui s’exécute ici ne peut pas prendre ce résultat. Choisissez-en un autre, ou changez le moment où la table s’exécute.",
     "sourceHash": "19ff43c81c223ccf"
   },
+  "routing.outcome.kindNotSupported": {
+    "message": "Ce résultat n’est pas encore pris en charge. Choisissez-en un autre.",
+    "sourceHash": "2f259360a91d0547"
+  },
   "routing.outcome.noAction": {
     "message": "Aucune action",
     "sourceHash": "d9c3df4862a6bba1"
@@ -15126,6 +15130,10 @@
   "routing.outcome.noActionDescription": {
     "message": "Le traitement se poursuit.",
     "sourceHash": "5c506eae0d5db7e5"
+  },
+  "routing.outcome.notSupported": {
+    "message": "Pas encore pris en charge.",
+    "sourceHash": "6f32a27baab376c0"
   },
   "routing.outcome.override": {
     "message": "Remplacer des paramètres",

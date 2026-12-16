@@ -222,11 +222,24 @@ describe('running the document again from a step', () => {
 });
 
 describe('overriding settings at a hook point', () => {
-  it('offers the settings of the steps still to run, and stores them typed', () => {
-    const onSave = renderModal({ stage: 'post_rule_validation' });
-    fireEvent.click(screen.getByRole('radio', { name: /Override settings/ }));
+  // The server refuses an override action as not supported yet, so the editor lists it
+  // unavailable and refuses a rule that holds one. Its settings editor is kept.
+  const overrideRule = (settings: Record<string, unknown>): RoutingRule => ({
+    ...RULE,
+    actions: [{ type: 'override', overrides: settings }],
+  });
+
+  it('is listed unavailable, with the reason', () => {
+    renderModal({ stage: 'post_ocr' });
+
+    expect((screen.getByRole('radio', { name: /Override settings/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText('Not supported yet.')).toBeTruthy();
+  });
+
+  it('is refused on a rule that holds one, which can take another outcome', () => {
+    const onSave = renderModal({ stage: 'post_rule_validation', rule: overrideRule({ 'summarization.enabled': false }) });
     act(() => overrides().findAddButton().click());
-    const select = overrides().findRow(1)!.findField(1)!.findControl()!.findSelect()!;
+    const select = overrides().findRow(2)!.findField(1)!.findControl()!.findSelect()!;
     act(() => select.openDropdown());
     const offered = select
       .findDropdown()
@@ -234,21 +247,20 @@ describe('overriding settings at a hook point', () => {
       .map((option) => option.getElement().getAttribute('data-value'));
     act(() => select.closeDropdown());
     expect(offered.every((key) => key?.startsWith('summarization.'))).toBe(true);
+    act(() => overrides().findRow(2)!.findRemoveButton()!.click());
 
-    act(() => overrides().findRow(1)!.findRemoveButton()!.click());
-    addOverride('summarization.enabled', 'false');
     save();
+    expect(screen.getByText('This outcome is not supported yet. Choose another.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
 
-    expect(saved(onSave).actions).toEqual([{ type: 'override', overrides: { 'summarization.enabled': false } }]);
+    fireEvent.click(screen.getByRole('radio', { name: /No action/ }));
+    save();
+    expect(saved(onSave).actions).toEqual([]);
   });
 
-  it('needs a setting, and a value the setting takes', () => {
-    const onSave = renderModal({ stage: 'post_ocr' });
-    fireEvent.click(screen.getByRole('radio', { name: /Override settings/ }));
-    save();
-    expect(screen.getByText('Add a setting to override.')).toBeTruthy();
+  it('checks the settings a held one names', () => {
+    const onSave = renderModal({ stage: 'post_ocr', rule: overrideRule({ 'extraction.temperature': 3 }) });
 
-    addOverride('extraction.temperature', '3');
     save();
     expect(screen.getByText('Enter a number from 0 to 1.')).toBeTruthy();
     expect(onSave).not.toHaveBeenCalled();
