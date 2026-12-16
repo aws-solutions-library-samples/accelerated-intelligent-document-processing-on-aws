@@ -147,6 +147,17 @@ What fills the request is mostly page images rather than OCR text, so the limit 
 closer to a page count than a row count. Unlike truncation, this fails loudly (the
 document errors out rather than returning partial data).
 
+Bedrock limits a request's total **size** as well as its tokens, and reports both with
+the same *Input is too long* wording, so a long scanned section can be refused on a
+model with a 1M-token window. On one model in one Region, 49 scanned pages were accepted
+at 31.1 MB of base64 image data and refused at 32.0 MB with the token count unchanged.
+The accelerator now holds one request's page images under 25,000,000 base64 bytes by
+re-encoding them, first at lower JPEG quality and then smaller, in a fixed number of
+steps; each re-encoded page is recorded in the section's `metadata.image_downscale`.
+A section that still does not fit fails with `ExtractionInputTooLarge` naming the byte
+limit rather than the token window. Advanced mode attaches only a shard's pages to each
+request, so it is the remedy here as well.
+
 ## Advanced mode: limits are cost and downstream steps, not completeness
 Advanced (agentic sharding) returned every row, with every row confidence-scored, at
 every size measured on v0.6.16, from 25 to 3,200 rows / 66 pages, on 21 of 21 runs at the

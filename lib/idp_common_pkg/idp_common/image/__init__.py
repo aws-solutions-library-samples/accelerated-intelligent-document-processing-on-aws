@@ -74,6 +74,36 @@ BEDROCK_IMAGE_MAX_ASPECT_RATIO = 20.0
 # image past this fraction of the limit, which also covers a page that was within
 # the limit to begin with (at exactly 20:1, the same truncation takes it over).
 _ASPECT_PAD_MARGIN = 0.95
+# Bedrock ALSO bounds the total size of one request, independently of its token
+# count, and reports a request over it as "Input is too long for requested
+# model" — the wording it uses for a context-window overflow (#2567). The per-image
+# and many-image caps above bound each image, not the sum, so a long enough
+# section crosses this limit at any per-image resolution.
+#
+# Where the figure comes from — ONE measurement, on one model in one Region: 49
+# page images of one scanned document sent to us.anthropic.claude-sonnet-5-5 in
+# us-east-1 at a fixed 1,544 x 2,000 px, varying only the JPEG quality. Base64
+# image data of 31.1 MB and below was accepted (197,733 input tokens at every
+# size); 32.0 MB and above was rejected. #994's 29 pages of ~0.95 MB raw each
+# (27.7 MB raw, ~36.9 MB base64) were rejected with the same wording, which is
+# consistent with it. Amazon Nova documents a 25 MB total payload; that figure
+# has not been measured here. No other family or Region has been measured.
+#
+# The budget is 25,000,000 base64 bytes: at or under Nova's documented figure,
+# so — like the many-image cap — applying it to every family cannot cause a
+# rejection that would not otherwise happen, and about 20% under the measured
+# Claude rejection, which leaves room for the request's text (prompt, OCR text,
+# schema), which this budget does not count. Re-measure before raising it.
+BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES = 25_000_000
+# The bounded ladder fit_request_image_payload walks, in order, until the
+# request's images fit. First the JPEG quality alone, which keeps every page's
+# pixel size (and so its token cost) — on the measured document quality 75 took
+# 47.1 MB to 29.5 MB. Then, at the lowest quality, proportional downscales,
+# resampled from the image as it arrived rather than compounded step on step.
+# A request still over after the last step is refused with
+# RequestImagePayloadTooLarge rather than sent to fail.
+_PAYLOAD_JPEG_QUALITIES = (80, 70, 60, 50)
+_PAYLOAD_SCALES = (0.85, 0.7, 0.55)
 # Aim a little under the limit so PNG's non-linear compression cannot land a
 # resized image a few hundred bytes over and force another pass.
 _FIT_TARGET_FRACTION = 0.92
@@ -646,6 +676,287 @@ def fit_images_in_request(messages: Any) -> int:
             BEDROCK_MANY_IMAGE_MAX_DIMENSION,
         )
     return clamped
+
+
+@dataclass(frozen=True)
+class PayloadFit:
+    """What :func:`reduce_image_payload` did to bring a set of images under budget.
+
+    ``fits`` is False when the last step of the ladder still left them over;
+    ``jpeg_quality`` and ``scale`` are then that last step's. ``image_fits`` holds
+    one entry per input image, an :class:`ImageFit` for each image whose bytes
+    changed and None for each left as it was, so a caller can record per page
+    what was sent (extraction's ``metadata.image_downscale``).
+    """
+
+    images: int
+    reencoded: int
+    original_encoded_bytes: int
+    final_encoded_bytes: int
+    max_encoded_bytes: int
+    jpeg_quality: int
+    scale: float
+    fits: bool
+    image_fits: Tuple[Optional[ImageFit], ...]
+
+    def describe(self) -> str:
+        step = f"JPEG quality {self.jpeg_quality}"
+        if self.scale < 1.0:
+            step += f" and {self.scale:.0%} of their size"
+        return (
+            f"{self.reencoded} of {self.images} image(s) re-encoded at {step}: "
+            f"{self.original_encoded_bytes:,} -> {self.final_encoded_bytes:,} B "
+            f"base64-encoded against a {self.max_encoded_bytes:,} B budget"
+        )
+
+
+def _reencode_for_payload(data: bytes, quality: int, scale: float) -> Optional[bytes]:
+    """``data`` re-encoded as JPEG at ``quality``, scaled by ``scale``; None if
+    Pillow cannot read it.
+
+    A downscale that would take the image past the aspect-ratio margin (the
+    short side's rounding raises the ratio) is skipped for that image, so this
+    never turns a page Nova accepts into one it refuses (#2435).
+    """
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception:  # noqa: BLE001 - unreadable bytes are left as they are
+        return None
+    source = _normalise_mode_for_resize(img)
+    if scale < 1.0:
+        width, height = source.size
+        new_size = (max(1, int(width * scale)), max(1, int(height * scale)))
+        if aspect_ratio(*new_size) <= max(
+            BEDROCK_IMAGE_MAX_ASPECT_RATIO * _ASPECT_PAD_MARGIN,
+            aspect_ratio(width, height),
+        ):
+            source = source.resize(new_size, Image.Resampling.LANCZOS)
+    if source.mode not in ("RGB", "L"):
+        if "A" in source.mode:
+            rgba = source.convert("RGBA")
+            background = Image.new("RGB", rgba.size, (255, 255, 255))
+            background.paste(rgba, mask=rgba.split()[-1])
+            source = background
+        else:
+            source = source.convert("RGB")
+    buf = io.BytesIO()
+    source.save(buf, format="JPEG", quality=quality, optimize=True)
+    return buf.getvalue()
+
+
+def _payload_measure(sizes: list, images_per_request: Optional[int]) -> int:
+    """Encoded bytes of the worst request ``images_per_request`` of these images
+    can make up: the largest ones. None means one request carries them all."""
+    if images_per_request is None or images_per_request >= len(sizes):
+        return sum(sizes)
+    if images_per_request <= 0:
+        return 0
+    return sum(sorted(sizes, reverse=True)[:images_per_request])
+
+
+def _image_header(data: bytes) -> Tuple[int, int, str]:
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            return img.size[0], img.size[1], img.format or "UNKNOWN"
+    except Exception:  # noqa: BLE001 - record only
+        return 0, 0, "UNKNOWN"
+
+
+def reduce_image_payload(
+    images: list,
+    max_encoded_bytes: int = BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES,
+    images_per_request: Optional[int] = None,
+    fixed_encoded_bytes: int = 0,
+) -> Tuple[list, Optional[PayloadFit]]:
+    """Bring a set of images under one request's total byte budget (#2567).
+
+    The budget is compared against the BASE64-ENCODED sizes, as Bedrock measures
+    them, of the ``images_per_request`` largest images (None: all of them) plus
+    ``fixed_encoded_bytes``, which a caller uses for request content that counts
+    against the budget but cannot be re-encoded (a ``document`` block). Images
+    already within budget come back unchanged with None.
+
+    Otherwise every image is re-encoded from the bytes it arrived with, one rung
+    of the bounded ladder at a time — ``_PAYLOAD_JPEG_QUALITIES`` at full size,
+    then ``_PAYLOAD_SCALES`` at the lowest quality — until the total fits. An
+    image whose re-encoding is not smaller than its original is kept as it was,
+    so no image ever grows, and each image only ever shrinks in bytes and
+    pixels, so the per-image and many-image caps it already met still hold.
+
+    Never raises: when the last rung still does not fit, the smallest result is
+    returned with ``PayloadFit.fits`` False, and the caller decides whether to
+    refuse the request (``fit_request_image_payload`` does) or only to log.
+
+    Returns a NEW list; ``images`` is not modified.
+    """
+    originals = [bytes(data) for data in images]
+    sizes = [base64_encoded_size(len(data)) for data in originals]
+    original_total = _payload_measure(sizes, images_per_request) + fixed_encoded_bytes
+    if original_total <= max_encoded_bytes:
+        return list(images), None
+
+    ladder = [(quality, 1.0) for quality in _PAYLOAD_JPEG_QUALITIES] + [
+        (_PAYLOAD_JPEG_QUALITIES[-1], scale) for scale in _PAYLOAD_SCALES
+    ]
+    current = list(originals)
+    total = original_total
+    quality, scale = ladder[0]
+    for quality, scale in ladder:
+        current = []
+        for data in originals:
+            candidate = _reencode_for_payload(data, quality, scale)
+            current.append(
+                candidate
+                if candidate is not None and len(candidate) < len(data)
+                else data
+            )
+        sizes = [base64_encoded_size(len(data)) for data in current]
+        total = _payload_measure(sizes, images_per_request) + fixed_encoded_bytes
+        if total <= max_encoded_bytes:
+            break
+
+    reason = (
+        f"request image payload {original_total:,} B base64-encoded exceeds the "
+        f"{max_encoded_bytes:,} B budget for one Bedrock request; re-encoded as "
+        f"JPEG quality {quality}" + (f" at {scale:.0%} size" if scale < 1.0 else "")
+    )
+    image_fits = []
+    for before, after in zip(originals, current):
+        if after is before:
+            image_fits.append(None)
+            continue
+        b_w, b_h, b_fmt = _image_header(before)
+        a_w, a_h, a_fmt = _image_header(after)
+        image_fits.append(
+            ImageFit(
+                original_bytes=len(before),
+                original_encoded_bytes=base64_encoded_size(len(before)),
+                original_width=b_w,
+                original_height=b_h,
+                original_format=b_fmt,
+                final_bytes=len(after),
+                final_encoded_bytes=base64_encoded_size(len(after)),
+                final_width=a_w,
+                final_height=a_h,
+                final_format=a_fmt,
+                passes=1,
+                reason=reason,
+            )
+        )
+    return current, PayloadFit(
+        images=len(originals),
+        reencoded=sum(1 for fit in image_fits if fit is not None),
+        original_encoded_bytes=original_total,
+        final_encoded_bytes=total,
+        max_encoded_bytes=max_encoded_bytes,
+        jpeg_quality=quality,
+        scale=scale,
+        fits=total <= max_encoded_bytes,
+        image_fits=tuple(image_fits),
+    )
+
+
+def _request_payload_blocks(messages: Any) -> Tuple[list, int]:
+    """The image blocks of one request whose bytes can be re-encoded, and the
+    encoded bytes of the content that counts against the budget but cannot be
+    (``document`` blocks; images Bedrock fetches from S3 are not counted, since
+    their bytes are not in the request)."""
+    reducible = []
+    fixed = 0
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        for block in _walk_content_blocks(message.get("content")):
+            for kind in ("image", "document"):
+                inner = block.get(kind)
+                if not isinstance(inner, dict):
+                    continue
+                source = inner.get("source")
+                data = source.get("bytes") if isinstance(source, dict) else None
+                if not isinstance(data, (bytes, bytearray)) or not data:
+                    continue
+                if kind == "image":
+                    reducible.append(inner)
+                else:
+                    fixed += base64_encoded_size(len(data))
+    return reducible, fixed
+
+
+def request_image_encoded_bytes(messages: Any) -> int:
+    """Base64-encoded bytes of the image and document payloads in one request."""
+    reducible, fixed = _request_payload_blocks(messages)
+    return fixed + sum(
+        base64_encoded_size(len(block["source"]["bytes"])) for block in reducible
+    )
+
+
+def fit_request_image_payload(
+    messages: Any,
+    max_encoded_bytes: int = BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES,
+) -> Optional[PayloadFit]:
+    """Bring one Converse request's images under its total byte budget, in place.
+
+    Run after :func:`fit_images_in_request`, which bounds each image's pixels
+    but not the sum of their bytes. A request already within
+    ``max_encoded_bytes`` is untouched and None is returned. Otherwise its images
+    go down the bounded ladder in :func:`reduce_image_payload`, and the re-encoded
+    bytes and refreshed ``format`` are written into the blocks.
+
+    Raises :class:`~idp_common.utils.bedrock_utils.RequestImagePayloadTooLarge`,
+    naming the byte budget, when the last rung still does not fit — the request
+    is then not modified. Bedrock would refuse it as "Input is too long for
+    requested model", which reads as a token overflow; this names what binds.
+
+    ⚠️ **Mutates in place**, like :func:`fit_images_in_request`; copy the request
+    spine first if the caller owns the block dicts
+    (``BedrockClient._fit_request_images`` does).
+    """
+    from idp_common.utils.bedrock_utils import RequestImagePayloadTooLarge
+
+    blocks, fixed = _request_payload_blocks(messages)
+    reduced, fit = reduce_image_payload(
+        [block["source"]["bytes"] for block in blocks],
+        max_encoded_bytes=max_encoded_bytes,
+        fixed_encoded_bytes=fixed,
+    )
+    if fit is None:
+        return None
+    if not fit.fits:
+        step = f"JPEG quality {fit.jpeg_quality}"
+        if fit.scale < 1.0:
+            step += f" at {fit.scale:.0%} of their size"
+        raise RequestImagePayloadTooLarge(
+            f"This request's images (and any documents) come to "
+            f"{fit.original_encoded_bytes:,} bytes "
+            f"base64-encoded, over the {max_encoded_bytes:,}-byte budget for the "
+            "images in one Bedrock request, and re-encoding them at "
+            f"{step} still leaves {fit.final_encoded_bytes:,} bytes. Bedrock "
+            "limits a request's total size separately from its token count, so a "
+            "larger model window does not help. Send fewer pages per request, or "
+            "lower the stage's image.target_width / target_height.",
+            encoded_bytes=fit.original_encoded_bytes,
+            max_encoded_bytes=max_encoded_bytes,
+            images=fit.images,
+        )
+    formats = [
+        bedrock_image_format(data) if image_fit is not None else None
+        for data, image_fit in zip(reduced, fit.image_fits)
+    ]
+    for block, data, image_fit, fmt in zip(blocks, reduced, fit.image_fits, formats):
+        if image_fit is None:
+            continue
+        block["source"]["bytes"] = data
+        block["format"] = fmt
+    logger.warning(
+        "Request images were over the %s B budget for one Bedrock request, which "
+        "Bedrock enforces on total size independently of tokens; %s. Set the "
+        "stage's image.target_width/target_height lower, or send fewer pages per "
+        "request, to avoid the re-encode.",
+        f"{max_encoded_bytes:,}",
+        fit.describe(),
+    )
+    return fit
 
 
 def resize_image(
