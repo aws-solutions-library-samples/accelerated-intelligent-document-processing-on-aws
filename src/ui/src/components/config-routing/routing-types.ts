@@ -7,9 +7,14 @@
 // scripts/generate_run_step_catalog.py (never edited by hand). The server validates a
 // saved section again; nothing here decides what is valid.
 import catalog from './routing-inputs.json';
+import { REVIEW_ROUTING_STAGE, isHookStage } from './routing-stages';
 
-/** The one choice an outcome offers in the editor: a review queue, or no review. */
-export type OutcomeKind = 'queue' | 'no_review';
+/**
+ * The one choice an outcome offers in the editor: a review queue, no action (no review at
+ * the Review Routing step), running the document again from a step, or overriding the
+ * settings of later steps.
+ */
+export type OutcomeKind = 'queue' | 'no_review' | 'run_from' | 'override';
 
 export interface RoutingCondition {
   input: string;
@@ -20,10 +25,16 @@ export interface RoutingCondition {
 
 /** One thing that happens to a document a routing rule matches. */
 export interface RoutingAction {
-  /** `review_queue` is the only type the server accepts. */
+  /** `review_queue`, `run_from` or `override`. */
   type: string;
   /** The review queue id, for a `review_queue` action. */
-  queue: string;
+  queue?: string;
+  /** The step a `run_from` action runs the document again from. */
+  start_at?: string;
+  /** The profile a `run_from` action runs the document again under; none keeps the profile. */
+  profile?: string;
+  /** Dotted configuration keys and their values, for a `run_from` or an `override` action. */
+  overrides?: Record<string, unknown>;
 }
 
 export interface RoutingRule {
@@ -45,7 +56,13 @@ export interface RoutingDefaultOutcome {
 
 export interface RoutingTable {
   id: string;
+  /** The name shown for the table; none shows its id. Kept only when the profile has one. */
+  label?: string;
+  /** An off table is kept and not evaluated. None means on. */
+  enabled?: boolean;
   stage: string;
+  /** Where the table runs among the Lambda hooks of its hook point; lower runs first. None means 100. */
+  order?: number;
   hit_policy: string;
   engine: string;
   rules: RoutingRule[];
@@ -57,8 +74,11 @@ export interface RoutingConfig {
   max_consecutive_placements: number;
 }
 
-/** What an input's path names: a field of a class, a policy rule id, a policy type, or a class. */
-export type PathKind = '' | 'field' | 'policy_rule' | 'policy_type' | 'class';
+/**
+ * What an input's path names: a field of a class, a policy rule id, a policy type, a
+ * class, or the feature id of an earlier hook and a key of its result.
+ */
+export type PathKind = '' | 'field' | 'policy_rule' | 'policy_type' | 'class' | 'hook_result';
 
 export interface RoutingInput {
   name: string;
@@ -92,15 +112,41 @@ export const MAX_REASON_BYTES: number = catalog.limits.max_reason_bytes;
 export const MAX_REASON_PLACEHOLDERS: number = catalog.limits.max_reason_placeholders;
 export const RULE_ID_PATTERN = new RegExp(catalog.id_pattern);
 
+/**
+ * A scalar from the result of an earlier hook, at the same hook point or an earlier one.
+ * Hook stages only. The input is not in the generated catalogue yet, so the editor adds
+ * it; once the server lists it, the catalogue's entry is used.
+ */
+export const HOOK_RESULT_INPUT: RoutingInput = {
+  name: 'hook_result',
+  type: 'scalar',
+  needs_path: true,
+  is_list: false,
+  path_kind: 'hook_result',
+  path_optional: false,
+  choices: [],
+};
+/** A `hook_result` path: `<featureId>.<key>`. */
+export const HOOK_RESULT_PATH_PATTERN = /^[^.\s]+\.[^\s]+$/;
+
 export const DEFAULT_QUEUE_ID = 'default';
 export const ACTION_REVIEW_QUEUE = 'review_queue';
+export const ACTION_RUN_FROM = 'run_from';
+export const ACTION_OVERRIDE = 'override';
 /** The reason placeholder that reads the profile's confidence threshold. */
 export const CONFIDENCE_THRESHOLD = 'confidence_threshold';
 export const BUILT_IN_PREFIX = 'builtin-';
 export const MIN_PLACEMENTS = 1;
 export const MAX_PLACEMENTS = 10;
 
-export const routingInput = (name: string): RoutingInput | undefined => ROUTING_INPUTS.find((input) => input.name === name);
+export const routingInput = (name: string): RoutingInput | undefined =>
+  ROUTING_INPUTS.find((input) => input.name === name) ?? (name === HOOK_RESULT_INPUT.name ? HOOK_RESULT_INPUT : undefined);
+
+/** The inputs a condition of a table at this stage can test, in the order the editor offers them. */
+export const inputsForStage = (stage: string = REVIEW_ROUTING_STAGE): readonly RoutingInput[] => {
+  const others = ROUTING_INPUTS.filter((input) => input.name !== HOOK_RESULT_INPUT.name);
+  return isHookStage(stage) ? [...others, routingInput(HOOK_RESULT_INPUT.name) ?? HOOK_RESULT_INPUT] : others;
+};
 
 export const isBuiltIn = (rule: Pick<RoutingRule, 'id'>): boolean => rule.id.startsWith(BUILT_IN_PREFIX);
 
@@ -137,15 +183,14 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
 // Every key of an action is kept, and its type is kept as read, so an action this editor
-// does not know is saved as it was and the server says what is wrong with it.
+// does not know is saved as it was and the server says what is wrong with it. A review
+// queue action always has a queue; another action keeps the queue it was read with.
 const asActions = (value: unknown): RoutingAction[] =>
   (Array.isArray(value) ? value : []).map((entry) => {
     const action = asRecord(entry);
-    return {
-      ...action,
-      type: typeof action.type === 'string' ? action.type : ACTION_REVIEW_QUEUE,
-      queue: typeof action.queue === 'string' ? action.queue : '',
-    };
+    const type = typeof action.type === 'string' ? action.type : ACTION_REVIEW_QUEUE;
+    const queue = typeof action.queue === 'string' ? action.queue : '';
+    return type === ACTION_REVIEW_QUEUE || 'queue' in action ? { ...action, type, queue } : { ...action, type };
   });
 
 const asDefaultOutcome = (value: unknown): RoutingDefaultOutcome => {
@@ -173,37 +218,47 @@ const asRule = (value: unknown): RoutingRule => {
   };
 };
 
+const DEFAULT_TABLE_ID = 'review-routing';
+
+const asTable = (value: unknown): RoutingTable => {
+  const table = asRecord(value);
+  return {
+    id: typeof table.id === 'string' && table.id ? table.id : DEFAULT_TABLE_ID,
+    // The new settings are kept only when the profile has them, so a profile that has
+    // none saves as it was read.
+    ...(typeof table.label === 'string' ? { label: table.label } : {}),
+    ...(typeof table.enabled === 'boolean' ? { enabled: table.enabled } : {}),
+    stage: typeof table.stage === 'string' && table.stage ? table.stage : REVIEW_ROUTING_STAGE,
+    ...(typeof table.order === 'number' && Number.isFinite(table.order) ? { order: table.order } : {}),
+    hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
+    engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
+    rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
+    default_outcome: asDefaultOutcome(table.default_outcome),
+  };
+};
+
 /**
- * The routing section of a configuration as the tab's value. A profile holds exactly one
- * table; a configuration with none (or with something that is not a section) reads as
- * one empty table, which is what the tab then saves.
+ * The routing section of a configuration as the tab's value, with its tables in the
+ * order the profile holds them. A configuration with none (or with something that is
+ * not a section) reads as one empty table, which is what the tab then saves.
  */
 export const readRouting = (value: unknown): RoutingConfig => {
   const section = asRecord(value);
-  const table = asRecord(Array.isArray(section.tables) ? section.tables[0] : undefined);
+  const tables = Array.isArray(section.tables) ? section.tables : [];
   const placements = Number(section.max_consecutive_placements);
   return {
-    tables: [
-      {
-        id: typeof table.id === 'string' && table.id ? table.id : 'review-routing',
-        stage: typeof table.stage === 'string' && table.stage ? table.stage : 'after_policy_rule_validation',
-        hit_policy: typeof table.hit_policy === 'string' && table.hit_policy ? table.hit_policy : 'FIRST',
-        engine: typeof table.engine === 'string' && table.engine ? table.engine : 'builtin',
-        rules: (Array.isArray(table.rules) ? table.rules : []).map(asRule),
-        default_outcome: asDefaultOutcome(table.default_outcome),
-      },
-    ],
+    tables: (tables.length > 0 ? tables : [undefined]).map(asTable),
     max_consecutive_placements: Number.isInteger(placements) && placements >= MIN_PLACEMENTS ? placements : 3,
   };
 };
 
-/** The one table of a routing section. */
+/** The first table of a routing section: the one table of a section read from a DMN file. */
 export const tableOf = (routing: RoutingConfig): RoutingTable => routing.tables[0];
 
-/** The section with its table's routing rules replaced. */
-export const withRules = (routing: RoutingConfig, rules: RoutingRule[]): RoutingConfig => ({
+/** The section with the routing rules of one table replaced (the first, by default). */
+export const withRules = (routing: RoutingConfig, rules: RoutingRule[], index = 0): RoutingConfig => ({
   ...routing,
-  tables: [{ ...tableOf(routing), rules }],
+  tables: routing.tables.map((table, position) => (position === index ? { ...table, rules } : table)),
 });
 
 /** The built-in routing rules of the system defaults that a table does not have, in their order. */
@@ -213,14 +268,19 @@ export const missingBuiltInRules = (routing: RoutingConfig, defaults: unknown): 
 };
 
 /**
- * What the server refused about the routing table, out of the error a failed save
- * reports: its message for a routing table starts by naming the table. `null` for any
- * other error, and for none.
+ * What the server refused about the routing section, out of the error a failed save
+ * reports: its message for a routing table starts by naming the table, and its message
+ * about the section as a whole starts with "The routing section". `null` for any other
+ * error, and for none.
  */
 export const routingRefusal = (saveError: string | null | undefined): string | null => {
   const message = (saveError ?? '').replace(/^Error:\s*/, '');
-  return message.startsWith("Routing table '") ? message : null;
+  return message.startsWith("Routing table '") || message.startsWith('The routing section ') ? message : null;
 };
+
+/** The id of the table a refusal names, when it names one. */
+export const refusedTableId = (refusal: string | null | undefined): string | undefined =>
+  /^Routing table '([^']*)'/.exec(refusal ?? '')?.[1];
 
 /** The id of the rule a refusal names, when it names one. */
 export const refusedRuleId = (refusal: string | null | undefined): string | undefined =>
