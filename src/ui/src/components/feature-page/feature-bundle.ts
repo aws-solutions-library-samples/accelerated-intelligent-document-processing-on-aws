@@ -74,7 +74,8 @@ function ensureGlobal(): void {
   };
 }
 
-function buildBundleUrl(uiBundlePath: string): string {
+/** The URL of a feature bundle, relative to `index.html` (exported for tests). */
+export function buildBundleUrl(uiBundlePath: string): string {
   // Normalise to `./<path>/ui-bundle.js`, relative to index.html, so it
   // resolves under `/` (CloudFront) and `/api/` (API Gateway hosting). The
   // web UI origin serves the feature bundles too, so there is no CORS issue.

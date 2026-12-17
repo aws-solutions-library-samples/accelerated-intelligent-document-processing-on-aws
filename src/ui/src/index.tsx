@@ -3,26 +3,18 @@
 //
 // Entry point. Loads ./runtime-config.json before anything that reads a
 // stack-specific value is evaluated: those modules are reached only through
-// ./main, which is imported after the config resolves.
+// ./main, which is imported after the config resolves. When the file cannot be
+// used, the error page is imported instead; it renders through the locale
+// provider, so its text is translated like the rest of the UI.
 import { loadRuntimeConfig } from './runtime-config';
 
-const renderLoadError = (err: unknown): void => {
+const showLoadError = (error: unknown): void => {
+  console.error('The web UI could not load runtime-config.json', error);
   const root = document.getElementById('root');
   if (!root) return;
-  const box = document.createElement('div');
-  box.setAttribute('role', 'alert');
-  box.style.cssText = 'font-family: sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem;';
-  const h = document.createElement('h1');
-  h.textContent = 'The web UI could not load its configuration';
-  const p = document.createElement('p');
-  p.textContent =
-    'runtime-config.json is missing or invalid. If the stack was just deployed or updated, reload in a minute; otherwise ask the administrator to check the WebUI deployment.';
-  const d = document.createElement('pre');
-  d.textContent = err instanceof Error ? err.message : String(err);
-  box.append(h, p, d);
-  root.replaceChildren(box);
+  import('./components/runtime-config-error/RuntimeConfigErrorPage')
+    .then(({ renderRuntimeConfigError }) => renderRuntimeConfigError(root, error))
+    .catch((pageError: unknown) => console.error('The configuration error page did not load either', pageError));
 };
 
-loadRuntimeConfig()
-  .then(() => import('./main'))
-  .catch(renderLoadError);
+loadRuntimeConfig().then(() => import('./main'), showLoadError);

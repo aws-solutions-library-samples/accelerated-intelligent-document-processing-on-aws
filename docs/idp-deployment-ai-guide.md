@@ -541,7 +541,7 @@ parameters.
 | UI unreachable in PRIVATE mode | execute-api endpoint private DNS disabled, or client SG blocked | Confirm the execute-api VPC endpoint has `PrivateDnsEnabled: true` and its SG allows 443 from your client |
 | `Login hangs on cognito-idp.amazonaws.com` | No NAT Gateway for Cognito internet access | Add NAT GW in a public subnet; private subnets route `0.0.0.0/0 → NAT GW` |
 | `"PrivateLink access is disabled for the user pool that has ManagedLogin configured"` | A `cognito-idp` VPC endpoint exists but the User Pool has a domain (Hosted UI / Managed Login) | Delete the `cognito-idp` VPC endpoint — Cognito must route through NAT. `deploy-vpc-endpoints.py` no longer creates Cognito endpoints by default |
-| UI assets return 404 | UI not built with `VITE_UI_BASE_PATH=/api/` | CodeBuild sets this automatically when `WebUIHosting=APIGateway`; asset URLs in `index.html` must start with `/api/` |
+| UI assets return 403 or 404 (blank page) | Page opened at a URL its relative asset URLs do not resolve from | Open `/api/` or `/api/index.html`; `GET /api` redirects to `/api/index.html` |
 | `Output 'LambdaVpcSecurityGroupId' not found` | Stack was not deployed in VPC/private mode | Redeploy stack with `WebUIHosting=APIGateway,ApiGatewayVisibility=PRIVATE,DeployInVPC=true` |
 | **S3 upload timeout (`NS_Net_Timeout POST` to `*.vpce.amazonaws.com`)** | Browser can't reach S3 VPCE (corporate network lacks DNS/routing) | Set `S3PresignedUrlViaVpcEndpoint=false` (default) so uploads use global S3 via NAT instead of VPCE |
 | **Parameter value ends with `\` (e.g. `subnet-abc\`)** | Backslash line-continuation used inside `--parameters` string | Reformat `--parameters` value as a **single unbroken line** — no `\` inside the quotes |

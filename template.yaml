@@ -17790,6 +17790,10 @@ Resources:
                 - cd $CODEBUILD_SRC_DIR
                 - echo Building Web UI
                 - npm run build
+                # The bundle carries no stack value: the UI reads them at load
+                # time from runtime-config.json next to index.html, written here
+                # from the VITE_* variables below (src/ui/src/runtime-config.ts).
+                - node scripts/write-runtime-config.mjs build/runtime-config.json
                 - >
                   printf '{"RepositoryUri":"%s","ProjectName":"%s","ArtifactBucket":"%s"}'
                   $REPOSITORY_URI $PROJECT_NAME $ARTIFACT_BUCKET > build.json
@@ -17838,9 +17842,10 @@ Resources:
               - UseCloudFrontHosting
               - !Ref CloudFrontDistribution
               - ""
-            # These VITE variables are used by the web ui in the
-            # aws-exports.js Amplify config. The values are embedded in the
-            # code at build time.
+            # The stack values the web UI reads at load time. The buildspec
+            # writes them to build/runtime-config.json with
+            # scripts/write-runtime-config.mjs; none is compiled into the
+            # bundle.
           - Name: VITE_SETTINGS_PARAMETER
             Value: !Ref SettingsParameter
           - Name: VITE_USER_POOL_ID
@@ -17927,14 +17932,6 @@ Resources:
                 - UseCloudFrontHosting
                 - !Sub "https://${CloudFrontDistribution.DomainName}/"
                 - !Sub "${APIRESOLVERSTACK.Outputs.HttpApiEndpoint}/"
-          # Vite base path. APIGateway hosting serves the SPA under the REST API
-          # stage prefix (/api), so assets must be emitted with base=/api/ and
-          # the SPA public path set accordingly. CloudFront serves at root (/).
-          - Name: VITE_UI_BASE_PATH
-            Value: !If
-              - UseCloudFrontHosting
-              - "/"
-              - "/api/"
           - Name: VITE_TEST_SET_BUCKET_NAME
             Value: !Ref TestSetBucket
           - Name: VITE_INPUT_BUCKET_NAME
@@ -18069,17 +18066,17 @@ Resources:
       # Force codebuild to rerun when source code changes (filename will change), and to correctly roll back to
       # previous version if build fails.
       CodeLocation: !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<ARTIFACT_PREFIX_TOKEN>/<WEBUI_ZIPFILE_TOKEN>"
-      # Force codebuild to rerun when a CloudFormation parameter that Vite BAKES
-      # INTO the bundle changes. This property is the only thing that makes a
-      # parameter-only stack update rebuild the UI.
+      # Force codebuild to rerun when a CloudFormation parameter that the build
+      # WRITES INTO runtime-config.json changes. This property is the only thing
+      # that makes a parameter-only stack update rewrite the UI's config.
       #
-      # Why it is needed: the UI reads these as `import.meta.env.VITE_*`, which
-      # Vite substitutes textually at `npm run build` and freezes into the JS in
-      # WebUIBucket. Changing the parameter updates UICodeBuildProject's env var,
+      # Why it is needed: the buildspec writes the VITE_* variables into
+      # build/runtime-config.json, which it uploads to WebUIBucket beside
+      # index.html. Changing the parameter updates UICodeBuildProject's env var,
       # but mutating a CodeBuild project definition does NOT run a build — only
       # this custom resource does, via start_build. Without a property diff here,
       # CloudFormation skips the resource entirely (no Update event, no build) and
-      # the previously-built bundle stays deployed, so the change silently has no
+      # the previously-written file stays deployed, so the change silently has no
       # effect in the UI. A fresh stack create always runs the build once, which
       # is why this gate is invisible to create-only testing.
       #
@@ -18087,9 +18084,9 @@ Resources:
       # existing stack correctly flipped the backend (UserPool
       # AllowAdminCreateUserOnly=false + the PreSignUp domain-verify Lambda) but
       # the login page kept hiding the Sign Up tab, because VITE_SHOULD_HIDE_SIGN_UP
-      # was still "true" in the stale bundle.
+      # was still "true" in the stale build.
       #
-      # ONLY list parameters that are baked in at build time. Values resolved at
+      # ONLY list parameters that the build writes into the file. Values resolved at
       # runtime (the SSM settings parameter read by useParameterStore, e.g.
       # ConsoleTitle / DefaultFeatureId) must NOT be here — they already take
       # effect without a rebuild, and adding them would force needless 30-minute
@@ -18111,9 +18108,8 @@ Resources:
           #    TenantGrantSource, which moves chat onto the REST polling path)
           - !Ref TenantIsolationMode
           - !Ref TenantGrantSource
-          # -> VITE_UI_BASE_PATH + VITE_CLOUDFRONT_DOMAIN (Vite `base`, so every
-          #    asset URL in the bundle) and the CloudFront-invalidation branch of
-          #    the buildspec
+          # -> VITE_CLOUDFRONT_DOMAIN (the OAuth redirect URL) and the
+          #    CloudFront-invalidation branch of the buildspec
           - !Ref WebUIHosting
           # -> VITE_CLOUDFRONT_DOMAIN (empty when set, so OAuth redirects fall
           #    back to window.location.origin)

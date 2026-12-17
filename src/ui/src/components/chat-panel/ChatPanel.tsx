@@ -19,7 +19,7 @@ import { useFormatters } from '../../i18n/format';
 import './ChatPanel.css';
 
 const useHttpApiTransport = true;
-// Stream when a Lambda Function URL is configured (VITE_STREAM_URL); otherwise
+// Stream when a Lambda Function URL is configured (runtime config streamUrl); otherwise
 // (e.g. GovCloud, where Function URLs don't exist) send over the REST API and
 // poll getChatMessages for the final answer — see api/chat-poll.ts.
 const streamingAvailable = Boolean(streamUrl);
