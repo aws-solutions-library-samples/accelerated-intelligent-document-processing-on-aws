@@ -191,10 +191,10 @@ def string_then_bracket():
     if True:
         return (
             """first
-        second"""
-        ), [
-            1,
-        ]
+        second""", [
+                1,
+            ],
+        )
 '''
 
 

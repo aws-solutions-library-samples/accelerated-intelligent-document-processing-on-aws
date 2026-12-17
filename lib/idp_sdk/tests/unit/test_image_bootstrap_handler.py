@@ -990,6 +990,34 @@ class TestContinuation:
         assert answered["Status"] == "FAILED", answered["Reason"]
         assert "ServiceTimeout" in answered["Reason"]
 
+    def test_a_short_service_timeout_bounds_the_last_invocation(
+        self, world, monkeypatch
+    ):
+        """With ServiceTimeout 1500 the third invocation is admitted at 1200 s and
+        has 900 s of its own, but only 240 s of the chain: it must start nothing."""
+        monkeypatch.setattr(h, "COPY_WORKERS", 1)
+        monkeypatch.setattr(h, "BLOB_BYTES_PER_SECOND", 10)
+        v1 = world.layouts.publish(
+            "1", {f"img{n}": [layer(400 + n, 3000)] for n in range(10)}
+        )
+        complete = world.ecr.complete_layer_upload
+
+        def slow_complete(**kw):
+            world.clock[0] += len(world.ecr.uploads[kw["uploadId"]]) / 10
+            return complete(**kw)
+
+        world.ecr.complete_layer_upload = slow_complete
+        first_start = world.clock[0]
+        event_now = event("Create", copy_props(v1, ServiceTimeout="1500"))
+        for _ in range(h.MAX_INVOCATIONS + 1):
+            world.run(event_now, ClockContext(world, world.clock[0] + 900))
+            if world.responses:
+                break
+            event_now = world.lam.invocations[-1]["Payload"]
+        assert world.clock[0] - first_start <= 1500 - h.ANSWER_MARGIN
+        assert world.response["Status"] == "FAILED"
+        assert "ServiceTimeout" in world.response["Reason"]
+
     def test_a_chain_that_fits_completes_across_invocations(self, world, monkeypatch):
         monkeypatch.setattr(h, "COPY_WORKERS", 1)
         # 3,000-byte layers at 10 bytes a second: the deadline's estimate is the

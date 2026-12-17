@@ -91,6 +91,7 @@ from idp_sdk._core.oci_ecr import (
     DEFAULT_BLOB_BYTES_PER_SECOND,
     DEFAULT_RESERVE_SECONDS,
     DEFAULT_WORKERS,
+    MAX_BLOB_ESTIMATE_SECONDS,
     AccessDeniedError,
     Copier,
     OciEcrError,
@@ -512,6 +513,14 @@ def copy(event: Dict[str, Any], context: Any, stack: Stack) -> Optional[Result]:
     outcome = copier.copy(records)
     LOG.info("copy: %s", json.dumps(outcome.to_dict(), default=str))
     if not outcome.complete:
+        chain_left = chain_start(event) + chain_limit(props) - now()
+        if chain_left < DEFAULT_RESERVE_SECONDS + MAX_BLOB_ESTIMATE_SECONDS and (
+            outcome.blobs_uploaded == 0
+        ):
+            raise BootstrapError(
+                "the copy did not finish within the resource's ServiceTimeout; "
+                f"{len(outcome.remaining_blobs)} blobs remain"
+            )
         if outcome.blobs_uploaded == 0:
             raise BootstrapError(
                 f"the copy into {ref.uri} made no progress in one invocation; "
