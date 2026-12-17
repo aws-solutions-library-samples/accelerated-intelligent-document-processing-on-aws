@@ -46,7 +46,8 @@ def test_every_import_is_stdlib_or_boto3():
     assert seen, "the import walk found nothing; the check is not reading the module"
     assert not offending, (
         "oci_ecr.py is inlined into a ZipFile Lambda that has only the standard "
-        f"library and boto3: {offending}"
+        "library and boto3; imports unaccounted for by the stdlib or "
+        f"ALLOWED_THIRD_PARTY: {offending}"
     )
 
 
