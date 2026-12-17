@@ -223,6 +223,16 @@ The script skips endpoints that already exist and reports a summary of created/s
 `--with` takes any endpoint from the inventory's `create_vpc_endpoints.sh` column and
 can be repeated.
 
+`create_vpc_endpoints.sh` attaches `--security-group-id` to the endpoints it creates
+and changes no security group. The CloudFormation alternative,
+`scripts/vpc-endpoints.yaml`, is different: it takes your Lambda security group as
+`LambdaSecurityGroupId`, and with `LambdaSecurityGroupEgressRule=https-to-endpoints` it
+adds an outbound rule to that group, which makes CloudFormation revoke the group's
+default allow-all outbound rules. ⚠️ An endpoints stack created from that template
+before the parameter existed has already done this to the group it was given. See
+[What the endpoints stack does to the Lambda security group](./deployment-private-network.md#what-the-endpoints-stack-does-to-the-lambda-security-group)
+for both values, how to check a group, and how to give it back its own rules.
+
 
 
 ## Validation

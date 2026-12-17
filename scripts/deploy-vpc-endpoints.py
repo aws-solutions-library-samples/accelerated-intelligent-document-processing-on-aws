@@ -19,6 +19,7 @@ Usage:
         [--region us-east-1] \\
         [--profile <aws-profile>] \\
         [--optional-endpoints sns,servicequotas] \\
+        [--lambda-egress-rule none|https-to-endpoints] \\
         [--dry-run]
 
 Requirements:
@@ -102,6 +103,14 @@ OPTIONAL_ENDPOINTS = {
     "CreateXrayEndpoint":                          "xray",
 }
 
+# vpc-endpoints.yaml's LambdaSecurityGroupEgressRule has no default. Creating the
+# outbound rule it controls makes CloudFormation revoke the Lambda SG's default
+# allow-all outbound rules, and removing that rule from a stack that already has it
+# can leave the group with no outbound rule at all, so a fresh deploy and an update
+# need different answers. choose_egress_rule() picks one.
+EGRESS_RULE_PARAM = "LambdaSecurityGroupEgressRule"
+EGRESS_RULE_VALUES = ("none", "https-to-endpoints")
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -141,8 +150,19 @@ def parse_args():
              "by this stack, an optional endpoint is kept on later runs that do not "
              "name it.",
     )
+    parser.add_argument(
+        "--lambda-egress-rule",
+        choices=EGRESS_RULE_VALUES,
+        default=None,
+        help="Value for the endpoints template's LambdaSecurityGroupEgressRule, which "
+             "has no default. Omitted, the script chooses: on a new stack 'none' when "
+             "the Lambda SG already allows outbound HTTPS, otherwise "
+             "'https-to-endpoints'; on an existing stack the stored value; and for a "
+             "stack created before the parameter existed, the rule the stack already "
+             "owns is kept unless the group has an outbound HTTPS rule of its own.",
+    )
     args = parser.parse_args()
-    by_service = {service: param for param, service in OPTIONAL_ENDPOINTS.items()}
+    by_service ={service: param for param, service in OPTIONAL_ENDPOINTS.items()}
     requested = [s.strip() for s in args.optional_endpoints.split(",") if s.strip()]
     unknown = sorted(set(requested) - set(by_service))
     if unknown:
@@ -193,6 +213,98 @@ def endpoint_exists(ec2_client, vpc_id, region, service_suffix):
     )
     active = [e for e in resp["VpcEndpoints"] if e["State"] != "deleted"]
     return len(active) > 0
+
+
+def allows_https_out(ec2_client, group_id):
+    """Whether the group has an outbound rule admitting TCP 443 to 0.0.0.0/0.
+
+    Returns None when the rules cannot be read.
+    """
+    try:
+        groups = ec2_client.describe_security_groups(GroupIds=[group_id])["SecurityGroups"]
+        rules = groups[0].get("IpPermissionsEgress", [])
+    except (ClientError, IndexError, KeyError):
+        return None
+    for rule in rules:
+        proto = str(rule.get("IpProtocol"))
+        covers = proto == "-1" or (
+            proto in ("tcp", "6")
+            and rule.get("FromPort", 0) <= 443 <= rule.get("ToPort", 65535)
+        )
+        if covers and any(r.get("CidrIp") == "0.0.0.0/0" for r in rule.get("IpRanges", [])):
+            return True
+    return False
+
+
+def choose_egress_rule(requested, stack_exists, previous, https_out, group_id):
+    """Pick LambdaSecurityGroupEgressRule.
+
+    ``previous`` is the stack's stored value, or None when the stack has no such
+    parameter. Returns ``(value, reason)``; a value of None means "keep the stored
+    value" (UsePreviousValue).
+    """
+    if requested:
+        return requested, "as requested with --lambda-egress-rule"
+    if stack_exists and previous is not None:
+        return None, f"the stack's current value ({previous}) is kept"
+    if stack_exists and https_out:
+        return "none", (
+            f"the stack predates this parameter and owns an outbound rule on {group_id}; "
+            "the group has an outbound HTTPS rule of its own, so the stack's rule is "
+            "removed and nothing else changes"
+        )
+    if stack_exists:
+        return "https-to-endpoints", (
+            f"the stack predates this parameter and owns an outbound rule on {group_id}; "
+            "removing it could leave the group with no outbound rule, so it is kept"
+        )
+    if https_out:
+        return "none", f"{group_id} already allows outbound HTTPS, so it is left unchanged"
+    if https_out is False:
+        return "https-to-endpoints", (
+            f"{group_id} has no outbound HTTPS rule, so the functions need this one to "
+            "reach the endpoints (and the group has no default allow-all rule for "
+            "CloudFormation to remove)"
+        )
+    return "none", (
+        f"the outbound rules of {group_id} could not be read, so it is left unchanged; "
+        "if it restricts outbound traffic, re-run with --lambda-egress-rule "
+        "https-to-endpoints"
+    )
+
+
+def report_egress_rule(
+    args, ec2_client, lambda_sg, region, endpoints_stack_name, stack_exists, previous_params
+):
+    """Choose LambdaSecurityGroupEgressRule, print the choice and its consequences.
+
+    Returns the value to send, or None for UsePreviousValue.
+    """
+    https_out = allows_https_out(ec2_client, lambda_sg)
+    previous_rule = previous_params.get(EGRESS_RULE_PARAM)
+    egress_rule, reason = choose_egress_rule(
+        args.lambda_egress_rule, stack_exists, previous_rule, https_out, lambda_sg
+    )
+    print(f"\n🔐 {EGRESS_RULE_PARAM}={egress_rule or '<UsePreviousValue>'}: {reason}.")
+    stack_owns_rule = stack_exists and previous_rule in (None, "https-to-endpoints")
+    if stack_owns_rule and egress_rule == "none" and not https_out:
+        print(f"   ⚠️  This update deletes the stack's outbound rule on {lambda_sg}, and the")
+        print("      group has no outbound HTTPS rule of its own, so it can be left with no")
+        print("      outbound rule at all. Add the outbound rules you want to the group first.")
+    if stack_owns_rule and egress_rule != "none":
+        profile = f" --profile {args.profile}" if args.profile else ""
+        print("   ℹ️  When this stack created that rule, CloudFormation removed the group's")
+        print("      default allow-all outbound rules if it had them, and deleting the stack")
+        print("      removes the rule. To give the group back its own outbound rules, add")
+        print("      them, for example")
+        print(f"        aws ec2 authorize-security-group-egress --group-id {lambda_sg} "
+              f"--region {region}{profile} \\")
+        print("          --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'")
+        print("      then switch the stack to none (its other parameters keep their values):")
+        print(f"        aws cloudformation deploy --stack-name {endpoints_stack_name} \\")
+        print(f"          --template-file scripts/vpc-endpoints.yaml --region {region}{profile} \\")
+        print(f"          --parameter-overrides {EGRESS_RULE_PARAM}=none")
+    return egress_rule
 
 
 def wait_for_stack(cf_client, stack_name, target_status="CREATE_COMPLETE"):
@@ -321,6 +433,18 @@ def main():
     print(f"\n📊 Summary: {len(create_list)} to create, {len(skip_list)} already exist")
 
     if not create_list:
+        # Nothing to deploy, but an existing stack may still own an outbound rule on
+        # the Lambda SG, and this is the run an operator of such a stack makes.
+        try:
+            stack = cf.describe_stacks(StackName=endpoints_stack_name)["Stacks"][0]
+        except ClientError:
+            stack = None
+        if stack and stack.get("StackStatus") != "ROLLBACK_COMPLETE":
+            report_egress_rule(
+                args, ec2, lambda_sg, region, endpoints_stack_name, True,
+                {p["ParameterKey"]: p.get("ParameterValue", "")
+                 for p in stack.get("Parameters", [])},
+            )  # fmt: skip
         print("\n✅ All required VPC endpoints already exist. Nothing to deploy.")
         sys.exit(0)
 
@@ -381,10 +505,10 @@ def main():
     # deleted if an earlier run enabled it. Keep the stack's previous value for every
     # optional parameter the stack already has and this run does not enable; a
     # parameter the stack predates has no previous value, and its default is right.
-    previous_params = set()
+    previous_params = {}
     if stack_exists:
         previous_params = {
-            p["ParameterKey"]
+            p["ParameterKey"]: p.get("ParameterValue", "")
             for p in cf.describe_stacks(StackName=endpoints_stack_name)["Stacks"][0].get(
                 "Parameters", []
             )
@@ -394,6 +518,15 @@ def main():
             parameters.append({"ParameterKey": param, "ParameterValue": "true"})
         elif param in previous_params:
             parameters.append({"ParameterKey": param, "UsePreviousValue": True})
+
+    # ── Lambda SG outbound rule ───────────────────────────────────────────
+    egress_rule = report_egress_rule(
+        args, ec2, lambda_sg, region, endpoints_stack_name, stack_exists, previous_params
+    )
+    if egress_rule is None:
+        parameters.append({"ParameterKey": EGRESS_RULE_PARAM, "UsePreviousValue": True})
+    else:
+        parameters.append({"ParameterKey": EGRESS_RULE_PARAM, "ParameterValue": egress_rule})
 
     # ── Dry run ───────────────────────────────────────────────────────────
     if args.dry_run:

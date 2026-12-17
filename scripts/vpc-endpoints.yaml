@@ -25,6 +25,23 @@ Parameters:
       Security Group ID exported from the IDP stack Output "LambdaVpcSecurityGroupId".
       This SG is attached to all Lambda functions; endpoints allow inbound HTTPS from it.
 
+  # No Default, on purpose: a fresh deploy and an update of a stack that predates
+  # this parameter need different answers, and a default would give one of them the
+  # wrong one silently. See LambdaToVpcEndpointsEgress below.
+  LambdaSecurityGroupEgressRule:
+    Type: String
+    AllowedValues: ["none", "https-to-endpoints"]
+    Description: >-
+      Required. "none" leaves LambdaSecurityGroupId unchanged; choose it when the
+      group already allows outbound HTTPS, as the group the IDP stack creates and a
+      group with the default allow-all rule both do. "https-to-endpoints" adds an
+      outbound HTTPS rule to the endpoint security group; CloudFormation then
+      removes the group's default allow-all outbound rules if it has them, and
+      deleting this stack removes the rule. A stack created before this parameter
+      existed already has that rule: choose "https-to-endpoints" to keep it,
+      because "none" deletes it and can leave the group with no outbound rule.
+      check-vpc-endpoints.sh and deploy-vpc-endpoints.py choose for you.
+
   RouteTableIds:
     Type: CommaDelimitedList
     Default: ""
@@ -394,6 +411,7 @@ Parameters:
       monitoring. See scripts/vpc_endpoint_inventory.yaml.
 
 Conditions:
+  AddLambdaEgressRule: !Equals [ !Ref LambdaSecurityGroupEgressRule, "https-to-endpoints" ]
   CreateGatewayEndpoints: !Not
     - !Equals [ !Join [ "", !Ref RouteTableIds ], "" ]
   ShouldCreateExecuteApiEndpoint: !Equals [ !Ref CreateExecuteApiEndpoint, "true" ]
@@ -482,12 +500,17 @@ Resources:
         - Key: Environment
           Value: !Ref EnvironmentTag
 
-  # Egress rule on the Lambda SG allowing it to reach these VPC endpoints.
-  # Required when the Lambda SG does not have a default 0.0.0.0/0 egress
-  # (e.g. in hardened private-mode deployments where a restrictive egress rule
-  # is the only one present).
+  # Egress rule on the Lambda SG allowing it to reach these VPC endpoints, only
+  # when LambdaSecurityGroupEgressRule=https-to-endpoints. It is needed only when
+  # the group has no outbound HTTPS rule of its own. Creating it is not additive:
+  # CloudFormation revokes the group's default allow-all outbound rules (IPv4 and
+  # IPv6) when it adds this rule, and deleting it leaves the group with whatever
+  # else it has, which after that revoke can be nothing. The logical id and the
+  # properties are unchanged, so a stack created before the parameter existed
+  # keeps its rule untouched when updated with https-to-endpoints.
   LambdaToVpcEndpointsEgress:
     Type: AWS::EC2::SecurityGroupEgress
+    Condition: AddLambdaEgressRule
     Properties:
       GroupId: !Ref LambdaSecurityGroupId
       IpProtocol: tcp

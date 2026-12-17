@@ -303,7 +303,7 @@ The script:
 1. Reads `LambdaSubnetIds` and `LambdaVpcSecurityGroupId` from the IDP stack outputs
 2. Detects which endpoints already exist in the VPC and skips them (avoids `conflicting DNS domain`)
 3. Creates a shared endpoint SG that allows **443 from the Lambda SG**
-4. **Adds egress from the Lambda SG to the VPC endpoints SG** — required when the Lambda SG has restricted egress (no default `0.0.0.0/0` rule)
+4. Chooses `LambdaSecurityGroupEgressRule`, which decides whether the endpoints stack adds an outbound HTTPS rule to the Lambda SG; see [What the endpoints stack does to the Lambda security group](#what-the-endpoints-stack-does-to-the-lambda-security-group)
 5. Includes the **`monitoring` (CloudWatch) endpoint** required by the `DashboardMerger` custom resource that fires during stack create/update — without it the stack hangs
 
 Pass `--dry-run` to preview without changes.
@@ -326,6 +326,75 @@ python scripts/deploy-vpc-endpoints.py \
 An optional endpoint the endpoints stack created on an earlier run is kept on later
 runs that do not name it. `check-vpc-endpoints.sh` takes the same
 `--optional-endpoints` option.
+
+### What the endpoints stack does to the Lambda security group
+
+`scripts/vpc-endpoints.yaml` takes the Lambda functions' security group as
+`LambdaSecurityGroupId`. Both helper scripts pass the group the IDP stack creates in
+PRIVATE mode (the `LambdaVpcSecurityGroupId` output, `<StackName>-lambda-sg`, whose
+only outbound rule is HTTPS to `0.0.0.0/0`). If you deploy the template yourself you
+can pass any group. The template always lets that group in: the endpoint security
+group it creates admits HTTPS from it and from the VPC CIDR, which changes the
+endpoint group, not yours.
+
+Whether the template also changes **your** group is set by
+`LambdaSecurityGroupEgressRule`, which has no default:
+
+| Value | What happens to `LambdaSecurityGroupId` |
+|-------|-----------------------------------------|
+| `none` | Nothing, on create, update or delete. The functions reach the endpoints through the group's own outbound rules, so the group needs an outbound HTTPS rule that covers the endpoint addresses (allow-all, HTTPS to `0.0.0.0/0`, or HTTPS to the VPC CIDR). |
+| `https-to-endpoints` | The stack adds one outbound rule, HTTPS to the endpoint security group (`LambdaToVpcEndpointsEgress`, a standalone `AWS::EC2::SecurityGroupEgress`). ⚠️ This is not additive. When CloudFormation creates that rule it revokes the group's default allow-all outbound rule (IPv4, and IPv6 where the group has one), so a group that allowed all outbound traffic afterwards allows only HTTPS to the endpoints, and the functions lose every other destination, including a NAT or proxy route. Deleting the stack, or changing the value to `none`, removes the rule and does not put the revoked rules back, so the group can be left with no outbound rule at all. Choose it only for a group that has no outbound HTTPS rule of its own. |
+
+`deploy-vpc-endpoints.py` and `check-vpc-endpoints.sh` choose the value for you and
+print which they chose and why, and both take `--lambda-egress-rule
+none|https-to-endpoints` to set it yourself:
+
+- **A new endpoints stack** gets `none` when the group already allows outbound HTTPS
+  to `0.0.0.0/0`, which the stack-created group and a group with the default rule both
+  do, and `https-to-endpoints` when it does not (such a group has no default allow-all
+  rule for CloudFormation to revoke). When the group's rules cannot be read, it gets
+  `none`.
+- **An endpoints stack that already stores a value** keeps it.
+- **An endpoints stack created before the parameter existed** already owns the rule.
+  It gets `none` when the group also has an outbound HTTPS rule to `0.0.0.0/0` of its
+  own, so removing the stack's rule changes nothing the functions use, and
+  `https-to-endpoints` otherwise, which keeps the rule exactly as it is: the resource
+  keeps its logical id and properties, so the update leaves it in place.
+
+With no value, CloudFormation rejects the create or update with
+`Parameters: [LambdaSecurityGroupEgressRule] must have values` and changes nothing, so
+a deploy command or parameter file written before the parameter existed needs it
+added.
+
+⚠️ **An endpoints stack created before this parameter existed may already have
+narrowed your group.** If you passed a group that had the default allow-all outbound
+rule, the group's only outbound rule is now HTTPS to the endpoint security group, and
+deleting that endpoints stack leaves it with none. To check, list the group's outbound
+rules:
+
+```bash
+aws ec2 describe-security-groups --group-ids <lambda-sg-id> \
+  --query 'SecurityGroups[0].IpPermissionsEgress'
+```
+
+To hand the group back to your own rules, add the outbound rules you want (for
+example the allow-all rule it had, and `--ip-permissions
+'IpProtocol=-1,Ipv6Ranges=[{CidrIpv6=::/0}]'` as well if it had an IPv6 one), then
+update the endpoints stack with `none`:
+
+```bash
+aws ec2 authorize-security-group-egress --group-id <lambda-sg-id> \
+  --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'
+aws cloudformation deploy --stack-name <endpoints-stack-name> \
+  --template-file scripts/vpc-endpoints.yaml \
+  --parameter-overrides LambdaSecurityGroupEgressRule=none
+```
+
+`aws cloudformation deploy` keeps the stored value of every parameter the command does
+not name, so this changes only the rule. After that, updating or deleting the
+endpoints stack leaves the group alone. Both helper scripts print these two commands,
+with your group and stack names filled in, whenever they find an endpoints stack that
+owns the rule, including on a run that finds nothing to deploy.
 
 ### Endpoint inventory
 
