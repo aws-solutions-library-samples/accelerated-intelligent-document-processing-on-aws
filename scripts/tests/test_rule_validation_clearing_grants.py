@@ -14,6 +14,7 @@ template rather than relying on a deployed run to notice.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -23,8 +24,20 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO_ROOT / "nested/api-resolvers/template.yaml"
 
-#: The functions whose handlers call ``clear_for_start`` or
-#: ``clear_policy_rule_validation`` with an S3 client, and the module that does so.
+#: The ``run_plan.clearing`` functions that reach ``clear_policy_rule_validation``
+#: when given an S3 client. ``requeue_for_later_start`` calls ``clear_for_start``,
+#: which :func:`test_each_entry_point_reaches_the_clearing` checks.
+CLEARING_ENTRY_POINTS = (
+    "clear_for_start",
+    "clear_policy_rule_validation",
+    "requeue_for_later_start",
+)
+
+#: The module defining :data:`CLEARING_ENTRY_POINTS`.
+CLEARING_MODULE = REPO_ROOT / "lib/idp_common_pkg/idp_common/run_plan/clearing.py"
+
+#: The functions whose handlers call one of :data:`CLEARING_ENTRY_POINTS` with an
+#: S3 client, and the module that does so.
 CLEARING_FUNCTIONS = {
     "ProcessChangesResolverFunction": (
         "nested/api-resolvers/src/lambda/process_changes_resolver/index.py"
@@ -97,7 +110,34 @@ def _lists_the_input_bucket(policies: Iterable[Any]) -> bool:
 def test_the_function_clears_rule_validation_files(function: str) -> None:
     """The premise: each listed function's code path reaches the clearing."""
     source = (REPO_ROOT / CLEARING_FUNCTIONS[function]).read_text()
-    assert "clear_for_start" in source or "clear_policy_rule_validation" in source
+    assert any(name in source for name in CLEARING_ENTRY_POINTS)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", CLEARING_ENTRY_POINTS)
+def test_each_entry_point_reaches_the_clearing(name: str) -> None:
+    """The premise above holds for each name: it is or calls the clearing."""
+    tree = ast.parse(CLEARING_MODULE.read_text())
+    bodies = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+    assert name in bodies, f"{name} is no longer defined in {CLEARING_MODULE}"
+    reached = {name}
+    pending = [name]
+    while pending:
+        for node in ast.walk(bodies[pending.pop()]):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id in bodies
+                and node.func.id not in reached
+            ):
+                reached.add(node.func.id)
+                pending.append(node.func.id)
+    assert "clear_policy_rule_validation" in reached, (
+        f"{name} no longer reaches clear_policy_rule_validation; drop it from "
+        "CLEARING_ENTRY_POINTS"
+    )
 
 
 @pytest.mark.unit
