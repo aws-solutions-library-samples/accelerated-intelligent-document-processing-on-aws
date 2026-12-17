@@ -2806,3 +2806,50 @@ class TestProcessorChatDisabled:
         bedrock.converse_stream.assert_not_called()
         responses_stream.assert_not_called()
         assert hook.calls == []
+
+
+class TestProcessorProfileNotFound:
+    """A document whose profile was deleted since gets a refusal that says so."""
+
+    _turn = TestProcessorLambdaHook._turn
+
+    @pytest.mark.unit
+    def test_a_deleted_profile_is_named_on_both_paths(self):
+        messages = MagicMock()
+        # The text ConfigurationReader.get_config raises for a missing profile
+        # (lib/idp_common_pkg/idp_common/config/__init__.py).
+        missing = ValueError("Configuration not found for version: default")
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            None, config_error=missing, messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "profile_not_found"}
+        assert hook.calls == []
+        bedrock.converse_stream.assert_not_called()
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert "no longer exists" in stored[1]["content"]
+
+        result, publishes, *_ = self._turn(None, config_error=missing)
+        assert publishes[-1]["method"] == "assistant_error"
+        assert '"default" no longer exists' in publishes[-1]["content"]
+
+    @pytest.mark.unit
+    def test_another_value_error_is_still_an_unexpected_failure(self):
+        result, publishes, hook, bedrock, _ = self._turn(
+            None, config_error=ValueError("bad configuration body")
+        )
+
+        assert result["ok"] is False
+        assert "Request ID: req-1" in result["error"]
+        bedrock.converse_stream.assert_not_called()
+
+    @pytest.mark.unit
+    def test_the_prefix_is_the_readers_own_wording(self):
+        import index
+
+        source = (
+            Path(__file__).resolve().parents[4]
+            / "lib/idp_common_pkg/idp_common/config/__init__.py"
+        ).read_text()
+        assert f'f"{index._PROFILE_NOT_FOUND_PREFIX}: {{version}}"' in source

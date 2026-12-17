@@ -882,7 +882,8 @@ no chat panel, and a chat request that reaches the server anyway is refused with
 the message "Chat with Document is turned off in this document's configuration
 profile." Both read the profile's current configuration, as the model selector
 does. If the profile cannot be read, a chat turn is refused rather than answered
-with the default settings.
+with the default settings; when the profile has been deleted since the document
+was processed, the refusal names it.
 
 > **OpenAI GPT-5.x in chat:** `openai.gpt-5.4`, `openai.gpt-5.5`, and GPT-5.6 (`openai.gpt-5.6-sol` / `-terra` / `-luna`) are supported for Chat-with-Document and **stream** token-by-token like other models. They run on the `bedrock-mantle` Responses API (US regions only) and are tuned via `chat.reasoning_effort` rather than temperature/top_p. They are hidden from the model selector in EU-region deployments. Note: chat sends the document as **text** (extracted full text), so the PDF-document-block limitation that excludes GPT-5.x from Discovery does not apply here. See [OpenAI GPT-5.x Models](./openai-models.md).
 

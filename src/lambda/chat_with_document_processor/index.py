@@ -818,6 +818,16 @@ def _load_full_text(
     return content_str
 
 
+#: How ``ConfigurationReader.get_config`` words a profile that does not exist (a
+#: document processed under a profile deleted since). Every other read failure is
+#: reported as an unexpected error.
+_PROFILE_NOT_FOUND_PREFIX = "Configuration not found for version"
+
+
+class ChatProfileNotFound(Exception):
+    """The document's configuration profile no longer exists."""
+
+
 def _resolve_chat_settings(config_version: str | None):
     """Load ``chat.*`` settings from the document's config version.
 
@@ -841,6 +851,18 @@ def _resolve_chat_settings(config_version: str | None):
             as_model=False,
             version=config_version,
         )
+    except ValueError as e:
+        if str(e).startswith(_PROFILE_NOT_FOUND_PREFIX):
+            logger.warning(
+                "Configuration profile %s no longer exists; refusing the turn",
+                config_version,
+            )
+            raise ChatProfileNotFound(config_version) from e
+        logger.error(
+            "Failed to load config version=%s via idp_common; refusing the turn",
+            config_version,
+        )
+        raise
     except Exception:
         logger.error(
             "Failed to load config version=%s via idp_common; refusing the turn",
@@ -1364,7 +1386,22 @@ def handler(event, context):  # noqa: ANN001
             return {"ok": False, "reason": "scope_denied"}
 
         # --- 3. Resolve chat settings ---------------------------------------
-        chat_settings = _resolve_chat_settings(config_version)
+        try:
+            chat_settings = _resolve_chat_settings(config_version)
+        except ChatProfileNotFound:
+            message = (
+                f'This document\'s configuration profile "{config_version}" no '
+                "longer exists, so there are no chat settings to answer with."
+            )
+            _emit(
+                session_id=session_id,
+                method="assistant_error",
+                status="ERROR",
+                content=message,
+                is_processing=False,
+            )
+            _persist_chat_messages(session_id, prompt, message)
+            return {"ok": False, "reason": "profile_not_found"}
         if not chat_settings.get("enabled", True):
             # chat.enabled false: the profile turns chat off. The UI hides the
             # panel for such a document; this refuses a turn that arrives anyway.
