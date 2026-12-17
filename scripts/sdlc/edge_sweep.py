@@ -83,8 +83,8 @@ Under ``--artifact-dir``: ``report.md`` (every edge's result and findings),
 ``summary.json``, ``plan.json`` and ``state.json`` (what the next night reads: the
 covered head and the per-edge memory). Each review, and each carried one again, goes
 through ``ai_mr_review.publishable_review`` before it is written, so a review holding
-a credential shape, an internal hostname or image markup is replaced by a notice
-naming what it held.
+a credential shape or an internal hostname is replaced by a notice naming what it
+held, and image or embedded-resource markup is broken so that it cannot render.
 
 Bounds
 ------
@@ -689,9 +689,9 @@ def kept_text(
     """The review as it may be kept, and why it was withheld if it was.
 
     ``ai_mr_review.publishable_review`` decides: a review holding a credential or
-    token shape, an internal hostname or identifier, or image markup is replaced
-    whole by :data:`WITHHELD_NOTE`; any other is kept with account ids and
-    addresses redacted.
+    token shape or an internal hostname or identifier is replaced whole by
+    :data:`WITHHELD_NOTE`; any other is kept with account ids and addresses
+    redacted and image or embedded-resource markup broken so it cannot render.
     """
     kept, refusals = review.publishable_review(text.strip(), "", environ)
     if refusals:
