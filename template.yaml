@@ -682,8 +682,8 @@ Parameters:
       repository the stack creates and fills itself.
     AllowedPattern: "^(|[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*)$"
     ConstraintDescription: >-
-      Must be empty or an ECR repository URI without a tag or digest, such as
-      123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images
+      Must be empty or an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
 
   EnableECRImageScanning:
     Type: String
