@@ -7,7 +7,12 @@
 # the source zip. Build context is the REPO ROOT (the zip root), so all COPY
 # paths below are repo-relative.
 
-FROM public.ecr.aws/lambda/python:3.12 AS builder
+# The base image is a build argument so a build that may pull only from a private
+# registry mirror can pass its own reference (issue #2582). Pass it only with a
+# value: an empty `--build-arg BASE_IMAGE=` would replace this default with nothing.
+ARG BASE_IMAGE=public.ecr.aws/lambda/python:3.12
+
+FROM ${BASE_IMAGE} AS builder
 
 # Install build dependencies
 RUN dnf install -y gcc gcc-c++ make && dnf clean all
@@ -46,7 +51,7 @@ RUN for attempt in 1 2 3; do \
     done
 
 # --- Final stage ---
-FROM public.ecr.aws/lambda/python:3.12
+FROM ${BASE_IMAGE}
 
 # Copy installed packages from builder
 COPY --from=builder /opt/python ${LAMBDA_TASK_ROOT}/../opt/python

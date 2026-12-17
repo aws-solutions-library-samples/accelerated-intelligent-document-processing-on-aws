@@ -9,7 +9,11 @@
 # because WeasyPrint's native stack (Pango, cairo, GDK-Pixbuf, HarfBuzz,
 # fontconfig, fonts) and OpenCV install cleanly there. The Python base is
 # pulled from the ECR Public mirror to avoid Docker Hub rate limits in CodeBuild.
-FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.12-slim-bookworm
+# BASE_IMAGE lets a build that may pull only from a private registry mirror pass
+# its own reference (issue #2582). Pass it only with a value: an empty
+# `--build-arg BASE_IMAGE=` would replace this default with nothing.
+ARG BASE_IMAGE=public.ecr.aws/docker/library/python:3.12-slim-bookworm
+FROM --platform=linux/arm64 ${BASE_IMAGE}
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
