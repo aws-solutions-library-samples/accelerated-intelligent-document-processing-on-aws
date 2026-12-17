@@ -743,3 +743,17 @@ def test_workflows_stack_is_removed_and_defaults_off():
     """WORKFLOWSSTACK reads the removed APIRESOLVERSTACK's output, so headless drops it."""
     t = HeadlessTemplateTransformer()
     assert "WORKFLOWSSTACK" in t.all_resources_to_remove
+
+
+def test_headless_drops_the_key_policys_cloudfront_statement():
+    """On the real template: the headless stack keeps its KMS key but has no
+    CloudFront distribution, so the key policy grants CloudFront nothing."""
+    template = _load_real_template_plain()
+    key = template["Resources"]["CustomerManagedEncryptionKey"]
+    assert "cloudfront." in json.dumps(key["Properties"]["KeyPolicy"]), (
+        "the source key policy no longer grants CloudFront; this test reads nothing"
+    )
+    result = HeadlessTemplateTransformer().apply_transforms(template)
+    kept = result["Resources"].get("CustomerManagedEncryptionKey")
+    assert kept is not None
+    assert "cloudfront." not in json.dumps(kept["Properties"]["KeyPolicy"])

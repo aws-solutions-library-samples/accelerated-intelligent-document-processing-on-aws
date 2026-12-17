@@ -126,9 +126,15 @@ not exist until the stack creates it; the web UI bucket's own bucket policy is w
 limits reads to the stack's distribution. Once the stack exists you can narrow the
 condition to `StringEquals` on the distribution's ARN, which is
 `arn:aws:cloudfront::111122223333:distribution/<id>`, with the id of the
-distribution whose domain name is in the stack's web UI URL output. With
+distribution whose domain name is in the stack's web UI URL output. The key the
+stack creates when you supply none carries the same statement, scoped the same
+way, and cannot be narrowed: the distribution's origin is the web UI bucket, which
+is encrypted with that key, so naming the distribution in the key's policy would
+make the key wait for the distribution and the distribution for the key. With
 `WebUIHosting` set to `APIGateway` the statement is not needed: the role API
-Gateway reads the bucket with is granted `kms:Decrypt` through IAM.
+Gateway reads the bucket with is granted `kms:Decrypt` through IAM. A headless
+deployment has no web UI, and its template's key policy has no CloudFront
+statement.
 
 A custom resource, `CustomerManagedKmsKeyCloudFrontGrantCheck`, reads your key
 policy once the distribution exists and, if no statement lets the distribution
