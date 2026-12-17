@@ -102,10 +102,11 @@ def read_requirements(source_dir: Path, function_dir: str) -> RequirementSet:
             )
             first[leaf] = FirstParty(f"lib/{leaf}", packages[leaf], merged)
             continue
-        if " @ " in line and "file:" in line:
+        if " @ " in line or "://" in line:
             raise RequirementsError(
-                f"{where}:{number}: {line!r} names a local file; name a lib/ package "
-                "by its path instead"
+                f"{where}:{number}: {line!r} is a direct reference (a URL or a "
+                "file); an image's third-party requirements resolve from the "
+                "configured index only, and a lib/ package is named by its path"
             )
         third.append(line)
     return RequirementSet(tuple(third), tuple(first[k] for k in sorted(first)))

@@ -185,6 +185,10 @@ def maven_run(argv):
         v.split(":", 1)[0] for v in options(argv, "-v") if v.split(":", 1)[1] == "/src"
     )
     pom = open(os.path.join(module, "pom.xml"), "rb").read()
+    with open(os.environ["IMAGES_STUB_LOG"] + ".maven-files", "w") as listing:
+        for base, _, files in os.walk(module):
+            for name in files:
+                listing.write(os.path.relpath(os.path.join(base, name), module) + "\n")
     target = os.path.join(module, "target")
     os.makedirs(target, exist_ok=True)
     for name in ("dmn-engine-0.1.0.jar", "original-dmn-engine-0.1.0.jar"):
@@ -246,6 +250,9 @@ def uv(argv):
         for line in open(source).read().splitlines():
             if "@ file:" in line:
                 lines += [line + " \\", "    --hash=sha256:" + "0" * 64]
+                pin = "pydantic==1.0 \\"
+                if pin not in lines:
+                    lines += [pin, "    --hash=sha256:" + "1" * 64]
             elif line.strip():
                 name = _dist_name(line)
                 lines += [
@@ -256,7 +263,11 @@ def uv(argv):
         return
     if argv[:2] == ["pip", "install"]:
         target = option(argv, "--target")
-        os.makedirs(target, exist_ok=True)
+        os.makedirs(os.path.join(target, "bin"), exist_ok=True)
+        with open(os.path.join(target, "bin", "tool"), "w") as script:
+            script.write(f"#!{sys.executable}\nimport sys\n")
+        with open(os.path.join(target, ".lock"), "w") as uv_lock:
+            uv_lock.write("")
         lock = maybe_option(argv, "-r")
         if lock:
             for line in open(lock).read().splitlines():

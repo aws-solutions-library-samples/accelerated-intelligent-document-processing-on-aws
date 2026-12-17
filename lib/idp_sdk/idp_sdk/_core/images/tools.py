@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -41,6 +42,20 @@ BUILD_ENVIRONMENT = {
 }
 
 
+#: Ambient uv variables kept: where uv caches wheels and installs Pythons, which
+#: change no output.
+KEPT_TOOL_VARIABLES = frozenset(
+    {"UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_INSTALL_MIRROR", "UV_TOOL_DIR"}
+)
+
+_USERINFO = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*://)[^/@\s]+@", re.IGNORECASE)
+
+
+def redact(text: str) -> str:
+    """``text`` with the ``user:password@`` of every URL replaced by ``***@``."""
+    return _USERINFO.sub(r"\g<scheme>***@", text)
+
+
 @dataclass
 class Runner:
     """Runs a command with the build environment and records it in ``log``."""
@@ -50,7 +65,18 @@ class Runner:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def env(self) -> dict[str, str]:
-        merged = dict(os.environ)
+        """This process's environment without ambient uv and pip settings, plus ours.
+
+        A ``UV_PRERELEASE`` or ``PIP_INDEX_URL`` left in the caller's environment would
+        change a resolution without changing its cache key, so every ``UV_*`` and
+        ``PIP_*`` variable is dropped (except where uv keeps its caches and Pythons)
+        and only the values the build settled on (``environment``) are passed.
+        """
+        merged = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("UV_", "PIP_")) or k in KEPT_TOOL_VARIABLES
+        }
         merged.update(self.environment)
         merged.update(BUILD_ENVIRONMENT)
         return merged
@@ -78,9 +104,11 @@ class Runner:
             raise BuildError(f"{what}: timed out after {timeout:.0f} s") from None
         if self.log_path:
             with self._lock, open(self.log_path, "a", encoding="utf-8") as log:
-                log.write(f"$ {' '.join(command)}\n{result.stdout}{result.stderr}\n")
+                log.write(
+                    redact(f"$ {' '.join(command)}\n{result.stdout}{result.stderr}\n")
+                )
         if check and result.returncode != 0:
-            tail = (result.stderr or result.stdout).strip()[-2000:]
+            tail = redact((result.stderr or result.stdout).strip())[-2000:]
             raise BuildError(f"{what} failed (exit {result.returncode}): {tail}")
         return result
 

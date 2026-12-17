@@ -837,7 +837,7 @@ STDERR:
                     log=self.log_verbose,
                 ),
             )
-        except (BuildError, SettingsError) as e:
+        except (BuildError, SettingsError, ValueError) as e:
             raise Exception(f"Container image build failed: {e}") from None
         self.image_build_report = report
         self.console.print(

@@ -654,16 +654,21 @@ dmn_engine_checks:
     - make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$CI_PROJECT_DIR/.cache/m2"
 
 # Docker for the jobs that build container images: a docker-in-docker service the
-# job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://docker:2375 and
-# DOCKER_TLS_CERTDIR="" set by each job. The service runs privileged, which the
-# runner must allow. Plain TCP (TLS off) because the service and the job share the
-# pod and nothing outside it can reach the port. The bind mounts the image build's
-# Maven stage makes are resolved by the service's daemon, so they need the job's
-# build directory to be visible to the service as well.
+# job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
+# each job. The service runs privileged, which the runner must allow. The daemon
+# listens on the loopback interface only: on the Kubernetes executor the job and
+# its services share the pod's network namespace, so the job reaches it there,
+# while the pod's own address (which other pods can route to) has no listener. TLS
+# is off for that reason, set on the service itself because a job's script cannot
+# reach a service's environment. The bind mounts the image build's Maven stage
+# makes are resolved by the service's daemon, so they need the job's build
+# directory to be visible to the service as well.
 .docker_in_docker_service: &docker_in_docker_service
   - name: public.ecr.aws/docker/library/docker:27.5-dind
     alias: docker
-    command: ["--tls=false"]
+    command: ["--host=tcp://127.0.0.1:2375", "--tls=false"]
+    variables:
+      DOCKER_TLS_CERTDIR: ""
 
 # The publish-time image build with real tools (`make images-smoke`): one arm64
 # image per recipe, built twice into different directories with the second build's
@@ -686,8 +691,7 @@ images_smoke:
   tags:
     - arch:amd64
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
+    DOCKER_HOST: tcp://127.0.0.1:2375
     IMAGES_SMOKE_REQUIRE_DOCKER: "1"
   before_script:
     - apk add --no-cache python3 py3-pip make git bash
@@ -1561,7 +1565,7 @@ govcloud_deploy:
   # replace the anchor's whole map.
   services: *docker_in_docker_service
   script:
-    - export DOCKER_HOST=tcp://docker:2375 DOCKER_TLS_CERTDIR=""
+    - export DOCKER_HOST=tcp://127.0.0.1:2375
     - apt-get install -y zip docker.io
     # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
     # on the matching Python runtime to resolve Lambda dependencies.

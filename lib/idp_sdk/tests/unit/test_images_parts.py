@@ -243,7 +243,12 @@ def test_a_first_party_path_at_any_depth_is_named_by_its_lib_directory(checkout,
         ("--extra-index-url https://x", "is an option"),
         ("-e ../../lib/idp_common_pkg", "is an option"),
         ("../../vendor/thing", "something other than a package under lib/"),
-        ("thing @ file:///tmp/thing.whl", "names a local file"),
+        ("thing @ file:///tmp/thing.whl", "is a direct reference"),
+        (
+            "requests @ https://example.invalid/requests-2.0-py3-none-any.whl",
+            "is a direct reference",
+        ),
+        ("git+https://example.invalid/repo.git", "is a direct reference"),
     ],
 )
 def test_options_includes_and_other_paths_are_refused(checkout, line, message):

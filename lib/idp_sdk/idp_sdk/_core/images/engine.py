@@ -291,7 +291,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
                     req, wheels, options.settings, cache, runner
                 )
                 deps = None
-                if req.third_party:
+                if python_build.lock_pins(lock):
                     deps = python_build.install_dependencies(
                         lock,
                         options.settings,
@@ -438,6 +438,9 @@ def _build_image(
         buildkit_version,
         SOURCE_DATE_EPOCH,
         PLATFORM,
+        python_build.INSTALL_RECIPE_VERSION,
+        python_build.BYTECODE_SHARES,
+        java_build.JAVA_RECIPE_VERSION,
         sorted(inputs, key=repr),
     )
     index_path = cache / "images" / f"{image_key}.json"

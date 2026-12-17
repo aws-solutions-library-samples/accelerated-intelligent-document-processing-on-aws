@@ -388,8 +388,9 @@ Lambda Web Adapter recipe, and the DMN engine on the java recipe), all for
 second time with BuildKit's cache and the build's own caches bypassed, and fails
 unless:
 
-- the two `images.json` files are byte-identical, so every image digest is a
-  function of the source alone;
+- the two `images.json` files are byte-identical, so the digests depend on the
+  build's inputs (the source, the resolved pins, the pinned base images and the
+  tool versions) and not on where or when the build ran;
 - every `.py` under `/var/task` in every Python image has a CPython 3.12 `.pyc` in
   unchecked-hash mode, which is what spares a cold start from compiling every module
   it imports;

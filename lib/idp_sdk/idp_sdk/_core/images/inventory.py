@@ -21,6 +21,7 @@ of a feature stack, which has a repository of its own, is keyed
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from types import ModuleType
@@ -51,11 +52,32 @@ def image_key(scope: str, key: str) -> str:
     return f"{PurePosixPath(scope).parent.name}/{key}"
 
 
+def _templates(module: ModuleType, root: Path) -> list[str]:
+    """The inventory's template universe, also outside a git checkout.
+
+    The inventory lists the feature templates with git ls-files. A source tree
+    with no .git (an archive, or a CI source artifact) has no such answer, so
+    there every feature-platform/*/template.yaml present is read instead; the
+    root stack's closure needs no git either way.
+    """
+    try:
+        return list(module.inventory_templates(root))
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    templates = list(module.root_stack_templates(root))
+    for path in sorted(root.glob(module.FEATURE_TEMPLATE_GLOB)):
+        relative = path.relative_to(root).as_posix()
+        if relative not in templates:
+            templates.append(relative)
+    return templates
+
+
 def specs_from_inventory(source_dir: Path) -> list[ImageSpec]:
     """One :class:`ImageSpec` per digest-form image in the checkout's templates."""
     module = load_inventory_module(source_dir)
+    root = Path(source_dir).resolve()
     try:
-        inventory = module.build_inventory(Path(source_dir).resolve())
+        inventory = module.build_inventory(root, _templates(module, root))
     except module.InventoryError as error:
         raise BuildError(f"image inventory: {error}") from None
     commands: dict[tuple[str, str], set] = {}

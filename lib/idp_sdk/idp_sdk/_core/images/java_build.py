@@ -21,7 +21,7 @@ import shutil
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .python_build import code_files
+from .python_build import source_files
 from .settings import ImageRef
 from .tools import (
     BuildError,
@@ -98,12 +98,14 @@ def build_jar(
     runner: Runner,
 ) -> tuple[Path, str]:
     """``(directory holding lib/<jar>, source hash)``, cached on the module's content."""
-    files = [
-        f for f in code_files(source_dir, module_dir) if not f.startswith("target/")
-    ]
+    root = Path(source_dir) / module_dir
+    if not root.is_dir():
+        raise BuildError(f"the java image source {module_dir} is not a directory")
+    # Every file of the module, tests included (Maven runs them), but not a
+    # previous build's output.
+    files = [f for f in source_files(root) if not f.startswith("target/")]
     if "pom.xml" not in files:
         raise BuildError(f"the java image source {module_dir} has no pom.xml")
-    root = Path(source_dir) / module_dir
     content = tree_hash(root, files)
     key = key_of("jar", JAVA_RECIPE_VERSION, content, maven.digest, mirror_url or "")
     with key_lock(key):

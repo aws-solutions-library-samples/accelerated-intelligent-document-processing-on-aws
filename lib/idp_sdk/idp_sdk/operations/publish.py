@@ -262,8 +262,9 @@ class PublishOperation:
                 ``images/base-images.lock.json`` (defaults ``IDP_LAMBDA_PYTHON_BASE_IMAGE``,
                 ``IDP_LAMBDA_JAVA_BASE_IMAGE``, ``IDP_MAVEN_IMAGE``,
                 ``IDP_LAMBDA_ADAPTER_IMAGE``, ``BUILDKIT_IMAGE``). Give
-                ``<ref>@sha256:<digest>``; a reference without a digest is pinned
-                by asking the registry.
+                ``<ref>@sha256:<digest>``; a base, Maven or adapter image without
+                a digest is pinned by asking the registry, and a BuildKit image
+                without one is used as given.
             registry_mirrors: ``PREFIX=REPLACEMENT`` rewrites applied to every
                 image reference above, keeping its digest (default
                 ``IDP_REGISTRY_MIRRORS``, comma-separated).

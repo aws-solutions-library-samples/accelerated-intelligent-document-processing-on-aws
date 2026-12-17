@@ -24,7 +24,9 @@ It builds them into ``.aws-sam/images-smoke/a`` and then, with every cache bypas
    compiles every imported module on every cold start);
 3. no file under either build directory belongs to another user (the Maven stage
    runs as the host user; run as root it leaves files the publisher cannot delete);
-4. ``images.json`` holds no path of this machine.
+4. neither ``images.json`` nor any file of a layer the build added holds a path of
+   this machine (the checkout, the build directory, the interpreter);
+5. every pin of every Python image's lock is installed in that image.
 
 Docker is required. Without a reachable daemon the run prints ``SKIPPED`` and exits
 0, unless ``IMAGES_SMOKE_REQUIRE_DOCKER=1`` (both CIs set it), in which case it
@@ -112,6 +114,48 @@ def build(name: str, no_cache: bool):
     return report
 
 
+def layer_findings(store_dir: Path, records: list) -> list[str]:
+    """What the image layers hold that they must not, and what they miss.
+
+    Every file of every layer this build added is read: none may hold a path of this
+    machine (the checkout, the build directory or this interpreter). And every pin of
+    a Python image's lock must be installed in it, as ``<name>-<version>.dist-info``.
+    """
+    import gzip
+    import tarfile
+
+    host = [str(REPO_ROOT).encode(), str(WORK).encode(), sys.executable.encode()]
+    found: list[str] = []
+    blob_dir = store_dir / "blobs" / "sha256"
+    for record in records:
+        names: set[str] = set()
+        for layer in record["layers"]:
+            path = blob_dir / layer["digest"].split(":", 1)[1]
+            with gzip.open(path) as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
+                for member in tar:
+                    names.add(member.name.lstrip("./"))
+                    if not member.isfile() or not member.name.lstrip("./").startswith(
+                        "var/task/"
+                    ):
+                        continue
+                    handle = tar.extractfile(member)
+                    data = handle.read() if handle else b""
+                    for marker in host:
+                        if marker in data:
+                            found.append(
+                                f"{record['key']}: {member.name} holds {marker.decode()}"
+                            )
+        for pin in (record.get("lock") or {}).get("pins", []):
+            name, _, version = pin.partition("==")
+            normalized = name.replace("-", "_").lower()
+            if not any(
+                n.lower().startswith(f"var/task/{normalized}-{version}.dist-info/")
+                for n in names
+            ):
+                found.append(f"{record['key']}: {pin} is in the lock but not installed")
+    return found
+
+
 def foreign_files(root: Path) -> list[str]:
     uid = os.getuid()
     return [str(p) for p in root.rglob("*") if p.lstat().st_uid != uid]
@@ -153,12 +197,15 @@ def main() -> int:
             f"expected 3 Python images to check, found {len(python_images)}"
         )
     foreign = foreign_files(WORK)
+    if os.getuid() == 0:
+        print("note: running as root, so the foreign-owner check cannot fail here")
     if foreign:
         failures.append(
             f"{len(foreign)} files belong to another user, e.g. {foreign[0]}"
         )
     if str(REPO_ROOT) in one.decode() or str(WORK) in one.decode():
         failures.append("images.json holds a path of this machine")
+    failures += layer_findings(WORK / "a" / "oci", first.records)
 
     for record in first.records:
         print(f"  {record['key']}: {record['digest']} ({len(record['layers'])} layers)")

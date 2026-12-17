@@ -42,12 +42,22 @@ SAM builds, and the container image build.
 | `--registry-mirror PREFIX=REPLACEMENT` (repeatable) | `IDP_REGISTRY_MIRRORS` (comma-separated) | rewrites any image reference above that starts with `PREFIX` |
 
 The pins are in `images/base-images.lock.json`, each a reference and a `sha256` digest.
-An image setting is best given as `<ref>@sha256:<digest>`; one without a digest is
-pinned when the build starts by asking the registry for its digest. A registry mirror
-rewrites the reference and keeps the digest, so the build pulls exactly the pinned
-bytes from the mirror. The build's cache keys use the digest and never the
-reference, so an image built through a mirror is byte-identical to the same image
-built without one, and a mirror change alone rebuilds nothing.
+An image setting is best given as `<ref>@sha256:<digest>`. A base, Maven or adapter
+image given without a digest is pinned when the build starts by asking the registry
+for its digest; a BuildKit image given without one is used as given, because it
+runs the build rather than entering an image. A registry mirror rewrites the
+reference and keeps the digest, so the build pulls exactly the pinned bytes from the
+mirror. The image cache keys use the digest and never the reference, so an image
+built through a registry mirror is byte-identical to the same image built without
+one, and changing only a registry mirror rebuilds nothing.
+
+The Python index and the Maven mirror are different: each is part of the key of
+what it resolves (a Python lock, the DMN engine's jar), because another index could
+resolve another version. Changing one re-resolves, and gives the same images only if
+the new index serves the same packages. A requirement set is otherwise resolved once
+per publishing host and reused until its requirements file, the first-party code or
+the index changes, or until `idp-cli publish --clean-build`; every pin an image was
+built from is listed in its `images.json` record (`lock.pins`).
 
 One image is pulled from Docker Hub by default, the BuildKit daemon of the
 `idp-publish` builder (`docker.io/moby/buildkit`); the others are on Amazon ECR

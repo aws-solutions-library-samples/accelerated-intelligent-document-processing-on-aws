@@ -145,6 +145,14 @@ def build_wheel(
         if len(cached) == 1:
             return cached[0], wheel_content_hash(cached[0])
         staging = fresh_dir(out / f".{key}")
+        # Built from a copy of the package's files, never in place: setuptools writes
+        # build/ and *.egg-info into the source tree, and a stale build/lib carries a
+        # deleted module into the next wheel.
+        copy = staging / "source"
+        for name in source_files(root):
+            target = copy / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, target)
         runner.run(
             [
                 "uv",
@@ -152,12 +160,12 @@ def build_wheel(
                 "--wheel",
                 "--no-config",
                 "--out-dir",
-                str(staging),
-                str(root),
+                str(staging / "dist"),
+                str(copy),
             ],
             f"building the {directory} wheel",
         )
-        wheels = sorted(staging.glob("*.whl"))
+        wheels = sorted((staging / "dist").glob("*.whl"))
         if len(wheels) != 1:
             raise BuildError(
                 f"building {directory} produced {len(wheels)} wheels, not 1"
@@ -364,6 +372,8 @@ def _install(
             what,
         )
         target.mkdir(exist_ok=True)
+        (target / ".lock").unlink(missing_ok=True)  # uv's own lock file
+        rewrite_shebangs(target)
         for pycache in list(target.rglob("__pycache__")):
             shutil.rmtree(pycache)
         compile_bytecode(target, compiler, runner, jobs)
@@ -371,6 +381,47 @@ def _install(
         publish_dir(target, final)
         shutil.rmtree(staging)
         return final
+
+
+#: The interpreter of the Lambda python3.12 base image.
+RUNTIME_INTERPRETER = "/var/lang/bin/python3.12"
+
+
+def rewrite_shebangs(target: Path) -> int:
+    """Point every console script ``uv`` wrote at the runtime's interpreter.
+
+    ``uv pip install --target`` writes ``bin/`` scripts whose first line is the
+    interpreter that ran the install, which is a path on the publishing host. Left
+    alone, it would put that path into a published image and make the image's digest
+    depend on where the checkout lives. Returns how many scripts were rewritten.
+    """
+    rewritten = 0
+    bin_dir = target / "bin"
+    if not bin_dir.is_dir():
+        return 0
+    for script in sorted(
+        p for p in bin_dir.iterdir() if p.is_file() and not p.is_symlink()
+    ):
+        data = script.read_bytes()
+        if not data.startswith(b"#!"):
+            continue
+        first, sep, rest = data.partition(b"\n")
+        if b"python" not in first:
+            continue
+        script.write_bytes(f"#!{RUNTIME_INTERPRETER}".encode() + sep + rest)
+        rewritten += 1
+    return rewritten
+
+
+def lock_pins(lock: Lock | None) -> list[str]:
+    """The ``name==version`` pins of a lock, in its order."""
+    if lock is None:
+        return []
+    return [
+        line.split(" ", 1)[0].rstrip("\\").strip()
+        for line in lock.path.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith((" ", "#"))
+    ]
 
 
 def install_dependencies(
@@ -489,6 +540,11 @@ def stage_code(
 ) -> tuple[Path, str]:
     """Copy a function's code layer into the cache and compile it; ``(dir, hash)``."""
     files = code_files(source_dir, function_dir)
+    if not files:
+        raise BuildError(
+            f"the image source {function_dir} has no files to ship; if it holds files, "
+            "git reports them as ignored, and an ignored file is never put in an image"
+        )
     root = Path(source_dir) / function_dir
     content = tree_hash(root, files)
     key = key_of(
@@ -515,13 +571,15 @@ def stage_code(
 
 
 def lock_summary(lock: Lock) -> dict[str, object]:
-    """What ``images.json`` records about an image's dependencies."""
-    pins = [
-        line.split(" ", 1)[0]
-        for line in lock.path.read_text(encoding="utf-8").splitlines()
-        if line and not line.startswith((" ", "#"))
-    ]
-    return {"sha256": lock.sha256, "packages": len(pins)}
+    """What ``images.json`` records about an image's dependencies: every pin."""
+    return {
+        "sha256": lock.sha256,
+        "pins": lock_pins(lock),
+        "firstParty": [
+            f"{p.distribution}[{','.join(p.extras)}]" if p.extras else p.distribution
+            for p in lock.first_party
+        ],
+    }
 
 
 def dump(path: Path, data: object) -> None:

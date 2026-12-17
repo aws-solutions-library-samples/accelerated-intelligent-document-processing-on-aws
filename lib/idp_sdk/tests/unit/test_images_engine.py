@@ -100,9 +100,14 @@ def source(tmp_path):
     (chat / "run.sh").write_text("#!/bin/sh\nexec true\n")
     (chat / "requirements.txt").write_text("fastapi\n")
     dmn = root / "functions" / "dmn"
-    (dmn / "src").mkdir(parents=True)
+    (dmn / "src" / "test").mkdir(parents=True)
     (dmn / "pom.xml").write_text("<project/>\n")
     (dmn / "src" / "Handler.java").write_text("class Handler {}\n")
+    (dmn / "src" / "test" / "HandlerTest.java").write_text("class HandlerTest {}\n")
+    only = root / "functions" / "only-first-party"
+    only.mkdir()
+    (only / "index.py").write_text("X = 1\n")
+    (only / "requirements.txt").write_text("../../lib/idp_common_pkg[core]\n")
     return root
 
 
@@ -177,7 +182,7 @@ def test_the_first_party_layer_is_shared_and_built_from_the_checkout(
     report = _build(source, tmp_path, "one")
 
     wheels = tools("uv", ["build"])
-    assert len(wheels) == 1 and wheels[0]["argv"][-1].endswith("lib/idp_common_pkg")
+    assert len(wheels) == 1 and wheels[0]["argv"][-1].endswith("/source")
     compiled = tools("uv", ["pip", "compile"])
     assert len(compiled) == 2  # fn-a and chat; fn-b and dmn have no requirements
     records = {r["key"]: r for r in report.records}
@@ -386,6 +391,104 @@ def test_the_layout_holds_only_the_current_images_blobs(tools, source, tmp_path)
         wanted.update(store.manifest(record["digest"]).blobs())
     present = {f"sha256:{p.name}" for p in store.blob_dir.iterdir()}
     assert present == wanted and report.pruned_blobs > 0
+
+
+def test_a_first_party_only_requirements_file_still_gets_its_dependencies(
+    tools, source, tmp_path
+):
+    """idp_common's own dependencies are in the lock, so they are installed."""
+    spec = ImageSpec("only", "python", "functions/only-first-party")
+    report = _build(source, tmp_path, "one", specs=[spec])
+    from idp_sdk._core.images.store import task_files
+
+    (record,) = report.records
+    files = task_files(Store(tmp_path / "one" / "oci"), record["digest"])
+    assert "var/task/pydantic/__init__.py" in files
+    assert len(record["layers"]) == 4  # base, idp_common, deps, code
+    assert "pydantic==1.0" in record["lock"]["pins"]
+
+
+def test_console_scripts_name_the_runtime_interpreter_not_this_host(
+    tools, source, tmp_path
+):
+    report = _build(source, tmp_path, "one")
+    store = Store(tmp_path / "one" / "oci")
+    record = next(r for r in report.records if r["key"] == "fn-a")
+    import gzip
+    import tarfile
+
+    for digest, _ in store.manifest(record["digest"]).layers:
+        with (
+            gzip.open(store.blob_path(digest)) as raw,
+            tarfile.open(fileobj=raw) as layer,
+        ):
+            for member in layer.getmembers():
+                if member.isfile():
+                    data = layer.extractfile(member).read()
+                    assert sys.executable.encode() not in data, member.name
+                    assert str(tmp_path).encode() not in data, member.name
+                    if member.name.endswith("bin/tool"):
+                        assert data.startswith(b"#!/var/lang/bin/python3.12\n")
+                    assert not member.name.endswith("/.lock"), member.name
+
+
+def test_maven_gets_the_module_with_its_tests(tools, source, tmp_path):
+    _build(source, tmp_path, "one", specs=[SPECS[3]])
+    listed = Path(os.environ["IMAGES_STUB_LOG"] + ".maven-files").read_text().split()
+    assert "src/test/HandlerTest.java" in listed and "pom.xml" in listed
+
+
+def test_the_wheel_is_built_from_a_copy_not_in_the_checkout(tools, source, tmp_path):
+    _build(source, tmp_path, "one", specs=[SPECS[0]])
+    (build,) = tools("uv", ["build"])
+    assert not build["argv"][-1].startswith(str(source))
+    assert not (source / "lib" / "idp_common_pkg" / "build").exists()
+
+
+def test_the_image_key_moves_with_the_install_recipe(
+    tools, source, tmp_path, monkeypatch
+):
+    _build(source, tmp_path, "one", specs=[SPECS[1]])
+    monkeypatch.setattr(python_build, "INSTALL_RECIPE_VERSION", 999)
+    again = _build(source, tmp_path, "one", specs=[SPECS[1]])
+    assert again.built == ["fn-b"]
+
+
+def test_an_empty_code_layer_is_refused(tools, source, tmp_path):
+    (source / "functions" / "empty").mkdir()
+    with pytest.raises(BuildError, match="no files to ship"):
+        _build(
+            source, tmp_path, "one", specs=[ImageSpec("e", "python", "functions/empty")]
+        )
+
+
+def test_credentials_in_an_index_url_never_reach_the_log_or_an_error(
+    tools, source, tmp_path, monkeypatch
+):
+    settings = MirrorSettings.from_sources(
+        {"python_index_url": "https://user:s3cret-token@pypi.example.com/simple"},
+        environ={},
+    )
+    _build(source, tmp_path, "one", settings=settings, specs=[SPECS[0]])
+    log = (tmp_path / "one" / "work" / "build.log").read_text()
+    assert "s3cret-token" not in log and "https://***@pypi.example.com/simple" in log
+    monkeypatch.setenv("IMAGES_STUB_FAIL_BUILD", "1")
+    with pytest.raises(BuildError) as caught:
+        _build(source, tmp_path, "two", settings=settings, specs=[SPECS[1]])
+    assert "s3cret-token" not in str(caught.value)
+
+
+def test_ambient_uv_and_pip_settings_do_not_reach_the_tools(
+    tools, source, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("UV_PRERELEASE", "allow")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://ambient.example.com/simple")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    from idp_sdk._core.images.tools import Runner
+
+    env = Runner().env()
+    assert "UV_PRERELEASE" not in env and "PIP_INDEX_URL" not in env
+    assert env["UV_CACHE_DIR"] == str(tmp_path / "uv-cache")
 
 
 def test_a_failed_build_names_the_image(tools, source, tmp_path, monkeypatch):
