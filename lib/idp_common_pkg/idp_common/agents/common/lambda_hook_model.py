@@ -90,6 +90,25 @@ class LambdaHookConverseClient:
         self.metering: Dict[str, Dict[str, Any]] = {}
 
     def converse(self, **request: Any) -> Dict[str, Any]:
+        # The pre-call half of the agent deadline guard (#2544), which wraps only
+        # Bedrock's converse_stream: a turn is not begun inside the reserve kept
+        # for returning an error. Unlike a stream, a hook's reply cannot be cut
+        # off part-way, so a turn begun before the reserve runs to its end.
+        from idp_common.extraction.agent_deadline import (
+            AgentDeadlineExceeded,
+            _remaining_seconds,
+        )
+        from idp_common.lambda_deadline import DEADLINE_RESERVE_SECONDS
+
+        remaining = _remaining_seconds()
+        if remaining is not None and remaining < DEADLINE_RESERVE_SECONDS:
+            raise AgentDeadlineExceeded(
+                "LambdaHook agent turn not started: "
+                f"{max(0.0, remaining):.0f}s of this Lambda invocation remain, which "
+                f"is inside the {DEADLINE_RESERVE_SECONDS:.0f}s reserve kept for "
+                "returning an error. Step Functions retries the step in a new "
+                "invocation."
+            )
         response, metering = self._bedrock.invoke_lambda_hook_converse(
             self.lambda_arn,
             request,
@@ -155,7 +174,10 @@ class LambdaHookModel(BedrockModel):
             model_config.pop(ignored, None)
         model_config.pop("model_id", None)
         self.config = BedrockModel.BedrockConfig(
-            model_id=LAMBDA_HOOK_MODEL_ID, include_tool_result_status="auto"
+            # A toolResult's status is sent: the protocol carries the turns
+            # unchanged, and Strands' "auto" keeps it only for a Claude model id.
+            model_id=LAMBDA_HOOK_MODEL_ID,
+            include_tool_result_status=True,
         )
         self.update_config(**model_config, streaming=False)
         self.client = LambdaHookConverseClient(

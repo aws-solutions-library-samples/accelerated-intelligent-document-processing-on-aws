@@ -61,6 +61,9 @@ def inline_s3_references(content):
         if "toolResult" in block:
             tool_result = dict(block["toolResult"])
             tool_result["content"] = inline_s3_references(tool_result.get("content"))
+            # Bedrock accepts a toolResult status for Claude models only.
+            if "anthropic.claude" not in TARGET_MODEL_ID:
+                tool_result.pop("status", None)
             result.append({"toolResult": tool_result})
             continue
         kind = (

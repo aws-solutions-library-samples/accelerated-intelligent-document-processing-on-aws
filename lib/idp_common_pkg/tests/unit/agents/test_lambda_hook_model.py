@@ -324,3 +324,99 @@ def test_the_model_never_streams_and_reports_its_hook():
         model.count_tokens([{"role": "user", "content": [{"text": "hi"}]}])
     )
     assert count > 0
+
+
+def test_a_turn_is_not_started_inside_the_deadline_reserve(runtime_trap):
+    """The pre-call half of the agent deadline guard applies to a hook turn."""
+    import time
+
+    from idp_common import lambda_deadline
+    from idp_common.extraction.agent_deadline import AgentDeadlineExceeded
+
+    hook = _ScriptedHook([lambda p: _v2([{"text": "x"}], "end_turn")])
+    model = _model(hook)
+    lambda_deadline.set_lambda_deadline_epoch(time.time() + 5)
+    try:
+        with pytest.raises(AgentDeadlineExceeded, match="turn not started"):
+            model.client.converse(
+                modelId="LambdaHook",
+                messages=[{"role": "user", "content": [{"text": "hi"}]}],
+            )
+    finally:
+        lambda_deadline.set_lambda_deadline_epoch(None)
+    assert not hook.payloads
+
+
+def test_the_agentic_hook_model_has_no_ladder_of_its_own(runtime_trap):
+    """invoke_agent_with_retry is the only retrier: a throttled turn is one
+    invocation, raised for that ladder to retry, not seven inside it."""
+    from botocore.exceptions import ClientError
+
+    from idp_common.config.models import IDPConfig
+    from idp_common.extraction.agentic_idp import _lambda_hook_agent_model
+
+    model = _lambda_hook_agent_model(
+        IDPConfig(extraction={"model_lambda_hook_arn": HOOK}),
+        context="Extraction",
+        max_tokens=None,
+        max_retries=7,
+    )
+    assert model.client.max_retries == 0
+    calls = []
+
+    class _Throttled:
+        def invoke(self, **_kw):
+            calls.append(1)
+            raise ClientError(
+                {"Error": {"Code": "TooManyRequestsException", "Message": "slow"}},
+                "Invoke",
+            )
+
+    model.client._bedrock._lambda_client = _Throttled()
+    model.client._bedrock._put_metric = MagicMock()
+    with pytest.raises(ClientError):
+        model.client.converse(
+            modelId="LambdaHook",
+            messages=[{"role": "user", "content": [{"text": "x"}]}],
+        )
+    assert len(calls) == 1
+
+
+def test_tool_result_status_reaches_the_hook(runtime_trap):
+    hook = _ScriptedHook(
+        [
+            lambda p: _v2(
+                [
+                    {
+                        "toolUse": {
+                            "toolUseId": "t",
+                            "name": "lookup_total",
+                            "input": {"invoice": "A"},
+                        }
+                    }
+                ],
+                "tool_use",
+            ),
+            lambda p: _v2([{"text": "done"}], "end_turn"),
+        ]
+    )
+    Agent(model=_model(hook), tools=[lookup_total], callback_handler=None)("go")
+    (result,) = [
+        b["toolResult"]
+        for m in hook.payloads[1]["messages"]
+        for b in m["content"]
+        if "toolResult" in b
+    ]
+    assert result["status"] == "success"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"reasoningContent": {"redactedContent": "abc"}},
+        {"reasoningContent": {"reasoningText": {"signature": "s"}}},
+    ],
+)
+def test_a_reasoning_block_without_text_is_refused(block):
+    with pytest.raises(LambdaHookProtocolError, match="reasoningText.text"):
+        parse_converse_reply(_v2([block, {"text": "x"}], "end_turn"), HOOK)

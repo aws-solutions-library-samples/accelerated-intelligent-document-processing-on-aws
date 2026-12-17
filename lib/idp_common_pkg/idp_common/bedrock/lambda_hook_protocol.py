@@ -302,6 +302,21 @@ def parse_converse_reply(reply: Any, lambda_arn: str) -> Dict[str, Any]:
                 f"LambdaHook {name} returned a toolUse block without a toolUseId, "
                 "a name and an object input."
             )
+    for block in message["content"]:
+        if "reasoningContent" not in block:
+            continue
+        reasoning = block["reasoningContent"]
+        text = (
+            reasoning.get("reasoningText", {}).get("text")
+            if isinstance(reasoning, dict)
+            and isinstance(reasoning.get("reasoningText"), dict)
+            else None
+        )
+        if not isinstance(text, str):
+            raise LambdaHookProtocolError(
+                f"LambdaHook {name} returned a reasoningContent block without "
+                "reasoningText.text; return reasoning as text, or omit the block."
+            )
     if stop_reason == "tool_use" and not tool_uses:
         raise LambdaHookProtocolError(
             f"LambdaHook {name} stopped on tool_use without a toolUse block."

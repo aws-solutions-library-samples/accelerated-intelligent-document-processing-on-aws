@@ -527,6 +527,15 @@ error naming the hook. A hook written for protocol version 1 is therefore refuse
 rather than read as a final answer. Each turn is metered under
 `<context>/lambda_hook/<function name>` from its `usage`.
 
+A `toolResult` block keeps its `status` (`success` or `error`); Bedrock accepts
+it for Claude models only, so a hook forwarding to another model drops it (the
+sample does). Images are fitted to Bedrock's request size before staging, as for
+a Bedrock agent. A turn is not started in the last seconds of the extraction
+Lambda's invocation, but one already started runs to its end, and a throttled or
+failed turn is retried by the agent's own retry ladder, not by a second ladder
+per turn. Each turn is metered with `requests` and any unit the hook reports, as
+a version 1 call is.
+
 The hook returns one reply per turn; streaming is not part of the protocol. The
 payload limit of a Lambda invocation (6 MB) applies to the whole conversation,
 images excluded since they travel by reference; a very long agent run on a large

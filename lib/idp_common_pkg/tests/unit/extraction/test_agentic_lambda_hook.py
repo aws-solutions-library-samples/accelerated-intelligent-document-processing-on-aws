@@ -158,6 +158,8 @@ def test_agentic_extraction_runs_its_turns_through_the_hook(runtime):
     (key,) = [k for k in response["metering"] if not k.startswith("_")]
     assert key == "Extraction/lambda_hook/GENAIIDP-agentic-hook"
     assert response["metering"][key].get("inputTokens") == 100 * len(hook.payloads)
+    # The hook ladder's units beyond tokens are metered too: one request a turn.
+    assert response["metering"][key].get("requests") == len(hook.payloads)
 
 
 def test_a_missing_hook_arn_fails_before_any_turn(runtime):

@@ -1366,7 +1366,33 @@ def _agent_run_metering(
         token_usage[key] += usage.get(key, 0) or 0
     if not any(token_usage.values()):
         return {}
-    return {_agent_metering_key(agent, context, model_id): BedrockUsage(**token_usage)}
+    return {
+        _agent_metering_key(agent, context, model_id): _with_hook_units(
+            agent, context, model_id, BedrockUsage(**token_usage)
+        )
+    }
+
+
+def _with_hook_units(
+    agent: Any, context: str, model_id: str, usage: "BedrockUsage"
+) -> "BedrockUsage":
+    """``usage`` plus the units a LambdaHook reported beyond tokens.
+
+    Strands accumulates only token counts; the hook ladder also meters
+    ``requests`` (one per turn) and any unit the hook's ``usage`` carries (for
+    example ``pages``), which a version 1 call is metered with and a pricing entry
+    may be keyed on. Token units stay Strands' figures.
+    """
+    client = getattr(getattr(agent, "model", None), "client", None)
+    hook_metering = getattr(client, "metering", None)
+    if model_id != LAMBDA_HOOK_MODEL_ID or not isinstance(hook_metering, dict):
+        return usage
+    units = hook_metering.get(_agent_metering_key(agent, context, model_id)) or {}
+    merged: dict[str, Any] = dict(usage)
+    for unit, value in units.items():
+        if unit not in merged:
+            merged[unit] = value
+    return merged  # type: ignore[return-value]
 
 
 def _build_system_prompt(
@@ -1699,9 +1725,11 @@ def _lambda_hook_agent_model(
     return LambdaHookModel(
         lambda_arn=config.extraction.model_lambda_hook_arn,
         context=context,
-        # The hook ladder is the only retrier inside one turn, and it is
-        # deadline-aware (attempt_cannot_finish), so it keeps the caller's count.
-        max_retries=max_retries,
+        # No retries on the hook ladder: invoke_agent_with_retry retries a turn
+        # (a throttle, a dropped connection) within its cumulative allowance and
+        # the Lambda deadline, and a second ladder inside it multiplied the
+        # invocations, each re-running whatever the hook charges for (#1759).
+        max_retries=0,
         **model_kwargs,
     )
 
@@ -2839,7 +2867,9 @@ async def structured_output_async(
         # context window it selects carries no price premium, so it names no
         # separate rate. See issue #899.
         metering_dict = {
-            _agent_metering_key(agent, context, model_id): BedrockUsage(**token_usage)
+            _agent_metering_key(agent, context, model_id): _with_hook_units(
+                agent, context, model_id, BedrockUsage(**token_usage)
+            )
         }
 
         # The run was cut off at the model's output ceiling and this extraction was

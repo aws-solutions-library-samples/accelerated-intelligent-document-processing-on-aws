@@ -1825,9 +1825,16 @@ must echo `protocolVersion: 2` with a valid `stopReason` or the turn raises
 `BedrockModel.convert_non_streaming_to_streaming`, so the loop, `max_tokens`
 salvage and the conversation manager see what a non-streamed Bedrock answer gives
 them. No `bedrock-runtime` client is built. The request-size guard wraps the
-provider's `converse` as it wraps Bedrock's, so images are fitted before they are
-staged; the deadline guard wraps `converse_stream`, which is never called, so each
-turn is bounded by the hook ladder's own deadline check instead. No `maxTokens` is sent unless the caller
+provider's `converse` as it wraps Bedrock's, so images are fitted to Bedrock's
+request budget before they are staged, although they travel by reference. The
+deadline guard wraps `converse_stream`, which is never called, so
+`LambdaHookConverseClient.converse` makes the guard's pre-call check itself and
+refuses to begin a turn inside `DEADLINE_RESERVE_SECONDS` with
+`AgentDeadlineExceeded`; a turn already begun cannot be cut off part-way, as a
+stream can, and runs to its end. The hook ladder is given no retries:
+`invoke_agent_with_retry` is the only retrier of a turn, as it is on Bedrock.
+`toolResult` blocks keep their `status`. Metering adds the hook ladder's
+`requests` and any other unit the hook reports to Strands' token counts. No `maxTokens` is sent unless the caller
 passes one, and no guardrail, reasoning field or cache point is added. Usage is
 metered as `{context}/lambda_hook/{function}` (`_agent_metering_key`). Agentic
 policy discovery copies `discovery.rules.model_lambda_hook_arn` into the

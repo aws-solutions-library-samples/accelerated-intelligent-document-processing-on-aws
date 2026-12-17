@@ -292,12 +292,17 @@ Resources:
           LOG_LEVEL: INFO
       Policies:
         - Statement:
-            # Read images and documents from IDP working bucket
+            # Read images and documents from the IDP working bucket, and from the
+            # discovery bucket (agentic policy discovery) when one is given
             - Effect: Allow
               Action:
                 - s3:GetObject
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+                - !If
+                  - HasDiscoveryBucket
+                  - !Sub "arn:${AWS::Partition}:s3:::${IDPDiscoveryBucket}/temp/lambdahook/*"
+                  - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel
