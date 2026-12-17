@@ -283,7 +283,10 @@ def template_offers(entries: list[Entry]) -> dict[str, Entry]:
 
 
 def create_script_offers(entries: list[Entry], mode: str) -> list[str]:
-    """Endpoint suffixes ``create_vpc_endpoints.sh`` offers in ``mode``, by type."""
+    """Endpoint suffixes ``create_vpc_endpoints.sh`` offers in ``mode``.
+
+    Gateway and Interface endpoints together, in inventory order.
+    """
     return [
         e.endpoint
         for e in entries
@@ -343,9 +346,10 @@ def render_docs_block(entries: list[Entry]) -> str:
         "the feature platform's main-stack extensions calls through boto3 is listed "
         "in [`scripts/vpc_endpoint_inventory.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/vpc_endpoint_inventory.yaml), "
         "together with the other hosts it is known to call, and these tables are "
-        "generated from it. A test fails when the code calls a boto3 service the "
-        "inventory does not list; calls made through other SDKs or plain HTTPS are "
-        "listed by hand, and other feature-platform extensions are not covered. "
+        "generated from it. A test reads the literal service names in boto3 client "
+        "calls and same-file client wrappers and fails on one the inventory does not "
+        "list; calls it cannot read (other SDKs, plain HTTPS, cross-file wrappers) "
+        "are listed by hand, and other feature-platform extensions are not covered. "
         "The endpoint service name is "
         "`com.amazonaws.<region>.<endpoint>`. Both endpoint tools offer the same "
         "endpoints: `scripts/vpc-endpoints.yaml` through a `Create<Service>Endpoint` "

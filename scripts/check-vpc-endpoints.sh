@@ -222,6 +222,7 @@ echo "🔍 Checking existing VPC endpoints in $VPC_ID..." >&2
 echo "" >&2
 
 SKIP_PARAMS=""
+ENABLE_PARAMS=""
 SKIP_COUNT=0
 CREATE_COUNT=0
 
@@ -249,13 +250,15 @@ for PARAM in $(echo "${!ENDPOINTS[@]}" | tr ' ' '\n' | sort); do
     ((SKIP_COUNT++)) || true
   else
     printf "   %-35s ➕ missing — will create\n" "com.amazonaws.<region>.$SERVICE" >&2
+    # On an existing stack its stored value may be "false" (an earlier run found
+    # the endpoint elsewhere), and deploy would keep that, so switch it on.
+    $ENDPOINTS_STACK_EXISTS && ENABLE_PARAMS="$ENABLE_PARAMS $PARAM=true"
     ((CREATE_COUNT++)) || true
   fi
 done
 
 # Optional endpoints: an existing one needs no parameter (its default is "false");
 # a missing one is switched on.
-ENABLE_PARAMS=""
 for PARAM in $(echo "$OPTIONAL_PARAMS" | tr ' ' '\n' | sort -u); do
   SERVICE="${OPTIONAL_ENDPOINTS[$PARAM]}"
   if endpoint_exists "$SERVICE"; then

@@ -22,6 +22,15 @@
 #     callers through idp_common, code outside the scan's scope (other
 #     feature-platform extensions), and non-boto3 calls are listed where known.
 #
+# Endpoint names were checked against the AWS PrivateLink documentation page
+# "AWS services that integrate with AWS PrivateLink"; whether each is available in
+# every Region and partition was not. An entry whose name is not on that page says
+# so in not_offered or needs_egress.
+#
+# For needs_egress entries other than cognito-idp, used_by names the module (or
+# build file) that makes the call, not every function that imports it; resolve
+# importers to function directories before attaching functions to egress subnets.
+#
 # Fields of one entry:
 #
 #   name           Unique key: the endpoint suffix when there is one, otherwise the

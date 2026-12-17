@@ -784,7 +784,8 @@ def test_create_script_refuses_an_unknown_endpoint(tmp_path: Path) -> None:
 
 def test_create_script_skips_only_an_exact_existing_endpoint(tmp_path: Path) -> None:
     """An existing ssmmessages endpoint is not an existing ssm endpoint."""
-    existing = "com.amazonaws.r.ssmmessages\ncom.amazonaws.r.sqs\n"
+    # The AWS CLI's text output is one tab-separated line.
+    existing = "com.amazonaws.r.ssmmessages\tcom.amazonaws.r.sqs\n"
     result = _run_create_script(tmp_path, existing=existing)
     assert result.returncode == 0, result.stdout + result.stderr
     created = _created(result)
@@ -873,6 +874,20 @@ def test_check_script_never_switches_off_an_endpoint_an_existing_stack_owns(
     assert result.returncode == 0, result.stderr
     overrides = _overrides(result)
     assert "CreateSnsEndpoint=true" in overrides
+    assert not [o for o in overrides if o.endswith("=false")], overrides
+
+
+def test_check_script_switches_on_a_missing_required_endpoint_on_an_existing_stack(
+    tmp_path: Path,
+) -> None:
+    """deploy keeps a stored "false", so a missing endpoint must be named."""
+    present = _ALL_DEFAULTS.replace("athena ", "")
+    result = _run_check_script(
+        tmp_path, existing=present, stack_status="UPDATE_COMPLETE"
+    )
+    assert result.returncode == 0, result.stderr
+    overrides = _overrides(result)
+    assert "CreateAthenaEndpoint=true" in overrides, overrides
     assert not [o for o in overrides if o.endswith("=false")], overrides
 
 
