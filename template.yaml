@@ -4777,6 +4777,15 @@ Resources:
               NoncurrentDays: !Ref DataRetentionInDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # A LambdaHook call stages the document or image it carries here for
+          # the hook to read during the call, and nothing reads the copy again. Kept
+          # apart from the rule above, which keeps data for DataRetentionInDays.
+          - Id: DeleteLambdaHookStagedFiles
+            Status: Enabled
+            Prefix: temp/lambdahook/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   DiscoveryBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -5773,6 +5782,16 @@ Resources:
               NoncurrentDays: !Ref LogRetentionDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # A LambdaHook call stages the document or image it carries here for
+          # the hook to read during the call, and nothing reads the copy again. Kept
+          # apart from the rule above, which keeps intermediate state for
+          # LogRetentionDays.
+          - Id: DeleteLambdaHookStagedFiles
+            Status: Enabled
+            Prefix: temp/lambdahook/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   WorkingBucketPolicy:
     Type: AWS::S3::BucketPolicy

@@ -176,7 +176,10 @@ Your Lambda function receives a **Converse API-compatible** payload:
    against a stack, stage in that stack's discovery bucket too, with your own
    credentials, so those need `s3:PutObject` on its `temp/lambdahook/` prefix
    and `kms:GenerateDataKey` on the key. Run another way, set `WORKING_BUCKET` or
-   `DISCOVERY_BUCKET` to a bucket the hook can read.
+   `DISCOVERY_BUCKET` to a bucket the hook can read. The stack expires what is
+   staged under `temp/lambdahook/` in its working and discovery buckets after a
+   day, noncurrent versions included, so the hook must read the object during
+   the call rather than keep the reference for later.
 
    ```json
    {"document": {"format": "pdf", "name": "document_messages",
