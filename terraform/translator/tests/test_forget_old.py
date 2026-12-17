@@ -222,6 +222,27 @@ def toy(tmp_path_factory) -> dict[str, Path]:
     trees["renamed_stack"] = _translate(
         v2r, out / "renamed_stack", base / "both.yaml", trees["v1"]
     )
+    # R2 renames every custom resource with an ordinary move (-> ...Mid) and R3
+    # forgets the Mid ones (-> ...MidG2): a deployment on v1 that skips R2.
+    mid = write_toy(base / "src-mid", "Mid")
+    midg2 = write_toy(base / "src-midg2", "MidG2")
+    ordinary, forget_mid = [], []
+    for e in FORGET:
+        old, new = e["from"], e["to"].replace("G2", "Mid")
+        ordinary.append({"from": old, "to": new, "since": "0.7.0", "reason": "s"})
+        forget_mid.append(
+            {
+                "from": new,
+                "to": new + "G2",
+                "since": "0.8.0",
+                "reason": "s",
+                "forget_old": True,
+            }
+        )
+    (base / "mid.yaml").write_text(yaml.safe_dump({"renames": ordinary}))
+    (base / "midg2.yaml").write_text(yaml.safe_dump({"renames": forget_mid}))
+    trees["mid"] = _translate(mid, out / "mid", base / "mid.yaml", trees["v1"])
+    trees["midg2"] = _translate(midg2, out / "midg2", base / "midg2.yaml", trees["mid"])
     trees["renamed_later"] = _translate(
         v2r, out / "renamed_later", base / "stack.yaml", trees["v2"]
     )
@@ -467,11 +488,68 @@ def test_forget_old_must_be_true_or_false(tmp_path):
     path = tmp_path / "r.yaml"
     path.write_text(
         yaml.safe_dump(
-            {"renames": [{"from": "A", "to": "B", "reason": "r", "forget_old": "yes"}]}
+            {
+                "renames": [
+                    {
+                        "from": "A",
+                        "to": "B",
+                        "reason": "r",
+                        "since": "0.7.0",
+                        "forget_old": "yes",
+                    }
+                ]
+            }
         )
     )
     with pytest.raises(ValueError, match="not true or false"):
         moved.load_renames(path)
+
+
+@pytest.mark.parametrize(
+    ("since", "match"), [(None, "lacks"), (0.1, "quote it")], ids=["absent", "float"]
+)
+def test_since_is_required_and_quoted(tmp_path, since, match):
+    """The release replay checks an entry only from its ``since`` on, so an entry
+    without one would never be checked against a past release; and YAML reads
+    ``since: 0.10`` as the number 0.1."""
+    entry = {"from": "A", "to": "B", "reason": "r"}
+    if since is not None:
+        entry["since"] = since
+    path = tmp_path / "r.yaml"
+    path.write_text(yaml.safe_dump({"renames": [entry]}))
+    with pytest.raises(ValueError, match=match):
+        moved.load_renames(path)
+
+
+def test_every_earlier_address_a_recorded_move_chains_to_is_forgotten():
+    """R1 has x, R2 renames x to mid (an ordinary move), R3 forgets mid. A
+    deployment still on R1 holds x, and the move x -> mid is dropped once mid is
+    gone, so x is forgotten as well."""
+    previous = {
+        "resources": [_entry("", "Mid", "Custom::X", "aws_lambda_invocation.mid")],
+        "moves": [
+            {"from": "aws_lambda_invocation.x", "to": "aws_lambda_invocation.mid"},
+            {"from": "aws_lambda_invocation.w", "to": "aws_lambda_invocation.x"},
+            {"from": "module.a", "to": "module.b"},
+        ],
+    }
+    current = [_entry("", "MidG2", "Custom::X", "aws_lambda_invocation.mid_g2")]
+    result = moved.plan_forgets(previous, current, _forget("Mid", "MidG2"))
+    assert result.addresses == [
+        "aws_lambda_invocation.mid",
+        "aws_lambda_invocation.w",
+        "aws_lambda_invocation.x",
+    ]
+    # And a later release carries the chain from the forgotten address too.
+    later = moved.plan_forgets(
+        {
+            "forgottenAddresses": ["aws_lambda_invocation.mid"],
+            "moves": previous["moves"],
+        },
+        current,
+        {},
+    )
+    assert later.addresses == result.addresses
 
 
 # -- on every pinned binary ------------------------------------------------------------
@@ -1026,3 +1104,37 @@ def test_a_resource_under_a_renamed_stack_is_forgotten_not_destroyed(
     assert _guard(plan, _manifest(toy["v1"]), _manifest(toy[tree])) == []
     calls = wd.apply()
     assert _with_old_id(calls) == [] and calls == NEW_CREATES
+
+
+def test_a_skipped_ordinary_rename_is_followed_back_to_the_first_address(toy):
+    assert _manifest(toy["midg2"])["forgottenAddresses"] == sorted(
+        FORGOTTEN
+        + [
+            "aws_lambda_invocation.toy_conditional_mid",
+            "aws_lambda_invocation.toy_resource_mid",
+            "module.childstack.aws_lambda_invocation.child_resource_mid",
+        ]
+    )
+
+
+@pytest.mark.parametrize("binary", pinned_binaries())
+def test_a_deployment_that_skipped_an_ordinary_rename_still_forgets(
+    binary, toy, fake, tmp_path
+):
+    """v1 upgraded straight to the release that forgets the ``…Mid`` resources,
+    skipping the one that moved v1's resources to ``…Mid``: the state holds the
+    v1 addresses, which the move chain leads from."""
+    wd = Workdir(_binary(binary), tmp_path / "deployment", fake)
+    wd.install(fixture(toy["v1"], tmp_path / "fx-v1"))
+    wd.plan()
+    wd.apply()
+    wd.install(fixture(toy["midg2"], tmp_path / "fx-midg2"))
+    plan = wd.plan()
+    actions = _invocation_actions(plan)
+    assert {a: actions[a] for a in OLD_INVOCATIONS} == {
+        a: ["forget"] for a in OLD_INVOCATIONS
+    }
+    assert _guard(plan, _manifest(toy["v1"]), _manifest(toy["midg2"])) == []
+    calls = wd.apply()
+    assert _with_old_id(calls) == []
+    assert calls == sorted(f"create:{i.replace('G2', 'MidG2')}" for i in NEW_IDS)

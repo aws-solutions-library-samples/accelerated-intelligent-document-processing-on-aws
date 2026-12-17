@@ -430,9 +430,10 @@ renames:
 ```
 
 The translation fails if `to` names nothing, or if `from` still exists. Leave
-entries in place after the release that needed them. Give every entry `since`: the
-release replay checks an entry only against the releases from `since` on (see
-[Replay over past releases](#replay-over-past-releases)).
+entries in place after the release that needed them. Every entry needs `since`, as
+a string (quote a value such as `"0.10"`, which YAML reads as a number), or the
+translation fails: the release replay checks an entry only against the releases
+from `since` on (see [Replay over past releases](#replay-over-past-releases)).
 
 ### `removed` blocks for `forget_old` renames
 
@@ -494,7 +495,12 @@ Terraform 1.7 reads the same constraint.
 
 The manifest (format 5) records `forgottenAddresses`, and every later release
 writes the blocks again from the previous manifest, as it carries `moves`, so a
-deployment that skips the renaming release is still covered. A block naming an
+deployment that skips the renaming release is still covered. A deployment that
+skipped an earlier ordinary move of the same resource still holds it at that
+move's source, and the move itself is dropped once its destination is gone, so
+every address the previous manifest's `moves` chain to a forgotten one is
+forgotten too. The old address is read from the previous manifest when it records
+the resource. A block naming an
 address absent from state is a no-op (a fresh install, a second apply, or a
 resource whose condition was false). A carried address the tree declares again is
 dropped with a warning, because Terraform refuses a `removed` block for a resource
@@ -511,8 +517,9 @@ Invoke during the apply, a second apply or the destroy carries an old logical id
 (the bridge sends a handler a Delete only for an invocation carrying that
 handler's logical id), and that the `…G2` resources receive `create`. It also
 covers a release that skips the renaming one, a fresh install and a condition
-that was false, and a nested stack renamed in the forgetting release or in a
-later one. The control applies the same upgrade without the `removed.tf`
+that was false, a nested stack renamed in the forgetting release or in a later
+one, and a deployment that skipped an ordinary rename of the resource before the
+release that forgets it. The control applies the same upgrade without the `removed.tf`
 files and asserts that the stand-in does see the old Deletes and that the plan
 guard refuses that plan. What it does not run is the real bridge and handlers, so
 the last step to "no handler Delete" is read from `bridge/index.py`, and it does

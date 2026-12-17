@@ -90,9 +90,15 @@ def load_renames(path: Path = RENAMES_FILE) -> dict[str, dict[str, str]]:
     data = yaml.safe_load(path.read_text()) or {}
     out: dict[str, dict[str, str]] = {}
     for entry in data.get("renames") or []:
-        missing = {"from", "to", "reason"} - set(entry)
+        missing = {"from", "to", "reason", "since"} - set(entry)
         if missing:
             raise ValueError(f"{path}: rename entry {entry} lacks {sorted(missing)}")
+        if not isinstance(entry["since"], str):
+            # `since: 0.10` is the number 0.1 to YAML.
+            raise ValueError(
+                f"{path}: {entry['from']}: since is {entry['since']!r}; quote it, "
+                'as in since: "0.7.0"'
+            )
         if entry["from"] in out:
             raise ValueError(f"{path}: {entry['from']} is renamed twice")
         if not isinstance(entry.get("forget_old", False), bool):
@@ -752,6 +758,23 @@ def after_call_moves(address: str, moves: list[tuple[str, str]]) -> str:
     return address
 
 
+def _move_sources(address: str, history: list[tuple[str, str]]) -> list[str]:
+    """Every resource address a chain of recorded moves leads from to
+    ``address`` (not ``address`` itself). Moves of a module call are left out:
+    Terraform applies those before matching a ``removed`` block, which is
+    :func:`after_call_moves`'s side."""
+    out: list[str] = []
+    pending = [address]
+    while pending:
+        target = pending.pop()
+        for src, dst in history:
+            if dst == target and not _is_call(src) and src not in out:
+                if src != address:
+                    out.append(src)
+                    pending.append(src)
+    return out
+
+
 def plan_forgets(
     previous: dict[str, Any],
     current: list[dict[str, Any]],
@@ -803,14 +826,27 @@ def plan_forgets(
                 f"{old['cfnType']}; use an ordinary rename, which moves it"
             )
             continue
-        found.append(after_call_moves(invocation_address(old_id), moves))
+        address = old["address"] if old is not None else invocation_address(old_id)
+        found.append(after_call_moves(address, moves))
+    # A deployment that skipped the releases since an earlier move of the
+    # resource still holds it at that move's source, and carry_history drops
+    # the move once its destination is gone; so every address that a recorded
+    # move chains to a forgotten one is forgotten too.
+    history = [(m["from"], m["to"]) for m in previous.get("moves") or []]
+    found += [
+        after_call_moves(a, moves)
+        for address in list(found)
+        for a in _move_sources(address, history)
+    ]
     for address in found:
         if address in live:
             # plan_moves reports the `from` that still exists.
             continue
         if address not in result.addresses:
             result.addresses.append(address)
-    for address in previous.get("forgottenAddresses") or []:
+    carried = list(previous.get("forgottenAddresses") or [])
+    carried += [a for c in list(carried) for a in _move_sources(c, history)]
+    for address in carried:
         address = after_call_moves(address, moves)
         if address in result.addresses:
             continue

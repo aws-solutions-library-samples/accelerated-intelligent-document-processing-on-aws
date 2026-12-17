@@ -16,9 +16,12 @@
 #
 # The translation fails if `to` names nothing in the templates, or if `from`
 # still exists. Entries stay after the release that needed them: a deployment
-# that skips releases is moved by every rename since its own. Give every entry
-# `since`: the release replay (terraform/tools/replay_releases.py) checks an
-# entry against the releases from `since` on and passes no entry without one.
+# that skips releases is moved by every rename since its own. Every entry needs
+# `since`, the release that made the rename, as a string (quote a value such as
+# "0.10", which YAML would otherwise read as the number 0.1); the translation
+# refuses an entry without one. The release replay
+# (terraform/tools/replay_releases.py) checks an entry against the releases
+# from `since` on.
 #
 # A custom resource whose old handler must not receive a Delete (a G2 rename)
 # takes `forget_old: true` instead of a move:
