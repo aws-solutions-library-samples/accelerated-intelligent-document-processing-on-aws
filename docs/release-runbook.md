@@ -143,10 +143,15 @@ so they run after Step 3.
 ### 1.3 Local toolchain
 
 The publisher checks for `aws`, `sam` (1.129.0 or later) and `uv` on the `PATH`, and for
-Python 3.12 or later. It also needs tools it does not check for in advance:
+Python 3.12 or later. It also checks for Docker with a reachable daemon, the buildx
+plugin, a docker-container builder named `idp-publish` running BuildKit 0.13 or later
+(created if missing, from `BUILDKIT_IMAGE` when that is set), and Node.js 26 or later
+with npm. `make check-build-tools` reports all of these with the install command for
+the host, and `make setup-build-tools` installs the buildx plugin for the user and
+creates the builder. It also needs tools it does not check for in advance:
 
-- **Node.js and npm.** The publish builds the Web UI with `npm ci` and `npm run build`,
-  and fails if that build fails.
+- **A Web UI that builds.** The publish builds the Web UI with `npm ci` and
+  `npm run build`, and fails if that build fails.
 - **`ruff` and `cfn-lint`, at the versions the `Makefile` pins** (`RUFF_VERSION`,
   `CFN_LINT_VERSION`). The publish runs `ruff check`, `ruff format --check` and
   `cfn-lint` on the packaged templates, and fails on findings. It uses the copy on
@@ -159,7 +164,7 @@ Python 3.12 or later. It also needs tools it does not check for in advance:
   under when that interpreter has pip, so run the publish with a Python 3.12 or
   later that does.
 
-Docker is not needed. Container images are built by CodeBuild when a stack deploys.
+Container images are built by CodeBuild when a stack deploys.
 
 ### 1.4 Account, credentials and buckets
 

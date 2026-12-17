@@ -217,10 +217,21 @@ Standard build and publish:
 idp-cli publish --source-dir . --region us-east-1
 ```
 
-The container-packaged Lambda functions are built in CodeBuild during stack
-deployment, not on this machine, so publishing needs no local Docker daemon and no
-ECR permissions of your own. Docker is needed here only for local Lambda testing
-with `sam local invoke`.
+Publishing checks for Docker with a running daemon and the buildx plugin, a
+docker-container builder named `idp-publish` running BuildKit 0.13 or later (it
+creates the builder if there is none), and Node.js 26 or later, and stops naming the
+first one missing. `make setup-venv` installs the buildx plugin for your user when
+it is missing and creates the builder without starting it; to see the whole
+toolchain, run:
+
+```bash
+make check-build-tools
+```
+
+The setup scripts in Step 2 install Docker and add you to the `docker` group, which
+takes effect after you log out and back in. The container-packaged Lambda functions
+themselves are built in CodeBuild during stack deployment, so publishing needs no
+ECR permissions of your own.
 
 ### Troubleshooting Build Issues
 
