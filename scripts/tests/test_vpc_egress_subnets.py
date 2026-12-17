@@ -12,8 +12,10 @@ What is asserted, per deployed template (the parent and every nested stack it
 declares):
 
 * every resource the inventory resolves to, wherever it is placed in the VPC, takes
-  ``!Ref EgressSubnetIds`` in every branch of its ``VpcConfig`` subnets once
-  ``UseEgressSubnets`` holds, and its template declares the parameter and the
+  ``!Ref EgressSubnetIds`` in every branch of its ``VpcConfig`` subnets that
+  ``DeployInVPC`` and ``UseEgressSubnets`` both being true leave open (the option
+  has no effect without ``DeployInVPC``, so a ``UsePrivateApi``-only branch is not
+  read), and its template declares the parameter and the
   condition (so a function moved into the VPC later, as issue 2572 does, fails here
   until it is wired, and a nested stack that gains one fails until it is threaded);
 * no other resource references the option at all;
@@ -255,6 +257,46 @@ def _actions(node: Any, out: set[str]) -> None:
             _actions(v, out)
 
 
+def _granted_actions(res: vpc_egress.Resource) -> set[str]:
+    """Every IAM action a function is granted, by any of the four routes the
+    templates use: inline ``Policies``, a managed policy named in ``Policies``, its
+    ``Role``'s own policies, and a standalone ``AWS::IAM::Policy`` or
+    ``AWS::IAM::ManagedPolicy`` attached to that role through ``Roles``."""
+    resources = vpc_egress.load_template(res.template).get("Resources") or {}
+    actions: set[str] = set()
+    policies = res.properties.get("Policies")
+    _actions(policies, actions)
+    for item in policies if isinstance(policies, list) else []:
+        if isinstance(item, dict) and set(item) == {"Ref"}:
+            body = resources.get(item["Ref"])
+            if isinstance(body, dict):
+                _actions(body.get("Properties"), actions)
+    # SAM names the role it generates <LogicalId>Role.
+    roles = {f"{res.logical_id}Role"}
+    role = res.properties.get("Role")
+    if isinstance(role, dict):
+        target = role.get("Fn::GetAtt") or role.get("Ref")
+        name = target[0] if isinstance(target, list) else target
+        if isinstance(name, str):
+            roles.add(name)
+            body = resources.get(name)
+            if isinstance(body, dict):
+                _actions(body.get("Properties"), actions)
+    for body in resources.values():
+        if not isinstance(body, dict) or body.get("Type") not in (
+            "AWS::IAM::Policy",
+            "AWS::IAM::ManagedPolicy",
+        ):
+            continue
+        attached_to = (body.get("Properties") or {}).get("Roles") or []
+        if any(
+            isinstance(r, dict) and r.get("Ref") in roles
+            for r in (attached_to if isinstance(attached_to, list) else [])
+        ):
+            _actions(body.get("Properties"), actions)
+    return actions
+
+
 def test_every_function_granted_cognito_idp_is_attached(
     all_resources, attached
 ) -> None:
@@ -264,17 +306,7 @@ def test_every_function_granted_cognito_idp_is_attached(
     for res in all_resources:
         if res.type not in vpc_egress.FUNCTION_TYPES:
             continue
-        actions: set[str] = set()
-        _actions(res.properties.get("Policies"), actions)
-        role = res.properties.get("Role")
-        if isinstance(role, dict):
-            target = role.get("Fn::GetAtt") or role.get("Ref")
-            name = target[0] if isinstance(target, list) else target
-            body = (vpc_egress.load_template(res.template).get("Resources") or {}).get(
-                name
-            )
-            if isinstance(body, dict):
-                _actions(body.get("Properties"), actions)
+        actions = _granted_actions(res)
         if any(a.lower().startswith("cognito-idp:") for a in actions):
             granted += 1
             if (

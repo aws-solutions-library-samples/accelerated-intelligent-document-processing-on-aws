@@ -543,7 +543,6 @@ entries:
       - lib/idp_common_pkg/idp_common/review_queues/annotators.py
       - lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py
       - src/lambda/workflow_tracker
-      - src/lambda/review_queue_sweeper
       - nested/api-resolvers/src/lambda/bulk_review_worker
       - nested/api-resolvers/src/lambda/review_queues_resolver
       - nested/api-resolvers/src/lambda/test_set_resolver
@@ -552,7 +551,7 @@ entries:
       - src/lambda/agent_chat_processor
       - src/lambda/chat_stream_processor
       - template.yaml#WebUIClientOAuthUrlsFunction
-    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway.
+    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway.
     needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
 
   - name: marketplace-entitlement

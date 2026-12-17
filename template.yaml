@@ -11929,10 +11929,7 @@ Resources:
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !If
-            - UseEgressSubnets
-            - !Ref EgressSubnetIds
-            - !Ref PrivateSubnetIds
+        - SubnetIds: !Ref PrivateSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !If

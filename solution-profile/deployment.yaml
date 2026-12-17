@@ -117,7 +117,7 @@ options:
       execute-api), which a provided script can create. Builds need a NAT Gateway, or
       internally mirrored container images and Python packages where there is no
       internet egress. Blueprint mode additionally needs a bedrock-data-automation-runtime
-      endpoint, which neither the endpoint list nor the script includes. The optional
+      endpoint, which both endpoint tools offer as an optional endpoint. The optional
       EgressSubnetIds parameter places only the functions and builds that must reach a
       public endpoint (Cognito, test-set downloads, the image and web UI builds) on
       separate subnets with a NAT or proxy route, so the Lambda subnets can have none.
