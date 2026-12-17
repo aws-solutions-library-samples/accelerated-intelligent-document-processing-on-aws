@@ -314,8 +314,8 @@ def test_a_missing_or_foreign_hook_arn_is_refused_when_the_model_is_built():
 def test_the_model_never_streams_and_reports_its_hook():
     model = LambdaHookModel(lambda_arn=HOOK, max_tokens=10, model_id="ignored")
     config = model.get_config()
-    assert config["model_id"] == "LambdaHook"
-    assert config["streaming"] is False
+    assert config.get("model_id") == "LambdaHook"
+    assert config.get("streaming") is False
     assert model.lambda_arn == HOOK
     with pytest.raises(RuntimeError, match="does not stream"):
         model.client.converse_stream()

@@ -157,7 +157,7 @@ def test_agentic_extraction_runs_its_turns_through_the_hook(runtime):
     assert "bytes" not in json.dumps(hook.payloads)
     (key,) = [k for k in response["metering"] if not k.startswith("_")]
     assert key == "Extraction/lambda_hook/GENAIIDP-agentic-hook"
-    assert response["metering"][key]["inputTokens"] == 100 * len(hook.payloads)
+    assert response["metering"][key].get("inputTokens") == 100 * len(hook.payloads)
 
 
 def test_a_missing_hook_arn_fails_before_any_turn(runtime):
