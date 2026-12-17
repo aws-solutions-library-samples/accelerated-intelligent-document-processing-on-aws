@@ -69,6 +69,12 @@ def is_tokenizable(value: str) -> bool:
     return len(regex.findall(r"[\p{L}\p{N}]", value or "")) >= MIN_VALUE_CHARS
 
 
+#: What the host's OCR step writes after handwritten text (``ocr.mark_handwriting``).
+#: The line-based artifacts carry it only in the confidence table this module builds,
+#: so a detected value that includes it would match no Textract line.
+HANDWRITING_MARKER = "(HANDWRITING)"
+
+
 class ResidualPII(RuntimeError):
     """A detected value is still present in a rewritten artifact."""
 
@@ -288,7 +294,7 @@ def _text_confidence_table(lines: Sequence[Dict[str, Any]]) -> str:
             else "N/A"
         )
         if block.get("TextType") == "HANDWRITING":
-            rows.append(f"| {text} (HANDWRITING) | {confidence} |")
+            rows.append(f"| {text} {HANDWRITING_MARKER} | {confidence} |")
         else:
             rows.append(f"| {text} | {confidence} |")
     return "\n".join(rows)
@@ -320,8 +326,10 @@ def mint_tokens(
 def _detected_values(text: str, detectors: Sequence[Detector]) -> List[Tuple[str, str]]:
     """``(value, entity_type)`` the detectors find on ``text``, one per table cell."""
     # Tokens from an earlier run are blanked, keeping the offsets, so they are never
-    # detected again.
+    # detected again. So are handwriting markers: a value detected across one would
+    # carry the marker and match no Textract line, which fails the residual check.
     text = TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text)
+    text = text.replace(HANDWRITING_MARKER, " " * len(HANDWRITING_MARKER))
     if not text.strip():
         return []
     merged = merge_spans(s for detector in detectors for s in detector(text))
