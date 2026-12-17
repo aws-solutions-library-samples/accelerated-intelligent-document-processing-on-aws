@@ -13,6 +13,7 @@ tier of the Terraform documentation; the user guide is
 | `translator/tests/` | unit tests and the offline per-template gate |
 | `translator/schemas/create_only.json` | the CloudFormation registry's create-only properties for each type the templates use, read from `cfn-lint` |
 | `translator/scripts/refresh_create_only.py` | regenerates that list |
+| `translator/examples/s3_bucket_plugin/` | an example [plug-in](#plug-ins-a-deployers-module-for-a-resource-type) that writes every bucket as a call of a minimal local module |
 | `translator/renames.yaml` | logical-id and nested-stack renames, from which a release writes `moved` blocks |
 | `bridge/` | the Lambda function that runs CloudFormation custom-resource handlers for Terraform |
 | `tools/parity.py` | the release-time property comparison of a Terraform deployment with its CloudFormation twin (`make terraform-parity`), and its explained differences, `tools/parity_baseline.json` |
@@ -605,6 +606,117 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   module, the same name the resource directory gives the nested stack). A variant that
   removes a reader skips it, and `tests/test_offline_templates.py` fails if a reader
   is not a function in the standard template.
+
+## Plug-ins: a deployer's module for a resource type
+
+Some organisations allow Terraform only through their own approved modules (an
+approved S3 bucket module, for example), not raw `aws_*` resources. A plug-in lets a
+deployer generate the module that way on every release instead of rewriting it by
+hand. `--plugin <file.py or module name>` loads a Python module; for every
+CloudFormation type it claims, the translator writes the `module` block the plug-in
+describes in place of the hand mapping's resources, in every module of the tree.
+Every type it does not claim is translated exactly as without a plug-in: without
+`--plugin`, or with a plug-in claiming none of the template's types, the tree is byte
+for byte the same, which `tests/test_plugin.py` checks over the whole standard
+template.
+
+⚠️ **Loading a plug-in runs its code**, with the permissions of whoever runs the
+translator, in the same process. That is the design, not a side effect: the plug-in
+is ordinary Python. Load only a plug-in you would be willing to run as a script.
+
+The interface is in `idp_tf/plugin.py`. A plug-in module defines:
+
+| Name | What it is |
+|---|---|
+| `CLAIMS` | the CloudFormation types it handles, for example `{"AWS::S3::Bucket"}`. `Custom::*`, `AWS::CloudFormation::CustomResource` and `AWS::CloudFormation::Stack` cannot be claimed: the translator writes those as custom-resource invocations and child modules |
+| `emit(resource)` | called once per claimed resource with a `ClaimedResource`; returns a `ModuleCall`. Raising (`PluginError` or anything else) refuses the resource, and the translation fails naming it |
+| `module_files()` | optional: `{path: bytes}` written into the generated tree, relative to its root module, for a plug-in that ships its module with it. A path must be inside a subdirectory other than `modules/`, `zips/` and `bridge/` |
+
+`ClaimedResource` carries the logical id, type, the `module` block's label, the
+nested-stack path, the CloudFormation `Condition` (for information; the translator
+writes the `count`), the properties after the SAM transform, and `root`, the relative
+path from the module holding the resource back to the root module (`.`, `../..`, ...)
+for a local `source`. `expr(value)` renders any property value, intrinsics included,
+as an HCL expression in that module, and a reference it renders makes the `module`
+block wait for what it references, as the built-in mapping would. `type_of(id)` gives
+another resource's type, for a value whose shape depends on what it references.
+
+`ModuleCall` is what to write and how to read it back:
+
+| Field | Meaning |
+|---|---|
+| `source`, `version` | the module's source and, for a registry module, its version constraint |
+| `inputs` | argument name to HCL expression, written in that order. `source`, `version`, `count`, `for_each`, `depends_on`, `providers` and `lifecycle` are refused: the translator writes the meta-arguments |
+| `ref` | the output equal to CloudFormation's `Ref` for the resource |
+| `attributes` | `Fn::GetAtt` attribute name to output name |
+| `stateful` | addresses inside the module (`aws_s3_bucket.this`) that hold the resource's data, written to `statefulAddresses` as `module.<label>.<address>` |
+| `retained` | addresses inside the module that `idp-cli delete --terraform` keeps for a `DeletionPolicy` other than `Delete`; defaults to `stateful` |
+
+The translator keeps everything around the plug-in's arguments:
+
+- **Conditions.** A resource with a `Condition` gets `count`, and every reference to it
+  reads `one(module.<label>[*].<output>)`. Its call is counted as a module call for
+  the `moved` blocks a change of `count` needs (see
+  [`moved` blocks and the rename table](#moved-blocks-and-the-rename-table)).
+- **References.** Every `Ref`, `Fn::GetAtt` and `Fn::Sub` reference to the resource,
+  in any other resource's arguments, an IAM policy document, a nested module's
+  parameters or an output, resolves through the outputs the plug-in names. A
+  reference to an attribute it names no output for fails the translation, naming the
+  attribute.
+- **Dependencies.** `DependsOn` the resource becomes `depends_on = [module.<label>]`,
+  and so does any reference to it, because a reference to one output waits only for
+  what feeds that output while CloudFormation's dependant waits for the whole resource
+  (a bucket's encryption and public access block included). This is what nested
+  stacks already do.
+- **The checks.** [Completeness](#completeness) reads the `module` block, so a
+  property the plug-in drops fails the translation as a dropped property of a hand
+  mapping does. `customOutputEdges` reads the registry's create-only properties for
+  the type; what the plug-in's module replaces on is not known to it.
+
+A claim the translator cannot carry over is refused rather than written with a
+setting missing: a type that holds data (`safety.STATEFUL_TYPES`) without `stateful`
+addresses, or a retained resource with neither list, because `idp-cli`'s plan guard and
+its delete match exact resource addresses and a module address alone would protect
+nothing; and any resource with an entry in `LIFECYCLE_OVERRIDES`,
+`STABLE_CUSTOM_OUTPUTS` or `UPDATED_BY_REPLACEMENT`, or a function in
+`TERRAFORM_DIRECTORY_READERS` or its role, because each of those is a `lifecycle`
+block or an added policy on a resource the translator writes, and a `module` block
+has no place for them.
+
+Two things a plug-in does not cover. The custom-resource bridge in `bridge.tf` (its
+`aws_s3_bucket.cfn_bridge`, role, function and log group) is written by the translator
+rather than translated from a template, so it is never offered to a plug-in, and the
+CLI says so when a plug-in is given; an organisation whose rule covers every bucket
+still has that one per module with custom resources. And switching an **existing**
+deployment to a plug-in changes the address of every claimed resource
+(`aws_s3_bucket.input_bucket` becomes `module.input_bucket.aws_s3_bucket.this`). The
+translator writes no `moved` blocks for that, because it does not know the plug-in
+module's internal addresses beyond `stateful`, and with `--previous-manifest` it warns
+that each old address will be destroyed; `idp-cli deploy --terraform` then refuses the
+plan for every stateful one. Use a plug-in from the first deployment, or write the
+`moved` blocks yourself.
+
+`examples/s3_bucket_plugin/` is a working example: `plugin.py` claims
+`AWS::S3::Bucket`, and `module/` is a minimal bucket module that takes each bucket
+property in CloudFormation's shape and writes the same resources the built-in mapping
+does. `module_files` copies the module into the tree as
+`plugin-modules/s3-bucket/`, so the tree stays self-contained:
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli ../../template.yaml --offline --out ../build/plugin \
+    --plugin examples/s3_bucket_plugin/plugin.py
+```
+
+With it, every bucket of the standard template is a `module` block, nothing refers to
+an `aws_s3_bucket` of a template bucket, and the tree validates. `tests/test_plugin.py`
+checks all three, and under `make terraform-binary-tests` (part of `make
+terraform-check`) it also plans the whole tree offline: `terraform test` with
+`command = plan` and `mock_provider` blocks for `aws` and `time`
+(`tests/fixtures/plugin_plan.tftest.hcl`), which answer every data source and computed
+attribute without credentials or a network call. A mock plan evaluates every
+expression, reference, `count` and module call, and the provider's schema; it does not
+run the real provider's own planning logic. The example has not been deployed.
 
 ## Testing live
 
