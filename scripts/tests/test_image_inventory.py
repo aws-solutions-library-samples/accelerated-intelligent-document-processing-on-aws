@@ -1,0 +1,860 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Every Lambda function is a container image.
+
+The prebuilt-image design delivers every function as a container image built at
+publish time and pinned by digest. This module is the gate for that rule. It reads the
+templates through ``scripts/image_inventory.py``, the canonical inventory, rather than
+restating any list of images.
+
+Most functions are still zip or inline today, and the conversion lands in later work
+packages. So the rule is enforced as a ratchet rather than switched off:
+
+* ``PENDING_IMAGE_CONVERSION`` names, per template, every function not yet converted.
+  It is compared with the inventory in **both** directions: a new zip or inline
+  function fails as unaccounted, and a converted (or deleted) function that is still
+  listed fails as stale. So the list must be shrunk as functions are converted, and
+  growing it takes an edit to this file that a reviewer sees.
+* ``test_every_function_is_an_image`` states the end state and is a strict ``xfail``
+  for as long as anything is pending. When the list is empty the condition is false
+  and the test simply runs.
+
+The design has one exception per image-owning stack: the image bootstrap, an inline
+``Code.ZipFile`` function that copies the images into the stack's repository and so
+cannot itself be one of them. No bootstrap exists yet, so that carve-out is not here:
+it is added, with its computed premise and registry entry, in the same change that adds
+the first bootstrap. Until then the end-state test allows no exception at all.
+
+The inventory is also checked against today's build: in each template that declares
+``ExpectedImages``, the image keys the functions pull must equal that list, and must
+equal the images the template's buildspec loop builds where the buildspec is a file.
+That is the three-way equality #1088 asked for, which #2221 made true for the unified
+stack. Here it is asserted through the canonical inventory, for every template that
+declares ``ExpectedImages`` (the unified and multi-doc-discovery stacks today). The
+decision-model decider feature builds its image another way and declares none, so it
+is not compared.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+import gate_premises
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import image_inventory  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = gate_premises.REPO_ROOT
+
+#: Functions not yet converted to images, per template: the backlog of the template
+#: conversion work packages. Each member is one function, named by logical id under its
+#: template. The reason is the same for every member and it is a fact about the plan, not
+#: about the function: the design converts every function, or removes it where it only
+#: builds images at deploy time today, and this one has not been converted or removed yet. Generated from the inventory when the gate was written; remove a member
+#: when its function becomes an image, and lower PENDING_CEILING to match. A function
+#: added before the publisher stamps image digests has nowhere else to go, so it is added
+#: here, in its template's block, and the ceiling is raised in the same change, where a
+#: reviewer sees it.
+PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
+    "feature-platform/confbench-testset/template.yaml": frozenset(
+        {
+            "FailFunction",
+            "FeatureApiFunction",
+            "FinalizeFunction",
+            "IngestWorkerFunction",
+            "PlannerFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/decision-model-decider/template.yaml": frozenset(
+        {
+            "DeciderImageBuildFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/feature-template/template.yaml": frozenset(
+        {
+            "FeatureApiFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/idp-data-generator/template.yaml": frozenset(
+        {
+            "AgentCoreRuntimeManagerFunction",
+            "BootstrapProcessorFunction",
+            "DockerBuildRunFunction",
+            "FeatureApiFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/main-stack-extensions/template.yaml": frozenset(
+        {
+            "ApplyFeatureConfigPresetFunction",
+            "CheckFeatureEntitlementFunction",
+            "GetFeatureLaunchUrlFunction",
+            "ListCatalogFeaturesFunction",
+            "ListInstalledFeaturesFunction",
+            "RegisterFeatureFunction",
+            "RegisterFeatureHooksFunction",
+            "SubscribeFeatureFunction",
+            "UnsubscribeFeatureFunction",
+        }
+    ),
+    "feature-platform/pii-anonymizer/template.yaml": frozenset(
+        {
+            "FeatureApiFunction",
+            "PiiAnonymizerHookFunction",
+            "PiiTokenizerFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/sample-feature/template.yaml": frozenset(
+        {
+            "FeatureApiFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/sample-health-insurance-review/template.yaml": frozenset(
+        {
+            "ClaimStatusHookFunction",
+            "FeatureApiFunction",
+            "UiDeployerFunction",
+        }
+    ),
+    "feature-platform/seller-entitlement-service/template.yaml": frozenset(
+        {
+            "ActivateFunction",
+        }
+    ),
+    "nested/api-resolvers/template.yaml": frozenset(
+        {
+            "AbortTestRunsResolverFunction",
+            "AbortWorkflowResolverFunction",
+            "AgentChatResolverFunction",
+            "AgentRequestHandlerFunction",
+            "BulkReviewResolverFunction",
+            "BulkReviewWorkerFunction",
+            "CircuitBreakerResolverFunction",
+            "ConfigurationResolverFunction",
+            "CopyToBaselineResolverFunction",
+            "CreateDocumentResolverFunction",
+            "DeleteAgentChatSessionFunction",
+            "DeleteDocumentResolverFunction",
+            "DeleteTestsResolverFunction",
+            "DiscoveryUploadResolverFunction",
+            "DocumentVersionsResolverFunction",
+            "GetAgentChatMessagesFunction",
+            "GetFileContentsResolverFunction",
+            "GetSampleDocumentResolverFunction",
+            "GetStepFunctionExecutionResolverFunction",
+            "HttpApiDispatcherFunction",
+            "ListAgentChatSessionsFunction",
+            "ListAvailableAgentsFunction",
+            "ListDocumentsByDateRangeResolverFunction",
+            "ListDocumentsGSIResolverFunction",
+            "NotificationsResolverFunction",
+            "ProcessChangesResolverFunction",
+            "QueryKnowledgeBaseResolverFunction",
+            "ReprocessDocumentResolverFunction",
+            "ReviewQueuesResolverFunction",
+            "SendChatDocumentMessageResolverFunction",
+            "SyncBdaIdpResolverFunction",
+            "TestResultsResolverFunction",
+            "TestRunnerFunction",
+            "TestSetResolverFunction",
+            "UploadResolverFunction",
+            "ValueProtectionResolverFunction",
+        }
+    ),
+    "nested/bedrockkb/template.yaml": frozenset(
+        {
+            "CreateOSSIndexLambdaFunction",
+            "GetAdjustedStackNameFunction",
+            "GetSeedUrlsFunction",
+            "S3VectorManagerFunction",
+            "StartIngestionJobFunction",
+        }
+    ),
+    "nested/multi-doc-discovery/template.yaml": frozenset(
+        {
+            "DockerBuildRunFunction",
+        }
+    ),
+    "nested/workflows/template.yaml": frozenset(
+        {
+            "DmnEngineFunction",
+            "DocumentSignalFunction",
+            "EngineBuildFunction",
+            "WorkflowStepsFunction",
+            "WorkflowTriggerFunction",
+            "WorkflowsApiFunction",
+        }
+    ),
+    "patterns/unified/template.yaml": frozenset(
+        {
+            "BDAOCRProjectFunction",
+            "CodeBuildTrigger",
+            "PipelineHooksDispatcherFunction",
+            "TextractInsightsOCRProjectFunction",
+        }
+    ),
+    "template.yaml": frozenset(
+        {
+            "AgentChatProcessorFunction",
+            "AgentCoreGatewayManagerFunction",
+            "AgentCoreMCPHandlerFunction",
+            "AgentProcessorFunction",
+            "ApiHandlerFunction",
+            "BackfillTriggerFunction",
+            "BackfillWorkerFunction",
+            "BatchPreProcessorFunction",
+            "BlueprintOptimizationFunction",
+            "CalculateCapacityFunction",
+            "CalculateCapacityResolverFunction",
+            "ChatStreamProcessorFunction",
+            "ChatWithDocumentProcessorFunction",
+            "CircuitBreakerManagerFunction",
+            "CognitoUserPoolEmailDomainVerifyFunction",
+            "CompleteSectionReviewFunction",
+            "ConfigurationCopyFunction",
+            "CustomerManagedKmsKeyCheckFunction",
+            "DashboardMergerFunction",
+            "DataMartMigrationDispatcherFunction",
+            "DataMartRollupFunction",
+            "DiscoveryProcessorFunction",
+            "ExternalIdPGroupMappingFunction",
+            "ExtractBenchProDeployerFunction",
+            "FccDatasetDeployerFunction",
+            "FinetuningDeploymentHandlerFunction",
+            "FinetuningJobCreatorFunction",
+            "FinetuningJobStatusCheckerFunction",
+            "FinetuningJobsResolverFunction",
+            "FinetuningListDocumentsFunction",
+            "FinetuningMergeDataFunction",
+            "FinetuningProcessDocumentFunction",
+            "GetDomainLambda",
+            "InitializeConcurrencyTableLambda",
+            "JobTracker",
+            "LookupFunction",
+            "McpCredentialManagerFunction",
+            "McpDefaultCredentialFunction",
+            "McpIdentityInterceptorFunction",
+            "McpInterceptorAttachFunction",
+            "MeteringHourMigrationFunction",
+            "MultiDocDiscoveryPrepareFunction",
+            "OcrBenchmarkDeployerFunction",
+            "PostProcessingDecompressor",
+            "QueueProcessor",
+            "QueueSender",
+            "ReadPreviousIDPPatternFunction",
+            "ResolveOIDCClientSecretFunction",
+            "ReviewQueueSweeperFunction",
+            "RvlCdipNmpDeployerFunction",
+            "SaveReportingDataFunctionV2",
+            "StacknameCheckFunction",
+            "StartUICodeBuild",
+            "TestFileCopierFunction",
+            "TestRunSweeperFunction",
+            "TestSetBucketAutoDeleteFunction",
+            "TestSetBucketNotificationFunction",
+            "TestSetFileCopierFunction",
+            "TestSetZipExtractorFunction",
+            "UpdateConfigurationFunction",
+            "UpdateSettingsFunction",
+            "UserManagementFunction",
+            "UserSyncFunction",
+            "VersionCheckResolverFunction",
+            "W2DatasetDeployerFunction",
+            "WebUIClientOAuthUrlsFunction",
+            "WorkflowTracker",
+        }
+    ),
+}
+
+#: Templates that declare Lambda functions but that the publisher neither packages nor
+#: deploys as part of a stack, each with its own reason. The gate does not apply to them
+#: because no published artifact contains them. Each member's premise is computed below
+#: by two predicates (it is not a nested stack of the root template, and no publisher
+#: component builds it), and the list is closed against content-based discovery.
+TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
+    "notebooks/examples/demo-lambda/template.yml": (
+        "a notebook's example Lambda, deployed by the notebook user from the notebook"
+    ),
+    "samples/lambda-hook-inference/template.yaml": (
+        "the sample inference hook a customer deploys into their own account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-proxy/template.yaml": (
+        "a sample hook (Bedrock proxy) a customer deploys into their own account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-chandra-ocr-hook/template.yaml": (
+        "a sample OCR hook (Chandra) a customer deploys into their own account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-cohere-parse-hook/template.yaml": (
+        "a sample parse hook (Cohere) a customer deploys into their own account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-mistral-ocr-hook/template.yaml": (
+        "a sample OCR hook (Mistral) a customer deploys into their own account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-sagemaker-hook/template.yaml": (
+        "a sample hook (SageMaker) a customer deploys into their own account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-w2-copy-consistency/template.yaml": (
+        "a sample W-2 consistency hook a customer deploys into their own account"
+    ),
+    "scripts/security/live_checks/oidc_provider/template.yaml": (
+        "throwaway test infrastructure for make verify-idp-federation, created and "
+        "deleted by that target"
+    ),
+}
+
+#: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
+#: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
+#: lowered as functions are converted, so the backlog only grows by a visible edit here.
+PENDING_CEILING = 153
+
+
+def _inventory() -> image_inventory.Inventory:
+    return image_inventory.repository_inventory()
+
+
+def _pending_members() -> set[str]:
+    return {
+        f"{template}#{logical_id}"
+        for template, ids in PENDING_IMAGE_CONVERSION.items()
+        for logical_id in ids
+    }
+
+
+def _non_image_disagreement(
+    non_image: set[str], pending: set[str]
+) -> tuple[list[str], list[str]]:
+    """``(unaccounted, stale)``: the two directions the pending list can be wrong in."""
+    return sorted(non_image - pending), sorted(pending - non_image)
+
+
+# --------------------------------------------------------------------------- #
+# The template universe
+# --------------------------------------------------------------------------- #
+
+
+def test_the_inventory_reads_the_root_stack_and_every_nested_stack() -> None:
+    templates = _inventory().templates
+    assert templates[0] == image_inventory.ROOT_TEMPLATE
+    nested = set(gate_premises.nested_stack_sources().values())
+    assert nested, "the root template deploys no nested stack, which it does today"
+    missing = sorted(nested - set(templates))
+    assert not missing, f"nested stacks the inventory does not read: {missing}"
+    assert len(templates) == len(set(templates)), (
+        f"a template is read twice: {templates}"
+    )
+
+
+def _templates_declaring_functions() -> set[str]:
+    out = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "discover_templates.sh"), "cfn"],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    found: set[str] = set()
+    unreadable: list[str] = []
+    for template in out:
+        try:
+            document = image_inventory.load_template(template)
+        except Exception as error:  # noqa: BLE001 - reported below, never skipped
+            unreadable.append(f"{template}: {error}")
+            continue
+        resources = document.get("Resources") or {}
+        if any(
+            isinstance(body, dict)
+            and body.get("Type") in image_inventory.FUNCTION_TYPES
+            for body in resources.values()
+        ):
+            found.add(template)
+    assert not unreadable, (
+        "templates the closure check cannot read, so it cannot say whether they "
+        f"declare Lambda functions: {unreadable}"
+    )
+    return found
+
+
+def _universe_disagreement(
+    declaring: set[str], inventoried: set[str], outside: set[str]
+) -> tuple[list[str], list[str], list[str]]:
+    """``(unaccounted, stale, both)`` for the template universe."""
+    return (
+        sorted(declaring - inventoried - outside),
+        sorted(outside - declaring),
+        sorted(outside & inventoried),
+    )
+
+
+def test_every_template_declaring_functions_is_inventoried_or_outside_the_publish() -> (
+    None
+):
+    """Universe closure: a template is in exactly one of the two sets."""
+    declaring = _templates_declaring_functions()
+    assert len(declaring) > len(TEMPLATES_NOT_IN_PUBLISH), (
+        f"content discovery found only {sorted(declaring)}, which cannot be the tree"
+    )
+    unaccounted, stale, both = _universe_disagreement(
+        declaring, set(_inventory().templates), set(TEMPLATES_NOT_IN_PUBLISH)
+    )
+    assert not unaccounted, (
+        "these templates declare Lambda functions and are neither read by the image "
+        f"inventory nor listed in TEMPLATES_NOT_IN_PUBLISH: {unaccounted}. If the "
+        "publisher deploys one, the inventory must read it (deploy it from the root "
+        "template or put it under feature-platform/); otherwise list it with its reason."
+    )
+    assert not stale, (
+        "TEMPLATES_NOT_IN_PUBLISH lists templates that no longer declare a Lambda "
+        f"function or no longer exist: {stale}. Delete the stale entries."
+    )
+    assert not both, f"listed as outside the publish but inventoried: {both}"
+
+
+@pytest.mark.parametrize("template", sorted(TEMPLATES_NOT_IN_PUBLISH))
+def test_a_template_outside_the_publish_is_neither_nested_nor_built(
+    template: str,
+) -> None:
+    """The two computed premises of each ``TEMPLATES_NOT_IN_PUBLISH`` member."""
+    assert TEMPLATES_NOT_IN_PUBLISH[template].strip(), f"{template} has no reason"
+    nested, why_nested = gate_premises.not_a_nested_stack_of_parent(template)
+    assert nested, why_nested
+    built, why_built = gate_premises.built_separately_from_main_stack(
+        str(Path(template).parent)
+    )
+    assert built, why_built
+
+
+# --------------------------------------------------------------------------- #
+# Every function is an image
+# --------------------------------------------------------------------------- #
+
+
+def test_the_inventory_finds_images() -> None:
+    assert _inventory().images, "the inventory found no image, which it does today"
+
+
+def test_the_non_image_functions_are_exactly_the_pending_conversions() -> None:
+    inventory = _inventory()
+    for template in PENDING_IMAGE_CONVERSION:
+        assert template in inventory.templates, (
+            f"PENDING_IMAGE_CONVERSION names {template}, which the inventory does not "
+            "read; the entry is stale"
+        )
+        assert PENDING_IMAGE_CONVERSION[template], (
+            f"{template} has an empty pending set; delete the key instead"
+        )
+    non_image = {r.member for r in inventory.non_image_functions()}
+    unaccounted, stale = _non_image_disagreement(non_image, _pending_members())
+    assert not unaccounted, (
+        "these functions are not container images and are not in "
+        f"PENDING_IMAGE_CONVERSION: {unaccounted}. Once the publisher stamps image "
+        "digests, write a new function as an image (PackageType: Image, ImageUri "
+        "${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>, Metadata.IdpImage). Until then, add "
+        "it to its template's block in PENDING_IMAGE_CONVERSION."
+    )
+    assert not stale, (
+        "PENDING_IMAGE_CONVERSION lists functions that are now images or no longer "
+        f"exist: {stale}. Delete them from the list so it cannot hide a regression."
+    )
+
+
+def test_the_pending_list_is_pinned_to_its_ceiling() -> None:
+    pending = len(_pending_members())
+    assert pending <= PENDING_CEILING, (
+        f"PENDING_IMAGE_CONVERSION holds {pending} functions, more than the pinned "
+        f"{PENDING_CEILING}. Write the new function as an image, or raise the ceiling in "
+        "this change and say why."
+    )
+    assert pending == PENDING_CEILING, (
+        f"PENDING_IMAGE_CONVERSION holds {pending} functions and the ceiling is "
+        f"{PENDING_CEILING}; lower PENDING_CEILING to {pending} so the backlog cannot "
+        "grow back unseen."
+    )
+
+
+@pytest.mark.xfail(
+    condition=bool(PENDING_IMAGE_CONVERSION),
+    reason=(
+        f"{sum(len(v) for v in PENDING_IMAGE_CONVERSION.values())} functions await "
+        "conversion to images; PENDING_IMAGE_CONVERSION is the backlog"
+    ),
+    strict=True,
+)
+def test_every_function_is_an_image() -> None:
+    offenders = sorted(r.member for r in _inventory().non_image_functions())
+    assert not offenders, f"functions that are not images: {offenders}"
+
+
+# --------------------------------------------------------------------------- #
+# The inventory against today's build
+# --------------------------------------------------------------------------- #
+
+
+def _legacy_keys(template: str) -> set[str]:
+    return {
+        r.image_key
+        for r in _inventory().functions
+        if r.template == template and r.image_form == "legacy-tag" and r.image_key
+    }
+
+
+def _templates_with_legacy_build() -> list[str]:
+    return [
+        t
+        for t in _inventory().templates
+        if image_inventory.expected_images(image_inventory.load_template(t))
+    ]
+
+
+def test_the_legacy_build_comparison_is_not_vacuous_while_the_legacy_build_exists() -> (
+    None
+):
+    """Both halves of the comparison must still be read for the unified stack.
+
+    The buildspec half reads only a buildspec that is a file in the repository, so
+    moving the unified buildspec inline would otherwise stop the pulled-versus-built
+    comparison with every test still green.
+    """
+    unified = "patterns/unified/template.yaml"
+    if not _legacy_keys(unified):
+        pytest.skip("the unified stack no longer uses the legacy image build")
+    for template in (unified, "nested/multi-doc-discovery/template.yaml"):
+        if _legacy_keys(template):
+            assert image_inventory.expected_images(
+                image_inventory.load_template(template)
+            ), (
+                f"{template} builds images today, and no ExpectedImages was read from "
+                "it, so its build is no longer compared with the inventory"
+            )
+    document = image_inventory.load_template(unified)
+    assert image_inventory.buildspec_files(document), (
+        "the unified stack builds images today, and no buildspec file was read from "
+        "it, so the inventory is no longer compared with what the build produces"
+    )
+
+
+def _build_disagreement(pulled: set[str], listed: list[str]) -> list[str]:
+    """Each direction of ``pulled`` versus ``listed``, and any duplicate in ``listed``."""
+    problems = [f"pulled, not listed: {k}" for k in sorted(pulled - set(listed))]
+    problems += [f"listed, not pulled: {k}" for k in sorted(set(listed) - pulled)]
+    problems += [f"listed twice: {k}" for k, n in Counter(listed).items() if n > 1]
+    return problems
+
+
+@pytest.mark.parametrize("template", _templates_with_legacy_build())
+def test_the_inventory_equals_expected_images_and_the_buildspec(template: str) -> None:
+    """Pulled (the inventory), expected (``ExpectedImages``) and built (the buildspec)."""
+    document = image_inventory.load_template(template)
+    pulled = _legacy_keys(template)
+    for resource, listed in image_inventory.expected_images(document).items():
+        problems = _build_disagreement(pulled, listed)
+        assert not problems, f"{template}: {resource}.ExpectedImages: {problems}"
+    for buildspec in image_inventory.buildspec_files(document):
+        built = image_inventory.buildspec_loop_images(buildspec)
+        problems = _build_disagreement(pulled, built)
+        assert not problems, f"{template}: {buildspec} build loop: {problems}"
+
+
+# --------------------------------------------------------------------------- #
+# The checks above go red on a broken input
+# --------------------------------------------------------------------------- #
+
+
+def test_an_unlisted_zip_function_is_reported_as_unaccounted() -> None:
+    unaccounted, stale = _non_image_disagreement(
+        {"template.yaml#A", "template.yaml#New"}, {"template.yaml#A"}
+    )
+    assert unaccounted == ["template.yaml#New"] and stale == []
+
+
+def test_a_converted_function_still_listed_is_reported_as_stale() -> None:
+    unaccounted, stale = _non_image_disagreement(set(), {"template.yaml#A"})
+    assert unaccounted == [] and stale == ["template.yaml#A"]
+
+
+def test_a_template_outside_both_sets_is_reported() -> None:
+    assert _universe_disagreement({"a", "b"}, {"a"}, set()) == (["b"], [], [])
+    assert _universe_disagreement({"a"}, {"a"}, {"gone"}) == ([], ["gone"], [])
+    assert _universe_disagreement({"a"}, {"a"}, {"a"}) == ([], [], ["a"])
+
+
+def test_the_build_comparison_reports_both_directions_and_duplicates() -> None:
+    assert _build_disagreement({"a", "b"}, ["a", "c", "c"]) == [
+        "pulled, not listed: b",
+        "listed, not pulled: c",
+        "listed twice: c",
+    ]
+    assert _build_disagreement({"a"}, ["a"]) == []
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    (root / "src" / "lambda" / "a").mkdir(parents=True, exist_ok=True)
+    (root / "src" / "lambda" / "other").mkdir(parents=True, exist_ok=True)
+
+
+_SYNTHETIC = """\
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Resources:
+  Converted:
+    Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: src/lambda/a, recipe: python}
+    Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"
+  Sibling:
+    Type: AWS::Lambda::Function
+    Metadata:
+      IdpImage: {source: src/lambda/a, recipe: python}
+    Properties:
+      PackageType: Image
+      Code:
+        ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"
+  Legacy:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"
+  Zipped:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/z
+      Handler: index.handler
+  Inline:
+    Type: AWS::Serverless::Function
+    Properties:
+      InlineCode: "def handler(e, c): pass"
+  ZipFileFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        ZipFile: "def handler(e, c): pass"
+"""
+
+
+def test_the_inventory_reads_both_image_forms_and_every_packaging(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "template.yaml", _SYNTHETIC)
+    inventory = image_inventory.build_inventory(tmp_path, ["template.yaml"])
+    packaging = {r.logical_id: r.packaging for r in inventory.functions}
+    assert packaging == {
+        "Converted": "image",
+        "Sibling": "image",
+        "Legacy": "image",
+        "Zipped": "zip",
+        "Inline": "inline",
+        "ZipFileFunction": "inline",
+    }
+    images = {(i.key, i.form): i.users for i in inventory.images}
+    assert images == {
+        ("a", "digest"): ("template.yaml#Converted", "template.yaml#Sibling"),
+        ("b-function", "legacy-tag"): ("template.yaml#Legacy",),
+    }
+
+
+_CONVERTED_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (
+            "    Metadata:\n      IdpImage: {source: src/lambda/a, recipe: python}\n"
+            "    Properties:\n      PackageType: Image\n      ImageUri",
+            "    Properties:\n      PackageType: Image\n      ImageUri",
+            "no Metadata.IdpImage",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            "ImageUri: !GetAtt X.Uri",
+            "not a string",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: "public.ecr.aws/x/y:latest"',
+            "cannot read it",
+        ),
+        (
+            "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "IdpImage: {source: src/lambda/other, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "disagree on how it is built",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: "public.ecr.aws/x/y@<IMAGE_DIGEST:a>"\n  Sibling',
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub "${OtherRepo.RepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling',
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub "${ImageRepositoryUri}:latest@<IMAGE_DIGEST:a>"\n  Sibling',
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a><IMAGE_DIGEST:b>"\n'
+            "  Sibling",
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub ["${ImageRepositoryUri}@<IMAGE_DIGEST:a>", '
+            '{ImageRepositoryUri: "public.ecr.aws/x/y"}]\n  Sibling',
+            "without a variable map",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:a>"\n'
+            "  Sibling",
+            "a nested stack pulls from",
+        ),
+        (
+            "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "IdpImage: {source: no/such/dir, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "does not exist",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: !Sub "${SomeoneElsesRepo}:latest"',
+            "cannot read it",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:${ImageVersion}-ocr"',
+            "starts with a substitution",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:latest"',
+            "carries no version",
+        ),
+    ],
+    ids=[
+        "digest-without-metadata",
+        "computed-uri",
+        "unreadable-uri",
+        "conflicting-sources",
+        "digest-outside-the-stack-repository",
+        "digest-on-another-repository",
+        "digest-after-a-tag",
+        "two-digest-tokens",
+        "sub-with-a-variable-map",
+        "root-stack-naming-a-feature-repository",
+        "missing-source-directory",
+        "legacy-tag-on-an-unknown-repository",
+        "legacy-tag-without-a-key",
+        "legacy-tag-without-a-version",
+    ],
+)
+def test_an_unreadable_image_function_is_refused_rather_than_skipped(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    assert old in _SYNTHETIC
+    _write(tmp_path, "template.yaml", _SYNTHETIC.replace(old, new, 1))
+    with pytest.raises(image_inventory.InventoryError, match=expected):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
+
+
+def test_a_feature_stack_digest_names_its_own_repository(tmp_path: Path) -> None:
+    feature = "feature-platform/f/template.yaml"
+    text = _SYNTHETIC.replace(
+        "${ImageRepositoryUri}", "${ImageRepository.RepositoryUri}"
+    )
+    _write(tmp_path, feature, text)
+    images = image_inventory.build_inventory(tmp_path, [feature]).images
+    assert ("a", "digest") in {(i.key, i.form) for i in images}
+    _write(tmp_path, feature, _SYNTHETIC)
+    with pytest.raises(image_inventory.InventoryError, match="a feature stack"):
+        image_inventory.build_inventory(tmp_path, [feature])
+
+
+def test_a_leading_dot_slash_names_the_same_source(tmp_path: Path) -> None:
+    text = _SYNTHETIC.replace(
+        "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n"
+        "      PackageType: Image\n      Code",
+        "IdpImage: {source: ./src/lambda/a/, recipe: python}\n    Properties:\n"
+        "      PackageType: Image\n      Code",
+    )
+    _write(tmp_path, "template.yaml", text)
+    images = image_inventory.build_inventory(tmp_path, ["template.yaml"]).images
+    (shared,) = [i for i in images if i.key == "a"]
+    assert shared.source == "src/lambda/a" and len(shared.users) == 2
+
+
+def test_a_globals_package_type_is_honoured(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "template.yaml",
+        "Globals:\n  Function:\n    PackageType: Image\nResources:\n  F:\n"
+        "    Type: AWS::Serverless::Function\n    Properties:\n"
+        '      ImageUri: !Sub "${Repo.RepositoryUri}:k-${V}"\n',
+    )
+    (record,) = image_inventory.build_inventory(tmp_path, ["template.yaml"]).functions
+    assert (record.packaging, record.image_key) == ("image", "k")
+
+
+def test_a_buildspec_loop_variable_without_an_export_is_refused(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "b.yml",
+        'phases:\n  build:\n    commands:\n      - export FUNCTION_a="x/a_function"\n'
+        "      - for func_var in FUNCTION_a FUNCTION_b; do echo; done\n",
+    )
+    with pytest.raises(image_inventory.InventoryError, match="FUNCTION_b"):
+        image_inventory.buildspec_loop_images("b.yml", tmp_path)
+    _write(
+        tmp_path,
+        "b.yml",
+        'phases:\n  build:\n    commands:\n      - export FUNCTION_a="x/a_function"\n'
+        "      - for func_var in FUNCTION_a; do echo; done\n",
+    )
+    assert image_inventory.buildspec_loop_images("b.yml", tmp_path) == ["a-function"]
+
+
+def test_a_commented_buildspec_loop_builds_nothing(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "b.yml",
+        'phases:\n  build:\n    commands:\n      - export FUNCTION_a="x/a_function"\n'
+        '      # - export FUNCTION_old="x/old_function"\n'
+        "      # - for func_var in FUNCTION_old; do echo; done\n"
+        "      - for func_var in FUNCTION_a; do echo; done\n",
+    )
+    assert image_inventory.buildspec_loop_images("b.yml", tmp_path) == ["a-function"]
+
+
+def test_a_source_outside_the_checkout_is_refused(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    text = _SYNTHETIC.replace(
+        "source: src/lambda/a, recipe: python}\n    Properties:\n      PackageType: Image\n      Code",
+        "source: .., recipe: python}\n    Properties:\n      PackageType: Image\n      Code",
+    )
+    text = text.replace("source: src/lambda/a,", "source: ..,")
+    _write(checkout, "template.yaml", text)
+    with pytest.raises(image_inventory.InventoryError, match="inside the checkout"):
+        image_inventory.build_inventory(checkout, ["template.yaml"])
