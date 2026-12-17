@@ -300,6 +300,17 @@ The solution deploys a **Unified Pattern** that supports both Blueprint and pipe
 - **Pipeline mode** (`use_aws_blueprints: false`, default) — Textract OCR → Bedrock Classification → Bedrock Extraction → Assessment → Rule Validation → Review Routing → Summarization
 - **Blueprint mode** (`use_aws_blueprints: true`) — an AWS managed blueprint service for end-to-end processing, Bedrock Data Automation or [Amazon Textract Insights](./textract-insights.md) as `blueprint_service` chooses → Rule Validation → Review Routing → Summarization
 
+#### OCR projects created at deploy time
+
+In the commercial partition the stack creates two OCR projects that two optional OCR backends use: a Bedrock Data Automation project for `ocr.backend: bda` and an Amazon Textract Insights project for `ocr.backend: textract-insights`. Each has a switch, both defaulting to `true`:
+
+| Parameter | Set to `false` when |
+|---|---|
+| `EnableBDAOCRProject` | the account's policy denies Bedrock Data Automation, or a VPC deployment has no `bedrock-data-automation` endpoint and no NAT route |
+| `EnableTextractInsightsOCRProject` | the account's policy denies Textract Insights, or a VPC deployment cannot reach the `textract` endpoint |
+
+At `false` the project is not created and its OCR backend is unavailable in the stack; a profile that selects it fails each page with a message saying so. Pipeline mode with Textract OCR and Blueprint mode are unaffected. A Region where a service is not offered needs neither switch: the stack detects that and deploys without the project. A project that is denied or cannot be reached fails the deployment within a few minutes, with a message naming its switch. Setting a switch to `false` on an existing stack deletes that project.
+
 After deployment, check the Outputs tab in the CloudFormation console to find links to dashboards, buckets, workflows, and other solution resources.
 
 ## Container-Based Lambda Deployment

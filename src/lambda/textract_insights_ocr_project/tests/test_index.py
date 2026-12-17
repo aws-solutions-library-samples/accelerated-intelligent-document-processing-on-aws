@@ -222,3 +222,46 @@ def test_any_other_failure_fails_the_stack_operation(index):
     ):
         index.handler(_event(), None)
     assert _sent(index)[0] == "FAILED"
+
+
+@pytest.mark.unit
+def test_the_client_gives_up_on_a_connection_well_inside_the_function_timeout(index):
+    with patch.object(index.boto3, "client") as make:
+        index._client()
+    config = make.call_args.kwargs["config"]
+    assert config.connect_timeout == 5
+    assert config.retries == {"mode": "standard", "max_attempts": 3}
+
+
+@pytest.mark.unit
+def test_a_connect_timeout_fails_the_stack_naming_the_endpoint_and_the_switch(index):
+    from botocore.exceptions import ConnectTimeoutError
+
+    client = MagicMock()
+    client.list_projects.side_effect = ConnectTimeoutError(
+        endpoint_url="https://textract.us-east-1.amazonaws.com"
+    )
+    with (
+        patch.object(index, "_client", return_value=client),
+        pytest.raises(ConnectTimeoutError),
+    ):
+        index.handler(_event(), None)
+    status, _, kwargs = _sent(index)
+    assert status == "FAILED"
+    assert "textract interface endpoint" in kwargs["reason"]
+    assert "EnableTextractInsightsOCRProject" in kwargs["reason"]
+
+
+@pytest.mark.unit
+def test_a_denial_from_the_stacks_own_permissions_names_the_switch(index):
+    client = MagicMock()
+    client.list_projects.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "explicit deny"}},
+        "ListProjects",
+    )
+    with (
+        patch.object(index, "_client", return_value=client),
+        pytest.raises(ClientError),
+    ):
+        index.handler(_event(), None)
+    assert "EnableTextractInsightsOCRProject" in _sent(index)[2]["reason"]

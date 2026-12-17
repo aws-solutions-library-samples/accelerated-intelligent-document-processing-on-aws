@@ -26,8 +26,10 @@ import time
 
 import boto3
 import cfnresponse
+from botocore.config import Config
 from botocore.exceptions import (
     ClientError,
+    ConnectTimeoutError,
     EndpointConnectionError,
     NoRegionError,
     UnknownServiceError,
@@ -202,6 +204,42 @@ def delete_ocr_project_by_name(client, project_name):
         return None
 
 
+# A VPC with no bedrock-data-automation endpoint and no NAT neither refuses nor
+# answers a connection, so botocore's defaults (a 60-second connect timeout,
+# retried) outlast the function's own timeout. The function then never answers
+# CloudFormation, which waits an hour before failing the stack. A short connect
+# timeout and few attempts make that a prompt, explained failure instead.
+CLIENT_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=60,
+    retries={"mode": "standard", "max_attempts": 3},
+)
+
+#: Appended to a failure the stack can avoid by not creating the project.
+SWITCH_HINT = (
+    " To deploy without the Bedrock Data Automation OCR project, set the stack"
+    " parameter EnableBDAOCRProject to 'false'; the 'bda' OCR backend is then"
+    " unavailable in this stack."
+)
+
+
+def failure_reason(exc):
+    """The reason a failed create or update reports, with the way out where one
+    applies: an endpoint that cannot be reached, or a call that is denied."""
+    reason = str(exc)
+    if isinstance(exc, ConnectTimeoutError):
+        return (
+            f"Could not reach Bedrock Data Automation ({reason}). In a VPC, add a "
+            "bedrock-data-automation interface endpoint." + SWITCH_HINT
+        )
+    if isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") in (
+        "AccessDeniedException",
+        "AccessDenied",
+    ):
+        return reason + SWITCH_HINT
+    return reason
+
+
 # Prefix for the custom resource's physical id; the project name follows it.
 _PHYSICAL_ID_PREFIX = "bda-ocr-project/"
 
@@ -305,7 +343,7 @@ def handler(event, context):
     # carries this (old-name) physical id.
     physical_id = f"{_PHYSICAL_ID_PREFIX}{project_name}"
 
-    client = boto3.client("bedrock-data-automation")
+    client = boto3.client("bedrock-data-automation", config=CLIENT_CONFIG)
 
     try:
         if request_type == "Delete":
@@ -377,12 +415,13 @@ def handler(event, context):
         # A real create/update failure: fail the stack op with a clear reason.
         # (Delete's own failures are swallowed inside delete_ocr_project_by_name
         # so teardown is never blocked, and never reach here.)
+        reason = failure_reason(e)
         cfnresponse.send(
             event,
             context,
             cfnresponse.FAILED,
-            {"Error": str(e)},
+            {"Error": reason},
             physicalResourceId=physical_id,
-            reason=str(e),
+            reason=reason,
         )
         raise

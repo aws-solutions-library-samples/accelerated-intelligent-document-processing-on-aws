@@ -33,6 +33,7 @@ import cfnresponse
 from botocore.config import Config
 from botocore.exceptions import (
     ClientError,
+    ConnectTimeoutError,
     EndpointConnectionError,
     NoRegionError,
     UnknownServiceError,
@@ -77,10 +78,42 @@ def ocr_project_name(stack_name):
     return f"{(cleaned.strip('-') or 'idp')[:124]}-ocr"
 
 
+#: A short connect timeout and few attempts, so a Textract endpoint that cannot be
+#: reached (a VPC with neither an endpoint nor NAT) fails within the function's own
+#: timeout instead of leaving CloudFormation waiting an hour for an answer.
+CLIENT_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=60,
+    retries={"mode": "standard", "max_attempts": 3},
+)
+
+#: Appended to a failure the stack can avoid by not creating the project.
+SWITCH_HINT = (
+    " To deploy without the Amazon Textract Insights OCR project, set the stack"
+    " parameter EnableTextractInsightsOCRProject to 'false'; the 'textract-insights'"
+    " OCR backend is then unavailable in this stack."
+)
+
+
+def failure_reason(exc):
+    """The reason a failed create or update reports, with the way out where one
+    applies: an endpoint that cannot be reached, or a call that is denied."""
+    reason = str(exc)
+    if isinstance(exc, ConnectTimeoutError):
+        return (
+            f"Could not reach Amazon Textract ({reason}). In a VPC, add a textract "
+            "interface endpoint." + SWITCH_HINT
+        )
+    if isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") in (
+        "AccessDeniedException",
+        "AccessDenied",
+    ):
+        return reason + SWITCH_HINT
+    return reason
+
+
 def _client():
-    return boto3.client(
-        "textract", config=Config(retries={"mode": "adaptive", "max_attempts": 10})
-    )
+    return boto3.client("textract", config=CLIENT_CONFIG)
 
 
 def find_project_arn(client, name):
@@ -208,12 +241,13 @@ def handler(event, context):
         logger.error(
             "Error managing the Textract Insights OCR project: %s", e, exc_info=True
         )
+        reason = failure_reason(e)
         cfnresponse.send(
             event,
             context,
             cfnresponse.FAILED,
-            {"Error": str(e)},
+            {"Error": reason},
             physicalResourceId=physical_id,
-            reason=str(e),
+            reason=reason,
         )
         raise

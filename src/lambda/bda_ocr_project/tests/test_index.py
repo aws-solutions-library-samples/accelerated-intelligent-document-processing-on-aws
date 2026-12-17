@@ -17,7 +17,11 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    EndpointConnectionError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -212,10 +216,14 @@ def test_unsupported_capability_predicate_matches_variants(message):
     [
         # A genuine misconfiguration must still fail the stack loudly: it names
         # no unsupported capability.
-        ("projectName failed to satisfy constraint: ^[a-zA-Z0-9-_]+$",
-         "ValidationException"),
-        ("1 validation error detected: value at 'projectStage' is invalid",
-         "ValidationException"),
+        (
+            "projectName failed to satisfy constraint: ^[a-zA-Z0-9-_]+$",
+            "ValidationException",
+        ),
+        (
+            "1 validation error detected: value at 'projectStage' is invalid",
+            "ValidationException",
+        ),
         # Right message shape, wrong error code — not a capability gap.
         (_GOVCLOUD_SYNC_DOC_MESSAGE, "AccessDeniedException"),
     ],
@@ -341,3 +349,67 @@ def test_inlined_helpers_match_library():
             stack
         ) == bda_ocr.sanitize_ocr_project_name(stack)
     assert index.OCR_PROJECT_NAME_SUFFIX == bda_ocr.OCR_PROJECT_NAME_SUFFIX
+
+
+# --- An unreachable or denied Bedrock Data Automation (issue #2575) ---------
+
+
+def test_the_client_gives_up_on_a_connection_well_inside_the_function_timeout():
+    """A VPC with no endpoint neither refuses nor answers. Three 5-second connect
+    attempts end long before the 300-second function timeout, so CloudFormation
+    gets an answer instead of waiting an hour."""
+    import index
+
+    with patch.object(index.boto3, "client") as make:
+        make.return_value = _mock_bda_client(new_arn="arn:new")
+        index.handler(_event("Create"), MagicMock())
+    config = make.call_args.kwargs["config"]
+    assert config.connect_timeout == 5
+    assert config.retries == {"mode": "standard", "max_attempts": 3}
+
+
+def test_a_connect_timeout_fails_the_stack_naming_the_endpoint_and_the_switch():
+    import index
+
+    client = _mock_bda_client()
+    client.list_data_automation_projects.side_effect = ConnectTimeoutError(
+        endpoint_url="https://bedrock-data-automation.us-east-1.amazonaws.com"
+    )
+    with (
+        patch.object(index.boto3, "client", return_value=client),
+        pytest.raises(ConnectTimeoutError),
+    ):
+        index.handler(_event("Create"), MagicMock())
+    args = index.cfnresponse.send.call_args
+    assert args.args[2] == index.cfnresponse.FAILED
+    reason = args.kwargs["reason"]
+    assert "bedrock-data-automation interface endpoint" in reason
+    assert "EnableBDAOCRProject" in reason
+
+
+def test_a_denied_call_fails_the_stack_naming_the_switch():
+    import index
+
+    client = _mock_bda_client()
+    client.list_data_automation_projects.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "explicit deny"}},
+        "ListDataAutomationProjects",
+    )
+    with (
+        patch.object(index.boto3, "client", return_value=client),
+        pytest.raises(ClientError),
+    ):
+        index.handler(_event("Create"), MagicMock())
+    reason = index.cfnresponse.send.call_args.kwargs["reason"]
+    assert reason.startswith("An error occurred (AccessDeniedException)")
+    assert "EnableBDAOCRProject" in reason
+
+
+def test_any_other_failure_keeps_its_own_reason():
+    import index
+
+    error = ClientError(
+        {"Error": {"Code": "ValidationException", "Message": "bad name"}},
+        "CreateDataAutomationProject",
+    )
+    assert "EnableBDAOCRProject" not in index.failure_reason(error)

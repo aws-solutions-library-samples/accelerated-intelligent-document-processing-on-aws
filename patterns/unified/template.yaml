@@ -154,6 +154,18 @@ Parameters:
     Type: String
     Description: "Hash token from config library to force updates when config library changes"
 
+  EnableBDAOCRProject:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: "Create the stack-scoped Bedrock Data Automation project the bda OCR backend uses"
+
+  EnableTextractInsightsOCRProject:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: "Create the stack-scoped Amazon Textract Insights project the textract-insights OCR backend uses"
+
   EnableTestSetRealKieFccVerified:
     Type: String
     Default: 'true'
@@ -355,12 +367,19 @@ Conditions:
   # skip the project outside `aws` and let BDA_OCR_PROJECT_ARN be empty — the
   # `bda` OCR backend then errors clearly if it is actually selected, which is
   # the graceful degradation the OCR service already implements.
-  ShouldCreateBDAOCRProject: !Equals [!Ref "AWS::Partition", "aws"]
+  # EnableBDAOCRProject turns it off where Bedrock Data Automation is denied or
+  # unreachable (issue #2575).
+  ShouldCreateBDAOCRProject: !And
+    - !Equals [!Ref "AWS::Partition", "aws"]
+    - !Equals [!Ref EnableBDAOCRProject, 'true']
   # The stack-scoped Amazon Textract Insights OCR project (the 'textract-insights'
   # OCR backend). Commercial partition only, as for the BDA one; within it, a
   # Region or account where Textract Insights does not answer gets an empty
   # project ARN from the custom resource rather than a failed deployment.
-  ShouldCreateTextractInsightsOCRProject: !Equals [!Ref "AWS::Partition", "aws"]
+  # EnableTextractInsightsOCRProject turns it off where the service is denied.
+  ShouldCreateTextractInsightsOCRProject: !And
+    - !Equals [!Ref "AWS::Partition", "aws"]
+    - !Equals [!Ref EnableTextractInsightsOCRProject, 'true']
   # The three lending-package mode-comparison profiles name commercial model ids,
   # which managed profiles keep as written (the region model swap covers the EU and
   # Canada, not GovCloud), and Textract Insights is not offered outside `aws`. So
