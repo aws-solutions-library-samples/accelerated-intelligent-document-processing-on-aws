@@ -350,7 +350,16 @@ def main():
     parameters = [
         {"ParameterKey": "IDPStackName",           "ParameterValue": args.stack_name},
         {"ParameterKey": "VpcId",                  "ParameterValue": args.vpc_id},
-        {"ParameterKey": "SubnetIds",              "ParameterValue": subnet_ids},
+        # An update keeps the subnets the endpoints were deployed in, which may
+        # be dedicated endpoint subnets given with --subnet-ids on the first run,
+        # unless --subnet-ids is given again; LambdaSubnetIds is only the default
+        # for a new stack. Moving every endpoint's ENIs is not a side effect a
+        # re-run for the security group should have.
+        (
+            {"ParameterKey": "SubnetIds", "UsePreviousValue": True}
+            if stack_exists and not args.subnet_ids and "SubnetIds" in previous_params
+            else {"ParameterKey": "SubnetIds", "ParameterValue": subnet_ids}
+        ),
         {"ParameterKey": "LambdaSecurityGroupId",  "ParameterValue": lambda_sg},
         {"ParameterKey": "VpcCidr",                "ParameterValue": vpc_cidr},
     ]

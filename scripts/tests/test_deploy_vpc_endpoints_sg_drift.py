@@ -90,7 +90,14 @@ class FakeCloudFormation:
 
     def create_stack(self, **kwargs):
         self.world["writes"].append(("create_stack", kwargs))
-        self.world["endpoints_stack"] = {"status": "CREATE_COMPLETE", "params": {}}
+        self.world["endpoints_stack"] = {
+            "status": "CREATE_COMPLETE",
+            "params": {
+                p["ParameterKey"]: p["ParameterValue"]
+                for p in kwargs["Parameters"]
+                if "ParameterValue" in p
+            },
+        }
         return {}
 
     def delete_stack(self, **kwargs):
@@ -296,4 +303,36 @@ def test_a_missing_endpoint_is_created_even_if_its_flag_was_recorded_false(monke
     assert sent["CreateTextractEndpoint"] == {
         "ParameterKey": "CreateTextractEndpoint",
         "ParameterValue": "true",
+    }
+
+
+def test_an_update_keeps_the_subnets_the_endpoints_were_deployed_in(monkeypatch):
+    """First run with dedicated endpoint subnets, then the 0.6.18 upgrade's re-run
+    for the security group alone: the endpoints must not move to LambdaSubnetIds."""
+    world = _world([], endpoints_stack_params=None, lambda_sg=OLD_SG)
+    _run(monkeypatch, world, "--subnet-ids", "subnet-ENDPOINT1,subnet-ENDPOINT2")
+    assert [w[0] for w in world["writes"]] == ["create_stack"]
+    assert (
+        world["endpoints_stack"]["params"]["SubnetIds"]
+        == "subnet-ENDPOINT1,subnet-ENDPOINT2"
+    )
+
+    world["writes"].clear()
+    world["present_endpoints"] = set(REQUIRED.values())
+    world["lambda_sg"] = SUPPLIED_SG
+    _run(monkeypatch, world)
+
+    assert [w[0] for w in world["writes"]] == ["update_stack"]
+    sent = _by_key(world["writes"][0][1]["Parameters"])
+    assert sent["SubnetIds"] == {"ParameterKey": "SubnetIds", "UsePreviousValue": True}
+    assert sent["LambdaSecurityGroupId"]["ParameterValue"] == SUPPLIED_SG
+
+
+def test_subnet_ids_given_again_on_an_update_are_sent(monkeypatch):
+    world = _world(REQUIRED.values(), endpoints_stack_params=_stack_params_0618(OLD_SG))
+    _run(monkeypatch, world, "--subnet-ids", "subnet-NEW1,subnet-NEW2")
+    sent = _by_key(world["writes"][0][1]["Parameters"])
+    assert sent["SubnetIds"] == {
+        "ParameterKey": "SubnetIds",
+        "ParameterValue": "subnet-NEW1,subnet-NEW2",
     }
