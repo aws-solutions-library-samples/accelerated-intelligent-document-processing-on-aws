@@ -11,16 +11,20 @@ that expects nothing after an error therefore also proves the copier made no
 further call. Stubber is order-sensitive, so those tests run with one worker per
 pool; `TestConcurrentCopy` covers the thread pools with an in-memory ECR instead.
 
-The layout under `fixtures/oci_layout_two_images` was built by BuildKit
+The layout under `fixtures/oci_layout_two_images` (its two layer blobs base64-encoded
+in `oci_layout_two_images.layers.json`) was built by BuildKit
 (`docker buildx build --platform linux/arm64 --output type=oci,rewrite-timestamp=true`)
 from two `FROM scratch` Dockerfiles whose first `COPY` is the same file, so the two
 images share one layer blob, as the per-function images share the base and
 `idp_common` layers.
 """
 
+import atexit
+import base64
 import hashlib
 import json
 import shutil
+import tempfile
 import threading
 from pathlib import Path
 
@@ -30,7 +34,27 @@ from botocore.stub import Stubber
 
 from idp_sdk._core import oci_ecr
 
-FIXTURE = Path(__file__).parent / "fixtures" / "oci_layout_two_images"
+_FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _materialise_fixture_layout():
+    """A complete copy of the fixture layout in a temporary directory.
+
+    The two gzip layer blobs are committed base64-encoded beside the layout, so no
+    binary file is tracked, and are written back here byte for byte.
+    """
+    root = Path(tempfile.mkdtemp(prefix="oci-layout-")) / "layout"
+    shutil.copytree(_FIXTURES / "oci_layout_two_images", root)
+    layers = json.loads((_FIXTURES / "oci_layout_two_images.layers.json").read_text())
+    for digest, encoded in layers["layers"].items():
+        data = base64.b64decode(encoded)
+        assert hashlib.sha256(data).hexdigest() == digest.split(":")[1]
+        (root / "blobs" / "sha256" / digest.split(":")[1]).write_bytes(data)
+    atexit.register(shutil.rmtree, root.parent, True)
+    return root
+
+
+FIXTURE = _materialise_fixture_layout()
 REGION = "us-west-2"
 ACCOUNT = "123456789012"
 REPO_NAME = "idp/images"
