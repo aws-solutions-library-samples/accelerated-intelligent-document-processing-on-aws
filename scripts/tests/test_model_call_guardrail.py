@@ -62,12 +62,16 @@ What this does not establish, so a green run is not over-read:
   parser.
 * A guardrail key stored before the call and then removed (``kw.pop(...)``), or
   stored in a branch that never runs, is still read as attached.
-* The forwarding-wrapper rule accepts one shape only: a plain class whose body is
-  ``__init__`` storing its argument and ``__call__`` forwarding the request, with
-  the class name used only to construct it or in ``isinstance``
-  (:func:`forwards_request_unchanged` lists the conditions). It checks that the
-  guardrail key the caller sent is still in the request that is forwarded. It
-  does not see an instance's attribute being replaced from outside the class
+* The forwarding-wrapper rule applies to ``converse`` and ``converse_stream``,
+  whose guardrail is one structure (:func:`guardrail_is_one_member`), and accepts
+  one shape only: a plain class whose body is ``__init__`` storing its argument
+  and ``__call__`` forwarding the request, with the class name bound once and
+  used only to construct it or in ``isinstance``, in a module that neither calls
+  ``globals``/``vars`` nor assigns a dunder attribute
+  (:func:`forwards_request_unchanged` lists the conditions). Rebinding is counted
+  across every binding form (:func:`_bindings`). Within that shape it checks that
+  the guardrail key the caller sent is still in the request that is forwarded. It
+  does not see an instance's attribute being replaced from another module
   (``guard._m = other``), a value the wrapper reads with ``request.get(...)``
   being changed by a helper (that can change the messages, not the guardrail
   key), or what the wrapper does to the *response*, so a wrapper that hid a
@@ -282,6 +286,19 @@ def runtime_guardrail_keyword() -> dict[str, str]:
     return found
 
 
+def guardrail_is_one_member(method: str) -> bool:
+    """Whether ``method``'s guardrail is one input member, a structure (botocore).
+
+    ``Converse``/``ConverseStream`` carry it in ``guardrailConfig``; ``InvokeModel*``
+    spread it over ``guardrailIdentifier``, ``guardrailVersion`` and ``trace``, so
+    protecting one key there would let a wrapper override another. The
+    forwarding-wrapper rule is applied only where it is one member.
+    """
+    model = botocore.session.get_session().get_service_model("bedrock-runtime")
+    members = model.operation_model(RUNTIME_OPERATIONS[method]).input_shape.members
+    return members[runtime_guardrail_keyword()[method]].type_name == "structure"
+
+
 @functools.lru_cache(maxsize=1)
 def route_only_keywords() -> frozenset[str]:
     """Parameters of ``BedrockClient.invoke_model`` no raw operation accepts.
@@ -458,16 +475,58 @@ def _parent_map(tree: ast.AST) -> dict[int, ast.AST]:
     }
 
 
+def _bindings(tree: ast.AST) -> Counter[str]:
+    """How many times each name is bound anywhere in ``tree``, by any binding form.
+
+    Assignment targets (including walrus, ``for``, ``with ... as`` and ``del``),
+    parameters, ``def``/``class`` names, import aliases, ``except ... as`` names,
+    ``match`` captures, and ``global``/``nonlocal`` declarations, which let a name
+    be bound from somewhere else. Counting only ``ast.Name`` stores misses all but
+    the first of those, and each of them can rebind a name the rules below rely on.
+    """
+    found: Counter[str] = Counter()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            found[n.id] += 1
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found[n.name] += 1
+        elif isinstance(n, ast.arguments):
+            for a in n.posonlyargs + n.args + n.kwonlyargs + [n.vararg, n.kwarg]:
+                if a is not None:
+                    found[a.arg] += 1
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            for alias in n.names:
+                found[alias.asname or alias.name.split(".")[0]] += 1
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            found[n.name] += 1
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+            found[n.name] += 1
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            found[n.rest] += 1
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            for name in n.names:
+                found[name] += 1
+    return found
+
+
+#: Statements that bind a name without an assignment target, or that make a local
+#: reachable from outside the function. A forwarding ``__call__`` holds none.
+_INDIRECT_BINDERS = (
+    ast.Import,
+    ast.ImportFrom,
+    ast.Global,
+    ast.Nonlocal,
+    ast.Match,
+)
+
+
 def _module_string_constants(tree: ast.AST) -> dict[str, str | tuple[str, ...]]:
     """Module-level names bound once to a string, or to a tuple of them.
 
-    A name stored anywhere else in the module is not a constant and is left out.
+    A name bound anywhere else in the module, by any binding form, is not a
+    constant and is left out.
     """
-    stores = Counter(
-        n.id
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))
-    )
+    stores = _bindings(tree)
     found: dict[str, str | tuple[str, ...]] = {}
     for stmt in getattr(tree, "body", []):
         if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
@@ -865,6 +924,17 @@ def _class_used_only_as_constructor(cls: ast.ClassDef, module: ast.AST) -> bool:
     """
     parents = _parents_of(module)
     for node in ast.walk(module):
+        # A class can also be reached without its name: ``globals()["Cls"]``,
+        # ``vars()``, or ``type(instance).__call__ = ...``. A module that does
+        # either is not read as holding a forwarding wrapper at all.
+        if isinstance(node, ast.Name) and node.id in ("globals", "vars"):
+            return False
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+            and node.attr.startswith("__")
+        ):
+            return False
         if not (isinstance(node, ast.Name) and node.id == cls.name):
             continue
         parent = parents.get(id(node))
@@ -923,6 +993,10 @@ def forwards_request_unchanged(
     parents = _parent_map(call)
     forwards = 0
     for node in ast.walk(call):
+        if isinstance(node, _INDIRECT_BINDERS) or (
+            isinstance(node, ast.ExceptHandler) and node.name
+        ):
+            return False
         if node is not call and isinstance(
             node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
         ):
@@ -1012,6 +1086,8 @@ def is_forwarding_wrapper(site: Site) -> bool:
     """
     if site.shape not in ("getattr", "reference") or site.callee not in RUNTIME_CALLEES:
         return False
+    if not guardrail_is_one_member(site.callee):
+        return False
     if site.function is None or site.module is None or site.receiver is None:
         return False
     parents = _parents_of(site.module)
@@ -1025,37 +1101,27 @@ def is_forwarding_wrapper(site: Site) -> bool:
         return False
     var = assign.targets[0].id
     receiver = ast.dump(site.receiver)
-    # The receiver must mean one object throughout: a plain name bound at most
-    # once in the function, or ``self``-style attribute chains of such a name.
+    # The receiver is a name bound at most once in the function, or an attribute
+    # chain on one. An attribute along the chain can still be reassigned between
+    # the read and the write back; that moves the wrapper to another object but
+    # cannot drop the guardrail, which travels in each caller's request.
     root = site.receiver
     while isinstance(root, ast.Attribute):
         root = root.value
     if not isinstance(root, ast.Name):
         return False
-    if (
-        sum(
-            isinstance(n, ast.Name)
-            and n.id == root.id
-            and isinstance(n.ctx, (ast.Store, ast.Del))
-            for n in ast.walk(site.function)
-        )
-        > 1
-    ):
+    bound = _bindings(site.function)
+    # A ``global`` or ``nonlocal`` declaration of either name in this function or
+    # one nested in it counts as a binding, so this also refuses the method
+    # variable escaping to code outside the installer.
+    if bound[root.id] > 1 or bound[var] != 1:
         return False
     classes = {
         n.name: n
         for n in getattr(site.module, "body", [])
         if isinstance(n, ast.ClassDef)
     }
-    module_stores = Counter(
-        n.id
-        for n in ast.walk(site.module)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))
-    ) + Counter(
-        n.name
-        for n in ast.walk(site.module)
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-    )
+    module_stores = _bindings(site.module)
     key = runtime_guardrail_keyword()[site.callee]
     rebinds = 0
     for node in ast.walk(site.function):
@@ -1143,6 +1209,10 @@ def test_the_authorities_are_non_empty():
         "invoke_model_with_response_stream": "guardrailIdentifier",
     }
     assert len(production_files()) > 100
+    assert {m for m in RUNTIME_OPERATIONS if guardrail_is_one_member(m)} == {
+        "converse",
+        "converse_stream",
+    }
 
 
 def test_the_strands_keyword_is_what_bedrock_model_accepts():
@@ -1461,6 +1531,128 @@ _WHOLE_CLASS_PROBES = {
     "        return self._m(**request)\n",
 }
 
+#: Names, requests and classes rebound by something other than an assignment,
+#: or reached without their name. Every one must stay unaccounted, except the
+#: two marked forwarding-wrapper, which forward the caller's request.
+_BINDING_PROBES = {
+    "module: except-as rebinds Guard": (
+        _GUARD_HEAD
+        + _PLAIN_CALL
+        + "try:\n    pass\nexcept ImportError as Guard:\n    pass\n"
+        + _LITERAL_INSTALL,
+        "unaccounted",
+    ),
+    "module: globals() rebinds Guard": (
+        _GUARD_HEAD + _PLAIN_CALL + "globals()['Guard'] = other\n" + _LITERAL_INSTALL,
+        "unaccounted",
+    ),
+    "install: except-as rebinds the method variable": (
+        _GUARD_HEAD
+        + _PLAIN_CALL
+        + "def install(client):\n    method = getattr(client, 'converse', None)\n"
+        "    try:\n        pass\n    except ValueError as method:\n        pass\n"
+        "    client.converse = Guard(method)\n",
+        "unaccounted",
+    ),
+    "plain forwarding wrapper": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "forwarding-wrapper",
+    ),
+    "module: from evil import Guard after class": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\nfrom evil import Guard\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "module: import evil as Guard": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\nimport evil as Guard\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "module: match capture rebinds Guard": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\nmatch 0:\n    case Guard:\n        pass\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "module: alias G = Guard": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\nG = Guard\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "module: globals()['Guard'].__call__ = evil": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\nglobals()['Guard'].__call__ = evil\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "module: type(instance).__call__ = evil": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef later(client):\n    type(client.converse_stream).__call__ = evil\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "module: Guard via global stmt in function": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef f():\n    global Guard\n    Guard = Evil\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: from evil import fresh as request": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        from evil import fresh as request\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: match capture rebinds request": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        match {'modelId': 'm', 'messages': []}:\n            case request:\n                return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: match mapping rest drops guardrail": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        match request:\n            case {'guardrailConfig': _, **request}:\n                return self._m(**request)\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: except-as rebinds request": (
+        "class Fresh(Exception):\n    def keys(self):\n        return ['modelId']\n    def __getitem__(self, k):\n        return 'm'\nclass Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        try:\n            raise Fresh()\n        except Fresh as request:\n            return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: walrus": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        if (request := {}) is None:\n            pass\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: augmented |=": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        request |= {'guardrailConfig': None}\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: del request key": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        del request['guardrailConfig']\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: conditional forward": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request) if request.get('messages') else self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "forwarding-wrapper",
+    ),
+    "__call__: async": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    async def __call__(self, **request):\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "__call__: extra starred kw": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request, **{'guardrailConfig': None})\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    if not callable(method):\n        return\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "install: global method, called elsewhere guardrail-less": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef leak():\n    method(modelId='m', messages=[])\ndef install(agent):\n    global method\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "install: receiver root rebound by import": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef install(agent):\n    client = agent.model.client\n    method = getattr(client, 'converse_stream', None)\n    from other import c as client\n    client.converse_stream = Guard(method)\n",
+        "unaccounted",
+    ),
+    "install: nonlocal method escapes to closure caller": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef outer():\n    method = None\n    def install(client):\n        nonlocal method\n        method = getattr(client, 'converse', None)\n        client.converse = Guard(method)\n    install(c)\n    method(modelId='m', messages=[])\n",
+        "unaccounted",
+    ),
+    "install: method named via import alias rebind": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        return self._m(**request)\ndef install(client):\n    method = getattr(client, 'converse', None)\n    from evil import raw as method\n    client.converse = Guard(method)\n",
+        "unaccounted",
+    ),
+    "invoke_model: override guardrailVersion": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        request = {**request, 'guardrailVersion': 'DRAFT'}\n        return self._m(**request)\ndef install(client):\n    method = getattr(client, 'invoke_model', None)\n    client.invoke_model = Guard(method)\n",
+        "unaccounted",
+    ),
+    "invoke_model: override trace": (
+        "class Guard:\n    def __init__(self, m):\n        self._m = m\n    def __call__(self, **request):\n        request = {**request, 'trace': 'DISABLED'}\n        return self._m(**request)\ndef install(client):\n    method = getattr(client, 'invoke_model', None)\n    client.invoke_model = Guard(method)\n",
+        "unaccounted",
+    ),
+}
+
+
 #: Module-level code after the class that changes what an instance does.
 _CLASS_PATCH_PROBES = {
     "the class patched after its definition": (
@@ -1706,6 +1898,8 @@ _PROBES.update(
         for label, after in _CLASS_PATCH_PROBES.items()
     }
 )
+
+_PROBES.update({f"binding: {label}": probe for label, probe in _BINDING_PROBES.items()})
 
 
 @pytest.mark.parametrize("label", sorted(_PROBES))

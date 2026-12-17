@@ -837,16 +837,20 @@ factory must attach the guardrail with one of these helpers.
 `scripts/tests/test_model_call_guardrail.py` enforces that. It finds every
 `BedrockModel(`, `converse(`, `converse_stream(`, `invoke_model(` and
 `invoke_model_with_response_stream(` in `lib/`, `src/lambda/`, `nested/*/src/` and
-`patterns/*/src/` by AST, including a `getattr` that names the method through a
-loop over a tuple of names. Each call must go through one of the paths above,
-attach the guardrail itself, or be listed with its own reason. A wrapper that
-replaces a client's `converse_stream` or `converse` (the agent deadline and
-request-size guards) passes only in one shape: a class holding just an
-`__init__` that stores the wrapped method and a `__call__(self, **request)` that
-calls it with `**request`, where `request` is changed only by adding keys other
-than the guardrail's. The model call is then made by the code that calls the
-client, and that code is checked where it builds the request. Any other wrapper
-shape is reported like a direct call.
+`patterns/*/src/` by AST. A `getattr` counts when its method name is a literal,
+a loop variable over a literal sequence of names or a module-level tuple of them,
+or a module-level string. Each call must go through one of the paths above,
+attach the guardrail itself, or be listed with its own reason.
+
+A wrapper that replaces a client's `converse_stream` or `converse`, as the agent
+deadline and request-size guards do, passes in one shape only. The wrapper is a
+class holding just an `__init__` that stores the wrapped method and a
+`__call__(self, **request)` that calls it with `**request`, and `request` is
+changed only by adding keys other than `guardrailConfig`. The model call is then
+made by the code that calls the client, and that code is checked where it builds
+the request. A wrapper of any other shape, or one around `invoke_model`, is
+reported like a direct call. The gate's docstring lists what the check does not
+see, such as what a wrapper does to the response.
 
 Two paths do not send the guardrail:
 
