@@ -15,6 +15,7 @@ import { streamChat, type StreamCredentials } from '../../api/stream-client';
 import { pollForAssistantReply, fetchAssistantKeys } from '../../api/chat-poll';
 import { streamUrl } from '../../aws-exports';
 import SafeMarkdown from '../common/SafeMarkdown';
+import { LAMBDA_HOOK_MODEL, configuredChatModel, usesLambdaHook } from './chat-config';
 import { useFormatters } from '../../i18n/format';
 import './ChatPanel.css';
 
@@ -86,6 +87,8 @@ const messages = defineMessages<{
   modelPlaceholder: NoMessageValues;
   modelEmpty: NoMessageValues;
   modelPending: NoMessageValues;
+  modelLambdaHook: NoMessageValues;
+  modelLambdaHookDescription: { readonly profile: string };
   messageLabel: NoMessageValues;
   send: NoMessageValues;
   errorFallback: NoMessageValues;
@@ -133,6 +136,18 @@ const messages = defineMessages<{
     id: 'documents.chat.model.pending',
     defaultMessage: '(pending)',
     description: 'Shown in place of the chat model name while no default model is known yet.',
+  },
+  modelLambdaHook: {
+    id: 'documents.chat.model.lambdaHook',
+    defaultMessage: 'Custom Lambda function (LambdaHook)',
+    description:
+      'Shown in place of the chat model picker when the configuration profile sends every chat question to a custom Lambda function (the LambdaHook option) instead of a model.',
+  },
+  modelLambdaHookDescription: {
+    id: 'documents.chat.model.lambdaHookDescription',
+    defaultMessage: 'Set by configuration profile "{profile}". Each answer appears when the function returns it, not word by word.',
+    description:
+      'Hint under the chat model name when the configuration profile sends chat to a custom Lambda function, whose answers arrive whole rather than streamed. {profile} is the name of the configuration profile.',
   },
   messageLabel: {
     id: 'documents.chat.message.label',
@@ -348,22 +363,23 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
   const { schema, mergedConfig } = useConfiguration(configVersion);
 
   // Compute available model options and the default-selected model from config.
-  const { modelOptions, defaultModelId } = useMemo(() => {
-    const enumList = extractChatModelEnum(schema);
+  const { modelOptions, defaultModelId, lambdaHook } = useMemo(() => {
+    // LambdaHook is in the schema's list but names no model: it is used only when the
+    // profile sets it, and the server refuses it as a pick on a profile that does not.
+    const enumList = extractChatModelEnum(schema).filter((m) => m !== LAMBDA_HOOK_MODEL);
     const options: SelectProps.Option[] = enumList.map((m) => ({ label: m, value: m }));
 
     // Prefer chat.model, fall back to summarization.model (backward-compat for
     // configs created before the chat section existed).
-    const chatCfg = (mergedConfig?.chat as { model?: string } | undefined) ?? undefined;
-    const summCfg = (mergedConfig?.summarization as { model?: string } | undefined) ?? undefined;
-    const cfgModel = chatCfg?.model || summCfg?.model || '';
-
-    return { modelOptions: options, defaultModelId: cfgModel };
+    const config = mergedConfig as Record<string, unknown> | null | undefined;
+    return { modelOptions: options, defaultModelId: configuredChatModel(config), lambdaHook: usesLambdaHook(config) };
   }, [schema, mergedConfig]);
 
   // Selected model: start empty and derive from defaultModelId once config loads.
+  // When the profile sends chat to its Lambda function the server ignores any model
+  // a request names, so the request names none.
   const [selectedModelId, setSelectedModelId] = useState<string>('');
-  const effectiveModelId = selectedModelId || defaultModelId;
+  const effectiveModelId = lambdaHook ? '' : selectedModelId || defaultModelId;
   const selectedOption: SelectProps.Option | null = effectiveModelId ? { label: effectiveModelId, value: effectiveModelId } : null;
 
   const generateId = () => {
@@ -598,7 +614,7 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             method: 'assistant_final',
             status: 'COMPLETE',
             content: reply.content,
-            modelId: effectiveModelId,
+            modelId: lambdaHook ? LAMBDA_HOOK_MODEL : effectiveModelId,
           } as ChatDocumentUpdate);
         } else {
           throw new Error(
@@ -724,12 +740,18 @@ const ChatPanel = ({ objectKey, configVersion = 'default' }: ChatPanelProps): Re
             <FormField
               label={intl.formatMessage(messages.modelLabel)}
               description={
-                modelOptions.length
-                  ? intl.formatMessage(messages.modelDescription, { profile: configVersion })
-                  : intl.formatMessage(messages.modelDescriptionNoList, { profile: configVersion })
+                lambdaHook
+                  ? intl.formatMessage(messages.modelLambdaHookDescription, { profile: configVersion })
+                  : modelOptions.length
+                    ? intl.formatMessage(messages.modelDescription, { profile: configVersion })
+                    : intl.formatMessage(messages.modelDescriptionNoList, { profile: configVersion })
               }
             >
-              {modelOptions.length > 0 ? (
+              {lambdaHook ? (
+                <span>
+                  <FormattedMessage {...messages.modelLambdaHook} />
+                </span>
+              ) : modelOptions.length > 0 ? (
                 <Select
                   selectedOption={selectedOption}
                   onChange={({ detail }) => setSelectedModelId((detail.selectedOption.value as string) || '')}

@@ -4079,6 +4079,14 @@
     "defaultMessage": "Model",
     "description": "Label of the model picker in the document chat panel."
   },
+  "documents.chat.model.lambdaHook": {
+    "defaultMessage": "Custom Lambda function (LambdaHook)",
+    "description": "Shown in place of the chat model picker when the configuration profile sends every chat question to a custom Lambda function (the LambdaHook option) instead of a model."
+  },
+  "documents.chat.model.lambdaHookDescription": {
+    "defaultMessage": "Set by configuration profile \"{profile}\". Each answer appears when the function returns it, not word by word.",
+    "description": "Hint under the chat model name when the configuration profile sends chat to a custom Lambda function, whose answers arrive whole rather than streamed. {profile} is the name of the configuration profile."
+  },
   "documents.chat.model.pending": {
     "defaultMessage": "(pending)",
     "description": "Shown in place of the chat model name while no default model is known yet."

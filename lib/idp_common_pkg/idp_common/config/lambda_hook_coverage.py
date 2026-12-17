@@ -217,6 +217,18 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         ("Summarization",),
     ),
     HookableSetting(
+        "chat.model",
+        "chat.model_lambda_hook_arn",
+        "Chat with Document",
+        ("ChatWithDocument",),
+        note=(
+            "The reply arrives in one piece rather than streamed. While the "
+            "profile uses the hook, a model chosen in the chat panel is ignored. "
+            "summarization.model does not select the chat hook: a merged profile "
+            "always carries a chat.model, from the shipped defaults."
+        ),
+    ),
+    HookableSetting(
         "evaluation.llm_method.model",
         "evaluation.llm_method.model_lambda_hook_arn",
         "Evaluation (LLM method)",
@@ -382,12 +394,6 @@ _EXTERNAL_MODEL_REASON = (
 UNCOVERED_MODEL_SETTINGS: dict[str, UncoveredModelSetting] = {
     s.path: s
     for s in (
-        UncoveredModelSetting(
-            "chat.model",
-            "Chat with Document streams from Bedrock and does not read "
-            "chat.model_lambda_hook_arn yet, and a request may name any offered model",
-            2608,
-        ),
         UncoveredModelSetting(
             "discovery.multi_document.analysis_model_id",
             "the per-cluster analysis agent reads this setting and is "

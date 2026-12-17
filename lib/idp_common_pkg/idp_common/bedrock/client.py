@@ -3740,6 +3740,11 @@ class BedrockClient:
         import base64
         import uuid
 
+        # Text-only content (a Chat with Document turn, which runs with no staging
+        # bucket) has nothing to stage, so it is not warned about below.
+        if not any("image" in item for item in content):
+            return content
+
         working_bucket = self._lambda_hook_bucket()
         if not working_bucket:
             logger.warning(
