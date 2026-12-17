@@ -169,6 +169,13 @@ DEFAULT_FORM_BY_PROPERTY = {
         "AWS::CloudFormation::Stack",
         "/Parameters/pCustomerManagedEncryptionKeyArn",
     ): "arn",
+    # WEBAPP_KMS_KEY_ARN, new with the UI build's re-encryption of earlier
+    # assets: an ARN, because HeadObject reports SSEKMSKeyId as one and the
+    # build compares the two.
+    (
+        "AWS::CodeBuild::Project",
+        "/Environment/EnvironmentVariables[]/Value",
+    ): "arn",
     ("AWS::SQS::Queue", "/KmsMasterKeyId"): "id",
     ("AWS::SNS::Topic", "/KmsMasterKeyId"): "id",
     ("AWS::DynamoDB::Table", "/SSESpecification/KMSMasterKeyId"): "id",
