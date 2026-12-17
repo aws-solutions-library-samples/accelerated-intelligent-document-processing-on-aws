@@ -4,8 +4,8 @@
 /**
  * Testing the routing table on a document: the request carries the table as edited,
  * each kind of answer (a matched routing rule, the default outcome, a fallback, stale
- * references, an error) is shown, with the reason a reviewer would read as text and
- * where that text came from, and the tab is told each answer.
+ * references, an error, a run again from a step) is shown, with the reason a reviewer
+ * would read as text and where that text came from, and the tab is told each answer.
  */
 
 import React from 'react';
@@ -221,6 +221,107 @@ describe('the routing test panel', () => {
     await test();
 
     expect(screen.getByText('Matched routing rule')).toBeTruthy();
+  });
+});
+
+describe('a tested outcome that runs the document again', () => {
+  const RERUN = {
+    decision: 'rerun',
+    matchedRuleId: 'escalate',
+    ruleLabel: 'Escalate low confidence',
+    outcomeKind: 'run_from',
+    outcomeQueue: null,
+    placedQueue: null,
+    startAt: 'extraction',
+    profile: 'careful',
+    overrides: { 'extraction.model': 'us.anthropic.claude-opus-4-8', 'extraction.temperature': 0 },
+  };
+
+  /** The Decision value: the outcome's mark, by its name for assistive technology, and its text. */
+  const decision = () => {
+    const pairs = createWrapper(document.body).findExpandableSection()!.findContent().findKeyValuePairs()!;
+    const value = pairs.findItems()[0].findValue()!.getElement();
+    return { icon: value.querySelector('[data-testid^="outcome-icon-"]')?.getAttribute('data-testid'), text: value.textContent ?? '' };
+  };
+
+  beforeEach(() => {
+    graphql.mockReset();
+  });
+
+  it('asks for the step, the profile and the overrides', async () => {
+    graphql.mockResolvedValue(answer(RERUN));
+    renderPanel();
+
+    await test();
+
+    const { query } = graphql.mock.calls[0][0] as { query: string };
+    expect(query).toMatch(/\bstartAt\b/);
+    expect(query).toMatch(/\bprofile\b/);
+    expect(query).toMatch(/\boverrides\b/);
+  });
+
+  it('is shown as the rules table shows it: the step, the profile and the keys it overrides', async () => {
+    graphql.mockResolvedValue(answer(RERUN));
+    renderPanel();
+
+    await test();
+
+    expect(decision().icon).toBe('outcome-icon-run_from');
+    expect(screen.getByRole('img', { name: 'Processed again' })).toBeTruthy();
+    expect(screen.getByText('Run again from Extraction under careful')).toBeTruthy();
+    expect(screen.getByText('Override extraction.model and extraction.temperature')).toBeTruthy();
+    // Keys only, as in the rules table.
+    expect(decision().text).not.toContain('claude-opus');
+    expect(screen.queryByText('Held for review')).toBeNull();
+    expect(screen.queryByText('No review: processing continues')).toBeNull();
+  });
+
+  it('names no profile when the document keeps its own, and no overrides when there are none', async () => {
+    graphql.mockResolvedValue(answer({ ...RERUN, startAt: 'classification', profile: '', overrides: null }));
+    renderPanel();
+
+    await test();
+
+    expect(decision()).toEqual({ icon: 'outcome-icon-run_from', text: 'Run again from Classification' });
+  });
+
+  it('reads overrides that arrive as JSON text', async () => {
+    graphql.mockResolvedValue(answer({ ...RERUN, overrides: JSON.stringify({ 'summarization.enabled': false }) }));
+    renderPanel();
+
+    await test();
+
+    expect(screen.getByText('Override summarization.enabled')).toBeTruthy();
+  });
+
+  it('shows an override outcome with the settings mark and the keys it changes', async () => {
+    graphql.mockResolvedValue(
+      answer({
+        ...RERUN,
+        decision: 'continue',
+        outcomeKind: 'override',
+        startAt: null,
+        profile: null,
+        overrides: { 'summarization.enabled': false },
+      }),
+    );
+    renderPanel();
+
+    await test();
+
+    expect(decision()).toEqual({ icon: 'outcome-icon-override', text: 'Override summarization.enabled' });
+    expect(screen.getByRole('img', { name: 'Settings changed' })).toBeTruthy();
+    expect(screen.queryByText('No review: processing continues')).toBeNull();
+  });
+
+  it('keeps the decision of a queue outcome as it was', async () => {
+    graphql.mockResolvedValue(answer({ startAt: null, profile: null, overrides: null }));
+    renderPanel();
+
+    await test();
+
+    expect(screen.getByText('Held for review')).toBeTruthy();
+    expect(decision().icon).toBeUndefined();
   });
 });
 

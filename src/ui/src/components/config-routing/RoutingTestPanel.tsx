@@ -3,7 +3,8 @@
 //
 // Trying the table being edited on a processed document, before it is saved: the server
 // evaluates the unsaved table against the document's results and says what it decides,
-// with the reason a reviewer would read on the document.
+// with the reason a reviewer would read on the document. An outcome that runs the
+// document again is shown as the rules table shows it.
 import React, { useState } from 'react';
 import {
   Alert,
@@ -20,7 +21,8 @@ import { defineMessages, useIntl, type MessageDescriptor, type NoMessageValues }
 
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
 import { extractGraphQLErrorMessage } from '../../hooks/utils/graphql-error';
-import { testInputs, testRoutingTable } from './routing-api';
+import { OutcomeSummary } from './RoutingOutcomeEditor';
+import { testInputs, testOutcome, testRoutingTable } from './routing-api';
 import type { RoutingConfig } from './routing-types';
 
 const messages = defineMessages<{
@@ -73,7 +75,7 @@ const messages = defineMessages<{
   decisionLabel: {
     id: 'routing.testPanel.decisionLabel',
     defaultMessage: 'Decision',
-    description: 'Label of the result of a routing test: whether the document would be held for review.',
+    description: 'Label of the result of a routing test: whether the document would be held for review, go on or run again.',
   },
   decisionHold: {
     id: 'routing.testPanel.decisionHold',
@@ -243,6 +245,7 @@ const RoutingTestPanel = ({ routing, queueName, onResult }: RoutingTestPanelProp
   };
 
   const inputs = result ? testInputs(result) : [];
+  const outcome = result ? testOutcome(result) : null;
   const queue = result?.placedQueue || result?.outcomeQueue || '';
 
   return (
@@ -271,7 +274,9 @@ const RoutingTestPanel = ({ routing, queueName, onResult }: RoutingTestPanelProp
               items={[
                 {
                   label: intl.formatMessage(messages.decisionLabel),
-                  value: (
+                  value: outcome ? (
+                    <OutcomeSummary outcome={outcome} queueName={queueName} />
+                  ) : (
                     <StatusIndicator type={result.decision === 'hold' ? 'pending' : 'success'}>
                       {intl.formatMessage(result.decision === 'hold' ? messages.decisionHold : messages.decisionContinue)}
                     </StatusIndicator>
