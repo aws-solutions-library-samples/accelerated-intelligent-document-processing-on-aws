@@ -224,7 +224,9 @@ def test_auto_creates_a_missing_builder_and_check_does_not(tmp_path):
 
 
 def test_an_unset_buildkit_image_creates_the_builder_from_the_pin(tmp_path):
-    lock = json.loads((SCRIPT.parent.parent / "images" / "base-images.lock.json").read_text())
+    lock = json.loads(
+        (SCRIPT.parent.parent / "images" / "base-images.lock.json").read_text()
+    )
     pinned = lock["images"]["buildkit"]
     bindir = _toolbox(tmp_path, builder=False)
     created = _run(tmp_path, "auto", bindir, BUILDKIT_IMAGE="")

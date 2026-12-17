@@ -93,10 +93,14 @@ def test_a_tree_an_enclosing_repository_ignores_reads_its_feature_templates(tmp_
     subprocess.run(["git", "init", "-q", str(outer)], check=True)
     (outer / ".gitignore").write_text("export/\n")
     tree = outer / "export"
-    shutil.copytree(REPO_ROOT / "scripts", tree / "scripts", ignore=shutil.ignore_patterns("tests"))
+    shutil.copytree(
+        REPO_ROOT / "scripts", tree / "scripts", ignore=shutil.ignore_patterns("tests")
+    )
     core = tree / "lib" / "idp_sdk" / "idp_sdk" / "_core"
     core.mkdir(parents=True)
-    shutil.copy(REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py", core)
+    shutil.copy(
+        REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py", core
+    )
     (tree / "template.yaml").write_text("Resources: {}\n")
     feature = tree / "feature-platform" / "thing"
     (feature / "src").mkdir(parents=True)
