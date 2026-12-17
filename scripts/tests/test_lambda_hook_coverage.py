@@ -15,7 +15,8 @@ is covered:
 2. **Call sites.** Scan the deployed trees and the CLI for the places that build a
    model client (``BedrockClient(``, ``BedrockModel(``,
    ``create_strands_bedrock_model(``, and ``.client(`` on ``bedrock-runtime``,
-   ``bedrock-agent-runtime`` or ``sagemaker-runtime``). Each (module, enclosing
+   ``bedrock-agent-runtime``, ``sagemaker-runtime`` or
+   ``bedrock-data-automation-runtime``). Each (module, enclosing
    function, what is built) must be in ``MODEL_CLIENT_SITES`` with its count, and
    each inventory entry must still be found, so the inventory is a closed set in
    both directions.
@@ -73,8 +74,15 @@ SCANNED_PATHSPECS = (
 CONSTRUCTORS = frozenset(
     {"BedrockClient", "BedrockModel", "create_strands_bedrock_model"}
 )
+#: The three runtime services #2603 names, plus Bedrock Data Automation's, which
+#: also runs models on the document.
 RUNTIME_SERVICES = frozenset(
-    {"bedrock-runtime", "bedrock-agent-runtime", "sagemaker-runtime"}
+    {
+        "bedrock-runtime",
+        "bedrock-agent-runtime",
+        "sagemaker-runtime",
+        "bedrock-data-automation-runtime",
+    }
 )
 
 GUIDE = REPO_ROOT / "docs" / "lambda-hook-inference.md"
@@ -433,13 +441,12 @@ def test_every_site_serves_known_entries():
 @pytest.mark.unit
 def test_every_feature_is_served_by_a_site_or_has_none_to_scan():
     served = {k for s in coverage.MODEL_CLIENT_SITES for k in s.serves}
-    # These are called by code the scan cannot see: a managed service, or a
-    # third-party generator imported lazily.
-    no_scannable_site = {"blueprint_mode", "synthetic_test_set"}
     features = set(coverage.HOOKABLE_FEATURES) | set(coverage.UNCOVERED_MODEL_FEATURES)
-    assert sorted(features - served - no_scannable_site) == []
-    assert no_scannable_site <= features
-    assert not no_scannable_site & served
+    # The synthetic test-set generator builds its clients inside seed_data, a
+    # third-party distribution only the generator's container installs, so no
+    # tracked file builds them. It is the only feature with no site, and it must
+    # stay unserved: a site naming it would make this line wrong.
+    assert sorted(features - served) == ["synthetic_test_set"]
 
 
 _PROBE_SOURCE = """

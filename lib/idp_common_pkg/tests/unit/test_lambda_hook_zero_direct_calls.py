@@ -49,7 +49,12 @@ pytestmark = pytest.mark.unit
 
 ARN_PREFIX = "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-hook"
 RUNTIME_SERVICES = frozenset(
-    {"bedrock-runtime", "bedrock-agent-runtime", "sagemaker-runtime"}
+    {
+        "bedrock-runtime",
+        "bedrock-agent-runtime",
+        "sagemaker-runtime",
+        "bedrock-data-automation-runtime",
+    }
 )
 
 

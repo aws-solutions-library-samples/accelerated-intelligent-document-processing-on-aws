@@ -127,6 +127,7 @@ number will move to the tables above when that issue is done.
 | `extraction.confidence.decision_model` | Not a Bedrock call: an external model behind its own endpoint | — |
 | Knowledge Base query | Bedrock Knowledge Bases `retrieve_and_generate` is a managed retrieval service that calls its model itself | — |
 | Blueprint mode (Bedrock Data Automation, Textract Insights) | A managed blueprint service runs OCR, classification and extraction itself | — |
+| Bedrock Data Automation OCR backend (ocr.backend bda) | Bedrock Data Automation is a managed service that runs its own models on the document | — |
 | SageMaker classification backend | Calls a SageMaker endpoint the deployment owns, not Bedrock | — |
 | Feature-platform extensions that call a model (PII anonymizer, data generator) | Separately deployed, with their own Bedrock clients and no hook setting | — |
 

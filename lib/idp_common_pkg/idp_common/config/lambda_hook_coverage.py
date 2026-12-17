@@ -155,7 +155,11 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         "ocr.model_lambda_hook_arn",
         "OCR",
         ("OCR",),
-        note="With ocr.backend 'bedrock'; the other OCR backends call no model.",
+        note=(
+            "With ocr.backend 'bedrock'. The 'bda' backend is Bedrock Data "
+            "Automation and cannot use a hook (bda_ocr_backend); Textract calls "
+            "no model."
+        ),
     ),
     HookableSetting(
         "classification.combined.llm.model",
@@ -458,6 +462,12 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "itself; there is no model request to hand to a hook",
         ),
         ModelFeature(
+            "bda_ocr_backend",
+            "Bedrock Data Automation OCR backend (ocr.backend bda)",
+            "Bedrock Data Automation is a managed service that runs its own models "
+            "on the document; there is no model request to hand to a hook",
+        ),
+        ModelFeature(
             "sagemaker_classifier",
             "SageMaker classification backend",
             "calls a SageMaker endpoint the deployment owns, named by "
@@ -691,6 +701,27 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         ("sdk_local_discovery",),
     ),
     ModelClientSite(
+        f"{_C}/blueprints/runtime.py",
+        "BlueprintRuntime.__init__",
+        "client:bedrock-data-automation-runtime",
+        1,
+        ("blueprint_mode",),
+    ),
+    ModelClientSite(
+        f"{_C}/ocr/service.py",
+        "OcrService.__init__",
+        "client:bedrock-data-automation-runtime",
+        1,
+        ("bda_ocr_backend",),
+    ),
+    ModelClientSite(
+        "patterns/unified/src/bda_processresults_function/index.py",
+        "handler",
+        "client:bedrock-data-automation-runtime",
+        1,
+        ("blueprint_mode",),
+    ),
+    ModelClientSite(
         "nested/api-resolvers/src/lambda/query_knowledgebase_resolver/index.py",
         "<module>",
         "client:bedrock-agent-runtime",
@@ -723,7 +754,9 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         "_load_cluster_images",
         "BedrockClient",
         1,
-        ("discovery.multi_document.embedding_model_id",),
+        # Built only to reach EmbeddingService's PDF-render and image-compress
+        # helpers; nothing here calls a model.
+        ("route:no model call (image helpers only)",),
     ),
     ModelClientSite(
         "src/lambda/multi_doc_discovery/analyze_handler.py",
@@ -794,6 +827,11 @@ def profile_uses_lambda_hook(config: Any) -> bool:
     if config is None:
         return False
     if any(_get(config, path) == LAMBDA_HOOK_MODEL for path in HOOKABLE_SETTINGS):
+        return True
+    # The multi-document reflection report is hookable through this setting,
+    # although the setting as a whole is not (its analysis agent is a Strands
+    # agent).
+    if _get(config, "discovery.multi_document.analysis_model_id") == LAMBDA_HOOK_MODEL:
         return True
     classes = _get(config, "classes") or []
     return any(_schema_uses_lambda_hook(schema) for schema in classes)

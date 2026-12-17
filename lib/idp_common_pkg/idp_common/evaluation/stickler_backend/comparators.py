@@ -147,7 +147,8 @@ def _denied_request(exc: BaseException) -> BaseException | None:
     """The denied request ``exc`` is, or was raised from, or None.
 
     A denial is a ``ClientError`` whose code names access denial
-    (``AccessDeniedException``, ``AccessDenied``) or whose HTTP status is 403:
+    (``AccessDeniedException``, ``AccessDenied``) or whose HTTP status is 403
+    (which also covers an unrecognised or badly signed client, refused as well):
     what a direct model call returns where policy permits only the hook, and what
     the Lambda ``Invoke`` returns when the caller may not invoke the hook. The
     chain is followed through ``__cause__``, and through ``__context__`` only
