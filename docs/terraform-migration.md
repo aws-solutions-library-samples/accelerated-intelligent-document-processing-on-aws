@@ -84,7 +84,8 @@ for most resources, but have not been tried.
 
 You need:
 
-- Terraform 1.7 or later (or OpenTofu), and `idp-cli` from this repository (see
+- Terraform 1.7 or later (or OpenTofu 1.10 or later), and `idp-cli` from this
+  repository (see
   [IDP CLI](./idp-cli.md#installation)).
 - Credentials that can read and change both deployments' resources in the account,
   and access to the old deployment's Terraform directory and state. If Terraform

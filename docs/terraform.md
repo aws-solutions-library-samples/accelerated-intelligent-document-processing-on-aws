@@ -1342,7 +1342,7 @@ Four things in the module do what CloudFormation does implicitly on an update:
   takes over, a `moved` block would be wrong: the new resource would receive an
   Update instead of the Create it needs. The module instead carries a `removed`
   block for the old resource, with `lifecycle { destroy = false }`, in the
-  `removed.tf` of the module that held it. Terraform then drops the old resource
+  `removed.tf` of the module that holds it (after any nested-stack rename). Terraform then drops the old resource
   from the state without invoking its handler, and creates the new one. Do not
   delete the `lifecycle` block: without it Terraform reads `removed` as a destroy
   and sends the old handler its Delete. Like the `moved` blocks, every later release

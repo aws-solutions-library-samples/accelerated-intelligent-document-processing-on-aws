@@ -186,15 +186,23 @@ def renames_for(tag: str, renames: Path = RENAMES_FILE) -> dict:
 
     A rename exists from its ``since`` release on, so an older release's
     template still has the ``from`` side and lacks the ``to`` side, which the
-    translator reports as two failures per entry. An entry with no readable
-    ``since`` applies to no past release."""
+    translator reports as two failures per entry. An entry with no ``since``
+    applies to no past release; one whose ``since`` is not a release number
+    (``0.7.0-rc1``) is refused, because dropping it would skip its check."""
     data = yaml.safe_load(renames.read_text()) if renames.is_file() else None
     entries = (data or {}).get("renames") or []
     release = _release(tag)
     kept = []
     for entry in entries:
-        since = _release(entry.get("since", "")) if isinstance(entry, dict) else None
-        if release is not None and since is not None and since <= release:
+        if not isinstance(entry, dict) or "since" not in entry:
+            continue
+        since = _release(entry["since"])
+        if since is None:
+            raise ValueError(
+                f"{renames}: {entry.get('from')!r} has since {entry['since']!r}, "
+                "which is not a release number such as 0.7.0"
+            )
+        if release is not None and since <= release:
             kept.append(entry)
     return {"renames": kept}
 

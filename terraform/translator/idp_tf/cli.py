@@ -579,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
         move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
         moves, dropped = moved.carry_history(previous, move.moves, live)
-        forget = moved.plan_forgets(previous, resources, renames)
+        forget = moved.plan_forgets(previous, resources, renames, moves)
         errors.extend(forget.errors)
         errors.extend(moved.forget_conflicts(forget.addresses, moves))
         warnings = move.warnings + dropped + forget.warnings

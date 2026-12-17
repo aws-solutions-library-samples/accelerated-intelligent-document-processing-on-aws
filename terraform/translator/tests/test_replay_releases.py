@@ -253,7 +253,6 @@ def test_a_release_gets_only_the_renames_since_it_or_earlier(replay, tmp_path):
         _g2("0.6.15"),
         {**_g2("0.7.0"), "from": "B", "to": "BG2"},
         {**_g2(None), "from": "C", "to": "CG2"},
-        {**_g2("not a version"), "from": "D", "to": "DG2"},
     )
     assert [e["from"] for e in replay.renames_for("v0.6.15", table)["renames"]] == [
         "TestSetBucketAutoDelete"
@@ -264,6 +263,11 @@ def test_a_release_gets_only_the_renames_since_it_or_earlier(replay, tmp_path):
     assert replay.renames_for("v0.6.9", _table(tmp_path, _g2("0.6.10"))) == {
         "renames": []
     }
+
+
+def test_a_since_that_is_not_a_release_number_is_refused(replay, tmp_path):
+    with pytest.raises(ValueError, match="not a release number"):
+        replay.renames_for("v0.6.15", _table(tmp_path, _g2("0.7.0-rc1")))
 
 
 def test_the_committed_table_is_what_the_replay_reads_by_default(replay):

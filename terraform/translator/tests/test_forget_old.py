@@ -110,11 +110,11 @@ def _custom(value: str, condition: str | None = None) -> dict:
     return res
 
 
-def write_toy(root: Path, suffix: str) -> Path:
+def write_toy(root: Path, suffix: str, stack: str = "CHILDSTACK") -> Path:
     """A root template with an unconditional and a conditional custom resource
-    and a conditional nested stack holding a third, each named with ``suffix``.
-    A counted resource and a resource inside a counted module are the two
-    places Terraform's instance keys differ."""
+    and a conditional nested stack (``stack``) holding a third, each named with
+    ``suffix``. A counted resource and a resource inside a counted module are
+    the two places Terraform's instance keys differ."""
     (root / "child").mkdir(parents=True)
     template = {
         "AWSTemplateFormatVersion": "2010-09-09",
@@ -126,7 +126,7 @@ def write_toy(root: Path, suffix: str) -> Path:
             "ToyHandler": _function(),
             f"ToyResource{suffix}": _custom("root"),
             f"ToyConditional{suffix}": _custom("cond", "WithFlag"),
-            "CHILDSTACK": {
+            stack: {
                 "Type": "AWS::CloudFormation::Stack",
                 "Condition": "WithFlag",
                 "Properties": {
@@ -207,6 +207,24 @@ def toy(tmp_path_factory) -> dict[str, Path]:
         v2, out / "moved", _renames(base / "moved.yaml", False), trees["v1"]
     )
     trees["fresh"] = _translate(v2, out / "fresh", base / "forget.yaml", None)
+    # The nested stack renamed (CHILDSTACK -> CHILDSTACKB, a whole-module move)
+    # in the release that forgets, and in the release after it.
+    v2r = write_toy(base / "src-v2r", "G2", "CHILDSTACKB")
+    stack_rename = {"from": "CHILDSTACK", "to": "CHILDSTACKB", "since": "0.7.0"}
+    both = [{**stack_rename, "reason": "synthetic"}]
+    for e in FORGET:
+        to = e["to"].replace("CHILDSTACK/", "CHILDSTACKB/")
+        both.append(
+            {**e, "to": to, "since": "0.7.0", "reason": "s", "forget_old": True}
+        )
+    (base / "both.yaml").write_text(yaml.safe_dump({"renames": both}))
+    (base / "stack.yaml").write_text(yaml.safe_dump({"renames": both[:1]}))
+    trees["renamed_stack"] = _translate(
+        v2r, out / "renamed_stack", base / "both.yaml", trees["v1"]
+    )
+    trees["renamed_later"] = _translate(
+        v2r, out / "renamed_later", base / "stack.yaml", trees["v2"]
+    )
     return trees
 
 
@@ -262,6 +280,56 @@ def test_the_blocks_need_no_previous_manifest(toy):
     """The blocks are a function of the rename table, so a module published
     without a previous manifest still forgets the old resources."""
     assert _manifest(toy["fresh"])["forgottenAddresses"] == FORGOTTEN
+
+
+@pytest.mark.parametrize("tree", ["renamed_stack", "renamed_later"])
+def test_a_forgotten_resource_under_a_renamed_stack_is_forgotten_where_it_moved(
+    toy, tree
+):
+    """Terraform moves a module before it matches a ``removed`` block, so a
+    block at the old module path names nothing and the resource is destroyed.
+    The block is written where the module's move puts it, whether the stack is
+    renamed in the release that forgets or in a later one."""
+    out = toy[tree]
+    assert "from = module.childstack\n" in (out / "moved.tf").read_text()
+    child = out / "modules" / "childstackb" / "removed.tf"
+    assert _removed(child.read_text()) == ["aws_lambda_invocation.child_resource"]
+    assert "module.childstack." not in (out / "removed.tf").read_text()
+    assert _manifest(out)["forgottenAddresses"] == [
+        "aws_lambda_invocation.toy_conditional",
+        "aws_lambda_invocation.toy_resource",
+        "module.childstackb.aws_lambda_invocation.child_resource",
+    ]
+
+
+def test_an_address_follows_a_chain_of_module_moves():
+    moves = [
+        ("module.a", "module.b"),
+        ("module.b.aws_x.y", "module.b.aws_x.z"),
+        ("module.b", "module.c"),
+    ]
+    assert (
+        moved.after_call_moves("module.a.aws_lambda_invocation.old", moves)
+        == "module.c.aws_lambda_invocation.old"
+    )
+    assert moved.after_call_moves("aws_lambda_invocation.old", moves) == (
+        "aws_lambda_invocation.old"
+    )
+    # A cycle ends rather than looping.
+    cycle = [("module.a", "module.b"), ("module.b", "module.a")]
+    assert moved.after_call_moves("module.a.x.y", cycle) in {
+        "module.a.x.y",
+        "module.b.x.y",
+    }
+
+
+def test_forget_old_refuses_a_previous_resource_that_was_not_custom():
+    previous = {
+        "resources": [_entry("", "Old", "AWS::S3::Bucket", "aws_s3_bucket.old")]
+    }
+    current = [_entry("", "OldG2", "Custom::X", "aws_lambda_invocation.old_g2")]
+    result = moved.plan_forgets(previous, current, _forget("Old", "OldG2"))
+    assert result.addresses == [] and "AWS::S3::Bucket" in result.errors[0]
 
 
 def test_every_generated_removed_block_keeps_the_resource():
@@ -677,15 +745,26 @@ def _blocks(main_tf: Path, prefix: str) -> str:
     return _rewrite("\n".join(found), prefix)
 
 
+_CALL_MOVE = re.compile(r"^moved \{\n  from = module\.\S+\n  to +=.*?\n\}\n", re.M)
+
+
 def fixture(tree: Path, out: Path, with_removed: bool = True) -> Path:
     """An appliable configuration from a translated toy tree: its permission
-    and invocation blocks, and its ``removed.tf`` files verbatim."""
-    child = Path("modules", "childstack")
+    and invocation blocks, the ``moved`` blocks of its module calls, and its
+    ``removed.tf`` files verbatim."""
+    (name,) = [d.name for d in (tree / "modules").iterdir()]
+    child = Path("modules", name)
     (out / child).mkdir(parents=True)
-    (out / "main.tf").write_text(ROOT_HEAD + "\n" + _blocks(tree / "main.tf", ""))
+    head = ROOT_HEAD.replace('"childstack"', f'"{name}"').replace(
+        "./modules/childstack", f"./modules/{name}"
+    )
+    (out / "main.tf").write_text(head + "\n" + _blocks(tree / "main.tf", ""))
     (out / child / "main.tf").write_text(
         CHILD_HEAD + "\n" + _blocks(tree / child / "main.tf", "child-")
     )
+    if (tree / "moved.tf").is_file():
+        calls = _CALL_MOVE.findall((tree / "moved.tf").read_text())
+        (out / "moved.tf").write_text("\n".join(calls))
     if with_removed:
         for rel in (Path("removed.tf"), child / "removed.tf"):
             if (tree / rel).is_file():
@@ -925,4 +1004,25 @@ def test_blocks_naming_nothing_in_state_are_a_no_op(binary, toy, fake, tmp_path)
     off.install(fixture(toy["v2"], tmp_path / "fx-v2b"), 'flag = "true"\n')
     off.plan()
     calls = off.apply()
+    assert _with_old_id(calls) == [] and calls == NEW_CREATES
+
+
+@pytest.mark.parametrize("binary", pinned_binaries())
+@pytest.mark.parametrize("tree", ["renamed_stack", "renamed_later"])
+def test_a_resource_under_a_renamed_stack_is_forgotten_not_destroyed(
+    binary, tree, toy, fake, tmp_path
+):
+    """v1 upgraded to a release that renames the nested stack (a whole-module
+    ``moved`` block) and forgets the custom resource inside it, in the same
+    release or after the renaming one was skipped."""
+    wd = Workdir(_binary(binary), tmp_path / "deployment", fake)
+    wd.install(fixture(toy["v1"], tmp_path / "fx-v1"))
+    wd.plan()
+    wd.apply()
+    wd.install(fixture(toy[tree], tmp_path / "fx-v2"))
+    plan = wd.plan()
+    moved_old = "module.childstackb[0].aws_lambda_invocation.child_resource"
+    assert _invocation_actions(plan)[moved_old] == ["forget"]
+    assert _guard(plan, _manifest(toy["v1"]), _manifest(toy[tree])) == []
+    calls = wd.apply()
     assert _with_old_id(calls) == [] and calls == NEW_CREATES

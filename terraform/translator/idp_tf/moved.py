@@ -733,10 +733,30 @@ def invocation_address(ident: str) -> str:
     return f"{prefix}{INVOCATION_TYPE}.{snake(lid)}"
 
 
+def after_call_moves(address: str, moves: list[tuple[str, str]]) -> str:
+    """Where ``address`` is once every ``moved`` block of a module call has been
+    applied: a resource under a renamed or moved nested stack is moved with its
+    module before any ``removed`` block is matched, so a block naming it at the
+    old module path names nothing and the resource is destroyed (measured on all
+    four pinned binaries). Followed to the end of a chain of moves."""
+    seen: set[str] = set()
+    changed = True
+    while changed and address not in seen:
+        seen.add(address)
+        changed = False
+        for src, dst in moves:
+            if _is_call(src) and _is_call(dst) and address.startswith(src + "."):
+                address = dst + address[len(src) :]
+                changed = True
+                break
+    return address
+
+
 def plan_forgets(
     previous: dict[str, Any],
     current: list[dict[str, Any]],
     renames: dict[str, dict[str, str]],
+    moves: list[tuple[str, str]] | None = None,
 ) -> ForgetResult:
     """The addresses the module forgets: one per ``forget_old`` entry of the
     rename table, plus every one the previous release's manifest forgot.
@@ -748,9 +768,18 @@ def plan_forgets(
     ``aws_lambda_invocation`` is forgotten and anything else would be destroyed.
     A carried address the tree declares again is dropped, with a warning:
     Terraform refuses a ``removed`` block naming a resource the configuration
-    still has."""
+    still has.
+
+    ``moves`` are the module's ``moved`` blocks (this release's and the carried
+    ones). Every address, this release's and the carried ones, is rewritten
+    through the moves of module calls (:func:`after_call_moves`) and recorded
+    there, because Terraform applies a module's move before matching a
+    ``removed`` block. When the previous manifest has the old resource, its
+    type must be a custom resource too."""
     result = ForgetResult()
+    moves = moves or []
     cur_by_id = {identity(e): e for e in current}
+    prev_by_id = {identity(e): e for e in previous.get("resources") or []}
     live = {a for e in current for a in e["addresses"]}
     found: list[str] = []
     for old_id, entry in renames.items():
@@ -766,7 +795,15 @@ def plan_forgets(
                 f"{new['cfnType']}; use an ordinary rename, which moves it"
             )
             continue
-        found.append(invocation_address(old_id))
+        old = prev_by_id.get(old_id)
+        if old is not None and _split(old["address"])[1] != INVOCATION_TYPE:
+            result.errors.append(
+                f"renames.yaml: {old_id} has forget_old, which forgets a custom "
+                f"resource, but the previous release's {old_id} is a "
+                f"{old['cfnType']}; use an ordinary rename, which moves it"
+            )
+            continue
+        found.append(after_call_moves(invocation_address(old_id), moves))
     for address in found:
         if address in live:
             # plan_moves reports the `from` that still exists.
@@ -774,6 +811,7 @@ def plan_forgets(
         if address not in result.addresses:
             result.addresses.append(address)
     for address in previous.get("forgottenAddresses") or []:
+        address = after_call_moves(address, moves)
         if address in result.addresses:
             continue
         if address in live:

@@ -454,10 +454,12 @@ renames:
 `moved.py` excludes it from every move (`_renamed`), and `plan_forgets` turns it
 into one address to forget, the old `aws_lambda_invocation`, derived from the
 identity (each nested stack is a `module.<snake id>`), so no previous manifest is
-needed. `to` must be a custom resource; any other type fails the translation,
+needed. `to` must be a custom resource, and so must the previous release's
+`from` when the previous manifest has it; any other type fails the translation,
 because only an invocation is forgotten. The old `aws_lambda_permission` companion
-is not forgotten and is destroyed, which removes the bridge's right to invoke the
-old handler for that resource. Each address becomes
+is not forgotten and is destroyed. That removes the bridge's permission statement
+for the old resource; a Lambda permission belongs to the function, so the bridge
+keeps any other statement on the same handler. Each address becomes
 
 ```hcl
 removed {
@@ -469,9 +471,13 @@ removed {
 }
 ```
 
-in the `removed.tf` of the module that held it, with a module-relative address,
-or in the root with the full address when the current tree no longer calls that
-module. A `removed` block takes no instance key; one in a module called with
+in the `removed.tf` of the module that holds it after this release's `moved`
+blocks, with a module-relative address, or in the root with the full address when
+the current tree no longer calls that module. Terraform applies a module call's
+move before it matches a `removed` block, so a resource under a nested stack that
+was renamed (in the forgetting release or any later one) is forgotten at the
+address the move gives it; a block at the old module path would name nothing, and
+the resource would be destroyed. The recorded address is the moved one. A `removed` block takes no instance key; one in a module called with
 `count`, or naming a counted resource, applies to every instance.
 
 The `lifecycle` sub-block is what makes this safe, and it is not optional. Without
@@ -492,8 +498,8 @@ deployment that skips the renaming release is still covered. A block naming an
 address absent from state is a no-op (a fresh install, a second apply, or a
 resource whose condition was false). A carried address the tree declares again is
 dropped with a warning, because Terraform refuses a `removed` block for a resource
-the configuration has, and an address that is both forgotten and an end of a
-`moved` block fails the translation.
+the configuration has, and an address that is, after the module moves, exactly
+an end of a `moved` block fails the translation.
 
 `tests/test_forget_old.py` translates a toy tree (a root custom resource, a
 conditional one, and one in a conditional nested stack) with the real translator,
@@ -505,7 +511,8 @@ Invoke during the apply, a second apply or the destroy carries an old logical id
 (the bridge sends a handler a Delete only for an invocation carrying that
 handler's logical id), and that the `…G2` resources receive `create`. It also
 covers a release that skips the renaming one, a fresh install and a condition
-that was false. The control applies the same upgrade without the `removed.tf`
+that was false, and a nested stack renamed in the forgetting release or in a
+later one. The control applies the same upgrade without the `removed.tf`
 files and asserts that the stand-in does see the old Deletes and that the plan
 guard refuses that plan. What it does not run is the real bridge and handlers, so
 the last step to "no handler Delete" is read from `bridge/index.py`, and it does
