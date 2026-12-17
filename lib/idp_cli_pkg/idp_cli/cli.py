@@ -8349,10 +8349,11 @@ def multi_discover(
     default=None,
     metavar="URI",
     help=(
-        "Also push every container image the publish built to this ECR repository "
-        "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), for a stack "
-        "deployed with an external image repository. Byte-preserving; blobs already "
-        "there are skipped"
+        "Not available in this version: refused before anything is built, because "
+        "publish does not yet build container images. Once it does, pushes every "
+        "image the publish built to this ECR repository "
+        "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), "
+        "byte-preserving, skipping blobs already there"
     ),
 )
 def publish(

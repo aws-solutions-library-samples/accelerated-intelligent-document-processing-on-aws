@@ -735,6 +735,12 @@ class TestRepositoryUri:
                 "us-east-1",
                 "idp",
             ),
+            (
+                "123456789012.dkr.ecr.eusc-de-east-1.amazonaws.eu/idp",
+                "eusc-de-east-1",
+                "idp",
+            ),
+            ("123456789012.dkr-ecr.us-east-1.on.aws/idp", "us-east-1", "idp"),
         ],
     )
     def test_valid(self, uri, region, name):
@@ -922,6 +928,7 @@ class FakeEcr:
 
     def batch_check_layer_availability(self, **kw):
         self._call("check", kw)
+        assert 1 <= len(kw["layerDigests"]) <= 100, "ECR takes at most 100 per call"
         layers = [
             {"layerDigest": d, "layerAvailability": "AVAILABLE"}
             for d in kw["layerDigests"]
@@ -979,6 +986,7 @@ class FakeEcr:
 
     def describe_images(self, **kw):
         self._call("describe", kw)
+        assert 1 <= len(kw["imageIds"]) <= 100, "ECR takes at most 100 per call"
         return {
             "imageDetails": [
                 {
@@ -1015,10 +1023,179 @@ class TestConcurrentCopy:
         assert sorted(fake.calls) == ["check", "describe", "list"]
 
     def test_one_failing_blob_stops_the_rest(self, tmp_path):
+        """One worker, largest blob first and corrupt: nothing after it is started."""
         root = corrupt(tmp_path, CONFIG_B)
         fake = FakeEcr()
 
         with pytest.raises(oci_ecr.DigestMismatchError):
-            copier(fake, root=root, workers=4).copy(images(root))
+            copier(fake, root=root, workers=1).copy(images(root))
 
+        assert fake.calls.count("initiate") == 1
         assert fake.calls.count("put") == 0
+
+    def test_a_copier_can_run_again_after_a_failure(self, tmp_path):
+        """The stop flag and the counters belong to one copy, not to the Copier."""
+        root = corrupt(tmp_path, CONFIG_B)
+        fake = FakeEcr()
+        reused = copier(fake, root=root, workers=1)
+        with pytest.raises(oci_ecr.DigestMismatchError):
+            reused.copy(images(root))
+        (root / "blobs" / "sha256" / CONFIG_B[7:]).write_bytes(blob(CONFIG_B))
+
+        result = reused.copy(images(root))
+
+        assert result.complete and result.remaining_blobs == []
+        assert result.blobs_uploaded == 4 and result.calls["InitiateLayerUpload"] == 4
+
+    def test_every_batched_call_stays_within_ecrs_limit_of_100(self, tmp_path):
+        """101 images, each with its own layer: 102 blobs to check and 101 to describe."""
+        root = many_image_layout(tmp_path, 101)
+        fake = FakeEcr()
+
+        result = copier(fake, root=root, workers=8).copy(images(root))
+
+        assert result.complete and result.verify.found == 101
+        assert fake.calls.count("check") == 2
+        assert fake.calls.count("describe") == 2
+
+
+def many_image_layout(tmp_path, count):
+    """`count` images sharing one config, each with a distinct one-part layer."""
+    root = tmp_path / "many"
+    blobs = root / "blobs" / "sha256"
+    blobs.mkdir(parents=True)
+    (root / "oci-layout").write_text('{"imageLayoutVersion": "1.0.0"}')
+    config = b'{"architecture": "arm64", "os": "linux"}'
+    (blobs / sha(config)[7:]).write_bytes(config)
+    records = []
+    for index in range(count):
+        layer = f"layer {index}".encode()
+        (blobs / sha(layer)[7:]).write_bytes(layer)
+        manifest = json.dumps(
+            {
+                "schemaVersion": 2,
+                "mediaType": OCI,
+                "config": {
+                    "mediaType": "application/vnd.oci.image.config.v1+json",
+                    "digest": sha(config),
+                    "size": len(config),
+                },
+                "layers": [
+                    {
+                        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                        "digest": sha(layer),
+                        "size": len(layer),
+                    }
+                ],
+            }
+        ).encode()
+        (blobs / sha(manifest)[7:]).write_bytes(manifest)
+        records.append({"key": f"img-{index}", "digest": sha(manifest)})
+    (root / "images.json").write_text(
+        json.dumps({"schemaVersion": 1, "images": records})
+    )
+    return root
+
+
+class TestReviewRegressions:
+    def test_the_deadline_is_read_when_each_blob_starts(self, ecr, stub):
+        """Two blobs fit, then time runs out: the rest are deferred, mid-copy."""
+        clock = iter([900.0, 900.0, 60.0, 60.0])
+        expect_check(stub)
+        expect_upload(stub, CONFIG_B, blob(CONFIG_B))
+        expect_upload(stub, CONFIG_A, blob(CONFIG_A))
+
+        result = copier(ecr, deadline=lambda: next(clock)).copy(images())
+
+        assert not result.complete
+        assert result.blobs_uploaded == 2
+        assert result.remaining_blobs == [LAYER_B, SHARED]
+
+    def test_verify_reports_images_missing_their_content_tag(self, ecr, stub):
+        expect_describe(stub, [A, B], tag=False)
+
+        verify = copier(ecr).verify([A, B])
+
+        assert verify.ok and verify.untagged == sorted([A, B])
+
+    def test_verify_lists_the_repository_once_however_many_batches_miss(
+        self, ecr, stub
+    ):
+        digests = ["sha256:%064x" % n for n in range(150)]
+        stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
+        expect_list(stub, {d: [oci_ecr.content_tag(d)] for d in digests[1:]})
+        stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
+
+        verify = copier(ecr).verify(digests)
+
+        assert verify.missing == [digests[0]] and verify.found == 149
+
+    def test_list_images_follows_next_token(self, ecr, stub):
+        other = "sha256:" + "4" * 64
+        stub.add_response(
+            "list_images",
+            {
+                "imageIds": [{"imageDigest": A, "imageTag": oci_ecr.content_tag(A)}],
+                "nextToken": "page2",
+            },
+            repo(maxResults=1000),
+        )
+        stub.add_response(
+            "list_images",
+            {"imageIds": [{"imageDigest": other}]},
+            repo(maxResults=1000, nextToken="page2"),
+        )
+
+        result = oci_ecr.garbage_collect(copier(ecr), [A], dry_run=True)
+
+        assert result.deleted == [other]
+
+    def test_gc_keeps_images_whose_tags_only_look_like_content_tags(self, ecr, stub):
+        signature = "sha256:" + "5" * 64
+        release = "sha256:" + "6" * 64
+        expect_list(
+            stub,
+            {
+                A: [oci_ecr.content_tag(A)],
+                signature: [oci_ecr.content_tag(A) + ".sig"],
+                release: ["sha256-release-candidate"],
+            },
+        )
+
+        result = oci_ecr.garbage_collect(copier(ecr), [A], dry_run=True)
+
+        assert result.deleted == [] and result.kept_foreign == [signature, release]
+
+    def test_tag_conflict_message_does_not_repeat_itself(self, ecr, stub):
+        expect_check(stub, available=set(SIZES))
+        expect_list(stub)
+        stub.add_client_error(
+            "put_image", "ImageTagAlreadyExistsException", "tag exists"
+        )
+
+        with pytest.raises(oci_ecr.AwsCallError) as caught:
+            copier(ecr).copy(images())
+
+        message = str(caught.value)
+        assert message.count("PutImage on") == 1
+        assert "tag exists" in message and "pushed it by hand" in message
+
+    def test_s3_transport_failure_is_a_copier_error(self):
+        from botocore.exceptions import EndpointConnectionError
+
+        class Unreachable:
+            def get_object(self, **kwargs):
+                raise EndpointConnectionError(endpoint_url="https://s3.example")
+
+        source = oci_ecr.S3Source("artifacts", "v/images", s3_client=Unreachable())
+        with pytest.raises(oci_ecr.AwsCallError, match="EndpointConnectionError"):
+            oci_ecr.load_images_manifest(source)
+
+    def test_unreadable_local_file_is_a_layout_error(self, tmp_path):
+        root = tmp_path / "layout"
+        root.mkdir()
+        (root / "oci-layout").write_text("{}")
+        (root / "images.json").mkdir()
+
+        with pytest.raises(oci_ecr.LayoutError, match="cannot read images.json"):
+            oci_ecr.load_images_manifest(oci_ecr.DirSource(str(root)))

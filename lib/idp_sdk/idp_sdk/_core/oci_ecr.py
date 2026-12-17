@@ -3,12 +3,13 @@
 
 """Copy the images of an OCI image layout into an Amazon ECR repository, byte for byte.
 
-This module is shared by two callers: ``idp-cli publish --ecr-repository``, which
-pushes the images the publish built from the local layout, and the stack's image
-bootstrap custom resource, which copies them from the artifacts bucket into the
-stack's repository. The bootstrap runs as inline ``ZipFile`` code, so this module
-imports **only the standard library, boto3 and botocore**, and nothing from
-``idp_sdk``. ``tests/unit/test_oci_ecr_imports.py`` enforces that.
+It is written for two callers: ``idp-cli publish --ecr-repository``, which pushes
+the images the publish built from the local layout, and a stack-side image bootstrap
+custom resource, which is to copy them from the artifacts bucket into the stack's
+repository and is not part of this module. That bootstrap is meant to run as inline
+``ZipFile`` code, so this module imports **only the standard library, boto3 and
+botocore**, and nothing from ``idp_sdk``. ``tests/unit/test_oci_ecr_imports.py``
+enforces that.
 
 Byte preservation
     Blobs (the image config and every layer) are streamed with ECR's layer-upload API
@@ -58,12 +59,13 @@ Content tags, and why the copier does not track generations with tags
     Which images are in use is **not** recorded in tags. A tag naming a generation
     would have to be re-applied to every unchanged image on every update, or the
     generation after next would delete images still in use. The caller keeps the
-    digest sets instead (the bootstrap keeps them in the custom resource's
-    properties, where ``OldResourceProperties`` carries the previous set), and
+    digest sets instead (a custom resource can keep them in its properties, where
+    ``OldResourceProperties`` carries the previous set), and
     :func:`garbage_collect` deletes only what is in neither set.
 
 Sizing, measured
-    Spike S3 copied a 4.7 GB layout of 151 images in 112 s from a 2048 MB arm64
+    A prototype of this copier copied a 4.7 GB layout of 151 images in 112 s from a
+    2048 MB arm64
     function with 16 workers. One blob streams at about 15 MB/s; the aggregate
     saturates at about 52 MB/s per invocation regardless of concurrency (32 workers
     and 4096 MB changed the wall time by one second). Peak memory was 959 MB at 16
@@ -133,9 +135,10 @@ _INDEX_MEDIA_TYPES = (
 )
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-# ECR repository URI: <account>.dkr.ecr[-fips].<region>.<dns suffix>/<name>
+# ECR repository URI: <account>.dkr.ecr[-fips].<region>.<dns suffix>/<name>, or the
+# dual-stack <account>.dkr-ecr[-fips].<region>.on.aws/<name>
 _REPOSITORY_URI_RE = re.compile(
-    r"^(?P<account>\d{12})\.dkr\.ecr(?:-fips)?\.(?P<region>[a-z]{2}(?:-[a-z]+)+-\d+)"
+    r"^(?P<account>\d{12})\.dkr[.-]ecr(?:-fips)?\.(?P<region>[a-z]{2,4}(?:-[a-z]+)+-\d+)"
     r"\.(?P<suffix>[a-z0-9]+(?:[.-][a-z0-9]+)*)/(?P<name>[^:@]+)$"
 )
 _REPOSITORY_NAME_RE = re.compile(
@@ -210,6 +213,7 @@ class AwsCallError(OciEcrError):
         self.operation = operation
         self.resource = resource
         self.code = code
+        self.service_message = message
         text = f"{operation} on {resource} failed: {code}: {message}"
         if hint:
             text += f"{'' if text.endswith('.') else '.'} {hint}"
@@ -448,6 +452,8 @@ class DirSource(LayoutSource):
             raise LayoutError(
                 f"{name} is missing from the layout at {self.path}"
             ) from None
+        except OSError as error:
+            raise LayoutError(f"cannot read {name} in {self.path}: {error}") from None
 
     def read_range(self, digest: str, first: int, last: int) -> bytes:
         path = self._full(self.blob_path(digest))
@@ -459,6 +465,10 @@ class DirSource(LayoutSource):
             raise LayoutError(
                 f"blob {digest} is missing from the layout at {self.path}"
             ) from None
+        except OSError as error:
+            raise LayoutError(
+                f"cannot read blob {digest} in {self.path}: {error}"
+            ) from None
 
     def blob_size(self, digest: str) -> Optional[int]:
         try:
@@ -466,6 +476,10 @@ class DirSource(LayoutSource):
         except FileNotFoundError:
             raise LayoutError(
                 f"blob {digest} is missing from the layout at {self.path}"
+            ) from None
+        except OSError as error:
+            raise LayoutError(
+                f"cannot read blob {digest} in {self.path}: {error}"
             ) from None
 
 
@@ -511,6 +525,13 @@ class S3Source(LayoutSource):
                 raise LayoutError(f"the bucket {self.bucket} does not exist") from None
             raise translate_client_error(
                 error, "GetObject", f"s3://{self.bucket}/{key}"
+            ) from None
+        except BotoCoreError as error:
+            raise AwsCallError(
+                "GetObject",
+                f"s3://{self.bucket}/{key}",
+                type(error).__name__,
+                str(error),
             ) from None
 
     def read_file(self, name: str) -> bytes:
@@ -943,13 +964,27 @@ class Copier:
             self._bytes_uploaded += size
             self._blobs_uploaded += 1
 
+    def _upload_or_stop(self, digest: str, size: int) -> None:
+        """Upload one blob; on failure, stop the blobs not yet started at once.
+
+        The flag is set here, in the worker, rather than when the main thread collects
+        the result: by then a free worker has already started the next blob.
+        """
+        try:
+            self.upload_blob(digest, size)
+        except _Deferred:
+            raise
+        except BaseException:
+            self._stop.set()
+            raise
+
     def upload_blobs(self, blobs: Dict[str, int], missing: Sequence[str]) -> List[str]:
         """Upload ``missing``, largest first; return the ones deferred by the deadline."""
         order = sorted(missing, key=lambda d: (-blobs[d], d))
         deferred: List[str] = []
         errors: List[BaseException] = []
         with concurrent.futures.ThreadPoolExecutor(self.workers) as pool:
-            futures = {pool.submit(self.upload_blob, d, blobs[d]): d for d in order}
+            futures = {pool.submit(self._upload_or_stop, d, blobs[d]): d for d in order}
             for future in concurrent.futures.as_completed(futures):
                 try:
                     future.result()
@@ -957,7 +992,6 @@ class Copier:
                     deferred.append(futures[future])
                 except BaseException as error:  # noqa: BLE001 - re-raised below
                     errors.append(error)
-                    self._stop.set()
         if errors:
             first = errors[0]
             if len(errors) > 1:
@@ -1019,7 +1053,7 @@ class Copier:
                     error.operation,
                     error.resource,
                     error.code,
-                    str(error),
+                    error.service_message,
                     f"The tag {params.get('imageTag')} names a different image in this "
                     "immutable repository; someone pushed it by hand. Remove that image.",
                 ) from None
@@ -1057,6 +1091,7 @@ class Copier:
         """
         wanted = list(dict.fromkeys(digests))
         details: Dict[str, Dict[str, Any]] = {}
+        present: Optional[Dict[str, set]] = None
         for start in range(0, len(wanted), _ECR_BATCH):
             chunk = wanted[start : start + _ECR_BATCH]
             try:
@@ -1066,8 +1101,10 @@ class Copier:
             except AwsCallError as error:
                 if error.code != "ImageNotFoundException":
                     raise
-                # One missing digest fails the whole call; find which from a listing.
-                present = self.list_images()
+                # One missing digest fails the whole call; find which from a listing,
+                # taken once however many batches need it.
+                if present is None:
+                    present = self.list_images()
                 for digest in chunk:
                     if digest in present:
                         details[digest] = {
@@ -1104,6 +1141,12 @@ class Copier:
         if not images:
             raise LayoutError("no images to copy")
         started = time.monotonic()
+        with self._lock:
+            self._stop = threading.Event()
+            self._calls = {}
+            self._part_sizes = set()
+            self._bytes_uploaded = 0
+            self._blobs_uploaded = 0
         phases: Dict[str, float] = {}
 
         def mark(name: str, since: float) -> float:
@@ -1197,7 +1240,9 @@ def garbage_collect(
     refused, because it would delete the whole repository. With ``managed_only``
     (the default) an image is deleted only if it is untagged or carries nothing but
     content tags, so an image someone pushed under a tag of their own is kept and
-    reported in ``kept_foreign``. Do not call this on a customer-owned repository.
+    reported in ``kept_foreign``; only the exact tag ``content_tag(digest)`` counts
+    as the copier's, so ``sha256-<hex>.sig`` or ``sha256-release`` does not. Do not
+    call this on a customer-owned repository.
     """
     keep = set(keep_digests)
     if not keep:
@@ -1209,7 +1254,7 @@ def garbage_collect(
     for digest, tags in sorted(copier.list_images().items()):
         if digest in keep:
             continue
-        if managed_only and any(not t.startswith(CONTENT_TAG_PREFIX) for t in tags):
+        if managed_only and not tags <= {content_tag(digest)}:
             result.kept_foreign.append(digest)
             continue
         candidates.append(digest)

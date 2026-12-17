@@ -287,23 +287,6 @@ class PublishOperation:
             govcloud_template_path = None
             govcloud_template_url = None
 
-            image_push = None
-            if ecr_repository:
-                try:
-                    image_push = self.push_images(
-                        ecr_repository, source_dir=source_dir, region=region
-                    )
-                except IDPError as e:
-                    return PublishResult(
-                        success=False,
-                        template_path=template_path,
-                        template_url=template_url,
-                        bucket=bucket_full,
-                        prefix=prefix,
-                        version=version,
-                        error=f"Pushing images to {ecr_repository} failed: {e}",
-                    )
-
             # Generate GovCloud (CloudFront-free) template if requested. Keeps
             # the full Web UI but removes AWS::CloudFront::* resources and forces
             # API Gateway hosting (the only GovCloud-viable option).
@@ -464,8 +447,21 @@ class PublishOperation:
                     else:
                         terraform_info = info
 
+            # The push runs last, so a failure in it leaves every other artifact
+            # published and reported, and only the push needs repeating.
+            image_push = None
+            push_error = None
+            if ecr_repository:
+                try:
+                    image_push = self.push_images(
+                        ecr_repository, source_dir=source_dir, region=region
+                    )
+                except IDPError as e:
+                    push_error = f"Pushing images to {ecr_repository} failed: {e}"
+
             return PublishResult(
-                success=True,
+                success=push_error is None,
+                error=push_error,
                 image_push=image_push,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),

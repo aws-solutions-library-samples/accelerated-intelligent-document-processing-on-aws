@@ -1789,7 +1789,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
 - `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
-- `error` (str, optional): Error message if the build failed. A failed image push is reported here, after the templates were uploaded
+- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs last, so every other artifact was already published
 
 **Raises:**
 - `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region or not yet available
@@ -1931,7 +1931,7 @@ client.publish.print_deployment_urls(
 
 ### publish.push_images()
 
-Push every image of a local OCI image layout to an ECR repository. This is what `build(ecr_repository=...)` calls after the publish, and what the stack's image bootstrap does from the artifacts bucket; both use the same copier, `idp_sdk/_core/oci_ecr.py`, which imports only the standard library and boto3 so that it can run as inline Lambda code.
+Push every image of a local OCI image layout to an ECR repository. This is what `build(ecr_repository=...)` calls after the publish. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
 
 The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`), each manifest is stored verbatim with `PutImage`, and no container engine is involved, so every image keeps its digest. Each blob is hashed while it streams and the upload is abandoned before it completes if the bytes do not match the digest. Blobs the repository already has are skipped, and an image already present with its tag is not put again, so a second push of the same layout uploads nothing. Each image is tagged `sha256-<hex of its digest>`, a tag that never moves, which suits a repository with `IMMUTABLE` tags. Nothing is deleted from the repository.
 
