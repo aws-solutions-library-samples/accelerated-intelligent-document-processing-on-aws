@@ -52,6 +52,32 @@ const CONFIG = {
   },
 };
 
+/** Overrides after OCR and after policy rule validation, which point forward at later steps. */
+const OVERRIDES = {
+  ...CONFIG,
+  routing: {
+    tables: [
+      {
+        id: 'ocr-gate',
+        stage: 'post_ocr',
+        rules: [
+          {
+            id: 'bigger',
+            conditions: [],
+            actions: [{ type: 'override', overrides: { 'extraction.model': 'x', 'summarization.model': 'y' } }],
+          },
+        ],
+      },
+      {
+        id: 'cheaper',
+        stage: 'post_rule_validation',
+        rules: [{ id: 'off', conditions: [], actions: [{ type: 'override', overrides: { 'summarization.enabled': false } }] }],
+      },
+      CONFIG.routing.tables[2],
+    ],
+  },
+};
+
 /** A short Review Routing table, so the review comes up right under the other table's rows. */
 const SHORT = {
   ...CONFIG,
@@ -65,6 +91,7 @@ describe.each([
   ['the profile', CONFIG, false],
   ['the profile', CONFIG, true],
   ['a short routing table', SHORT, false],
+  ['overrides', OVERRIDES, false],
 ])('the layout of %s, with Show disabled %s', (_name, config, showDisabled) => {
   const graph = buildWorkflowGraph(config, { showDisabled });
   const layout = layoutWorkflow(graph);

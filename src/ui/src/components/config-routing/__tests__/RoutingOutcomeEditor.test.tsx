@@ -241,21 +241,45 @@ describe('running the document again from a step', () => {
 });
 
 describe('overriding settings at a hook point', () => {
-  // The server refuses an override action as not supported yet, so the editor lists it
-  // unavailable and refuses a rule that holds one. Its settings editor is kept.
+  // An override changes the settings of the steps that run after the table's stage, in
+  // this run. The server carries it out at a hook point and refuses it at the Review
+  // Routing step, which does not offer it.
   const overrideRule = (settings: Record<string, unknown>): RoutingRule => ({
     ...RULE,
     actions: [{ type: 'override', overrides: settings }],
   });
 
-  it('is listed unavailable, with the reason', () => {
+  it('can be chosen, with its help text', () => {
     renderModal({ stage: 'post_ocr' });
 
-    expect((screen.getByRole('radio', { name: /Override settings/ }) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText('Not supported yet.')).toBeTruthy();
+    expect((screen.getByRole('radio', { name: /Override settings/ }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.queryByText('Not supported yet.')).toBeNull();
   });
 
-  it('is refused on a rule that holds one, which can take another outcome', () => {
+  it('is stored with the settings of the steps after the stage, typed', () => {
+    const onSave = renderModal({ stage: 'post_classification' });
+    fireEvent.click(screen.getByRole('radio', { name: /Override settings/ }));
+    save();
+    expect(screen.getByText('Add a setting to override.')).toBeTruthy();
+    expect(onSave).not.toHaveBeenCalled();
+
+    act(() => overrides().findAddButton().click());
+    const select = overrides().findRow(1)!.findField(1)!.findControl()!.findSelect()!;
+    act(() => select.openDropdown());
+    const offered = select
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().getAttribute('data-value'));
+    expect(offered.some((key) => key?.startsWith('classification.'))).toBe(false);
+    expect(offered).toContain('extraction.model');
+    act(() => select.selectOptionByValue('extraction.model'));
+    act(() => overrides().findRow(1)!.findField(2)!.findControl()!.findInput()!.setInputValue('us.anthropic.claude-sonnet'));
+    save();
+
+    expect(saved(onSave).actions).toEqual([{ type: 'override', overrides: { 'extraction.model': 'us.anthropic.claude-sonnet' } }]);
+  });
+
+  it('offers the settings of summarization alone after policy rule validation', () => {
     const onSave = renderModal({ stage: 'post_rule_validation', rule: overrideRule({ 'summarization.enabled': false }) });
     act(() => overrides().findAddButton().click());
     const select = overrides().findRow(2)!.findField(1)!.findControl()!.findSelect()!;
@@ -269,12 +293,14 @@ describe('overriding settings at a hook point', () => {
     act(() => overrides().findRow(2)!.findRemoveButton()!.click());
 
     save();
-    expect(screen.getByText('This outcome is not supported yet. Choose another.')).toBeTruthy();
-    expect(onSave).not.toHaveBeenCalled();
+    expect(saved(onSave).actions).toEqual([{ type: 'override', overrides: { 'summarization.enabled': false } }]);
+  });
 
-    fireEvent.click(screen.getByRole('radio', { name: /No action/ }));
+  it('refuses a setting of a step that has run', () => {
+    const onSave = renderModal({ stage: 'post_extraction', rule: overrideRule({ 'extraction.model': 'm' }) });
+
     save();
-    expect(saved(onSave).actions).toEqual([]);
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it('checks the settings a held one names', () => {

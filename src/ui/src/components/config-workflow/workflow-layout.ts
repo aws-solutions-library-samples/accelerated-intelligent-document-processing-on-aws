@@ -211,7 +211,9 @@ export const layoutWorkflow = (graph: WorkflowGraph): WorkflowLayout => {
       return { id: edge.id, points: path([right(from), centreY(from)], [lane, centreY(from)], [lane, centreY(to)], [to.x, centreY(to)]) };
     }
 
-    if (edge.kind === 'rerun') {
+    // A new run goes back to its start step, and an override on to a step it changes: both
+    // leave the row level and enter the step from below.
+    if (edge.kind === 'rerun' || edge.kind === 'override') {
       rerunLane += 1;
       const [targetX, targetY] = entryFromBelow(to, columnOf.has(edge.to), rerunLane * SIZES.lane);
       const leaving = targetX < from.x ? from.x : right(from);
