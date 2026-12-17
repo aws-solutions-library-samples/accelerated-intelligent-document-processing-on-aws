@@ -708,10 +708,66 @@ class TestDeadlineAndVerify:
         """DescribeImages fails the whole call for one missing digest."""
         stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
         expect_list(stub, {A: [oci_ecr.content_tag(A)]})
+        expect_describe(stub, [A])
 
         verify = copier(ecr).verify([A, B])
 
         assert verify.missing == [B] and verify.found == 1 and not verify.ok
+
+    def test_the_listing_fallback_still_checks_the_media_type(self, ecr, stub):
+        """The images found through the listing are described, not taken on trust."""
+        stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
+        expect_list(stub, {A: [oci_ecr.content_tag(A)]})
+        stub.add_response(
+            "describe_images",
+            {
+                "imageDetails": [
+                    {
+                        "imageDigest": A,
+                        "imageTags": [oci_ecr.content_tag(A)],
+                        "imageManifestMediaType": "application/vnd.docker.distribution.manifest.v2+json",
+                    }
+                ]
+            },
+            repo(imageIds=[{"imageDigest": A}]),
+        )
+
+        verify = copier(ecr).verify([A, B], {A: OCI, B: OCI})
+
+        assert verify.missing == [B] and verify.media_type_mismatch == [A]
+
+    def test_an_image_deleted_after_the_listing_counts_as_missing(self, ecr, stub):
+        stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
+        expect_list(stub, {A: [oci_ecr.content_tag(A)]})
+        stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
+
+        verify = copier(ecr).verify([A, B])
+
+        assert verify.missing == [A, B] and verify.found == 0
+
+
+class TestLambdaImageHost:
+    def test_the_standard_host_in_the_stack_region_is_accepted(self):
+        ref = oci_ecr.parse_repository_uri(REPO_URI)
+        oci_ecr.require_lambda_image_host(ref, REGION, "amazonaws.com")
+
+    @pytest.mark.parametrize(
+        "uri, region, suffix",
+        [
+            (
+                f"{ACCOUNT}.dkr.ecr-fips.{REGION}.amazonaws.com/x/y",
+                REGION,
+                "amazonaws.com",
+            ),
+            (f"{ACCOUNT}.dkr-ecr.{REGION}.on.aws/x/y", REGION, "amazonaws.com"),
+            (REPO_URI, "us-east-1", "amazonaws.com"),
+            (REPO_URI, REGION, "amazonaws.com.cn"),
+        ],
+    )
+    def test_any_other_host_is_refused(self, uri, region, suffix):
+        ref = oci_ecr.parse_repository_uri(uri)
+        with pytest.raises(oci_ecr.RepositoryUriError, match="standard ECR endpoint"):
+            oci_ecr.require_lambda_image_host(ref, region, suffix)
 
 
 class TestRepositoryUri:
@@ -1118,6 +1174,31 @@ class TestReviewRegressions:
         assert result.blobs_uploaded == 2
         assert result.remaining_blobs == [LAYER_B, SHARED]
 
+    def test_the_deadline_counts_the_blobs_own_upload_time(self, ecr, stub):
+        """A blob is not started when the time left covers the reserve but not it."""
+        expect_check(stub)
+        # 125 s left: the reserve (120 s) plus 5 s, at 100 bytes per second, fits
+        # the 181- and 182-byte layers (1.8 s) and not the 584- and 779-byte configs.
+        expect_upload(stub, LAYER_B, blob(LAYER_B))
+        expect_upload(stub, SHARED, blob(SHARED))
+
+        result = copier(ecr, deadline=lambda: 125.0, blob_bytes_per_second=100).copy(
+            images()
+        )
+
+        assert not result.complete
+        assert result.remaining_blobs == [CONFIG_B, CONFIG_A]
+        assert result.blobs_uploaded == 2
+
+    def test_the_blob_estimate_is_capped_so_a_huge_blob_still_starts(self, ecr):
+        huge = 3 * 1024**3
+        plain = copier(ecr)
+        assert plain.blob_seconds(huge) == oci_ecr.MAX_BLOB_ESTIMATE_SECONDS
+        assert plain.blob_seconds(2 * 1024 * 1024) == pytest.approx(1.0)
+        # A fresh 900 s invocation always has room for the largest estimate.
+        assert oci_ecr.DEFAULT_RESERVE_SECONDS + oci_ecr.MAX_BLOB_ESTIMATE_SECONDS < 890
+        assert copier(ecr, blob_bytes_per_second=None).blob_seconds(huge) == 0.0
+
     def test_verify_reports_images_missing_their_content_tag(self, ecr, stub):
         expect_describe(stub, [A, B], tag=False)
 
@@ -1131,7 +1212,9 @@ class TestReviewRegressions:
         digests = ["sha256:%064x" % n for n in range(150)]
         stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
         expect_list(stub, {d: [oci_ecr.content_tag(d)] for d in digests[1:]})
+        expect_describe(stub, digests[1:100])
         stub.add_client_error("describe_images", "ImageNotFoundException", "not found")
+        expect_describe(stub, digests[100:])
 
         verify = copier(ecr).verify(digests)
 

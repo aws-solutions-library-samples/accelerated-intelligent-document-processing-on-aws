@@ -1,0 +1,658 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The image bootstrap: the custom resource that fills a stack's image repository.
+
+This module and ``oci_ecr.py`` are the source of ``ImageBootstrapFunction``, the one
+function in a stack that is inline ``ZipFile`` code rather than a container image: it
+cannot be an image from the repository it fills. The publisher concatenates the two
+files (``image_bootstrap_inline.build_inline_code``), dropping the import block
+between the ``idp-inline`` markers below, because inline the names it imports are
+defined earlier in the same file. So this module, like ``oci_ecr.py``, imports only
+the standard library, boto3 and botocore.
+
+One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. The
+``Mode`` property says what a resource does:
+
+``preflight``
+    Runs before anything else in the stack, so it has no dependencies of its own.
+    On Create of a new stack it refuses a stack name longer than
+    ``StackNameMaxLength``. On Create and Update it calls ``ListImports`` for each
+    export named in ``ExportsChangingThisRelease`` and refuses while any stack
+    imports one, naming the importers, because CloudFormation would otherwise find
+    the export lock only at the end of the update.
+``copy``
+    Copies the images ``images.json`` names (``SourceBucket``, ``ManifestKey``,
+    ``ManifestSha256``) from the published OCI layout into the stack's repository
+    (``RepositoryUri``), byte for byte, skipping what is present. On Update it then
+    deletes every image whose digest is in neither the new set nor the set the
+    previous properties name, which keeps exactly two generations: the current one
+    and the one a rollback returns to. If the previous manifest cannot be read,
+    nothing is deleted.
+``verify``
+    For a customer-owned repository (``ExternalImageRepositoryUri``): checks that
+    every image exists there, and fails naming the missing ones. It never writes
+    to or deletes from that repository.
+
+Delete is a no-op in every mode and every stack status. On a stack delete the
+repository's ``EmptyOnDelete`` removes the images; during a rollback, or when an
+update replaces or renames the resource, the images must stay. The stack status is
+still read and logged, so the two cases are told apart in the log.
+
+Rollback. CloudFormation sends Update with the previous properties while the stack
+is in ``UPDATE_ROLLBACK_IN_PROGRESS``, and the Deletes of resources the failed update
+created in ``UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS``. During any
+``UPDATE_ROLLBACK*`` status the preflight checks are skipped, and a copy or verify
+error is logged and answered with success, because a failed rollback leaves the stack
+in ``UPDATE_ROLLBACK_FAILED``; the previous generation's images are still in the
+repository, kept by the garbage collection above.
+
+Continuation. A copy that cannot finish before the invocation's deadline invokes this
+function again asynchronously with the same event, and only the invocation that
+finishes answers CloudFormation. Each invocation re-checks which blobs are present, so
+a duplicated delivery costs time, not correctness. The chain stops with a failure when
+it exceeds ``CHAIN_SECONDS`` (within the resource's ``ServiceTimeout`` of 3600 s), when
+an invocation makes no progress, or when the stack's status changes under it.
+
+Terraform. The bridge that runs custom resources under Terraform passes a
+``StackId`` naming no real stack. ``DescribeStacks`` then reports that it does not
+exist, and the handler skips what needs a CloudFormation stack (the import check) and
+still checks the stack name on Create.
+
+Stack lookups use ``DescribeStacks`` on the owning stack only; nothing here calls
+``DescribeStackResources``, which truncates at 100 resources.
+"""
+
+import hashlib
+import json
+import logging
+import os
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List, Optional, Set
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
+
+# idp-inline: begin source-only imports
+from idp_sdk._core.oci_ecr import (
+    Copier,
+    OciEcrError,
+    S3Source,
+    default_ecr_client,
+    garbage_collect,
+    load_images_manifest,
+    parse_repository_uri,
+    require_lambda_image_host,
+    select_images,
+)
+
+# idp-inline: end source-only imports
+
+LOG = logging.getLogger()
+LOG.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+MODES = ("preflight", "copy", "verify")
+CONTINUATION_KEY = "IdpImageBootstrapContinuation"
+#: The longest a copy chain may run: the custom resource's ServiceTimeout (3600 s)
+#: minus a margin for the last invocation to answer.
+CHAIN_SECONDS = 3420
+#: The most invocations a chain may take; four 900 s invocations fill an hour.
+MAX_INVOCATIONS = 6
+SUCCESS = "SUCCESS"
+FAILED = "FAILED"
+#: CloudFormation refuses a response body over 4096 bytes; the reason is kept short.
+MAX_REASON = 1500
+MANIFEST_NAME = "images.json"
+
+_CLIENTS: Dict[str, Any] = {}
+
+
+class BootstrapError(Exception):
+    """A failure whose message is the reason CloudFormation shows."""
+
+
+class Result:
+    """What to answer CloudFormation."""
+
+    def __init__(
+        self,
+        status: str,
+        physical_id: str,
+        reason: str,
+        data: Optional[Dict[str, str]] = None,
+    ):
+        self.status = status
+        self.physical_id = physical_id
+        self.reason = reason
+        self.data = data or {}
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "Status": self.status,
+            "PhysicalResourceId": self.physical_id,
+            "Reason": self.reason,
+            "Data": self.data,
+        }
+
+
+# --- AWS clients ------------------------------------------------------------------
+
+
+def region_of(event: Dict[str, Any]) -> str:
+    """The stack's Region, from its ARN, else the function's own."""
+    parts = str(event.get("StackId", "")).split(":")
+    if len(parts) > 3 and parts[2] == "cloudformation" and parts[3]:
+        return parts[3]
+    return os.environ.get("AWS_REGION", "")
+
+
+def client(service: str, region: str) -> Any:
+    """A client per service, reused across warm invocations; tests replace this."""
+    key = f"{service}:{region}"
+    if key not in _CLIENTS:
+        if service == "ecr":
+            _CLIENTS[key] = default_ecr_client(region)
+        else:
+            # CloudFormation and Lambda answer quickly or not at all: a short connect
+            # timeout turns a VPC with no route to them into a prompt, named failure.
+            fast = service in ("cloudformation", "lambda")
+            _CLIENTS[key] = boto3.client(
+                service,
+                region_name=region,
+                config=Config(
+                    connect_timeout=5 if fast else 20,
+                    read_timeout=30 if fast else 120,
+                    max_pool_connections=64,
+                    retries={"mode": "standard", "max_attempts": 3 if fast else 10},
+                ),
+            )
+    return _CLIENTS[key]
+
+
+def now() -> float:
+    return time.time()
+
+
+# --- the stack ---------------------------------------------------------------------
+
+
+class Stack:
+    """The stack that owns the resource, and its status, read once per invocation."""
+
+    def __init__(self, event: Dict[str, Any]):
+        self.stack_id = str(event.get("StackId", ""))
+        self.region = region_of(event)
+        self._read = False
+        self._status: Optional[str] = None
+
+    def status(self, required: bool = True) -> Optional[str]:
+        """The stack status, or ``None`` when no CloudFormation stack has this id.
+
+        With ``required=False`` an unreadable status is also ``None`` (for Delete,
+        where it is only logged).
+        """
+        if self._read:
+            return self._status
+        try:
+            response = client("cloudformation", self.region).describe_stacks(
+                StackName=self.stack_id
+            )
+            stacks = response.get("Stacks") or []
+            self._status = stacks[0].get("StackStatus") if stacks else None
+        except ClientError as error:
+            message = str(error.response.get("Error", {}).get("Message", error))
+            if "does not exist" in message:
+                self._status = None
+            elif required:
+                raise BootstrapError(
+                    f"cannot read the status of {self.stack_id}: {message}"
+                ) from None
+            else:
+                LOG.warning("cannot read the stack status: %s", message)
+                self._status = None
+        except BotoCoreError as error:
+            if required:
+                raise BootstrapError(
+                    f"cannot reach the CloudFormation API ({error}). In a VPC with no "
+                    "route to the internet, add an interface endpoint for "
+                    f"com.amazonaws.{self.region}.cloudformation."
+                ) from None
+            LOG.warning("cannot reach the CloudFormation API: %s", error)
+            self._status = None
+        self._read = True
+        return self._status
+
+
+def in_rollback(status: Optional[str]) -> bool:
+    return bool(status and status.startswith("UPDATE_ROLLBACK"))
+
+
+def classify_delete(status: Optional[str]) -> str:
+    """Why a Delete arrived, read from the stack status, in words for the log."""
+    if status is None:
+        return (
+            "no CloudFormation stack status (Terraform, or the status was unreadable)"
+        )
+    if status == "DELETE_IN_PROGRESS":
+        return "the stack is being deleted; the repository's EmptyOnDelete removes the images"
+    if status == "ROLLBACK_IN_PROGRESS":
+        return "a failed stack create is rolling back"
+    if in_rollback(status):
+        return "an update is rolling back; the previous generation keeps its images"
+    if status == "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS":
+        return (
+            "an update replaced or renamed this resource; its successor owns the images"
+        )
+    return f"unexpected stack status {status}"
+
+
+# --- helpers ------------------------------------------------------------------------
+
+
+def stable_physical_id(event: Dict[str, Any]) -> str:
+    """The id CloudFormation sent, else one fixed per stack and resource."""
+    if event.get("PhysicalResourceId"):
+        return str(event["PhysicalResourceId"])
+    parts = str(event.get("StackId", "")).split("/")
+    stack = parts[1] if len(parts) > 2 else ""
+    logical = str(event.get("LogicalResourceId", "image-bootstrap"))
+    return f"{stack}-{logical}" if stack else logical
+
+
+def generation_id(digests: Set[str]) -> str:
+    """``images-<16 hex>``, a function of the set of image digests alone."""
+    joined = "\n".join(sorted(digests)).encode()
+    return "images-" + hashlib.sha256(joined).hexdigest()[:16]
+
+
+def source_for(props: Dict[str, Any], region: str) -> Optional[S3Source]:
+    """The layout named by ``SourceBucket`` and ``ManifestKey``, or ``None`` if empty.
+
+    An empty ``ManifestKey`` means the release carries no image layout, which is the
+    case while the publisher builds no images.
+    """
+    key = str(props.get("ManifestKey") or "")
+    if not key:
+        return None
+    bucket = str(props.get("SourceBucket") or "")
+    if not bucket:
+        raise BootstrapError("ManifestKey is set but SourceBucket is empty")
+    if key != MANIFEST_NAME and not key.endswith("/" + MANIFEST_NAME):
+        raise BootstrapError(f"ManifestKey {key!r} does not name an {MANIFEST_NAME}")
+    return S3Source(bucket, key[: -len(MANIFEST_NAME)], s3_client=client("s3", region))
+
+
+def stack_name_of(stack_id: str) -> str:
+    """``name`` from ``arn:...:stack/<name>/<uuid>``, else the id itself."""
+    parts = stack_id.split("/")
+    return parts[1] if len(parts) > 2 else stack_id
+
+
+def selected_records(source: S3Source, props: Dict[str, Any]) -> List[Dict[str, Any]]:
+    stacks = props.get("Stacks")
+    if isinstance(stacks, str):
+        stacks = [s for s in stacks.split(",") if s]
+    records = select_images(
+        load_images_manifest(source, props.get("ManifestSha256") or None),
+        stacks=stacks or None,
+    )
+    if not records:
+        raise BootstrapError(
+            f"no image in {source.describe()}{MANIFEST_NAME} matches Stacks {stacks}"
+        )
+    return records
+
+
+def repository(props: Dict[str, Any], region: str) -> Any:
+    ref = parse_repository_uri(str(props.get("RepositoryUri") or ""), region)
+    suffix = str(props.get("UrlSuffix") or "")
+    if not suffix:
+        suffix = "amazonaws.com.cn" if region.startswith("cn-") else "amazonaws.com"
+    require_lambda_image_host(ref, region, suffix)
+    return ref
+
+
+def deadline_of(context: Any) -> Any:
+    if context is None or not hasattr(context, "get_remaining_time_in_millis"):
+        return None
+    return lambda: context.get_remaining_time_in_millis() / 1000.0
+
+
+# --- the modes ----------------------------------------------------------------------
+
+
+def preflight(event: Dict[str, Any], stack: Stack) -> Result:
+    props = event.get("ResourceProperties") or {}
+    physical = stable_physical_id(event)
+    status = stack.status()
+    if in_rollback(status):
+        return Result(SUCCESS, physical, f"{status}: preflight checks skipped")
+    checked = []
+    if event["RequestType"] == "Create" and status in (None, "CREATE_IN_PROGRESS"):
+        name = str(props.get("StackName") or stack_name_of(stack.stack_id))
+        limit = int(props.get("StackNameMaxLength") or 0)
+        if limit and len(name) > limit:
+            raise BootstrapError(
+                f"Stack Name ({name}) length ({len(name)}) too long - max length "
+                f"{limit} - FAILED. Use a stack name of at most {limit} characters."
+            )
+        checked.append(f"stack name length under {limit}")
+    if status is not None:
+        importers = importing_stacks(
+            props.get("ExportsChangingThisRelease") or [], stack
+        )
+        if importers:
+            listed = "; ".join(
+                f"{export} is imported by {', '.join(sorted(names))}"
+                for export, names in sorted(importers.items())
+            )
+            raise BootstrapError(
+                "This release changes the value of exports that other stacks import, "
+                "and CloudFormation cannot update an export while it is imported. "
+                f"{listed}. Update those stacks to this release first (for an "
+                "extension, its update link or idp-cli deploy), then update this "
+                "stack. Nothing was changed."
+            )
+        checked.append("no importer of a changing export")
+    return Result(SUCCESS, physical, "; ".join(checked) or "nothing to check")
+
+
+def importing_stacks(exports: Any, stack: Stack) -> Dict[str, Set[str]]:
+    """``export name -> importing stack names`` for every export that has one."""
+    if isinstance(exports, str):
+        exports = [e for e in exports.split(",") if e]
+    found: Dict[str, Set[str]] = {}
+    cfn = client("cloudformation", stack.region)
+    for export in exports:
+        token = None
+        while True:
+            params = {"ExportName": export}
+            if token:
+                params["NextToken"] = token
+            try:
+                response = cfn.list_imports(**params)
+            except ClientError as error:
+                message = str(error.response.get("Error", {}).get("Message", error))
+                if "not imported" in message or "does not exist" in message:
+                    break
+                raise BootstrapError(
+                    f"ListImports for {export} failed: {message}"
+                ) from None
+            except BotoCoreError as error:
+                raise BootstrapError(
+                    f"cannot reach the CloudFormation API to list the importers of "
+                    f"{export} ({error})"
+                ) from None
+            names = response.get("Imports") or []
+            if names:
+                found.setdefault(export, set()).update(names)
+            token = response.get("NextToken")
+            if not token:
+                break
+    return found
+
+
+def verify(event: Dict[str, Any], stack: Stack) -> Result:
+    props = event.get("ResourceProperties") or {}
+    ref = repository(props, stack.region)
+    source = source_for(props, stack.region)
+    if source is None:
+        return Result(
+            SUCCESS,
+            generation_id(set()),
+            "this release publishes no image layout; nothing to verify",
+            {"RepositoryUri": ref.uri, "ImageCount": "0"},
+        )
+    records = selected_records(source, props)
+    copier = Copier(ref, source, ecr_client=client("ecr", stack.region), log=LOG.info)
+    manifests = copier.read_manifests(records)
+    result = copier.verify(manifests, {d: m.media_type for d, m in manifests.items()})
+    if not result.ok:
+        keys = {r["digest"]: r["key"] for r in records}
+        missing = [f"{keys.get(d, '?')}@{d}" for d in result.missing]
+        wrong = [f"{keys.get(d, '?')}@{d}" for d in result.media_type_mismatch]
+        parts = []
+        if missing:
+            parts.append(f"{len(missing)} missing: {', '.join(missing[:8])}")
+        if wrong:
+            parts.append(
+                f"{len(wrong)} with another media type: {', '.join(wrong[:8])}"
+            )
+        raise BootstrapError(
+            f"ExternalImageRepositoryUri {ref.uri} does not hold this release's images "
+            f"({'; '.join(parts)}). Push them with idp-cli publish --ecr-repository "
+            f"{ref.uri}, or leave ExternalImageRepositoryUri empty."
+        )
+    digests = {r["digest"] for r in records}
+    return Result(
+        SUCCESS,
+        generation_id(digests),
+        f"{len(digests)} images present in {ref.uri}",
+        {"RepositoryUri": ref.uri, "ImageCount": str(len(digests))},
+    )
+
+
+def copy(event: Dict[str, Any], context: Any, stack: Stack) -> Optional[Result]:
+    """Copy the images; ``None`` when a continuation was started instead."""
+    props = event.get("ResourceProperties") or {}
+    ref = repository(props, stack.region)
+    source = source_for(props, stack.region)
+    if source is None:
+        return Result(
+            SUCCESS,
+            generation_id(set()),
+            "this release publishes no image layout; nothing to copy",
+            {"RepositoryUri": ref.uri, "ImageCount": "0"},
+        )
+    records = selected_records(source, props)
+    copier = Copier(
+        ref,
+        source,
+        ecr_client=client("ecr", stack.region),
+        deadline=deadline_of(context),
+        log=LOG.info,
+    )
+    outcome = copier.copy(records)
+    LOG.info("copy: %s", json.dumps(outcome.to_dict(), default=str))
+    if not outcome.complete:
+        if outcome.blobs_uploaded == 0:
+            raise BootstrapError(
+                f"the copy into {ref.uri} made no progress in one invocation; "
+                f"{len(outcome.remaining_blobs)} blobs remain"
+            )
+        start_continuation(event, context, stack)
+        return None
+    digests = {r["digest"] for r in records}
+    collected = "no previous generation"
+    if event["RequestType"] == "Update":
+        collected = collect_garbage(
+            copier, digests, event.get("OldResourceProperties"), stack.region
+        )
+    LOG.info("garbage collection: %s", collected)
+    return Result(
+        SUCCESS,
+        generation_id(digests),
+        f"{len(digests)} images in {ref.uri} ({outcome.blobs_uploaded} blobs, "
+        f"{outcome.bytes_uploaded} bytes copied); {collected}",
+        {"RepositoryUri": ref.uri, "ImageCount": str(len(digests))},
+    )
+
+
+def collect_garbage(copier: Copier, current: Set[str], old: Any, region: str) -> str:
+    """Delete images in neither ``current`` nor the generation ``old`` names."""
+    if not isinstance(old, dict) or not old:
+        return "no previous generation"
+    previous: Set[str] = set()
+    if (old.get("Mode") or "copy") == "copy":
+        try:
+            old_source = source_for(old, region)
+            if old_source is not None:
+                previous = {r["digest"] for r in selected_records(old_source, old)}
+        except (OciEcrError, BootstrapError, ValueError) as error:
+            LOG.warning("previous manifest unreadable: %s", error)
+            return f"previous manifest unreadable, nothing deleted ({error})"
+    keep = current | previous
+    if not keep:
+        return "no image to keep, nothing deleted"
+    try:
+        result = garbage_collect(copier, keep)
+    except OciEcrError as error:
+        LOG.warning("garbage collection failed: %s", error)
+        return f"garbage collection failed, nothing more deleted ({error})"
+    for failure in result.failures:
+        LOG.warning("BatchDeleteImage failure: %s", failure)
+    return (
+        f"{len(result.deleted)} images of older generations deleted, "
+        f"{len(result.kept_foreign)} kept as not the bootstrap's"
+    )
+
+
+def start_continuation(event: Dict[str, Any], context: Any, stack: Stack) -> None:
+    state = dict(event.get(CONTINUATION_KEY) or {})
+    state["invocation"] = int(state.get("invocation", 1)) + 1
+    state.setdefault("startedAt", now())
+    state.setdefault("stackStatus", stack.status(required=False))
+    payload = dict(event)
+    payload[CONTINUATION_KEY] = state
+    LOG.info("deadline reached; continuing in invocation %s", state["invocation"])
+    try:
+        client("lambda", stack.region).invoke(
+            FunctionName=context.invoked_function_arn,
+            InvocationType="Event",
+            Payload=json.dumps(payload).encode(),
+        )
+    except (ClientError, BotoCoreError) as error:
+        raise BootstrapError(
+            f"cannot start the next copy invocation: {error}"
+        ) from None
+
+
+def check_continuation(event: Dict[str, Any], stack: Stack) -> None:
+    """Refuse to go on with a chain that is too long or whose stack moved on."""
+    state = event.get(CONTINUATION_KEY)
+    if not state:
+        return
+    elapsed = now() - float(state.get("startedAt") or now())
+    if elapsed > CHAIN_SECONDS:
+        raise BootstrapError(
+            f"the copy did not finish within {CHAIN_SECONDS} s across "
+            f"{state.get('invocation')} invocations"
+        )
+    if int(state.get("invocation", 1)) > MAX_INVOCATIONS:
+        raise BootstrapError(f"the copy took more than {MAX_INVOCATIONS} invocations")
+    began = state.get("stackStatus")
+    status = stack.status(required=False)
+    if began and status and status != began:
+        raise BootstrapError(
+            f"the stack moved from {began} to {status} while the copy was running; "
+            "stopping"
+        )
+
+
+# --- the entry point -----------------------------------------------------------------
+
+
+def handle(event: Dict[str, Any], context: Any) -> Optional[Result]:
+    props = event.get("ResourceProperties") or {}
+    mode = props.get("Mode")
+    stack = Stack(event)
+    if mode not in MODES:
+        raise BootstrapError(f"Mode {mode!r} is not one of {', '.join(MODES)}")
+    request = event.get("RequestType")
+    if request == "Delete":
+        why = classify_delete(stack.status(required=False))
+        LOG.info("Delete of %s: %s; nothing to do", event.get("LogicalResourceId"), why)
+        return Result(SUCCESS, stable_physical_id(event), f"nothing deleted: {why}")
+    if request not in ("Create", "Update"):
+        raise BootstrapError(f"RequestType {request!r} is not Create, Update or Delete")
+    if mode == "preflight":
+        return preflight(event, stack)
+    check_continuation(event, stack)
+    status = stack.status(required=False)
+    try:
+        if mode == "verify":
+            return verify(event, stack)
+        return copy(event, context, stack)
+    except (
+        OciEcrError,
+        BootstrapError,
+        ClientError,
+        BotoCoreError,
+        ValueError,
+    ) as error:
+        if not in_rollback(status):
+            raise
+        LOG.warning("ignored during %s: %s", status, error)
+        return Result(
+            SUCCESS,
+            stable_physical_id(event),
+            f"{status}: {error}; ignored so that the rollback completes (the previous "
+            "generation's images were kept)",
+        )
+
+
+def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
+    logged = {k: v for k, v in event.items() if k != "ResponseURL"}
+    LOG.info("event: %s", json.dumps(logged, default=str))
+    try:
+        result = handle(event, context)
+    except Exception as error:  # noqa: BLE001 - every failure must answer CloudFormation
+        LOG.exception("failed")
+        physical = (
+            event.get("PhysicalResourceId")
+            if event.get("RequestType") != "Create"
+            else None
+        ) or stable_physical_id(event)
+        result = Result(FAILED, physical, f"{type(error).__name__}: {error}")
+    if result is None:
+        return {"Status": "CONTINUED"}
+    send(event, result, context)
+    return result.as_dict()
+
+
+def send(event: Dict[str, Any], result: Result, context: Any = None) -> None:
+    """PUT the response to the pre-signed ``ResponseURL``, retrying a few times."""
+    url = str(event.get("ResponseURL") or "")
+    if not url:
+        LOG.info("no ResponseURL; result %s", result.as_dict())
+        return
+    if not url.startswith("https://"):
+        LOG.error("refusing a ResponseURL that is not https")
+        return
+    reason = result.reason
+    if context is not None and getattr(context, "log_stream_name", None):
+        reason = f"{reason} (log stream {context.log_stream_name})"
+    if len(reason) > MAX_REASON:
+        reason = reason[: MAX_REASON - 3] + "..."
+    body = json.dumps(
+        {
+            "Status": result.status,
+            "Reason": reason,
+            "PhysicalResourceId": result.physical_id,
+            "StackId": event.get("StackId"),
+            "RequestId": event.get("RequestId"),
+            "LogicalResourceId": event.get("LogicalResourceId"),
+            "NoEcho": False,
+            "Data": result.data,
+        }
+    ).encode()
+    request = urllib.request.Request(  # nosec B310 - https only, checked above
+        url,
+        data=body,
+        method="PUT",
+        headers={"Content-Type": "", "Content-Length": str(len(body))},
+    )
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310
+                LOG.info("response sent: %s %s", result.status, response.status)
+                return
+        except (urllib.error.URLError, OSError) as error:
+            LOG.warning(
+                "sending the response failed (attempt %s): %s", attempt + 1, error
+            )
+            time.sleep(2**attempt)
+    LOG.error("could not send the response to CloudFormation")

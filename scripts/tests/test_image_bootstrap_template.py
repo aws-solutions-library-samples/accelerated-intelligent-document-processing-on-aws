@@ -1,0 +1,483 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The image bootstrap's resources in the root template.
+
+``ImageBootstrapFunction`` is the one inline function the prebuilt-image design
+keeps, and its resources carry three properties a reader cannot see by looking at
+any one of them:
+
+* **Order.** ``ImageBootstrapPreflight`` replaces the old stack-name check, which
+  must fail a too-long name before the stack's KMS key (retained on delete) exists.
+  So the preflight, its function, role and log group must not depend on the key or on
+  the repository, and the key must depend on the preflight.
+* **Least privilege.** The role can write to the stack's repository and to nothing
+  else; it reads the customer's repository in verify mode; it has **no** permission
+  on the stack's KMS key, because pushing to a KMS-encrypted repository needs none
+  (measured in the copier spike); its only ``Resource: "*"`` grants are the two that
+  have no resource-level form.
+* **The code is the source.** ``Code.ZipFile`` is the publisher's token, and what the
+  publisher puts there parses back to exactly ``build_inline_code()``.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import gate_premises
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = gate_premises.REPO_ROOT
+sys.path.insert(0, str(REPO_ROOT / "lib" / "idp_sdk"))
+
+from idp_sdk._core import image_bootstrap_inline  # noqa: E402
+
+TEMPLATE = "template.yaml"
+BOOTSTRAP_TYPE = "Custom::IdpImageBootstrap"
+STACK_KEY_REFERENCES = ("CustomerManagedEncryptionKey", "CustomerManagedKmsKeyCheck")
+
+
+@pytest.fixture(scope="module")
+def resources() -> dict:
+    return gate_premises.load_template(TEMPLATE)["Resources"]
+
+
+def _refs(node) -> set[str]:
+    """Every logical id ``node`` names through Ref, GetAtt or a ${...} in Sub."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "Fn::Ref" and isinstance(value, str):
+                found.add(value)
+            elif key == "Fn::GetAtt":
+                target = value if isinstance(value, str) else value[0]
+                found.add(target.split(".")[0])
+            elif key == "Fn::Sub":
+                text = value if isinstance(value, str) else value[0]
+                for name in __import__("re").findall(r"\$\{([A-Za-z0-9]+)", text):
+                    found.add(name)
+                if not isinstance(value, str):
+                    found |= _refs(value[1])
+            else:
+                found |= _refs(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _refs(item)
+    return found
+
+
+def _depends(body: dict) -> set[str]:
+    depends = body.get("DependsOn") or []
+    return set([depends] if isinstance(depends, str) else depends)
+
+
+def _closure(resources: dict, start: str) -> set[str]:
+    """Every resource ``start`` waits for, directly or transitively."""
+    seen: set[str] = set()
+    pending = [start]
+    while pending:
+        name = pending.pop()
+        body = resources.get(name)
+        if body is None or name in seen:
+            continue
+        seen.add(name)
+        pending.extend((_refs(body.get("Properties", {})) | _depends(body)) - seen)
+    seen.discard(start)
+    return {n for n in seen if n in resources}
+
+
+def _statements(role: dict) -> list:
+    """Every statement of the role's inline policies, each ``Fn::If`` resolved to
+    its non-empty branch."""
+    out = []
+    for policy in role["Properties"]["Policies"]:
+        for statement in policy["PolicyDocument"]["Statement"]:
+            if isinstance(statement, dict) and "Fn::If" in statement:
+                out.append(statement["Fn::If"][1])
+            else:
+                out.append(statement)
+    return out
+
+
+def _policy_statements(policy: dict) -> list:
+    out = []
+    for statement in policy["Properties"]["PolicyDocument"]["Statement"]:
+        if isinstance(statement, dict) and "Fn::If" in statement:
+            out.append(statement["Fn::If"][1])
+        else:
+            out.append(statement)
+    return out
+
+
+def _actions(statement: dict) -> list[str]:
+    actions = statement["Action"]
+    return [actions] if isinstance(actions, str) else list(actions)
+
+
+# --------------------------------------------------------------------------- #
+# Which resources exist, and that one function serves both custom resources
+# --------------------------------------------------------------------------- #
+
+
+def test_one_inline_function_serves_every_bootstrap_resource(resources) -> None:
+    custom = {n: b for n, b in resources.items() if b.get("Type") == BOOTSTRAP_TYPE}
+    assert set(custom) == {"ImageBootstrapPreflight", "ImageBootstrap"}
+    tokens = {_refs(b["Properties"]["ServiceToken"]).pop() for b in custom.values()}
+    assert tokens == {"ImageBootstrapFunction"}
+    function = resources["ImageBootstrapFunction"]
+    assert function["Type"] == "AWS::Lambda::Function"
+    assert function["Properties"]["Code"] == {"ZipFile": image_bootstrap_inline.TOKEN}
+
+
+def test_the_function_has_the_measured_size_and_the_house_shape(resources) -> None:
+    props = resources["ImageBootstrapFunction"]["Properties"]
+    assert props["Runtime"] == "python3.12"
+    assert props["Handler"] == "index.handler"
+    assert props["Architectures"] == ["arm64"]
+    # 16 upload workers peaked at 959 MB in the copier spike; 2048 MB is the size
+    # oci_ecr.RECOMMENDED_FUNCTION_MEMORY_MB records for them.
+    assert props["MemorySize"] == 2048
+    assert props["Timeout"] == 900
+    assert props["LoggingConfig"] == {"LogGroup": {"Fn::Ref": "ImageBootstrapLogGroup"}}
+    assert props["VpcConfig"]["Fn::If"][0] == "DeployInVPC"
+
+
+def test_the_stack_name_check_moved_into_the_preflight(resources) -> None:
+    for gone in (
+        "StacknameCheckFunction",
+        "StacknameCheckFunctionLogGroup",
+        "IsStacknameLengthOK",
+    ):
+        assert gone not in resources
+    props = resources["ImageBootstrapPreflight"]["Properties"]
+    assert props["Mode"] == "preflight"
+    assert props["StackNameMaxLength"] == 25
+    assert props["StackName"] == {"Fn::Ref": "AWS::StackName"}
+    exports = [e["Fn::Sub"] for e in props["ExportsChangingThisRelease"]]
+    assert exports == [
+        "${AWS::StackName}-RegisterFeatureFunctionArn",
+        "${AWS::StackName}-RegisterFeatureHooksFunctionArn",
+        "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn",
+        "${AWS::StackName}-DmnEngineFunctionArn",
+    ]
+
+
+def test_every_changing_export_is_one_a_template_declares() -> None:
+    """A name the preflight checks but no template exports would check nothing."""
+    declared = set()
+    for template in (
+        "feature-platform/main-stack-extensions/template.yaml",
+        "nested/workflows/template.yaml",
+    ):
+        for output in gate_premises.load_template(template).get("Outputs", {}).values():
+            name = (output.get("Export") or {}).get("Name")
+            if isinstance(name, dict) and "Fn::Sub" in name:
+                text = name["Fn::Sub"]
+                declared.add(
+                    text.replace("${MainStackName}", "${AWS::StackName}").replace(
+                        "${StackName}", "${AWS::StackName}"
+                    )
+                )
+    props = gate_premises.load_template(TEMPLATE)["Resources"][
+        "ImageBootstrapPreflight"
+    ]["Properties"]
+    for export in props["ExportsChangingThisRelease"]:
+        assert export["Fn::Sub"] in declared, export
+
+
+# --------------------------------------------------------------------------- #
+# Order
+# --------------------------------------------------------------------------- #
+
+
+def test_the_preflight_runs_before_the_stack_key_and_the_repository(resources) -> None:
+    before = _closure(resources, "ImageBootstrapPreflight")
+    assert "ImageBootstrapFunction" in before, "the closure walk found nothing"
+    blocked = sorted(
+        before
+        & {
+            "CustomerManagedEncryptionKey",
+            "CustomerManagedKmsKeyCheck",
+            "ImageRepository",
+            "ImageBootstrap",
+        }
+    )
+    assert not blocked, f"the preflight waits for {blocked}, so it cannot run first"
+
+
+def test_the_stack_key_waits_for_the_preflight(resources) -> None:
+    assert "ImageBootstrapPreflight" in _depends(
+        resources["CustomerManagedEncryptionKey"]
+    )
+    assert "ImageBootstrapPreflight" in _depends(resources["ImageRepository"])
+
+
+def test_nothing_still_waits_for_the_removed_check(resources) -> None:
+    waiting = sorted(
+        n for n, b in resources.items() if "IsStacknameLengthOK" in _depends(b)
+    )
+    assert not waiting
+
+
+def test_the_copy_waits_for_the_preflight_and_its_own_grants(resources) -> None:
+    depends = _depends(resources["ImageBootstrap"])
+    assert {"ImageBootstrapPreflight", "ImageBootstrapCopyPolicy"} <= depends
+
+
+def test_the_closure_walk_sees_a_dependency_through_a_sub(resources) -> None:
+    """The walk must follow ${X} in a Sub, or the order test could pass vacuously."""
+    synthetic = {
+        "A": {"Properties": {"P": {"Fn::Sub": "x-${B.Arn}"}}},
+        "B": {"DependsOn": "C", "Properties": {}},
+        "C": {"Properties": {}},
+    }
+    assert _closure(synthetic, "A") == {"B", "C"}
+
+
+# --------------------------------------------------------------------------- #
+# The repository and the copy resource
+# --------------------------------------------------------------------------- #
+
+
+def test_the_repository_is_immutable_encrypted_and_emptied_on_delete(resources) -> None:
+    repo = resources["ImageRepository"]
+    props = repo["Properties"]
+    assert repo["Condition"] == "CreateImageRepository"
+    assert props["ImageTagMutability"] == "IMMUTABLE"
+    assert props["EmptyOnDelete"] is True
+    assert props["EncryptionConfiguration"]["EncryptionType"] == "KMS"
+    assert _refs(props["EncryptionConfiguration"]["KmsKey"]) == set(
+        STACK_KEY_REFERENCES
+    )
+    statement = props["RepositoryPolicyText"]["Statement"][0]
+    assert statement["Principal"] == {
+        "Service": {"Fn::Sub": "lambda.${AWS::URLSuffix}"}
+    }
+    assert sorted(statement["Action"]) == [
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+    ]
+    assert "aws:sourceArn" in statement["Condition"]["StringLike"]
+
+
+def test_the_copy_resource_names_the_published_layout(resources) -> None:
+    props = resources["ImageBootstrap"]["Properties"]
+    assert props["ServiceTimeout"] == 3600
+    assert props["Mode"] == {"Fn::If": ["UseExternalImageRepository", "verify", "copy"]}
+    assert props["ManifestKey"] == "<IMAGES_MANIFEST_KEY_TOKEN>"
+    assert props["ManifestSha256"] == "<IMAGES_MANIFEST_SHA256_TOKEN>"
+    assert props["SourceBucket"] == "<ARTIFACT_BUCKET_TOKEN>"
+    assert props["UrlSuffix"] == {"Fn::Ref": "AWS::URLSuffix"}
+
+
+# --------------------------------------------------------------------------- #
+# Least privilege
+# --------------------------------------------------------------------------- #
+
+
+def _all_statements(resources) -> list:
+    return _statements(resources["ImageBootstrapRole"]) + _policy_statements(
+        resources["ImageBootstrapCopyPolicy"]
+    )
+
+
+def test_the_role_has_no_permission_on_the_stack_key(resources) -> None:
+    """S3 measured pushes to a KMS-encrypted repository with no KMS grant at all."""
+    kms = [
+        s
+        for s in _all_statements(resources)
+        if any(a.startswith("kms:") for a in _actions(s))
+    ]
+    assert len(kms) == 1, kms
+    (only,) = kms
+    assert _actions(only) == ["kms:Decrypt"]
+    assert only["Resource"] == {"Fn::Ref": "ArtifactsBucketKmsKeyArn"}
+    for statement in _all_statements(resources):
+        assert not (_refs(statement.get("Resource")) & set(STACK_KEY_REFERENCES)), (
+            statement
+        )
+
+
+def test_no_action_is_a_wildcard(resources) -> None:
+    for statement in _all_statements(resources):
+        for action in _actions(statement):
+            assert "*" not in action, statement
+
+
+def test_resource_star_only_where_no_resource_level_form_exists(resources) -> None:
+    allowed = {
+        "cloudformation:ListImports",
+        "ec2:CreateNetworkInterface",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DeleteNetworkInterface",
+        "ec2:DescribeSubnets",
+        "ec2:AssignPrivateIpAddresses",
+        "ec2:UnassignPrivateIpAddresses",
+    }
+    for statement in _all_statements(resources):
+        if statement.get("Resource") == "*":
+            assert set(_actions(statement)) <= allowed, statement
+
+
+def test_ecr_writes_reach_only_the_stacks_own_repository(resources) -> None:
+    writes = {
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage",
+        "ecr:BatchDeleteImage",
+    }
+    found = 0
+    for statement in _all_statements(resources):
+        if set(_actions(statement)) & writes:
+            found += 1
+            assert statement["Resource"] == {"Fn::GetAtt": "ImageRepository.Arn"}
+    assert found == 1
+
+
+def test_verify_mode_only_reads_the_customer_repository(resources) -> None:
+    external = [
+        s
+        for s in _all_statements(resources)
+        if "ExternalImageRepositoryUri" in _refs(s.get("Resource"))
+    ]
+    assert len(external) == 1
+    assert sorted(_actions(external[0])) == ["ecr:DescribeImages", "ecr:ListImages"]
+
+
+def test_the_role_cannot_recreate_its_log_group(resources) -> None:
+    denies = [
+        s for s in _statements(resources["ImageBootstrapRole"]) if s["Effect"] == "Deny"
+    ]
+    assert denies and _actions(denies[0]) == ["logs:CreateLogGroup"]
+
+
+def test_the_role_names_neither_the_repository_nor_the_function(resources) -> None:
+    """Either would put the role after the preflight's function: a cycle."""
+    names = _refs(resources["ImageBootstrapRole"]["Properties"])
+    assert not names & {"ImageRepository", "ImageBootstrapFunction"}
+
+
+def test_the_least_privilege_checks_catch_a_kms_wildcard() -> None:
+    """The KMS check above must fail on the grant it exists to refuse."""
+    role = {
+        "Properties": {
+            "Policies": [
+                {
+                    "PolicyDocument": {
+                        "Statement": [
+                            {"Effect": "Allow", "Action": "kms:*", "Resource": "*"}
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+    statements = _statements(role)
+    assert any("*" in a for s in statements for a in _actions(s))
+
+
+# --------------------------------------------------------------------------- #
+# The inline code
+# --------------------------------------------------------------------------- #
+
+
+def _cfn_loader():
+    return gate_premises.CfnLoader
+
+
+def test_the_publisher_inlines_exactly_the_source() -> None:
+    """Token substitution as the publisher does it, then the template read back."""
+    from idp_sdk._core.publish import IDPPublisher
+
+    text = (REPO_ROOT / TEMPLATE).read_text(encoding="utf-8")
+    assert text.count(image_bootstrap_inline.TOKEN) == 1
+    publisher = IDPPublisher.__new__(IDPPublisher)
+    cwd = Path.cwd()
+    try:
+        import os
+
+        os.chdir(REPO_ROOT)
+        replacements = publisher.image_bootstrap_replacements(text)
+    finally:
+        os.chdir(cwd)
+    for token, value in replacements.items():
+        text = text.replace(token, value)
+    document = yaml.load(text, Loader=_cfn_loader())
+    code = document["Resources"]["ImageBootstrapFunction"]["Properties"]["Code"][
+        "ZipFile"
+    ]
+    assert code == image_bootstrap_inline.build_inline_code(REPO_ROOT)
+    assert "<IMAGES_MANIFEST_KEY_TOKEN>" not in text
+
+
+def test_a_packaged_template_in_this_checkout_carries_the_source(request) -> None:
+    """Checked when a publish has left one here; CI publishes nothing, so it skips."""
+    packaged = REPO_ROOT / ".aws-sam" / "idp-main.yaml"
+    if not packaged.is_file():
+        pytest.skip("no packaged template in this checkout")
+    document = yaml.load(packaged.read_text(encoding="utf-8"), Loader=_cfn_loader())
+    function = document["Resources"].get("ImageBootstrapFunction")
+    if function is None:
+        pytest.skip("the packaged template predates the image bootstrap")
+    assert function["Properties"]["Code"][
+        "ZipFile"
+    ] == image_bootstrap_inline.build_inline_code(REPO_ROOT)
+
+
+# --------------------------------------------------------------------------- #
+# The premise the image gate's carve-out names
+# --------------------------------------------------------------------------- #
+
+
+def test_the_bootstrap_premise_holds_for_the_root_bootstrap() -> None:
+    holds, why = gate_premises.is_image_bootstrap(
+        "template.yaml#ImageBootstrapFunction"
+    )
+    assert holds, why
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "template.yaml#CustomerManagedKmsKeyCheckFunction",
+        "template.yaml#ImageBootstrapRole",
+        "template.yaml#NoSuchResource",
+    ],
+)
+def test_the_bootstrap_premise_is_false_for_anything_else(member: str) -> None:
+    holds, why = gate_premises.is_image_bootstrap(member)
+    assert not holds and why
+
+
+def test_the_bootstrap_premise_refuses_a_bootstrap_serving_another_resource(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "t.yaml").write_text(
+        "Resources:\n"
+        "  Fn:\n"
+        "    Type: AWS::Lambda::Function\n"
+        "    Properties:\n"
+        "      Code:\n"
+        f"        ZipFile: {image_bootstrap_inline.TOKEN}\n"
+        "  Boot:\n"
+        "    Type: Custom::IdpImageBootstrap\n"
+        "    Properties:\n"
+        "      ServiceToken: !GetAtt Fn.Arn\n"
+        "  Other:\n"
+        "    Type: Custom::Something\n"
+        "    Properties:\n"
+        "      ServiceToken: !GetAtt Fn.Arn\n",
+        encoding="utf-8",
+    )
+    original = gate_premises.load_template
+    try:
+        gate_premises.load_template = lambda rel, root=None: original(rel, tmp_path)
+        holds, why = gate_premises.is_image_bootstrap("t.yaml#Fn")
+    finally:
+        gate_premises.load_template = original
+    assert not holds and "Other" in why

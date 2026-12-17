@@ -78,9 +78,14 @@ Sizing, measured
 Deadlines
     ``deadline`` is a callable returning the seconds left (a Lambda context's
     ``get_remaining_time_in_millis() / 1000``). A worker does not start a blob when
-    fewer than ``reserve_seconds`` remain; the copy then returns
-    ``complete=False`` with the blobs it did not start, and puts no images. Running
-    the copy again resumes it, because the availability check skips every blob that
+    fewer than ``reserve_seconds`` plus that blob's estimated upload time remain;
+    the copy then returns ``complete=False`` with the blobs it did not start, and
+    puts no images. The estimate is the blob's size at
+    ``blob_bytes_per_second`` (a contended stream's rate, measured at 1.8 to
+    3.9 MB/s with 16 to 32 streams in flight), capped at
+    ``MAX_BLOB_ESTIMATE_SECONDS`` so that a blob too large for the rate still
+    starts at the top of a fresh invocation rather than never. Running the copy
+    again resumes it, because the availability check skips every blob that
     finished.
 
 Errors
@@ -116,8 +121,15 @@ DEFAULT_WORKERS = 16
 DEFAULT_MANIFEST_WORKERS = 16
 #: Threads calling PutImage. ECR's PutImage quota is 10 per second.
 DEFAULT_PUT_WORKERS = 4
-#: A worker does not start a blob with fewer seconds than this left.
+#: A worker does not start a blob with fewer seconds than this left, plus the
+#: blob's own estimated upload time.
 DEFAULT_RESERVE_SECONDS = 120
+#: The rate the deadline assumes for one blob: a contended stream (measured at 1.8
+#: to 3.9 MB/s median with 16 to 32 in flight; 13 to 17 MB/s alone).
+DEFAULT_BLOB_BYTES_PER_SECOND = 2 * 1024 * 1024
+#: The longest any one blob is assumed to take, so that a blob too large for the
+#: rate above still starts in a fresh invocation (900 s minus the reserve).
+MAX_BLOB_ESTIMATE_SECONDS = 600
 #: The Lambda memory size the measurement supports for DEFAULT_WORKERS.
 RECOMMENDED_FUNCTION_MEMORY_MB = 2048
 
@@ -330,6 +342,10 @@ class RepositoryRef:
         return f"{self.uri}@{digest}"
 
     @property
+    def host(self) -> str:
+        return self.uri.split("/", 1)[0]
+
+    @property
     def arn_resource(self) -> str:
         return f"repository/{self.name} in account {self.account}, {self.region}"
 
@@ -376,6 +392,24 @@ def parse_repository_uri(
     return RepositoryRef(
         account=match.group("account"), region=region, name=name, uri=f"{host}/{name}"
     )
+
+
+def require_lambda_image_host(ref: RepositoryRef, region: str, url_suffix: str) -> None:
+    """Refuse a repository whose host is not ``<account>.dkr.ecr.<region>.<suffix>``.
+
+    The URI becomes the host of every function's ``ImageUri``, and Lambda documents
+    that form only. :func:`parse_repository_uri` also accepts the FIPS and
+    dual-stack hosts, which are valid for the ECR API but not shown to work as an
+    ``ImageUri``, and the DNS suffix of another partition. ``url_suffix`` is the
+    stack's ``AWS::URLSuffix``.
+    """
+    expected = f"{ref.account}.dkr.ecr.{region}.{url_suffix}"
+    if ref.host != expected:
+        raise RepositoryUriError(
+            f"the repository {ref.uri!r} has the host {ref.host!r}; a function image "
+            f"here must come from {expected}/<repository-name> (same Region, the "
+            "standard ECR endpoint, no FIPS or dual-stack host)"
+        )
 
 
 def content_tag(digest: str) -> str:
@@ -756,6 +790,7 @@ class Copier:
         put_workers: int = DEFAULT_PUT_WORKERS,
         deadline: Optional[Callable[[], float]] = None,
         reserve_seconds: float = DEFAULT_RESERVE_SECONDS,
+        blob_bytes_per_second: Optional[float] = DEFAULT_BLOB_BYTES_PER_SECOND,
         tag_images: bool = True,
         log: Optional[Callable[[str], None]] = None,
     ):
@@ -769,6 +804,7 @@ class Copier:
         self.put_workers = put_workers
         self.deadline = deadline
         self.reserve_seconds = reserve_seconds
+        self.blob_bytes_per_second = blob_bytes_per_second
         self.tag_images = tag_images
         self.log = log or (lambda _message: None)
         self._lock = threading.Lock()
@@ -893,10 +929,18 @@ class Copier:
 
     # -- step 3: upload one blob --------------------------------------------------------
 
+    def blob_seconds(self, size: int) -> float:
+        """The time the deadline assumes one blob of ``size`` bytes takes."""
+        if not self.blob_bytes_per_second:
+            return 0.0
+        return min(size / self.blob_bytes_per_second, MAX_BLOB_ESTIMATE_SECONDS)
+
     def upload_blob(self, digest: str, size: int) -> None:
         if self._stop.is_set():
             raise _Deferred(digest)
-        if self.deadline is not None and self.deadline() < self.reserve_seconds:
+        if self.deadline is not None and self.deadline() < (
+            self.reserve_seconds + self.blob_seconds(size)
+        ):
             raise _Deferred(digest)
         stored = self.source.blob_size(digest)
         if stored is not None and stored != size:
@@ -1114,16 +1158,22 @@ class Copier:
                 if error.code != "ImageNotFoundException":
                     raise
                 # One missing digest fails the whole call; find which from a listing,
-                # taken once however many batches need it.
+                # taken once however many batches need it, then describe the ones
+                # present, so their media type is checked like everyone else's.
                 if present is None:
                     present = self.list_images()
-                for digest in chunk:
-                    if digest in present:
-                        details[digest] = {
-                            "imageDigest": digest,
-                            "imageTags": sorted(present[digest]),
-                        }
-                continue
+                found = [d for d in chunk if d in present]
+                if not found:
+                    continue
+                try:
+                    response = self._ecr(
+                        "DescribeImages", imageIds=[{"imageDigest": d} for d in found]
+                    )
+                except AwsCallError as again:
+                    if again.code != "ImageNotFoundException":
+                        raise
+                    # Deleted between the listing and this call: count them missing.
+                    continue
             for detail in response.get("imageDetails", []):
                 details[detail["imageDigest"]] = detail
         missing = [d for d in wanted if d not in details]

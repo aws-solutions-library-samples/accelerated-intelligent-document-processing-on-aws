@@ -1,0 +1,1022 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""Tests for `idp_sdk._core.image_bootstrap_handler`, the image bootstrap custom resource.
+
+The handler is driven the way CloudFormation drives it: an event in, and a response
+PUT to the pre-signed ``ResponseURL``, captured here from ``urllib``. The AWS services
+it calls are in-memory fakes that make the checks the real ones make (ECR's
+``DescribeImages`` fails the whole call for one missing digest, an ``IMMUTABLE``
+repository refuses a second ``PutImage`` of the same tag, CloudFormation's
+``ListImports`` answers an unimported export with a ``ValidationError``), so a test
+asserts both what the handler answered and what it changed.
+
+The layouts are built here, in memory, from a few small blobs, because the handler's
+behaviour depends on which digests two generations share, which a test must control.
+"""
+
+import hashlib
+import io
+import json
+import threading
+import urllib.error
+
+import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
+
+from idp_sdk._core import image_bootstrap_handler as h
+from idp_sdk._core import oci_ecr
+
+REGION = "us-west-2"
+ACCOUNT = "123456789012"
+REPO_NAME = "idp1-imagerepository-abc"
+REPO_URI = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/{REPO_NAME}"
+BUCKET = "artifacts-bucket"
+STACK_ID = f"arn:aws:cloudformation:{REGION}:{ACCOUNT}:stack/IDP1/0a1b2c3d"
+FUNCTION_ARN = (
+    f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:IDP1-ImageBootstrapFunction-x"
+)
+OCI = "application/vnd.oci.image.manifest.v1+json"
+RESPONSE_URL = (
+    "https://cloudformation-custom-resource-response.s3.amazonaws.com/r?sig=x"
+)
+
+
+def sha(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def client_error(operation, code, message="", status=400):
+    return ClientError(
+        {
+            "Error": {"Code": code, "Message": message},
+            "ResponseMetadata": {"HTTPStatusCode": status},
+        },
+        operation,
+    )
+
+
+# --- a layout, in S3 -------------------------------------------------------------
+
+
+class Layouts:
+    """Builds OCI layouts into a fake bucket, one ``images.json`` per version."""
+
+    def __init__(self, s3):
+        self.s3 = s3
+
+    def publish(self, version, images):
+        """``images`` is ``key -> list of layer bytes``; returns ``key -> digest``."""
+        prefix = f"idp/{version}/images"
+        records, digests = [], {}
+        for key, layers in images.items():
+            config = json.dumps({"architecture": "arm64", "key": key}).encode()
+            descriptors = []
+            for data in [config] + list(layers):
+                self.s3.put(f"{prefix}/blobs/sha256/{sha(data)[7:]}", data)
+                descriptors.append({"digest": sha(data), "size": len(data)})
+            manifest = json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": OCI,
+                    "config": dict(
+                        descriptors[0],
+                        mediaType="application/vnd.oci.image.config.v1+json",
+                    ),
+                    "layers": [
+                        dict(d, mediaType="application/vnd.oci.image.layer.v1.tar+gzip")
+                        for d in descriptors[1:]
+                    ],
+                },
+                separators=(",", ":"),
+            ).encode()
+            self.s3.put(f"{prefix}/blobs/sha256/{sha(manifest)[7:]}", manifest)
+            records.append({"key": key, "digest": sha(manifest), "mediaType": OCI})
+            digests[key] = sha(manifest)
+        index = json.dumps({"schemaVersion": 1, "images": records}).encode()
+        self.s3.put(f"{prefix}/images.json", index)
+        return {
+            "key": f"{prefix}/images.json",
+            "sha256": hashlib.sha256(index).hexdigest(),
+            "digests": digests,
+        }
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+        self.lock = threading.Lock()
+
+    def put(self, key, data):
+        self.objects[(BUCKET, key)] = data
+
+    def get_object(self, Bucket, Key, Range=None):
+        data = self.objects.get((Bucket, Key))
+        if data is None:
+            raise client_error(
+                "GetObject", "NoSuchKey", "The specified key does not exist."
+            )
+        if Range:
+            first, last = (int(x) for x in Range[len("bytes=") :].split("-"))
+            data = data[first : last + 1]
+        return {"Body": io.BytesIO(data)}
+
+
+class FakeEcr:
+    """An in-memory IMMUTABLE ECR repository, safe across threads."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.blobs = {}
+        self.uploads = {}
+        self.images = {}  # digest -> (manifest bytes, set of tags)
+        self.calls = []
+        self.deleted = []
+
+    def _call(self, name, kw):
+        assert kw.pop("registryId") == ACCOUNT
+        assert kw.pop("repositoryName") == REPO_NAME
+        with self.lock:
+            self.calls.append(name)
+
+    def writes(self):
+        return [
+            c
+            for c in self.calls
+            if c in ("InitiateLayerUpload", "PutImage", "BatchDeleteImage")
+        ]
+
+    def batch_check_layer_availability(self, **kw):
+        self._call("BatchCheckLayerAvailability", kw)
+        return {
+            "layers": [
+                {"layerDigest": d, "layerAvailability": "AVAILABLE"}
+                for d in kw["layerDigests"]
+                if d in self.blobs
+            ],
+            "failures": [],
+        }
+
+    def initiate_layer_upload(self, **kw):
+        self._call("InitiateLayerUpload", kw)
+        with self.lock:
+            upload_id = f"u{len(self.uploads) + len(self.blobs)}-{len(self.calls)}"
+            self.uploads[upload_id] = bytearray()
+        return {"uploadId": upload_id, "partSize": 64}
+
+    def upload_layer_part(self, **kw):
+        self._call("UploadLayerPart", kw)
+        buffer = self.uploads[kw["uploadId"]]
+        assert kw["partFirstByte"] == len(buffer)
+        buffer.extend(kw["layerPartBlob"])
+        return {"lastByteReceived": kw["partLastByte"]}
+
+    def complete_layer_upload(self, **kw):
+        self._call("CompleteLayerUpload", kw)
+        data = bytes(self.uploads.pop(kw["uploadId"]))
+        assert sha(data) == kw["layerDigests"][0]
+        with self.lock:
+            self.blobs[sha(data)] = data
+        return {"layerDigest": sha(data)}
+
+    def list_images(self, **kw):
+        self._call("ListImages", kw)
+        ids = []
+        for digest, (_, tags) in self.images.items():
+            ids.extend({"imageDigest": digest, "imageTag": t} for t in sorted(tags))
+            if not tags:
+                ids.append({"imageDigest": digest})
+        return {"imageIds": ids}
+
+    def put_image(self, **kw):
+        self._call("PutImage", kw)
+        manifest = kw["imageManifest"].encode()
+        digest = sha(manifest)
+        parsed = json.loads(manifest)
+        for descriptor in [parsed["config"]] + parsed["layers"]:
+            if descriptor["digest"] not in self.blobs:
+                raise client_error("PutImage", "LayersNotFoundException", "missing")
+        with self.lock:
+            if digest in self.images and kw.get("imageTag") in self.images[digest][1]:
+                raise client_error("PutImage", "ImageAlreadyExistsException", "exists")
+            self.images.setdefault(digest, (manifest, set()))[1].add(kw["imageTag"])
+        return {"image": {"imageId": {"imageDigest": digest}}}
+
+    def describe_images(self, **kw):
+        self._call("DescribeImages", kw)
+        wanted = [i["imageDigest"] for i in kw["imageIds"]]
+        if any(d not in self.images for d in wanted):
+            raise client_error("DescribeImages", "ImageNotFoundException", "not found")
+        return {
+            "imageDetails": [
+                {
+                    "imageDigest": d,
+                    "imageTags": sorted(self.images[d][1]),
+                    "imageManifestMediaType": OCI,
+                }
+                for d in wanted
+            ]
+        }
+
+    def batch_delete_image(self, **kw):
+        self._call("BatchDeleteImage", kw)
+        deleted = []
+        for image_id in kw["imageIds"]:
+            with self.lock:
+                if self.images.pop(image_id["imageDigest"], None) is not None:
+                    deleted.append({"imageDigest": image_id["imageDigest"]})
+                    self.deleted.append(image_id["imageDigest"])
+        return {"imageIds": deleted, "failures": []}
+
+
+class FakeCloudFormation:
+    def __init__(self, status="CREATE_IN_PROGRESS", imports=None):
+        self.status = status
+        self.imports = imports or {}
+        self.calls = []
+
+    def describe_stacks(self, StackName):
+        self.calls.append(("DescribeStacks", StackName))
+        if self.status is None:
+            raise client_error(
+                "DescribeStacks",
+                "ValidationError",
+                f"Stack with id {StackName} does not exist",
+            )
+        if isinstance(self.status, Exception):
+            raise self.status
+        return {"Stacks": [{"StackId": StackName, "StackStatus": self.status}]}
+
+    def list_imports(self, ExportName, NextToken=None):
+        self.calls.append(("ListImports", ExportName, NextToken))
+        value = self.imports.get(ExportName)
+        if isinstance(value, Exception):
+            raise value
+        if not value:
+            raise client_error(
+                "ListImports",
+                "ValidationError",
+                f"Export '{ExportName}' is not imported by any stack.",
+            )
+        pages = value if isinstance(value[0], list) else [value]
+        index = int(NextToken or 0)
+        response = {"Imports": pages[index]}
+        if index + 1 < len(pages):
+            response["NextToken"] = str(index + 1)
+        return response
+
+
+class FakeLambda:
+    def __init__(self):
+        self.invocations = []
+
+    def invoke(self, FunctionName, InvocationType, Payload):
+        self.invocations.append(
+            {
+                "FunctionName": FunctionName,
+                "InvocationType": InvocationType,
+                "Payload": json.loads(Payload),
+            }
+        )
+        return {"StatusCode": 202}
+
+
+class Context:
+    """A Lambda context whose remaining time follows ``seconds`` (then its last value)."""
+
+    def __init__(self, seconds=(900.0,)):
+        self.seconds = list(seconds)
+        self.lock = threading.Lock()
+        self.invoked_function_arn = FUNCTION_ARN
+        self.log_stream_name = "2026/12/17/[$LATEST]abc"
+
+    def get_remaining_time_in_millis(self):
+        with self.lock:
+            value = self.seconds.pop(0) if len(self.seconds) > 1 else self.seconds[0]
+        return int(value * 1000)
+
+
+class World:
+    def __init__(self, monkeypatch, status="CREATE_IN_PROGRESS", imports=None):
+        self.s3 = FakeS3()
+        self.ecr = FakeEcr()
+        self.cfn = FakeCloudFormation(status, imports)
+        self.lam = FakeLambda()
+        self.layouts = Layouts(self.s3)
+        self.responses = []
+        self.clock = [1_000_000.0]
+        services = {
+            "s3": self.s3,
+            "ecr": self.ecr,
+            "cloudformation": self.cfn,
+            "lambda": self.lam,
+        }
+        monkeypatch.setattr(h, "client", lambda service, region: services[service])
+        monkeypatch.setattr(h, "now", lambda: self.clock[0])
+        monkeypatch.setattr(h.urllib.request, "urlopen", self._urlopen)
+        monkeypatch.setattr(h.time, "sleep", lambda _s: None)
+        self.fail_puts = 0
+
+    def _urlopen(self, request, timeout=None):
+        assert request.get_method() == "PUT"
+        assert request.full_url == RESPONSE_URL
+        if self.fail_puts:
+            self.fail_puts -= 1
+            raise urllib.error.URLError("connection reset")
+        body = request.data
+        assert len(body) <= 4096, "CloudFormation refuses a response over 4096 bytes"
+        self.responses.append(json.loads(body))
+
+        class _Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        return _Response()
+
+    @property
+    def response(self):
+        assert len(self.responses) == 1, self.responses
+        return self.responses[0]
+
+    def run(self, event, context=None):
+        self.responses.clear()
+        return h.handler(event, context or Context())
+
+
+def copy_props(layout=None, **extra):
+    props = {
+        "ServiceToken": FUNCTION_ARN,
+        "Mode": "copy",
+        "RepositoryUri": REPO_URI,
+        "UrlSuffix": "amazonaws.com",
+        "SourceBucket": BUCKET,
+        "ManifestKey": layout["key"] if layout else "",
+        "ManifestSha256": layout["sha256"] if layout else "",
+        "ReleaseVersion": "0.7.0",
+    }
+    props.update(extra)
+    return props
+
+
+def event(request, props, old=None, physical=None, logical="ImageBootstrap"):
+    body = {
+        "RequestType": request,
+        "ResponseURL": RESPONSE_URL,
+        "StackId": STACK_ID,
+        "RequestId": "req-1",
+        "ResourceType": "Custom::IdpImageBootstrap",
+        "LogicalResourceId": logical,
+        "ResourceProperties": props,
+    }
+    if old is not None:
+        body["OldResourceProperties"] = old
+    if physical is not None:
+        body["PhysicalResourceId"] = physical
+    return body
+
+
+@pytest.fixture
+def world(monkeypatch):
+    return World(monkeypatch)
+
+
+def layer(n, size=150):
+    return (f"layer-{n}-".encode() * size)[:size]
+
+
+# --- copy: Create --------------------------------------------------------------------
+
+
+class TestCreate:
+    def test_create_copies_every_image_and_answers_with_the_generation(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1), layer(2)], "b": [layer(1)]})
+
+        world.run(event("Create", copy_props(v1)))
+
+        response = world.response
+        assert response["Status"] == "SUCCESS", response["Reason"]
+        assert response["PhysicalResourceId"] == h.generation_id(
+            set(v1["digests"].values())
+        )
+        assert response["Data"] == {"RepositoryUri": REPO_URI, "ImageCount": "2"}
+        assert set(world.ecr.images) == set(v1["digests"].values())
+        for digest in v1["digests"].values():
+            assert world.ecr.images[digest][1] == {oci_ecr.content_tag(digest)}
+        # The shared layer went up once.
+        assert world.ecr.calls.count("CompleteLayerUpload") == 4
+
+    def test_a_release_with_no_layout_copies_nothing(self, world):
+        world.run(event("Create", copy_props()))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert "no image layout" in world.response["Reason"]
+        assert world.ecr.calls == []
+
+    def test_a_manifest_replaced_after_publishing_is_refused(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+
+        world.run(event("Create", copy_props(v1, ManifestSha256="0" * 64)))
+
+        assert world.response["Status"] == "FAILED"
+        assert "digest mismatch" in world.response["Reason"]
+        assert world.ecr.writes() == []
+
+    def test_a_failed_create_answers_with_a_stable_physical_id(self, world):
+        world.run(
+            event(
+                "Create", copy_props({"key": "idp/1/images/images.json", "sha256": ""})
+            )
+        )
+
+        assert world.response["Status"] == "FAILED"
+        assert world.response["PhysicalResourceId"] == "IDP1-ImageBootstrap"
+
+    def test_a_dual_stack_repository_host_is_refused(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        uri = f"{ACCOUNT}.dkr-ecr.{REGION}.on.aws/{REPO_NAME}"
+
+        world.run(event("Create", copy_props(v1, RepositoryUri=uri)))
+
+        assert world.response["Status"] == "FAILED"
+        assert "standard ECR endpoint" in world.response["Reason"]
+
+    def test_an_unknown_mode_fails(self, world):
+        world.run(event("Create", copy_props(Mode="mirror")))
+
+        assert world.response["Status"] == "FAILED"
+        assert "Mode 'mirror'" in world.response["Reason"]
+
+
+# --- copy: Update and the two generations ------------------------------------------------
+
+
+def repo_digests(world):
+    return set(world.ecr.images)
+
+
+class TestUpdateGarbageCollection:
+    def test_keeps_exactly_the_current_and_previous_generations(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)], "b": [layer(2)]})
+        v2 = world.layouts.publish("2", {"a": [layer(1)], "b": [layer(3)]})
+        v3 = world.layouts.publish("3", {"a": [layer(4)], "b": [layer(3)]})
+        d1, d2, d3 = (set(v["digests"].values()) for v in (v1, v2, v3))
+        world.run(event("Create", copy_props(v1)))
+
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+        assert world.response["Status"] == "SUCCESS"
+        assert repo_digests(world) == d1 | d2
+
+        world.run(event("Update", copy_props(v3), old=copy_props(v2), physical="p"))
+        assert world.response["Status"] == "SUCCESS"
+        assert repo_digests(world) == d2 | d3
+        assert set(world.ecr.deleted) == d1 - d2 - d3
+        assert "1 images of older generations deleted" in world.response["Reason"]
+
+    def test_an_unchanged_update_keeps_the_images_in_use_for_the_next_one(self, world):
+        """The gap a tag-based record had: A, B, B again, then C must keep B."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        va = world.layouts.publish("a", {"f": [layer(10)]})
+        vb = world.layouts.publish("b", {"f": [layer(11)]})
+        vc = world.layouts.publish("c", {"f": [layer(12)]})
+        da, db, dc = (set(v["digests"].values()) for v in (va, vb, vc))
+        world.run(event("Create", copy_props(va)))
+        world.run(event("Update", copy_props(vb), old=copy_props(va), physical="p"))
+
+        world.ecr.calls.clear()
+        world.run(
+            event(
+                "Update",
+                copy_props(vb, ReleaseVersion="0.7.1"),
+                old=copy_props(vb),
+                physical="p",
+            )
+        )
+        assert world.response["Status"] == "SUCCESS"
+        assert (
+            "PutImage" not in world.ecr.calls
+            and "InitiateLayerUpload" not in world.ecr.calls
+        )
+        assert repo_digests(world) == db
+
+        world.run(event("Update", copy_props(vc), old=copy_props(vb), physical="p"))
+        assert repo_digests(world) == db | dc
+        assert da.isdisjoint(repo_digests(world))
+
+    def test_an_unreadable_previous_manifest_deletes_nothing(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        stray = world.layouts.publish("0", {"a": [layer(0)]})
+        world.run(event("Create", copy_props(stray)))
+        world.run(event("Create", copy_props(v1)))
+        del world.s3.objects[(BUCKET, v1["key"])]
+
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert (
+            "previous manifest unreadable, nothing deleted" in world.response["Reason"]
+        )
+        assert "BatchDeleteImage" not in world.ecr.calls
+        assert set(stray["digests"].values()) <= repo_digests(world)
+
+    def test_an_image_tagged_by_someone_else_is_kept(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        v3 = world.layouts.publish("3", {"a": [layer(3)]})
+        world.run(event("Create", copy_props(v1)))
+        foreign = v1["digests"]["a"]
+        world.ecr.images[foreign][1].add("release-candidate")
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+
+        world.run(event("Update", copy_props(v3), old=copy_props(v2), physical="p"))
+
+        assert foreign in repo_digests(world)
+        assert "1 kept as not the bootstrap's" in world.response["Reason"]
+
+    def test_create_during_an_update_collects_nothing(self, world):
+        """A Create (a new resource in an upgrade) has no previous generation."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        stray = world.layouts.publish("0", {"a": [layer(0)]})
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        world.run(event("Create", copy_props(stray)))
+
+        world.run(event("Create", copy_props(v1)))
+
+        assert "BatchDeleteImage" not in world.ecr.calls
+        assert set(stray["digests"].values()) <= repo_digests(world)
+
+    def test_verify_mode_never_collects(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        world.run(event("Create", copy_props(v1)))
+        world.run(event("Create", copy_props(v2)))
+
+        world.run(
+            event(
+                "Update",
+                copy_props(v2, Mode="verify"),
+                old=copy_props(v1, Mode="verify"),
+                physical="p",
+            )
+        )
+
+        assert world.response["Status"] == "SUCCESS"
+        assert "BatchDeleteImage" not in world.ecr.calls
+
+
+# --- Delete --------------------------------------------------------------------------
+
+
+class TestDelete:
+    @pytest.mark.parametrize(
+        "status, why",
+        [
+            ("DELETE_IN_PROGRESS", "the stack is being deleted"),
+            ("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "replaced or renamed"),
+            (
+                "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS",
+                "an update is rolling back",
+            ),
+            ("ROLLBACK_IN_PROGRESS", "a failed stack create"),
+            (None, "no CloudFormation stack status"),
+        ],
+    )
+    def test_delete_changes_nothing_and_says_why(self, world, status, why):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        world.run(event("Create", copy_props(v1)))
+        before = dict(world.ecr.images)
+        world.ecr.calls.clear()
+        world.cfn.status = status
+
+        world.run(event("Delete", copy_props(v1), physical="images-1234"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["PhysicalResourceId"] == "images-1234"
+        assert why in world.response["Reason"]
+        assert world.ecr.calls == [] and world.ecr.images == before
+
+    def test_a_stack_delete_and_a_rename_are_told_apart(self):
+        stack_delete = h.classify_delete("DELETE_IN_PROGRESS")
+        rename = h.classify_delete("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+        assert stack_delete != rename
+        assert "EmptyOnDelete" in stack_delete and "successor" in rename
+
+    def test_delete_succeeds_when_the_stack_status_is_unreachable(self, world):
+        world.cfn.status = EndpointConnectionError(
+            endpoint_url="https://cloudformation"
+        )
+
+        world.run(event("Delete", copy_props(), physical="images-1"))
+
+        assert world.response["Status"] == "SUCCESS"
+
+    def test_delete_of_the_preflight_is_a_no_op_too(self, world):
+        world.cfn.status = "DELETE_IN_PROGRESS"
+
+        world.run(
+            event("Delete", preflight_props(), physical="IDP1-ImageBootstrapPreflight")
+        )
+
+        assert world.response["Status"] == "SUCCESS"
+        assert not [c for c in world.cfn.calls if c[0] == "ListImports"]
+
+
+# --- rollback ---------------------------------------------------------------------------
+
+
+class TestRollback:
+    def test_an_error_during_an_update_rollback_is_answered_with_success(self, world):
+        """A failed rollback strands the stack; the previous images are already there."""
+        world.cfn.status = "UPDATE_ROLLBACK_IN_PROGRESS"
+        gone = {"key": "idp/0/images/images.json", "sha256": ""}
+
+        world.run(
+            event("Update", copy_props(gone), old=copy_props(), physical="images-9")
+        )
+
+        assert world.response["Status"] == "SUCCESS"
+        assert "ignored so that the rollback completes" in world.response["Reason"]
+        assert world.response["PhysicalResourceId"] == "images-9"
+
+    def test_the_same_error_outside_a_rollback_fails(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        gone = {"key": "idp/0/images/images.json", "sha256": ""}
+
+        world.run(
+            event("Update", copy_props(gone), old=copy_props(), physical="images-9")
+        )
+
+        assert world.response["Status"] == "FAILED"
+        assert world.response["PhysicalResourceId"] == "images-9"
+
+    def test_a_rollback_update_restores_the_previous_generation_and_keeps_both(
+        self, world
+    ):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        world.run(event("Create", copy_props(v1)))
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+        world.cfn.status = "UPDATE_ROLLBACK_IN_PROGRESS"
+
+        world.run(event("Update", copy_props(v1), old=copy_props(v2), physical="p"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["PhysicalResourceId"] == h.generation_id(
+            set(v1["digests"].values())
+        )
+        assert repo_digests(world) == set(v1["digests"].values()) | set(
+            v2["digests"].values()
+        )
+
+
+# --- preflight -------------------------------------------------------------------------
+
+
+EXPORTS = [
+    "IDP1-RegisterFeatureFunctionArn",
+    "IDP1-RegisterFeatureHooksFunctionArn",
+    "IDP1-ApplyFeatureConfigPresetFunctionArn",
+    "IDP1-DmnEngineFunctionArn",
+]
+
+
+def preflight_props(name="IDP1", **extra):
+    props = {
+        "ServiceToken": FUNCTION_ARN,
+        "Mode": "preflight",
+        "StackName": name,
+        "StackNameMaxLength": "25",
+        "ExportsChangingThisRelease": list(EXPORTS),
+        "ReleaseVersion": "0.7.0",
+    }
+    props.update(extra)
+    return props
+
+
+class TestPreflight:
+    def test_a_new_stack_with_a_long_name_is_refused(self, world):
+        name = "a-stack-name-of-26-chars-x"
+
+        world.run(
+            event("Create", preflight_props(name), logical="ImageBootstrapPreflight")
+        )
+
+        assert world.response["Status"] == "FAILED"
+        assert (
+            f"Stack Name ({name}) length (26) too long - max length 25"
+            in world.response["Reason"]
+        )
+
+    def test_a_name_of_exactly_the_limit_is_accepted(self, world):
+        world.run(event("Create", preflight_props("x" * 25)))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.response["PhysicalResourceId"] == "IDP1-ImageBootstrap"
+
+    def test_an_upgraded_stack_is_not_refused_for_its_name(self, world):
+        """The resource is new on an upgrade, so Create arrives during an update."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+
+        world.run(event("Create", preflight_props("x" * 40)))
+
+        assert world.response["Status"] == "SUCCESS"
+
+    def test_an_imported_export_refuses_and_names_every_importer(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.imports = {
+            EXPORTS[0]: [["IDP1-pii-anonymizer"], ["IDP1-health-review"]],
+            EXPORTS[3]: ["customer-stack"],
+        }
+
+        world.run(
+            event("Update", preflight_props(), old=preflight_props(), physical="p")
+        )
+
+        reason = world.response["Reason"]
+        assert world.response["Status"] == "FAILED"
+        assert (
+            f"{EXPORTS[0]} is imported by IDP1-health-review, IDP1-pii-anonymizer"
+            in reason
+        )
+        assert f"{EXPORTS[3]} is imported by customer-stack" in reason
+        assert "Update those stacks to this release first" in reason
+        assert world.response["PhysicalResourceId"] == "p"
+
+    def test_the_import_check_runs_on_create_too(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.imports = {EXPORTS[1]: ["IDP1-feature"]}
+
+        world.run(event("Create", preflight_props()))
+
+        assert world.response["Status"] == "FAILED"
+        assert "IDP1-feature" in world.response["Reason"]
+
+    def test_no_importer_passes(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+
+        world.run(
+            event("Update", preflight_props(), old=preflight_props(), physical="p")
+        )
+
+        assert world.response["Status"] == "SUCCESS"
+        assert [c[1] for c in world.cfn.calls if c[0] == "ListImports"] == EXPORTS
+
+    @pytest.mark.parametrize(
+        "status",
+        ["UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"],
+    )
+    def test_a_rollback_skips_the_checks(self, world, status):
+        world.cfn.status = status
+        world.cfn.imports = {EXPORTS[0]: ["IDP1-feature"]}
+
+        world.run(
+            event(
+                "Update", preflight_props("x" * 40), old=preflight_props(), physical="p"
+            )
+        )
+
+        assert world.response["Status"] == "SUCCESS"
+        assert not [c for c in world.cfn.calls if c[0] == "ListImports"]
+
+    def test_under_terraform_the_name_is_checked_and_imports_are_not(self, world):
+        world.cfn.status = None
+        world.cfn.imports = {EXPORTS[0]: ["IDP1-feature"]}
+
+        world.run(event("Create", preflight_props("x" * 30)))
+        assert world.response["Status"] == "FAILED"
+
+        world.run(event("Create", preflight_props()))
+        assert world.response["Status"] == "SUCCESS"
+        assert not [c for c in world.cfn.calls if c[0] == "ListImports"]
+
+    def test_an_unexpected_list_imports_error_fails_closed(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.imports = {
+            EXPORTS[2]: client_error("ListImports", "AccessDenied", "denied")
+        }
+
+        world.run(
+            event("Update", preflight_props(), old=preflight_props(), physical="p")
+        )
+
+        assert world.response["Status"] == "FAILED"
+        assert (
+            "ListImports for IDP1-ApplyFeatureConfigPresetFunctionArn failed"
+            in world.response["Reason"]
+        )
+
+    def test_an_unreachable_cloudformation_api_is_named(self, world):
+        world.cfn.status = EndpointConnectionError(
+            endpoint_url="https://cloudformation"
+        )
+
+        world.run(event("Create", preflight_props()))
+
+        assert world.response["Status"] == "FAILED"
+        assert f"com.amazonaws.{REGION}.cloudformation" in world.response["Reason"]
+
+
+# --- verify ------------------------------------------------------------------------------
+
+
+EXTERNAL = f"999999999999.dkr.ecr.{REGION}.amazonaws.com/team/idp-images"
+
+
+class TestVerify:
+    def _external(self, world):
+        # The fake repository checks its own name; point it at the external one.
+        world.ecr._call = lambda name, kw: world.ecr.calls.append(name)
+
+    def test_every_image_present_passes_without_writing(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)], "b": [layer(2)]})
+        world.run(event("Create", copy_props(v1)))
+        self._external(world)
+        world.ecr.calls.clear()
+
+        world.run(
+            event("Create", copy_props(v1, Mode="verify", RepositoryUri=EXTERNAL))
+        )
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.response["Data"]["RepositoryUri"] == EXTERNAL
+        assert world.ecr.writes() == [] and "CompleteLayerUpload" not in world.ecr.calls
+
+    def test_a_missing_image_fails_and_is_named(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)], "b": [layer(2)]})
+        world.run(event("Create", copy_props(v1)))
+        self._external(world)
+        del world.ecr.images[v1["digests"]["b"]]
+        world.ecr.calls.clear()
+
+        world.run(
+            event("Create", copy_props(v1, Mode="verify", RepositoryUri=EXTERNAL))
+        )
+
+        reason = world.response["Reason"]
+        assert world.response["Status"] == "FAILED"
+        assert f"1 missing: b@{v1['digests']['b']}" in reason
+        assert f"idp-cli publish --ecr-repository {EXTERNAL}" in reason
+        assert world.ecr.writes() == []
+
+    def test_a_repository_in_another_region_is_refused(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        other = "999999999999.dkr.ecr.eu-west-1.amazonaws.com/idp-images"
+
+        world.run(event("Create", copy_props(v1, Mode="verify", RepositoryUri=other)))
+
+        assert world.response["Status"] == "FAILED"
+        assert "is in eu-west-1" in world.response["Reason"]
+
+    def test_a_host_of_another_partition_is_refused(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        china = f"999999999999.dkr.ecr.{REGION}.amazonaws.com.cn/idp-images"
+
+        world.run(event("Create", copy_props(v1, Mode="verify", RepositoryUri=china)))
+
+        assert world.response["Status"] == "FAILED"
+        assert "standard ECR endpoint" in world.response["Reason"]
+
+
+# --- continuation ------------------------------------------------------------------------
+
+
+class TestContinuation:
+    def _big(self, world):
+        return world.layouts.publish(
+            "1", {f"img{n}": [layer(100 + n, 4000)] for n in range(6)}
+        )
+
+    def test_a_copy_past_the_deadline_continues_and_only_the_last_answers(self, world):
+        v1 = self._big(world)
+        # Two blob starts fit; after that 60 s are left, under the 120 s reserve.
+        first = Context([900.0, 900.0, 60.0])
+
+        result = world.run(event("Create", copy_props(v1)), first)
+
+        assert result == {"Status": "CONTINUED"}
+        assert world.responses == []
+        assert len(world.lam.invocations) == 1
+        call = world.lam.invocations[0]
+        assert (
+            call["FunctionName"] == FUNCTION_ARN and call["InvocationType"] == "Event"
+        )
+        payload = call["Payload"]
+        state = payload[h.CONTINUATION_KEY]
+        assert state["invocation"] == 2 and state["stackStatus"] == "CREATE_IN_PROGRESS"
+        assert payload["ResponseURL"] == RESPONSE_URL
+        assert "PutImage" not in world.ecr.calls
+
+        world.clock[0] += 900
+        world.run(payload, Context([900.0]))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert set(world.ecr.images) == set(v1["digests"].values())
+
+    def test_an_invocation_that_makes_no_progress_fails(self, world):
+        v1 = self._big(world)
+
+        world.run(event("Create", copy_props(v1)), Context([60.0]))
+
+        assert world.response["Status"] == "FAILED"
+        assert "made no progress" in world.response["Reason"]
+        assert world.lam.invocations == []
+
+    def test_a_chain_past_the_service_timeout_fails(self, world):
+        v1 = self._big(world)
+        payload = event("Create", copy_props(v1))
+        payload[h.CONTINUATION_KEY] = {
+            "invocation": 4,
+            "startedAt": world.clock[0] - h.CHAIN_SECONDS - 1,
+            "stackStatus": "CREATE_IN_PROGRESS",
+        }
+
+        world.run(payload)
+
+        assert world.response["Status"] == "FAILED"
+        assert "did not finish within" in world.response["Reason"]
+        assert world.ecr.calls == []
+
+    def test_a_chain_stops_when_the_stack_moved_on(self, world):
+        v1 = self._big(world)
+        world.cfn.status = "ROLLBACK_IN_PROGRESS"
+        payload = event("Create", copy_props(v1))
+        payload[h.CONTINUATION_KEY] = {
+            "invocation": 2,
+            "startedAt": world.clock[0],
+            "stackStatus": "CREATE_IN_PROGRESS",
+        }
+
+        world.run(payload)
+
+        assert world.response["Status"] == "FAILED"
+        assert (
+            "moved from CREATE_IN_PROGRESS to ROLLBACK_IN_PROGRESS"
+            in world.response["Reason"]
+        )
+        assert world.ecr.calls == []
+
+    def test_too_many_invocations_fail(self, world):
+        payload = event("Create", copy_props(self._big(world)))
+        payload[h.CONTINUATION_KEY] = {
+            "invocation": h.MAX_INVOCATIONS + 1,
+            "startedAt": world.clock[0],
+            "stackStatus": "CREATE_IN_PROGRESS",
+        }
+
+        world.run(payload)
+
+        assert world.response["Status"] == "FAILED"
+
+
+# --- the response -----------------------------------------------------------------------
+
+
+class TestResponse:
+    def test_the_response_carries_the_request_identity_and_the_log_stream(self, world):
+        world.run(event("Create", copy_props()))
+
+        response = world.response
+        assert response["StackId"] == STACK_ID and response["RequestId"] == "req-1"
+        assert response["LogicalResourceId"] == "ImageBootstrap"
+        assert "log stream 2026/12/17/[$LATEST]abc" in response["Reason"]
+
+    def test_a_long_reason_is_cut_to_fit(self, world, monkeypatch):
+        monkeypatch.setattr(
+            h, "copy", lambda *a: (_ for _ in ()).throw(h.BootstrapError("x" * 9000))
+        )
+
+        world.run(event("Create", copy_props()))
+
+        assert len(world.response["Reason"]) <= h.MAX_REASON
+
+    def test_a_failed_put_is_retried(self, world):
+        world.fail_puts = 2
+
+        world.run(event("Create", copy_props()))
+
+        assert world.response["Status"] == "SUCCESS"
+
+    def test_a_response_url_that_is_not_https_is_not_called(self, world):
+        bad = event("Create", copy_props())
+        bad["ResponseURL"] = "file:///etc/passwd"
+
+        result = h.handler(bad, Context())
+
+        assert world.responses == [] and result["Status"] == "SUCCESS"
+
+    def test_the_response_url_is_not_logged(self, world, caplog):
+        caplog.set_level("INFO")
+
+        world.run(event("Create", copy_props()))
+
+        assert "sig=x" not in caplog.text

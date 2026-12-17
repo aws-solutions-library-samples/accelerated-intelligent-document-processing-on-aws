@@ -517,6 +517,13 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:ListBucket`
   * `kms:Decrypt`, `kms:DescribeKey`
 
+* **Image Bootstrap Role** (`ImageBootstrapFunction`, the inline handler of the two `Custom::IdpImageBootstrap` resources: `ImageBootstrapPreflight`, which refuses a stack name over 25 characters on a new stack and an update while another stack imports an export the release changes, and `ImageBootstrap`, which copies the release's container images into the stack's `ImageRepository` or, with `ExternalImageRepositoryUri`, checks that they are in that repository):
+  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a new stack from an upgrade, a rollback and a delete; `cloudformation:ListImports` on `*`, because the action has no resource-level permissions
+  * `s3:GetObject` on `<artifacts bucket>/<prefix>/*/images/*` only, the published image layouts (an earlier version's is read for garbage collection and on a rollback); `kms:Decrypt` on `ArtifactsBucketKmsKeyArn` only when that key is supplied
+  * In a separate policy attached after the repository exists: the ECR layer-upload, `PutImage`, `ListImages`, `DescribeImages` and `BatchDeleteImage` actions on `ImageRepository` only, or `ecr:DescribeImages` and `ecr:ListImages` on the external repository; and `lambda:InvokeFunction` on the function itself, so a copy that needs more than one invocation continues in another
+  * No permission on the stack's customer-managed key: ECR encrypts what is pushed to a KMS-encrypted repository itself
+  * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
+
 #### Build & Optional Feature Roles
 * **CodeBuild Roles** (UI build and pattern container-image build):
   * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (artifacts)

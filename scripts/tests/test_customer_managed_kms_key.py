@@ -162,6 +162,9 @@ DEFAULT_FORM_BY_PROPERTY = {
         "AWS::CloudFormation::Stack",
         "/Parameters/pCustomerManagedEncryptionKeyArn",
     ): "arn",
+    # ImageRepository is new with the prebuilt images, so no stack has an earlier
+    # form; the ARN is what the unified stack's repository has always been given.
+    ("AWS::ECR::Repository", "/EncryptionConfiguration/KmsKey"): "arn",
     ("AWS::SQS::Queue", "/KmsMasterKeyId"): "id",
     ("AWS::SNS::Topic", "/KmsMasterKeyId"): "id",
     ("AWS::DynamoDB::Table", "/SSESpecification/KMSMasterKeyId"): "id",
