@@ -262,9 +262,11 @@ dispatched to per-operation resolver Lambdas. That is not the only method on the
 though. `HttpApiOptionsMethod` is an ordinary unauthenticated CORS preflight, and in
 API Gateway hosting mode two further `AuthorizationType: NONE` methods —
 `WebUIRootMethod` (`GET /`) and `WebUIProxyMethod` (`GET /{proxy+}`), both conditional on
-`ServeWebUI` — serve the React bundle's `index.html` and hashed assets from the Web UI
-bucket over the same stage, deliberately and with no JWT, because the browser has no
-token until the app has loaded. Those routes serve static files only; see
+`ServeWebUI` — serve the React bundle over the same stage, deliberately and with no
+JWT, because the browser has no token until the app has loaded. The root answers only a
+302 to `index.html` on the same stage, and the proxy serves `index.html`, the hashed
+assets and `runtime-config.json` from the Web UI bucket. Those routes serve static files
+only; see
 [API Gateway Hosting](./apigateway-hosting.md).
 
 Authorization on the `/op` route is not uniform, and the difference matters when you

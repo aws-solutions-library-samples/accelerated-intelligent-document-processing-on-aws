@@ -1517,7 +1517,7 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
       1. Collapses every ``Fn::If`` whose condition is ``UseCloudFrontHosting``
          to its else-branch (the API-Gateway path). This rewrites all CloudFront
          *references* — ``${CloudFrontDistribution.DomainName}``, the OAC/CSP
-         refs, the ``CLOUDFRONT_DISTRIBUTION_ID`` env var, ``VITE_UI_BASE_PATH``,
+         refs, the ``CLOUDFRONT_DISTRIBUTION_ID`` env var, ``VITE_CLOUDFRONT_DOMAIN``,
          etc. — to their non-CloudFront values in one pass.
       2. Deletes the three CloudFront resources (``CloudFrontDistribution``,
          ``CloudFrontOriginAccessControl``, ``SecurityHeadersPolicy``) and the

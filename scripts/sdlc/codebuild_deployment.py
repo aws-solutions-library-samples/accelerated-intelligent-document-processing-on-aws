@@ -11483,7 +11483,8 @@ def validate_apigw_global_hosting(stack_name):
             "success": False,
             "error": (
                 f"GET {web_url} returned no Content-Security-Policy header; "
-                "the WebUIRootMethod integration response should set one"
+                "the WebUIProxyMethod integration response that serves index.html "
+                "should set one"
             ),
         }
     if csp.startswith("'"):

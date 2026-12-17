@@ -676,6 +676,14 @@ def _patch_prereq_env(
         "_export_build_python",
         lambda self: fake_sub.exported.append(True),
     )
+    # The Docker/buildx/Node half is exercised below with per-command replies; here
+    # it would send docker and node commands into a fake that answers like sam.
+    fake_sub.toolchain_checked = []
+    monkeypatch.setattr(
+        IDPPublisher,
+        "_check_build_toolchain",
+        lambda self: fake_sub.toolchain_checked.append(True),
+    )
     monkeypatch.setattr(publish_mod, "shutil", types.SimpleNamespace(which=which))
     monkeypatch.setattr(publish_mod, "subprocess", fake_sub)
     monkeypatch.setattr(
@@ -696,7 +704,9 @@ def test_check_prerequisites_passes_and_asks_sam_for_its_version(monkeypatch):
     pub.check_prerequisites()
 
     assert fake_sub.calls == [["sam", "--version"]]
-    # Once the version checks pass, the interpreter is handed to makefile builds.
+    # Once the version checks pass, the build toolchain is checked and the
+    # interpreter is handed to makefile builds.
+    assert fake_sub.toolchain_checked == [True]
     assert fake_sub.exported == [True]
 
 
@@ -785,6 +795,200 @@ def test_an_unexpectedly_shaped_sam_version_line_raises_indexerror(monkeypatch):
 
     with pytest.raises(IndexError):
         pub.check_prerequisites()
+
+
+# ---------------------------------------------------------------------------
+# _check_build_toolchain: Docker, buildx, the publish builder, Node
+# ---------------------------------------------------------------------------
+
+_INSPECT_NEW = (
+    "Name:          idp-publish\nDriver:        docker-container\nNodes:\n"
+    "Name:      idp-publish0\nStatus:    running\nBuildKit version: v0.35.2\n"
+)
+_INSPECT_OLD = "Name:   idp-publish\nDriver: docker-container\nBuildkit:  v0.13.2\n"
+
+
+def _toolchain_env(
+    monkeypatch,
+    *,
+    missing=(),
+    info_rc=0,
+    buildx_rc=0,
+    builder_exists=True,
+    create_rc=0,
+    inspect=_INSPECT_NEW,
+    node="v26.13.1",
+    raises=None,
+    lose_race=False,
+):
+    """Per-command replies for the toolchain check; every call is recorded."""
+    calls: list[list[str]] = []
+    state = {"exists": builder_exists}
+
+    def reply(cmd, rc=0, out=""):
+        return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="boom\n")
+
+    def run(cmd, **kwargs):
+        calls.append(list(cmd))
+        if raises and cmd[:2] == raises:
+            raise subprocess.TimeoutExpired(cmd, 1)
+        if cmd[:2] == ["docker", "info"]:
+            return reply(cmd, info_rc)
+        if cmd[:3] == ["docker", "buildx", "version"]:
+            return reply(cmd, buildx_rc, "github.com/docker/buildx 0.12.2 e99\n")
+        if cmd[:3] == ["docker", "buildx", "create"]:
+            if create_rc == 0 or lose_race:
+                state["exists"] = True
+            return reply(cmd, create_rc)
+        if cmd[:3] == ["docker", "buildx", "inspect"]:
+            if not state["exists"]:
+                return reply(cmd, 1)
+            return reply(cmd, 0, inspect)
+        if cmd == ["node", "--version"]:
+            return reply(cmd, 0, f"{node}\n")
+        raise AssertionError(f"unexpected command {cmd}")
+
+    monkeypatch.setattr(
+        publish_mod,
+        "subprocess",
+        types.SimpleNamespace(
+            run=run,
+            CompletedProcess=subprocess.CompletedProcess,
+            SubprocessError=subprocess.SubprocessError,
+            CalledProcessError=subprocess.CalledProcessError,
+        ),
+    )
+    monkeypatch.setattr(
+        publish_mod,
+        "shutil",
+        types.SimpleNamespace(
+            which=lambda c: None if c in missing else f"/usr/bin/{c}"
+        ),
+    )
+    monkeypatch.delenv("BUILDKIT_IMAGE", raising=False)
+    return calls
+
+
+def test_a_complete_toolchain_passes_and_reports_the_buildkit_version(monkeypatch):
+    calls = _toolchain_env(monkeypatch)
+    pub, buf = make_publisher()
+    pub._check_build_toolchain()
+    assert "BuildKit 0.35.2" in buf.getvalue()
+    assert "Node 26.13.1" in buf.getvalue()
+    assert ["docker", "buildx", "inspect", "--bootstrap", "idp-publish"] in calls
+    assert not any(c[:3] == ["docker", "buildx", "create"] for c in calls)
+
+
+def test_the_older_inspect_spelling_is_read(monkeypatch):
+    _toolchain_env(monkeypatch, inspect=_INSPECT_OLD)
+    pub, buf = make_publisher()
+    pub._check_build_toolchain()
+    assert "BuildKit 0.13.2" in buf.getvalue()
+
+
+@pytest.mark.parametrize("missing", ["docker", "node", "npm"])
+def test_a_missing_build_tool_exits_one_and_names_it(monkeypatch, missing):
+    _toolchain_env(monkeypatch, missing=(missing,))
+    pub, buf = make_publisher()
+    with pytest.raises(SystemExit) as exc:
+        pub._check_build_toolchain()
+    assert exc.value.code == 1
+    assert f"{missing} is required but not installed" in buf.getvalue()
+    assert "make check-build-tools" in buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"info_rc": 1}, "daemon is not reachable: boom"),
+        ({"raises": ["docker", "info"]}, "daemon is not reachable"),
+        ({"buildx_rc": 1}, "docker buildx plugin is required"),
+        ({"builder_exists": False, "create_rc": 1}, "could not create"),
+        (
+            {"inspect": _INSPECT_NEW.replace("docker-container", "docker")},
+            "uses the docker driver",
+        ),
+        (
+            {"inspect": _INSPECT_NEW.replace("v0.35.2", "v0.12.6-m.3")},
+            "runs BuildKit 0.12.6, and BuildKit >= 0.13.0 is required",
+        ),
+        (
+            {"inspect": "Driver: docker-container\n"},
+            "did not report a BuildKit version",
+        ),
+        ({"node": "v25.9.0"}, "Node >= 26.0.0 is required"),
+        ({"node": "garbage"}, "could not determine the Node version"),
+    ],
+    ids=[
+        "daemon-down",
+        "daemon-timeout",
+        "no-buildx",
+        "create-fails",
+        "wrong-driver",
+        "old-buildkit",
+        "no-buildkit-version",
+        "old-node",
+        "unreadable-node",
+    ],
+)
+def test_each_toolchain_failure_exits_one_and_says_why(monkeypatch, kwargs, message):
+    _toolchain_env(monkeypatch, **kwargs)
+    pub, buf = make_publisher()
+    with pytest.raises(SystemExit) as exc:
+        pub._check_build_toolchain()
+    assert exc.value.code == 1
+    assert message in buf.getvalue()
+
+
+def test_buildkit_exactly_at_the_minimum_is_accepted(monkeypatch):
+    _toolchain_env(monkeypatch, inspect=_INSPECT_NEW.replace("v0.35.2", "v0.13.0"))
+    pub, _ = make_publisher()
+    pub._check_build_toolchain()
+
+
+def test_a_builder_created_by_a_concurrent_publish_is_used(monkeypatch):
+    """The second of two first publishes loses the create, and must carry on."""
+    calls = _toolchain_env(
+        monkeypatch, builder_exists=False, create_rc=1, lose_race=True
+    )
+    pub, buf = make_publisher()
+    pub._check_build_toolchain()
+    assert "BuildKit 0.35.2" in buf.getvalue()
+    assert ["docker", "buildx", "inspect", "--bootstrap", "idp-publish"] in calls
+
+
+def test_a_missing_builder_is_created_from_buildkit_image(monkeypatch):
+    calls = _toolchain_env(monkeypatch, builder_exists=False)
+    monkeypatch.setenv("BUILDKIT_IMAGE", "mirror.example/moby/buildkit:v0.35.2")
+    pub, _ = make_publisher()
+    pub._check_build_toolchain()
+    creates = [c for c in calls if c[:3] == ["docker", "buildx", "create"]]
+    assert creates == [
+        [
+            "docker",
+            "buildx",
+            "create",
+            "--name",
+            "idp-publish",
+            "--driver",
+            "docker-container",
+            "--driver-opt",
+            "image=mirror.example/moby/buildkit:v0.35.2",
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("v0.35.2", "0.35.2"),
+        ("0.12.6-m.3", "0.12.6"),
+        ("v26.13.1\n", "26.13.1"),
+        ("", None),
+    ],
+)
+def test_leading_version(text, expected):
+    assert publish_mod.leading_version(text) == expected
 
 
 # ---------------------------------------------------------------------------

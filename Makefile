@@ -160,6 +160,11 @@ setup: lock-constraints ## Install all packages into current Python environment 
 	@# visible warning otherwise. Deploy-only users need no Node, so this never fails
 	@# the target. `make setup-node` is the strict form.
 	@scripts/setup_node.sh auto
+	@# The publish toolchain (Docker, buildx, the idp-publish builder, Node, uv):
+	@# installs the user-level buildx plugin and creates the builder, and otherwise
+	@# prints the install command. Deploy-only users need none of it, so this never
+	@# fails the target either. `make setup-build-tools` is the strict form.
+	@scripts/setup_build_tools.sh auto
 
 setup-venv: lock-constraints ## Create .venv and install all packages into it, constrained to uv.lock
 	@echo "Creating virtual environment in $(VENV_DIR)..."
@@ -213,8 +218,10 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 	@# document a setup sequence that fails with `ruff: No such file or directory`.
 	@# The Node step runs before the activation reminder, so the reminder is the
 	@# last thing printed: printed first, it scrolled away under the npm output.
-	@# setup_node.sh exits 0 in auto mode even when the install fails.
+	@# setup_node.sh and setup_build_tools.sh exit 0 in auto mode even when
+	@# something is missing.
 	@scripts/setup_node.sh auto
+	@scripts/setup_build_tools.sh auto
 	@echo ""
 	@echo -e "$(YELLOW)   'make' targets that go through \$$(PYTHON)/\$$(PIP) will use $(VENV_DIR)/bin automatically.$(NC)"
 	@echo -e "$(YELLOW)   The lint gates call 'ruff' and 'cfn-lint' as bare commands, so they need$(NC)"
@@ -223,6 +230,12 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 
 setup-node: ## Install src/ui and docs-site npm dependencies from their lockfiles, plus basedpyright (needs Node 26+; fails on any error)
 	@scripts/setup_node.sh required
+
+setup-build-tools: ## Check the publish toolchain (Docker, buildx, BuildKit 0.13+, Node 26+, uv), install the buildx plugin for this user and create the idp-publish builder; fails if anything is missing
+	@scripts/setup_build_tools.sh required
+
+check-build-tools: ## Report the publish toolchain and its versions without installing or creating anything; fails if anything is missing
+	@scripts/setup_build_tools.sh check
 
 ##@ Code Quality
 lint: ruff-lint format check-lint-debt check-arn-partitions check-account-ids check-filtered-scans check-data-plane-tags check-retired-services check-threat-model-currency check-markdown-links solution-profile-check validate-buildspec cfn-lint ui-lint check-ui-i18n-catalog check-ui-string-debt codegen-check ## Run all linting (ruff, format, ARN checks, account-id scan, filtered scans, retired-service docs, threat-model currency, Markdown links, buildspec, UI, then the UI message catalog and string debt, codegen). Use FORCE=1 to force UI lint re-run despite checksum match.
@@ -1907,7 +1920,7 @@ ui-build: ## Build UI for production (runs lint + typecheck + vite build)
 
 ui-build-only: ## Vite production build ONLY (no lint/typecheck) — for CI, where ui-lint already ran them
 	@echo "Building UI (vite only; lint+typecheck already done by ui-lint)"
-	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:only'
+	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:checked'
 
 # $(NPM_CI), not a hardcoded `npm ci`. The literal here was not a decision: this
 # target landed ten days before NPM_CI existed, and the commit that introduced the

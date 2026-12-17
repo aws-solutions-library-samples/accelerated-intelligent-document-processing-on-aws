@@ -322,6 +322,10 @@ UI_BUILD_COMMAND = (
     " && npm ci --no-audit --no-fund"
     " && node --max-old-space-size=4096 ./node_modules/.bin/vite build"
     " --outDir /work/build --emptyOutDir"
+    # The bundle holds no stack value; the UI reads them from runtime-config.json
+    # beside index.html, written here from the .env.production.local the host put
+    # in the exported source.
+    " && npm run runtime-config:local -- /work/build/runtime-config.json"
 )
 
 STACK_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,127}$")

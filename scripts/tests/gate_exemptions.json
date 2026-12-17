@@ -100,6 +100,17 @@
     "            'nobody is working on it', which is itself information."
   ],
   "exemptions": {
+    "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY": {
+      "kind": "enforced-universe",
+      "memberKind": "top-level third-party package importable by idp_sdk/_core/oci_ecr.py",
+      "turnsOff": "nothing in a gate. It is the complete set of non-stdlib packages the OCI-to-ECR copier may import, so the module can be inlined into the deploy-time bootstrap function, which has only the Lambda runtime's stdlib and boto3/botocore.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py",
+      "reason": "The test walks every import statement in the module's AST, so the universe is every import the module makes; each must be stdlib or in this set, and a relative or any other import fails as unaccounted for. The set is what the Lambda python3.12 runtime ships besides the stdlib (boto3 and botocore), a judgement about the runtime that the tree cannot compute."
+    },
     "scripts/tests/test_agent_capabilities.py::PENDING_CONTROL_FINDINGS": {
       "kind": "exemption",
       "memberKind": "an open finding in scripts/tests/agent_capabilities.yaml: an entry whose external output no control limits (entry:<name>), or a role grant declared unused (role:<function>:<kind>:<bucket and key>)",
@@ -3664,6 +3675,32 @@
       "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
       "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
       "crossReferences": []
+    },
+    "scripts/tests/test_image_inventory.py::PENDING_IMAGE_CONVERSION": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a Lambda function that is still zip or inline packaged",
+      "turnsOff": "test_every_function_is_an_image's requirement that the function is a container image, per member; that test is a strict xfail while any member remains. test_the_non_image_functions_are_exactly_the_pending_conversions still requires every member to exist and still be zip or inline packaged, and test_the_pending_list_is_pinned_to_its_ceiling pins how many there are.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is one function the prebuilt-image design either converts to a container image or, where it only builds images at deploy time today (the CodeBuild triggers and build-run handlers), removes, and that has not been converted or removed yet: an acknowledged backlog, generated from scripts/image_inventory.py when the gate was written. Why JUDGEMENT: whether a function ought to have been converted by now is a matter of work-package order, not of anything the tree records. What the tree does record, that the member exists and is still zip or inline packaged, is checked per member by the gate's stale direction.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
+    },
+    "scripts/tests/test_image_inventory.py::TEMPLATES_NOT_IN_PUBLISH": {
+      "kind": "exemption",
+      "memberKind": "deployable path (a CloudFormation template declaring Lambda functions)",
+      "turnsOff": "the image-packaging gate, for every function the template declares",
+      "premise": [
+        "not_a_nested_stack_of_parent",
+        "built_separately_from_main_stack"
+      ],
+      "reason": "No published artifact contains these templates, so how their functions are packaged is outside the published-image rule. Each member carries its own reason in the constant, and both premises are computed per member by test_a_template_outside_the_publish_is_neither_nested_nor_built.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py"
     }
   }
 }

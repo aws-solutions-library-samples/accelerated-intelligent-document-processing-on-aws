@@ -16,6 +16,7 @@ import useSettingsContext from '../../contexts/settings';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, UPLOAD_ROLES, opensPage } from '../../routes/page-roles';
 import useQuickStartAvailable from '../../hooks/use-quick-start-available';
+import { getRuntimeConfig } from '../../runtime-config';
 
 /** A hint sentence: its opening question in bold, and one phrase that is a link. */
 type Hint = { readonly b: MessageTag; readonly link: MessageTag };
@@ -130,7 +131,7 @@ const WelcomeContent = ({ showDismiss = false, onDismiss }: WelcomeContentProps)
   const startTour = useCallback(() => {
     const pattern = (settings?.IDPPattern as string | undefined)?.toLowerCase();
     const detail = {
-      customModels: (import.meta.env.VITE_AWS_REGION as string | undefined) === 'us-east-1',
+      customModels: getRuntimeConfig().region === 'us-east-1',
       capacityPlanning: !pattern || /pattern[\s\-_]?2/.test(pattern) || pattern.includes('unified'),
       quickStart,
     };

@@ -274,7 +274,10 @@ question, not this one's.
   `en-XA` needs a flagged build (above: the `src/ui/.pseudo-locale` marker for a deployed stack,
   `IDP_UI_PSEUDO_LOCALE=1` for a local build). Point the review at a test stack deployed that way
   (its web URL is the default, or `WEB_URL=`), or at a local build made with the stack's
-  `.env.production.local`, as `BUILD_DIR=`, which is served at `http://localhost:3000`. A locale
+  `.env.production.local`, as `BUILD_DIR=`, which is served at `http://localhost:3000`. Such a
+  build needs the stack's `runtime-config.json` beside its `index.html`: after
+  `npm run build:only`, run `npm run runtime-config:local -- build/runtime-config.json` in
+  `src/ui`, which writes it from the same `.env.production.local`. A locale
   the build lacks fails alone, saying so, and the next one still runs.
 - **How it runs.** In the UX runner's Docker image, each locale in its own confined, signed-in
   Chrome, as the MR UX test runs. The harness switches the language as the UI records a user's

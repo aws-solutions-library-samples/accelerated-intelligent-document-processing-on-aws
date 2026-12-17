@@ -114,6 +114,7 @@ from .models import (
     FailureCause,
     FieldComparison,
     FitCheckResult,
+    ImagePushResult,
     # Manifest models
     LoadTestResult,
     ManifestDocument,
@@ -204,6 +205,7 @@ __all__ = [
     # State classification
     "classify_document_state",
     # Publish models
+    "ImagePushResult",
     "PublishResult",
     "TemplateTransformResult",
     # Stack models

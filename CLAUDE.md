@@ -37,9 +37,15 @@ python3 publish.py idp-1234567890 idp us-east-1 --verbose
 
 The build process:
 - Checks system dependencies — the publisher's prerequisite check requires `aws`,
-  `sam` and `uv` on the path, plus a minimum SAM and Python version. **Docker is not
-  required to publish**; container images are built during stack deployment by
-  CodeBuild (see "Container-image Lambdas" below)
+  `sam` and `uv` on the path and a minimum SAM and Python version, and also **Docker
+  with a reachable daemon, the buildx plugin, a docker-container builder named
+  `idp-publish` running BuildKit 0.13 or later (created if missing, from
+  `BUILDKIT_IMAGE` when set), and Node 26 or later with npm**. A missing piece stops
+  the publish before any work starts. `make check-build-tools` reports the whole
+  toolchain with the install command for the host; `make setup`, `make setup-venv` and
+  the strict `make setup-build-tools` install the buildx plugin for the user when it is
+  missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
+  starts it
 - Builds CloudFormation templates and assets using SAM
 - All pattern functions are built within the unified pattern directory
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`
@@ -1542,16 +1548,16 @@ functions as well as the pipeline ones, and `nested/multi-doc-discovery/template
 has its own. Grep `PackageType: Image` for the current set rather than assuming a
 split by mode.
 
-⚠️ **The images are built during stack deployment, not during publishing, so you do
-not need Docker to publish.** One CodeBuild project (`DockerBuildProject` in
-`patterns/unified/template.yaml`) builds every image, keyed on a content hash of the
+The images are built during stack deployment: a CodeBuild project in the stack
+(`DockerBuildProject` in `patterns/unified/template.yaml`, and one of its own in
+`nested/multi-doc-discovery/template.yaml`) builds them, keyed on a content hash of the
 packaged source, and the functions reference the resulting ECR image URIs through
-`ImageUri`. `publish.py` only uploads the source zip CodeBuild will read; it contains
-no `docker`, `ecr` or `image` reference at all, and the publisher's prerequisite check
-requires `aws`, `sam` and `uv` — Docker is not among them.
+`ImageUri`. ⚠️ **Publishing nevertheless requires Docker with buildx and Node 26**:
+the publisher's prerequisite check refuses to start without them (see "Building and
+Publishing" above). Deploying a published template needs neither.
 
-Docker *is* needed for local Lambda testing (`sam local invoke`, below) and for the
-containerised dry run of the MR UX test. Neither is part of publishing or deploying.
+Docker is also needed for local Lambda testing (`sam local invoke`, below) and for the
+containerised dry run of the MR UX test.
 
 ### GovCloud Compatibility
 

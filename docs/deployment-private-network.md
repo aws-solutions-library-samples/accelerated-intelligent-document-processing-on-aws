@@ -486,7 +486,7 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 - **REST API** → deployed as `PRIVATE` with a resource policy pinning access to the
   `ApiGatewayVpcEndpointId` execute-api endpoint; serves both the UI (S3 proxy) and data ops (`POST /op/{field}`)
 - **Cognito callback / logout URLs** → the execute-api `/api/` URL, registered post-deploy via the `WebUIClientOAuthUrls` custom resource; plus `CustomDomainUrl` (with and without trailing slash) when set
-- **UI build** → built with Vite `base=/api/` (`VITE_UI_BASE_PATH=/api/`); `VITE_CLOUDFRONT_DOMAIN` set to the execute-api `/api/` URL by default, or `""` when `CustomDomainUrl` is set (the Web UI then uses `window.location.origin` so both URLs work side by side — see [API Gateway Hosting Guide](./apigateway-hosting.md))
+- **UI build** → built with relative asset URLs and served from `/api/index.html` (`GET /api` redirects there); `VITE_CLOUDFRONT_DOMAIN` set to the execute-api `/api/` URL by default, or `""` when `CustomDomainUrl` is set (the Web UI then uses `window.location.origin` so both URLs work side by side — see [API Gateway Hosting Guide](./apigateway-hosting.md))
 - **Web UI bucket policy** → APIGateway branch restricts reads to the `WebUIProxyRole` (API Gateway S3 proxy)
 - **App bucket policies** → `aws:sourceVpce` condition restricts access to the BYO S3 VPCE when `S3PresignedUrlViaVpcEndpoint=true`
 - **CodeBuild projects** (WebUI build, Docker image builds, SDLC pipeline) → placed in VPC with `LambdaSecurityGroup`; requires NAT or internal artifact repository for dependency resolution
@@ -834,7 +834,7 @@ Value format: **host only** — `https://<host>` with no path or trailing slash 
 
 ### The `/api` base-path consideration (read before mapping)
 
-The v6 SPA is built with `VITE_UI_BASE_PATH=/api/`, so its assets are referenced under `/api/`
+The v6 SPA is built with relative asset URLs and served from `/api/index.html`, so its assets are fetched under `/api/`
 (this matches the `api` stage on the raw execute-api URL). But with a custom domain the OAuth
 redirect is the **domain root** — `window.location.origin + '/'` → `https://idp.example.gov/` —
 because `window.location.origin` never includes a path. That interaction drives the base path
@@ -843,15 +843,16 @@ mapping:
 - A single mapping with base path **`api`** (app at `https://idp.example.gov/api/`) loads the
   SPA and its assets, **but OAuth returns to `https://idp.example.gov/` (root), which that
   mapping does not serve → `Forbidden`.**
-- A single **empty** base path mapping serves the shell at the root (good for the OAuth return)
-  **but the SPA's `/api/assets/...` requests then fail to resolve.**
+- A single **empty** base path mapping answers the OAuth return at the root, with the stage
+  root's redirect to `/api/index.html`, **but that redirect and the SPA's `/api/...` requests
+  then fail to resolve.**
 
 To satisfy both, create **two base path mappings to the same `api` stage**:
 
 | Base path | Serves |
 |---|---|
-| *(empty)* | the app shell at `https://idp.example.gov/` — the OAuth redirect target |
-| `api` | the SPA assets at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
+| *(empty)* | `https://idp.example.gov/`, the OAuth redirect target, which redirects to `/api/index.html` with the query string kept |
+| `api` | the SPA (`index.html`, its assets and `runtime-config.json`) at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
 
 > The `api` mapping is **load-bearing for data operations**, not only for assets: the bundle's
 > API base is `https://idp.example.gov/api` (see below). A deployment that maps only the root
@@ -974,7 +975,7 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 | **BDA Lambda fails STS `AssumeRole`** | Missing `sts` VPC endpoint. Re-run `deploy-vpc-endpoints.py`. |
 | **403 Forbidden loading the UI** | WAF is enabled and your client IP is not in `WAFAllowedIPv4Ranges`, or (PRIVATE mode) the request did not arrive via the `ApiGatewayVpcEndpointId` execute-api endpoint the API resource policy pins to. |
 | **UI unreachable in PRIVATE mode** | The execute-api endpoint's private DNS is off, or its SG blocks your client. Confirm `PrivateDnsEnabled: true` and 443 ingress from your source network. |
-| **UI assets 404** | The UI was not built with `VITE_UI_BASE_PATH=/api/`. CodeBuild sets this automatically when `WebUIHosting=APIGateway`; asset URLs in `index.html` must start with `/api/`. |
+| **UI assets 403 or 404, blank page** | Open the UI at `/api/` or `/api/index.html` (`GET /api` redirects there). Asset URLs in `index.html` are relative (`./assets/...`) and resolve under `/api/` only from those URLs. |
 | **Login hangs on `cognito-idp.amazonaws.com` (browser inside VPC)** | No VPCE for Cognito IDP. Browser needs internet egress: NAT GW in a public subnet + private route `0.0.0.0/0 → NAT GW`. End-user browsers on VPN don't need this. |
 | **CodeBuild fails: timeout on `pip install` / `npm ci`** | CodeBuild is in the VPC but has no route to package registries. Add a NAT Gateway, or configure an internal artifact repository and set registry environment variables. See [Dependency Mirroring](./dependency-mirroring.md). |
 | **CodeBuild fails: `AccessDenied: kms:Decrypt`** | Artifact bucket is KMS-encrypted but `ArtifactsBucketKmsKeyArn` was not passed. Redeploy with the key ARN. |

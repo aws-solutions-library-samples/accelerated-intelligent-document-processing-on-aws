@@ -194,6 +194,7 @@ client.publish.transform_template_headless(...)
 client.publish.transform_template_govcloud(...)
 client.publish.upload_variant_template(...)
 client.publish.print_deployment_urls(...)
+client.publish.push_images(...)
 
 # Agent Companion Chat
 client.chat.send_message(...)
@@ -1774,6 +1775,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
 - `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
+- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. After the publish, every image it built is pushed there with [`publish.push_images()`](#publishpush_images). In this version a value is refused with `IDPConfigurationError` before anything is built, because the publish does not yet build the container images; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -1786,10 +1788,11 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `version` (str, optional): Version string from the project's `VERSION` file
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
-- `error` (str, optional): Error message if the build failed
+- `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
+- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs last, so every other artifact was already published
 
 **Raises:**
-- `IDPConfigurationError`: If the source directory is invalid or region cannot be determined
+- `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region or not yet available
 - `IDPStackError`: If the build pipeline fails
 
 ```python
@@ -1924,6 +1927,38 @@ client.publish.print_deployment_urls(
     headless_template_url=result.headless_template_url,
     stack_name="MyStack",
 )
+```
+
+### publish.push_images()
+
+Push every image of a local OCI image layout to an ECR repository. This is what `build(ecr_repository=...)` calls after the publish. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
+
+The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`), each manifest is stored verbatim with `PutImage`, and no container engine is involved, so every image keeps its digest. Each blob is hashed while it streams and the upload is abandoned before it completes if the bytes do not match the digest. Blobs the repository already has are skipped, and an image already present with its tag is not put again, so a second push of the same layout uploads nothing. Each image is tagged `sha256-<hex of its digest>`, a tag that never moves, which suits a repository with `IMMUTABLE` tags. Nothing is deleted from the repository.
+
+**Parameters:**
+- `ecr_repository` (str, required): `<account>.dkr.ecr.<region>.amazonaws.com/<name>`, in `region`. A URI with a tag or digest is refused.
+- `layout_dir` (str, optional): The layout directory, holding `oci-layout`, `blobs/sha256/` and `images.json`. Default: the publisher's store, `<source_dir>/.aws-sam/images/oci`.
+- `source_dir` (str, optional): The project root, used only to find the default layout. Default: `"."`.
+- `region` (str, optional): AWS region. Falls back to the client's region.
+- `workers` (int, optional): Concurrent blob uploads. Default: 16, the point past which a measured copy got no faster.
+
+`images.json` is `{"schemaVersion": 1, "images": [...]}`, one record per image with a unique `key` and the manifest `digest` (`sha256:<64 hex>`). `mediaType` (which must agree with the manifest's own) and `stacks` (a list of strings) are checked when present, any other field is ignored, and the blob list is always read from the manifest itself.
+
+**Returns:** `ImagePushResult` with `repository_uri`, `images` (image key to `<repository>@sha256:...`), `images_put`, `images_tagged` (present but missing their tag), `images_present`, `blobs_total`, `blobs_uploaded`, `bytes_uploaded`, `verified` (images `DescribeImages` found by digest after the push), `untagged` (digests still without their content tag, which an untagged-expiry lifecycle rule could remove; normally empty) and `seconds`.
+
+**Raises:**
+- `IDPConfigurationError`: The URI is invalid or in another Region, or the repository does not exist
+- `IDPValidationError`: The layout is missing or malformed, or a digest does not match its bytes
+- `IDPProcessingError`: An AWS call failed. The message names the call and the repository, and says when the cause is a KMS key (disabled, or a key policy that does not let ECR use it) or a missing permission
+
+The caller needs `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage`, `ecr:ListImages` and `ecr:DescribeImages` on the repository, and no KMS permission.
+
+```python
+result = client.publish.push_images(
+    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+    layout_dir=".aws-sam/images/oci",
+)
+print(result.verified, result.images["api-handler"])
 ```
 
 ### Deploying a Headless Stack Programmatically

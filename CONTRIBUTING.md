@@ -104,16 +104,22 @@ builds anything. It requires:
 | `uv` | any | must be on `PATH` — it is a hard requirement of the publish flow and is easy to miss |
 | Node.js | **26.0.0** | `engines` in `package.json` and `src/ui/package.json` |
 | npm | **11.0.0** | `engines` in root `package.json` (the UI's own floor is lower, 10.0.0, so the root value is the one to meet) |
+| Docker | any, with a reachable daemon | `check_prerequisites()` runs `docker info` and exits if it fails |
+| docker buildx | any | `check_prerequisites()` runs `docker buildx version`; `make setup` installs it for your user when it is missing. The client version does not matter: the floor is on BuildKit, below |
+| BuildKit | **0.13.0**, in a docker-container builder named `idp-publish` | `check_prerequisites()` creates the builder if it is missing and reads its BuildKit version |
 
 Two things the table above does not make obvious:
 
-- **Docker is not required on your workstation.** Lambda code is packaged as
-  source and uploaded to S3; AWS CodeBuild builds the container images during
-  stack deployment. See
+- **Docker, buildx and Node are checked before anything is built.** The publish
+  stops naming the first missing piece. `make check-build-tools` reports all of
+  them with the install command for your host, and `make setup`, `make
+  setup-venv` and `make setup-build-tools` install the buildx plugin for your user
+  and create the `idp-publish` builder (`scripts/setup_build_tools.sh`). Nothing
+  there runs `sudo`: Docker itself is yours to install. The container images are
+  built by AWS CodeBuild during stack deployment. See
   [deployment.md](docs/deployment.md#option-3-build-and-deploy-from-source-code).
-- **Node.js is not version-checked by the publish script**, but the publish flow
-  runs `npm ci` and `npm run build` over `src/ui`, so an older Node will fail
-  there instead. Treat 26+ as required.
+- **Node.js 26 or later is version-checked by the publish script**, which also
+  runs `npm ci` and `npm run build` over `src/ui`.
 
 Both CI systems build on **Python 3.13** (`python:3.13-bookworm`) and Node 26,
 so 3.12 is the floor rather than the tested version. Per-platform setup walkthroughs:
