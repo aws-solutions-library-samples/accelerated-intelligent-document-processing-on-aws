@@ -35,11 +35,58 @@ from idp_sdk.models.publish import (
 # contract in `idp_sdk/_core/oci_ecr.py`).
 LOCAL_IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
 
-# Whether `IDPPublisher.run` writes that layout. It does not yet: the image build
-# is a separate change, and until it lands `build(ecr_repository=...)` refuses
-# before starting rather than running a full publish and then finding no images.
-# The change that adds the image build sets this to True.
-PUBLISH_BUILDS_IMAGE_LAYOUT = False
+# Whether `IDPPublisher.run` writes that layout. It does: the build stage in
+# `idp_sdk/_core/images` builds every image the templates declare in the digest
+# form. `build(ecr_repository=...)` still refuses before starting when the
+# checkout's templates declare no such image, rather than running a full publish
+# and then finding nothing to push (`_digest_image_count`).
+PUBLISH_BUILDS_IMAGE_LAYOUT = True
+
+# The mirror and registry settings `build()` accepts, in the order the publish flags
+# list them. Each defaults from its environment variable (see
+# `idp_sdk/_core/images/settings.py` and docs/dependency-mirroring.md).
+MIRROR_SETTINGS = (
+    "python_index_url",
+    "python_extra_index_url",
+    "npm_registry",
+    "node_mirror",
+    "maven_mirror_url",
+    "lambda_python_base_image",
+    "lambda_java_base_image",
+    "maven_image",
+    "lambda_adapter_image",
+    "buildkit_image",
+    "registry_mirrors",
+)
+
+
+def _digest_image_count(source_dir: str) -> int:
+    """How many images the checkout's templates declare in the digest form."""
+    from idp_sdk._core.images import BuildError, specs_from_inventory
+
+    try:
+        return len(specs_from_inventory(source_dir))
+    except BuildError as e:
+        raise IDPConfigurationError(str(e)) from None
+
+
+def _mirror_args(values: dict) -> List[str]:
+    """The publisher's command-line options for the given mirror settings."""
+    args: List[str] = []
+    for name in MIRROR_SETTINGS:
+        value = values.get(name)
+        if value in (None, "", [], ()):
+            continue
+        flag = (
+            "--registry-mirror"
+            if name == "registry_mirrors"
+            else "--" + name.replace("_", "-")
+        )
+        items = [value] if isinstance(value, str) else list(value)
+        for item in items:
+            args.extend([flag, str(item)])
+    return args
+
 
 # Default GovCloud region to lint the transformed template against when the
 # publish/deploy is being run from a commercial region (the common case: build
@@ -156,6 +203,17 @@ class PublishOperation:
         lint: bool = True,
         terraform: bool = False,
         ecr_repository: Optional[str] = None,
+        python_index_url: Optional[str] = None,
+        python_extra_index_url: Optional[List[str]] = None,
+        npm_registry: Optional[str] = None,
+        node_mirror: Optional[str] = None,
+        maven_mirror_url: Optional[str] = None,
+        lambda_python_base_image: Optional[str] = None,
+        lambda_java_base_image: Optional[str] = None,
+        maven_image: Optional[str] = None,
+        lambda_adapter_image: Optional[str] = None,
+        buildkit_image: Optional[str] = None,
+        registry_mirrors: Optional[List[str]] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -184,8 +242,31 @@ class PublishOperation:
             ecr_repository: URI of an ECR repository you own, in ``region``. After
                 the publish, every image it built is pushed there with
                 :meth:`push_images`, for a stack deployed with an external image
-                repository. Refused before anything is built while the publish
-                does not build images.
+                repository. Refused before anything is built when the checkout's
+                templates declare no image in the digest form, because the publish
+                would build none.
+            python_index_url: Python package index for the image build and every
+                pip or uv the publish runs (default ``UV_INDEX_URL``, then
+                ``PIP_INDEX_URL``, then PyPI).
+            python_extra_index_url: Extra Python indexes (default
+                ``UV_EXTRA_INDEX_URL``, then ``PIP_EXTRA_INDEX_URL``).
+            npm_registry: npm registry for every ``npm ci`` (default
+                ``npm_config_registry``, then ``NPM_CONFIG_REGISTRY``).
+            node_mirror: Node.js download mirror, exported as ``NODE_MIRROR`` for
+                ``scripts/setup_node.sh`` (default ``NODE_MIRROR``, then
+                ``N_NODE_MIRROR``, then ``NVM_NODEJS_ORG_MIRROR``).
+            maven_mirror_url: Maven repository mirror for the DMN engine build
+                (default ``MAVEN_MIRROR_URL``).
+            lambda_python_base_image, lambda_java_base_image, maven_image,
+                lambda_adapter_image, buildkit_image: Replace a pinned image of
+                ``images/base-images.lock.json`` (defaults ``IDP_LAMBDA_PYTHON_BASE_IMAGE``,
+                ``IDP_LAMBDA_JAVA_BASE_IMAGE``, ``IDP_MAVEN_IMAGE``,
+                ``IDP_LAMBDA_ADAPTER_IMAGE``, ``BUILDKIT_IMAGE``). Give
+                ``<ref>@sha256:<digest>``; a reference without a digest is pinned
+                by asking the registry.
+            registry_mirrors: ``PREFIX=REPLACEMENT`` rewrites applied to every
+                image reference above, keeping its digest (default
+                ``IDP_REGISTRY_MIRRORS``, comma-separated).
 
         Returns:
             PublishResult with template paths, URLs, and status.
@@ -217,6 +298,14 @@ class PublishOperation:
                     "It becomes available with the release whose publish builds the "
                     f"image layout ({LOCAL_IMAGE_LAYOUT_DIR})."
                 )
+            if _digest_image_count(source_dir) == 0:
+                raise IDPConfigurationError(
+                    "--ecr-repository has nothing to push: the templates in "
+                    f"{source_dir} declare no function image in the digest form "
+                    "(ImageUri ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>), so the "
+                    "publish would build no image into its layout "
+                    f"({LOCAL_IMAGE_LAYOUT_DIR})."
+                )
 
         # Auto-generate bucket name if not provided
         if not bucket:
@@ -245,6 +334,23 @@ class PublishOperation:
             publish_args.append("--clean-build")
         if not lint:
             publish_args.extend(["--lint", "off"])
+        publish_args.extend(
+            _mirror_args(
+                {
+                    "python_index_url": python_index_url,
+                    "python_extra_index_url": python_extra_index_url,
+                    "npm_registry": npm_registry,
+                    "node_mirror": node_mirror,
+                    "maven_mirror_url": maven_mirror_url,
+                    "lambda_python_base_image": lambda_python_base_image,
+                    "lambda_java_base_image": lambda_java_base_image,
+                    "maven_image": maven_image,
+                    "lambda_adapter_image": lambda_adapter_image,
+                    "buildkit_image": buildkit_image,
+                    "registry_mirrors": registry_mirrors,
+                }
+            )
+        )
 
         try:
             # Run IDPPublisher directly from the SDK's _core module

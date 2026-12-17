@@ -85,6 +85,7 @@ def _acl_is_public(s3, bucket, key):
 # by a recorder so the order they ran in can be asserted.
 _SIMPLE_PHASES = (
     "check_parameters",
+    "apply_mirror_settings",
     "_prepare_for_build_at_start",
     "setup_environment",
     "check_prerequisites",
@@ -97,6 +98,7 @@ _SIMPLE_PHASES = (
     "generate_samples_manifest",
     "_upload_samples_manifest_to_artifacts",
     "upload_samples",
+    "build_container_images",
     "build_main_template",
     "update_component_checksum",
     "print_outputs",
@@ -244,6 +246,7 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
 
     assert harness.sequence == [
         "check_parameters",
+        "apply_mirror_settings",
         "_prepare_for_build_at_start",
         "setup_environment",
         "check_prerequisites",
@@ -264,6 +267,7 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "generate_samples_manifest",
         "_upload_samples_manifest_to_artifacts",
         "upload_samples",
+        "build_container_images",
         "build_main_template",
         "_validate_cfn_lint",
         "update_component_checksum",
@@ -460,6 +464,7 @@ def test_run_stops_at_a_failed_lint_before_touching_s3(monkeypatch, tmp_path):
     assert excinfo.value.code == 1
     assert harness.sequence == [
         "check_parameters",
+        "apply_mirror_settings",
         "_prepare_for_build_at_start",
         "setup_environment",
         "check_prerequisites",

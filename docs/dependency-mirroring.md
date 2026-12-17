@@ -19,6 +19,62 @@ Output (gitignored, under `dist/manifests/`):
 - `python-packages.txt` — one `name==version` per line; a package appears once per version the repository pins
 - `node-packages.txt` — npm-compatible format (`name@version`)
 
+## Publish flags for mirrors and registries
+
+`idp-cli publish` (and the SDK's `publish.build()`) takes one setting per mirror. Each
+defaults from the first non-empty standard environment variable listed, so a host or CI
+runner already configured for a mirror needs no flag at all. The values are exported to
+every tool the publish runs: `npm ci` for the UI, the `pip` and `uv` of the layer and
+SAM builds, and the container image build.
+
+| Flag | Default (first non-empty) | Used by |
+|---|---|---|
+| `--python-index-url` | `UV_INDEX_URL`, `PIP_INDEX_URL`, PyPI | `uv pip compile` and `uv pip install` in the image build; `pip`/`uv` in the layer and SAM builds |
+| `--python-extra-index-url` (repeatable) | `UV_EXTRA_INDEX_URL`, `PIP_EXTRA_INDEX_URL` | the same |
+| `--npm-registry` | `npm_config_registry`, `NPM_CONFIG_REGISTRY` | every `npm ci` |
+| `--node-mirror` | `NODE_MIRROR`, `N_NODE_MIRROR`, `NVM_NODEJS_ORG_MIRROR` | exported as `NODE_MIRROR`, which `scripts/setup_node.sh` reads when it installs Node |
+| `--maven-mirror-url` | `MAVEN_MIRROR_URL` | a generated `settings.xml` mounted into the Maven container that builds the DMN engine |
+| `--lambda-python-base-image` | `IDP_LAMBDA_PYTHON_BASE_IMAGE`, then the pin | `FROM` of every Python image |
+| `--lambda-java-base-image` | `IDP_LAMBDA_JAVA_BASE_IMAGE`, then the pin | `FROM` of the java image |
+| `--maven-image` | `IDP_MAVEN_IMAGE`, then the pin | the DMN engine's Maven build |
+| `--lambda-adapter-image` | `IDP_LAMBDA_ADAPTER_IMAGE`, then the pin | the Lambda Web Adapter in the chat-stream image |
+| `--buildkit-image` | `BUILDKIT_IMAGE`, then the pin | `docker buildx create` of the `idp-publish` builder |
+| `--registry-mirror PREFIX=REPLACEMENT` (repeatable) | `IDP_REGISTRY_MIRRORS` (comma-separated) | rewrites any image reference above that starts with `PREFIX` |
+
+The pins are in `images/base-images.lock.json`, each a reference and a `sha256` digest.
+An image setting is best given as `<ref>@sha256:<digest>`; one without a digest is
+pinned when the build starts by asking the registry for its digest. A registry mirror
+rewrites the reference and keeps the digest, so the build pulls exactly the pinned
+bytes from the mirror. The build's cache keys use the digest and never the
+reference, so an image built through a mirror is byte-identical to the same image
+built without one, and a mirror change alone rebuilds nothing.
+
+One image is pulled from Docker Hub by default, the BuildKit daemon of the
+`idp-publish` builder (`docker.io/moby/buildkit`); the others are on Amazon ECR
+Public (`public.ecr.aws`). Where Docker Hub is unreachable or rate-limited, as on many CI
+runners, set `BUILDKIT_IMAGE` (or a `docker.io=` registry mirror) to a copy you
+host. The builder keeps the image it was created from, so remove it
+(`docker buildx rm idp-publish`) after changing this setting.
+
+A copy that keeps the digest can be made with `docker buildx imagetools create --tag
+<your registry>/buildkit:v0.35.2 docker.io/moby/buildkit:v0.35.2@sha256:<pinned digest>`
+(the pinned digest is in the lock file); then set `BUILDKIT_IMAGE` to
+`<your registry>/buildkit:v0.35.2@sha256:<pinned digest>`. In this repository's CI the
+setting is read from:
+
+- GitHub Actions: the repository variables `BUILDKIT_IMAGE` and `IDP_REGISTRY_MIRRORS`,
+  passed to the `images_smoke` job;
+- GitLab CI: project variables of the same names, which every job receives, including
+  `images_smoke` and `govcloud_deploy`;
+- the SDLC deployment pipeline (`scripts/sdlc/cfn/codepipeline-s3.yml`): the
+  `BuildKitImage` parameter, exported to its CodeBuild project as `BUILDKIT_IMAGE`.
+
+Left unset, each is empty and the pin applies.
+
+A requirements file of a Lambda function may list requirements only: an index option
+(`--index-url`, `--extra-index-url`), an include (`-r`, `-c`) or an editable install
+in one is refused, so every image resolves against the same indexes.
+
 ## Prerequisites
 
 | Tool | Purpose | Install |

@@ -1,0 +1,135 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""``python -m idp_sdk._core.images``: build images outside a publish.
+
+    build --source-dir . --store <layout> --work <dir> [--plan plan.json]
+          [--jobs N] [--no-cache] [--builder NAME] [mirror options]
+    check-bytecode --store <layout>
+
+``build`` builds the checkout's digest-form images (the template inventory), or the
+images a plan file lists: ``{"images": [{"key", "recipe", "source",
+"command"?, "stacks"?}]}``. ``check-bytecode`` reads every Python image in a layout
+back and fails on any ``.py`` under ``/var/task`` without an unchecked-hash ``.pyc``.
+Mirror options are the publish flags; their environment variables apply as well.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .engine import (
+    DEFAULT_BUILDER,
+    BuildOptions,
+    ImageSpec,
+    build_images,
+    bytecode_report,
+)
+from .inventory import specs_from_inventory
+from .settings import MirrorSettings, SettingsError
+from .tools import BuildError
+
+MIRROR_OPTIONS = (
+    "python-index-url",
+    "python-extra-index-url",
+    "npm-registry",
+    "node-mirror",
+    "maven-mirror-url",
+    "lambda-python-base-image",
+    "lambda-java-base-image",
+    "maven-image",
+    "lambda-adapter-image",
+    "buildkit-image",
+)
+
+
+def read_plan(path: Path) -> list[ImageSpec]:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    specs = []
+    for entry in document.get("images", []):
+        specs.append(
+            ImageSpec(
+                key=entry["key"],
+                recipe=entry["recipe"],
+                source=entry["source"],
+                command=tuple(entry["command"]) if entry.get("command") else None,
+                stacks=tuple(entry.get("stacks", ())),
+                users=tuple(entry.get("users", ())),
+            )
+        )
+    return specs
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m idp_sdk._core.images")
+    sub = parser.add_subparsers(dest="command", required=True)
+    build = sub.add_parser("build")
+    build.add_argument("--source-dir", default=".")
+    build.add_argument("--store", required=True)
+    build.add_argument("--work", required=True)
+    build.add_argument("--plan")
+    build.add_argument("--jobs", type=int)
+    build.add_argument("--no-cache", action="store_true")
+    build.add_argument("--builder", default=DEFAULT_BUILDER)
+    for option in MIRROR_OPTIONS:
+        build.add_argument(
+            f"--{option}",
+            action="append" if option.endswith("extra-index-url") else None,
+        )
+    build.add_argument("--registry-mirror", action="append")
+    check = sub.add_parser("check-bytecode")
+    check.add_argument("--store", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "check-bytecode":
+            records = json.loads((Path(args.store) / "images.json").read_text())[
+                "images"
+            ]
+            report = bytecode_report(Path(args.store), records)
+            bad = {k: v for k, v in report.items() if v}
+            for key, findings in sorted(bad.items()):
+                print(f"{key}: {len(findings)} findings, first: {findings[0]}")
+            print(
+                f"{len(report) - len(bad)} of {len(report)} Python images carry "
+                "unchecked-hash bytecode for every .py"
+            )
+            return 1 if bad or not report else 0
+
+        flags = {
+            o.replace("-", "_"): getattr(args, o.replace("-", "_"))
+            for o in MIRROR_OPTIONS
+        }
+        flags["registry_mirrors"] = args.registry_mirror
+        settings = MirrorSettings.from_sources(flags)
+        source = Path(args.source_dir).resolve()
+        specs = (
+            read_plan(Path(args.plan)) if args.plan else specs_from_inventory(source)
+        )
+        report = build_images(
+            specs,
+            BuildOptions(
+                source_dir=source,
+                work_dir=Path(args.work),
+                store_dir=Path(args.store),
+                settings=settings,
+                builder=args.builder,
+                jobs=args.jobs,
+                no_cache=args.no_cache,
+            ),
+        )
+    except (BuildError, SettingsError, ValueError) as error:
+        print(f"image build failed: {error}", file=sys.stderr)
+        return 1
+    print(
+        f"{len(report.records)} images ({len(report.built)} built, "
+        f"{len(report.cached)} cached) in {report.seconds:.0f} s; layout "
+        f"{report.store_bytes / 1e6:.1f} MB; {report.images_json}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

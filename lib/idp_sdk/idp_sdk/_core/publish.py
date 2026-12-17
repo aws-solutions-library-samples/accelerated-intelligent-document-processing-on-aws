@@ -41,6 +41,7 @@ from rich.progress import (
 )
 
 from .cfn_yaml import load_cfn_template, make_cfn_loader
+from .images import settings as image_settings
 from .s3_security import (
     BucketNotOwnedError,
     apply_enforce_ssl_only,
@@ -236,6 +237,20 @@ PUBLISH_BUILDER = "idp-publish"
 #: buildx client, because the client passes exporter options through unchanged.
 MIN_BUILDKIT_VERSION = "0.13.0"
 
+# The image build's local OCI layout and its caches (idp_sdk/_core/images).
+IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+IMAGE_WORK_DIR = os.path.join(".aws-sam", "images", "work")
+
+# Publish flags for mirrors and registries -> setting names in
+# idp_sdk/_core/images/settings.py (which also lists their environment variables).
+MIRROR_FLAGS = {
+    "--" + name.replace("_", "-"): name
+    for name in image_settings.ENVIRONMENT_DEFAULTS
+    if name != "registry_mirrors"
+}
+MIRROR_FLAGS["--registry-mirror"] = "registry_mirrors"
+REPEATABLE_MIRROR_SETTINGS = ("python_extra_index_url", "registry_mirrors")
+
 #: The Node the web UI declares in ``src/ui/package.json``.
 MIN_NODE_VERSION = "26.0.0"
 
@@ -299,6 +314,12 @@ class IDPPublisher:
         # rather than only the console (a bucket-owner refusal).
         self.fatal_error = None
         self._layer_arns = {}  # Store built layer ARNs for template injection
+        # The mirror and registry publish flags (--python-index-url, ...), by
+        # setting name; see idp_sdk/_core/images/settings.py. Resolved against
+        # their environment variables by apply_mirror_settings().
+        self.mirror_flags = {}
+        self.mirror_settings = None
+        self.image_build_report = None
 
     def clean_checksums(self):
         """Delete all .checksum files and Lambda layer caches for full rebuild"""
@@ -343,6 +364,14 @@ class IDPPublisher:
                 os.remove(layer_path)
                 self.console.print(f"[green]  ✓ Deleted {layer_path}[/green]")
                 deleted_count += 1
+
+        # The image build's caches (locks, installs, code layers, image keys). The
+        # layout itself is kept: its blobs are named by content, and the next build
+        # rewrites images.json and prunes what no image uses.
+        if os.path.isdir(IMAGE_WORK_DIR):
+            shutil.rmtree(IMAGE_WORK_DIR)
+            self.console.print(f"[green]  ✓ Deleted {IMAGE_WORK_DIR}[/green]")
+            deleted_count += 1
 
         if deleted_count == 0:
             self.console.print("[dim]  No cache files found to delete[/dim]")
@@ -625,6 +654,19 @@ STDERR:
         self.console.print(
             "  [yellow][--lint on|off][/yellow]: Optional. Enable/disable UI linting and build validation (default: on)"
         )
+        self.console.print(
+            "  [yellow][--python-index-url URL] [--python-extra-index-url URL] "
+            "[--npm-registry URL] [--node-mirror URL] [--maven-mirror-url URL][/yellow]"
+        )
+        self.console.print(
+            "  [yellow][--lambda-python-base-image REF] [--lambda-java-base-image REF] "
+            "[--maven-image REF] [--lambda-adapter-image REF] [--buildkit-image REF] "
+            "[--registry-mirror PREFIX=REPLACEMENT][/yellow]"
+        )
+        self.console.print(
+            "                     Optional mirrors; each defaults from its environment "
+            "variable (docs/dependency-mirroring.md)"
+        )
 
     def check_parameters(self, args):
         """Check and validate input parameters"""
@@ -703,6 +745,18 @@ STDERR:
                 i += 1  # increment arg counter to avoid parsing "on/off" as an arg of its own
             elif arg == "--clean-build":
                 self.clean_checksums()
+            elif arg in MIRROR_FLAGS:
+                if i + 1 >= len(remaining_args):
+                    self.console.print(f"[red]Error: {arg} requires a value[/red]")
+                    self.print_usage()
+                    sys.exit(1)
+                setting = MIRROR_FLAGS[arg]
+                value = remaining_args[i + 1]
+                if setting in REPEATABLE_MIRROR_SETTINGS:
+                    self.mirror_flags.setdefault(setting, []).append(value)
+                else:
+                    self.mirror_flags[setting] = value
+                i += 1
             else:
                 self.console.print(
                     f"[yellow]Warning: Unknown argument '{arg}' ignored[/yellow]"
@@ -714,6 +768,84 @@ STDERR:
             self.console.print(
                 "[yellow]Published S3 artifacts will NOT be accessible by public.[/yellow]"
             )
+
+    def apply_mirror_settings(self):
+        """Resolve the mirror flags against their environment variables, and export them.
+
+        The resolved package-index, npm-registry, Node and Maven settings go into this
+        process's environment, so every tool the publish starts (npm for the UI,
+        pip and uv for the layer and SAM builds, the image build) uses the same
+        mirrors. The BuildKit image the ``idp-publish`` builder is created from is
+        the pinned one in ``images/base-images.lock.json`` unless a flag or
+        ``BUILDKIT_IMAGE`` says otherwise, after any registry mirror.
+        """
+        try:
+            self.mirror_settings = image_settings.MirrorSettings.from_sources(
+                self.mirror_flags
+            )
+            lock = image_settings.load_lock(Path.cwd())
+        except image_settings.SettingsError as e:
+            self.console.print(f"[red]Error: {e}[/red]")
+            sys.exit(1)
+        os.environ.update(self.mirror_settings.tool_environment())
+        mirrors = self.mirror_settings.registry_mirrors
+        if self.mirror_settings.buildkit_image:
+            name, digest = image_settings.split_digest(
+                image_settings.normalize_reference(self.mirror_settings.buildkit_image)
+            )
+            name = image_settings.apply_mirrors(name, mirrors)
+            buildkit = f"{name}@{digest}" if digest else name
+        else:
+            pinned = lock["buildkit"]
+            buildkit = image_settings.ImageRef(
+                image_settings.apply_mirrors(pinned.name, mirrors), pinned.digest
+            ).pinned
+        os.environ["BUILDKIT_IMAGE"] = buildkit
+
+    def build_container_images(self):
+        """Build every digest-form image the templates name into the local layout.
+
+        The layout is ``.aws-sam/images/oci`` (``oci-layout``, ``index.json``,
+        ``blobs/sha256/`` and ``images.json``). With no digest-form image in the
+        templates it is written with an empty image list and nothing runs Docker.
+        See ``idp_sdk/_core/images/engine.py``.
+        """
+        from .images import (
+            BuildError,
+            BuildOptions,
+            SettingsError,
+            build_images,
+            specs_from_inventory,
+        )
+
+        try:
+            specs = specs_from_inventory(Path.cwd())
+            self.console.print(
+                f"[bold cyan]Building {len(specs)} container images (arm64, into "
+                f"{IMAGE_LAYOUT_DIR})[/bold cyan]"
+            )
+            report = build_images(
+                specs,
+                BuildOptions(
+                    source_dir=Path.cwd(),
+                    work_dir=Path(IMAGE_WORK_DIR),
+                    store_dir=Path(IMAGE_LAYOUT_DIR),
+                    settings=self.mirror_settings
+                    or image_settings.MirrorSettings.from_sources(),
+                    builder=PUBLISH_BUILDER,
+                    jobs=getattr(self, "max_workers", None),
+                    log=self.log_verbose,
+                ),
+            )
+        except (BuildError, SettingsError) as e:
+            raise Exception(f"Container image build failed: {e}") from None
+        self.image_build_report = report
+        self.console.print(
+            f"[green]✅ {len(report.records)} images ({len(report.built)} built, "
+            f"{len(report.cached)} from cache), layout "
+            f"{report.store_bytes / 1e6:.1f} MB[/green]"
+        )
+        return report
 
     def setup_environment(self):
         """Set up environment variables and derived values"""
@@ -5125,6 +5257,7 @@ STDERR:
             # Parse and validate parameters
             step_start = time.time()
             self.check_parameters(args)
+            self.apply_mirror_settings()
             timing_breakdown["Parameter validation"] = time.time() - step_start
 
             # Check for interrupted build state at startup - recover from any previous crash
@@ -5396,6 +5529,11 @@ STDERR:
             step_start = time.time()
             self.upload_samples()
             timing_breakdown["Upload sample documents"] = time.time() - step_start
+
+            # Build every digest-form container image into the local OCI layout
+            step_start = time.time()
+            self.build_container_images()
+            timing_breakdown["Build container images"] = time.time() - step_start
 
             # Build main template
             step_start = time.time()

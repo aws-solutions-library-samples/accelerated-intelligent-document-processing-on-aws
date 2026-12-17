@@ -1,0 +1,446 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The image build engine (``idp_sdk/_core/images``), driven through stand-in tools.
+
+``fixtures/images_stub_tools.py`` stands in for ``docker``, ``uv`` and ``npm`` on
+``PATH`` and records every call, so these tests read back exactly what the build ran:
+the platform and exporter options, the build arguments by digest, the indexes, the
+Maven container's user and the cache behaviour. The real tools are exercised by
+``make images-smoke`` (``scripts/images_smoke.py``), which builds real images twice
+and compares them.
+"""
+
+import json
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from idp_sdk._core.images import (
+    BuildError,
+    BuildOptions,
+    ImageSpec,
+    MirrorSettings,
+    build_images,
+    bytecode_report,
+    python_build,
+)
+from idp_sdk._core.images.store import Store
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+STUB = Path(__file__).parent / "fixtures" / "images_stub_tools.py"
+LOCK = REPO_ROOT / "images" / "base-images.lock.json"
+
+
+@pytest.fixture
+def tools(tmp_path, monkeypatch):
+    """``docker``, ``uv`` and ``npm`` stand-ins first on PATH; returns the call log."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("docker", "uv", "npm"):
+        path = bin_dir / tool
+        path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{STUB}" {tool} "$@"\n')
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "calls.jsonl"
+    log.write_text("")
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("IMAGES_STUB_LOG", str(log))
+    for name in (
+        "UV_INDEX_URL",
+        "PIP_INDEX_URL",
+        "npm_config_registry",
+        "BUILDKIT_IMAGE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        python_build,
+        "find_compiler",
+        lambda runner: python_build.Compiler(sys.executable, "3.12.0"),
+    )
+
+    def calls(tool=None, sub=None):
+        records = [json.loads(line) for line in log.read_text().splitlines()]
+        return [
+            r
+            for r in records
+            if (tool is None or r["tool"] == tool)
+            and (sub is None or r["argv"][: len(sub)] == sub)
+        ]
+
+    return calls
+
+
+@pytest.fixture
+def source(tmp_path):
+    """A checkout with one first-party package and four functions, one per recipe."""
+    root = tmp_path / "src"
+    (root / "images").mkdir(parents=True)
+    shutil.copy(LOCK, root / "images" / "base-images.lock.json")
+    package = root / "lib" / "idp_common_pkg"
+    package.mkdir(parents=True)
+    (package / "pyproject.toml").write_text('[project]\nname = "idp_common"\n')
+    a = root / "functions" / "a"
+    a.mkdir(parents=True)
+    (a / "index.py").write_text("def handler(event, context):\n    return {'x', 'y'}\n")
+    (a / "requirements.txt").write_text(
+        "requests>=2  # http\n../../lib/idp_common_pkg[core,docs]  # first party\n"
+    )
+    (a / "test_index.py").write_text("raise SystemExit('tests are not shipped')\n")
+    (a / "tests").mkdir()
+    (a / "tests" / "helper.py").write_text("HELPER = 1\n")
+    b = root / "functions" / "b"
+    b.mkdir()
+    (b / "index.py").write_text("def handler(event, context):\n    return 1\n")
+    chat = root / "functions" / "chat"
+    chat.mkdir()
+    (chat / "app.py").write_text("app = None\n")
+    (chat / "run.sh").write_text("#!/bin/sh\nexec true\n")
+    (chat / "requirements.txt").write_text("fastapi\n")
+    dmn = root / "functions" / "dmn"
+    (dmn / "src").mkdir(parents=True)
+    (dmn / "pom.xml").write_text("<project/>\n")
+    (dmn / "src" / "Handler.java").write_text("class Handler {}\n")
+    return root
+
+
+SPECS = [
+    ImageSpec("fn-a", "python", "functions/a", stacks=("template.yaml",)),
+    ImageSpec("fn-b", "python", "functions/b", command=("other.handler",)),
+    ImageSpec("chat", "python-lwa", "functions/chat"),
+    ImageSpec("dmn", "java", "functions/dmn", command=("x.Handler::handleRequest",)),
+]
+
+
+def _build(source, tmp_path, name, specs=SPECS, **kwargs):
+    settings = kwargs.pop("settings", MirrorSettings())
+    return build_images(
+        specs,
+        BuildOptions(
+            source_dir=source,
+            work_dir=tmp_path / name / "work",
+            store_dir=tmp_path / name / "oci",
+            settings=settings,
+            log=lambda message: None,
+            **kwargs,
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# What BuildKit is asked to do
+# --------------------------------------------------------------------------- #
+
+
+def test_every_image_is_built_for_arm64_with_reproducible_export_options(
+    tools, source, tmp_path
+):
+    _build(source, tmp_path, "one")
+
+    builds = tools("docker", ["buildx", "build"])
+    assert len(builds) == 4
+    for call in builds:
+        argv = call["argv"]
+        assert argv[argv.index("--platform") + 1] == "linux/arm64"
+        assert "--provenance=false" in argv and "--sbom=false" in argv
+        assert "SOURCE_DATE_EPOCH=0" in argv
+        output = argv[argv.index("--output") + 1]
+        assert (
+            output.startswith("type=oci,dest=") and "rewrite-timestamp=true" in output
+        )
+        assert argv[argv.index("--builder") + 1] == "idp-publish"
+
+
+def test_the_base_images_are_passed_pinned_by_digest(tools, source, tmp_path):
+    pins = json.loads(LOCK.read_text())["images"]
+    _build(source, tmp_path, "one")
+
+    args = {
+        call["argv"][call["argv"].index("--file") + 1].split("/")[-2]: call["argv"]
+        for call in tools("docker", ["buildx", "build"])
+    }
+    python = (
+        f"BASE_IMAGE={pins['lambda-python']['ref']}@{pins['lambda-python']['digest']}"
+    )
+    java = f"BASE_IMAGE={pins['lambda-java']['ref']}@{pins['lambda-java']['digest']}"
+    adapter = pins["lambda-adapter"]
+    assert python in args["fn-a"] and python in args["chat"]
+    assert java in args["dmn"]
+    assert f"LAMBDA_ADAPTER_IMAGE={adapter['ref']}@{adapter['digest']}" in args["chat"]
+
+
+def test_the_first_party_layer_is_shared_and_built_from_the_checkout(
+    tools, source, tmp_path
+):
+    report = _build(source, tmp_path, "one")
+
+    wheels = tools("uv", ["build"])
+    assert len(wheels) == 1 and wheels[0]["argv"][-1].endswith("lib/idp_common_pkg")
+    compiled = tools("uv", ["pip", "compile"])
+    assert len(compiled) == 2  # fn-a and chat; fn-b and dmn have no requirements
+    records = {r["key"]: r for r in report.records}
+    assert len(records["fn-a"]["layers"]) == 4  # base, idp_common, deps, code
+    assert len(records["fn-b"]["layers"]) == 2  # base, code
+    assert len(records["chat"]["layers"]) == 4  # base, adapter, deps, code
+
+
+def test_the_code_layer_leaves_out_tests_and_requirements(tools, source, tmp_path):
+    report = _build(source, tmp_path, "one")
+    store = Store(tmp_path / "one" / "oci")
+    record = next(r for r in report.records if r["key"] == "fn-a")
+    from idp_sdk._core.images.store import task_files
+
+    files = task_files(store, record["digest"])
+    assert "var/task/index.py" in files
+    assert "var/task/test_index.py" not in files
+    assert "var/task/requirements.txt" not in files
+    assert "var/task/tests/helper.py" not in files
+
+
+# --------------------------------------------------------------------------- #
+# Mirrors reach the tools
+# --------------------------------------------------------------------------- #
+
+
+def test_the_python_index_flags_reach_every_uv_resolution_and_install(
+    tools, source, tmp_path
+):
+    settings = MirrorSettings.from_sources(
+        {
+            "python_index_url": "https://pypi.example.com/simple",
+            "python_extra_index_url": ["https://extra.example.com/simple"],
+        },
+        environ={},
+    )
+    _build(source, tmp_path, "one", settings=settings)
+
+    uv_calls = tools("uv", ["pip"])
+    assert uv_calls
+    for call in uv_calls:
+        argv = call["argv"]
+        assert argv[argv.index("--index-url") + 1] == "https://pypi.example.com/simple"
+        assert (
+            argv[argv.index("--extra-index-url") + 1]
+            == "https://extra.example.com/simple"
+        )
+        assert "--no-config" in argv
+
+
+def test_the_index_defaults_from_the_environment(tools, source, tmp_path):
+    settings = MirrorSettings.from_sources(
+        {}, environ={"PIP_INDEX_URL": "https://pip.example.com/simple"}
+    )
+    _build(source, tmp_path, "one", settings=settings)
+
+    for call in tools("uv", ["pip"]):
+        assert "https://pip.example.com/simple" in call["argv"]
+
+
+def test_a_registry_mirror_rewrites_the_pull_and_keeps_the_digest(
+    tools, source, tmp_path
+):
+    pins = json.loads(LOCK.read_text())["images"]
+    settings = MirrorSettings.from_sources(
+        {"registry_mirrors": ["public.ecr.aws=mirror.example.com/ecr-public"]},
+        environ={},
+    )
+    plain = _build(source, tmp_path, "plain")
+    mirrored = _build(source, tmp_path, "mirrored", settings=settings, no_cache=True)
+
+    digest = pins["lambda-python"]["digest"]
+    expected = (
+        f"BASE_IMAGE=mirror.example.com/ecr-public/lambda/python:3.12-arm64@{digest}"
+    )
+    assert any(expected in c["argv"] for c in tools("docker", ["buildx", "build"]))
+    assert [r["digest"] for r in plain.records] == [
+        r["digest"] for r in mirrored.records
+    ]
+
+
+def test_the_maven_mirror_and_the_host_user_reach_the_maven_container(
+    tools, source, tmp_path
+):
+    settings = MirrorSettings.from_sources(
+        {"maven_mirror_url": "https://maven.example.com/m2"}, environ={}
+    )
+    _build(source, tmp_path, "one", settings=settings)
+
+    (run,) = tools("docker", ["run"])
+    argv = run["argv"]
+    assert argv[argv.index("--user") + 1] == f"{os.getuid()}:{os.getgid()}"
+    assert "HOME=/tmp" in argv
+    assert "-Dmaven.repo.local=/m2" in argv
+    assert any(a.startswith("-Dproject.build.outputTimestamp=") for a in argv)
+    assert argv[argv.index("-s") + 1] == "/settings.xml"
+    settings_mount = next(
+        v for v in _values(argv, "-v") if v.endswith(":/settings.xml:ro")
+    )
+    assert not Path(
+        settings_mount.split(":")[0]
+    ).exists()  # removed with the staging dir
+    pins = json.loads(LOCK.read_text())["images"]["maven"]
+    assert f"{pins['ref']}@{pins['digest']}" in argv
+
+
+def test_the_maven_stage_leaves_no_file_another_user_owns(tools, source, tmp_path):
+    _build(source, tmp_path, "one")
+
+    for path in (tmp_path / "one").rglob("*"):
+        assert path.lstat().st_uid == os.getuid(), path
+
+
+def _values(argv, name):
+    return [argv[i + 1] for i, a in enumerate(argv) if a == name]
+
+
+# --------------------------------------------------------------------------- #
+# Caching and digests
+# --------------------------------------------------------------------------- #
+
+
+def test_a_second_build_with_nothing_changed_runs_no_tool(tools, source, tmp_path):
+    first = _build(source, tmp_path, "one")
+    before = len(tools())
+    second = _build(source, tmp_path, "one")
+
+    new = tools()[before:]
+    assert [c["argv"][:2] for c in new if c["tool"] == "uv"] == []
+    assert not [
+        c
+        for c in new
+        if c["argv"][:2] == ["buildx", "build"] or c["argv"][:1] == ["run"]
+    ]
+    assert sorted(second.cached) == sorted(s.key for s in SPECS) and second.built == []
+    assert first.images_json.read_bytes() == second.images_json.read_bytes()
+
+
+def test_a_changed_build_argument_changes_the_digest(tools, source, tmp_path):
+    """PR #2629's finding: a file-list hash ignored build-argument values."""
+    other = "public.ecr.aws/lambda/python:3.12-arm64@sha256:" + "1" * 64
+    plain = _build(source, tmp_path, "one")
+    changed = _build(
+        source,
+        tmp_path,
+        "one",
+        settings=MirrorSettings.from_sources(
+            {"lambda_python_base_image": other}, environ={}
+        ),
+    )
+
+    before = {r["key"]: r["digest"] for r in plain.records}
+    after = {r["key"]: r["digest"] for r in changed.records}
+    assert before["fn-a"] != after["fn-a"] and before["chat"] != after["chat"]
+    assert before["dmn"] == after["dmn"]  # the java image does not use that base
+    assert "fn-a" in changed.built and "dmn" in changed.cached
+
+
+def test_a_changed_source_file_changes_the_digest(tools, source, tmp_path):
+    plain = _build(source, tmp_path, "one")
+    (source / "functions" / "b" / "index.py").write_text(
+        "def handler(e, c):\n    return 2\n"
+    )
+    changed = _build(source, tmp_path, "one")
+
+    assert changed.built == ["fn-b"]
+    before = {r["key"]: r["digest"] for r in plain.records}
+    after = {r["key"]: r["digest"] for r in changed.records}
+    assert before["fn-b"] != after["fn-b"] and before["fn-a"] == after["fn-a"]
+
+
+def test_two_builds_in_different_directories_give_the_same_images_json(
+    tools, source, tmp_path
+):
+    one = _build(source, tmp_path, "one")
+    two = _build(source, tmp_path, "two", no_cache=True)
+
+    assert one.images_json.read_bytes() == two.images_json.read_bytes()
+    assert str(tmp_path) not in one.images_json.read_text()
+
+
+def test_images_json_follows_the_copier_contract(tools, source, tmp_path):
+    from idp_sdk._core import oci_ecr
+
+    report = _build(source, tmp_path, "one")
+    data = json.loads(report.images_json.read_text())
+    assert data["schemaVersion"] == oci_ecr.IMAGES_MANIFEST_SCHEMA_VERSION
+    source_layout = oci_ecr.DirSource(str(tmp_path / "one" / "oci"))
+    images = oci_ecr.load_images_manifest(source_layout)
+    assert sorted(i["key"] for i in images) == sorted(s.key for s in SPECS)
+    record = next(r for r in data["images"] if r["key"] == "fn-a")
+    assert record["platform"] == "linux/arm64" and record["stacks"] == ["template.yaml"]
+    assert record["lock"]["sha256"]
+
+
+def test_the_layout_holds_only_the_current_images_blobs(tools, source, tmp_path):
+    _build(source, tmp_path, "one")
+    (source / "functions" / "b" / "index.py").write_text(
+        "def handler(e, c):\n    return 3\n"
+    )
+    report = _build(source, tmp_path, "one")
+
+    store = Store(tmp_path / "one" / "oci")
+    wanted = set()
+    for record in report.records:
+        wanted.update(store.manifest(record["digest"]).blobs())
+    present = {f"sha256:{p.name}" for p in store.blob_dir.iterdir()}
+    assert present == wanted and report.pruned_blobs > 0
+
+
+def test_a_failed_build_names_the_image(tools, source, tmp_path, monkeypatch):
+    monkeypatch.setenv("IMAGES_STUB_FAIL_BUILD", "1")
+    with pytest.raises(BuildError, match=r"building image \S+ \(docker buildx build\)"):
+        _build(source, tmp_path, "one")
+
+
+def test_no_images_writes_an_empty_layout_without_docker(tools, source, tmp_path):
+    report = _build(source, tmp_path, "one", specs=[])
+
+    assert json.loads(report.images_json.read_text()) == {
+        "schemaVersion": 1,
+        "images": [],
+    }
+    assert tools("docker") == []
+
+
+# --------------------------------------------------------------------------- #
+# Refusals
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    "spec, message",
+    [
+        (ImageSpec("x", "rust", "functions/b"), "unknown recipe"),
+        (ImageSpec("x", "python", "functions/none"), "not a directory"),
+        (ImageSpec("x", "python-lwa", "functions/b"), "run.sh does not exist"),
+        (ImageSpec("x", "java", "functions/b", command=("a::b",)), "no pom.xml"),
+    ],
+)
+def test_an_unbuildable_spec_is_refused(tools, source, tmp_path, spec, message):
+    with pytest.raises(BuildError, match=message):
+        _build(source, tmp_path, "one", specs=[spec])
+
+
+def test_a_duplicate_key_is_refused(tools, source, tmp_path):
+    with pytest.raises(BuildError, match="both named"):
+        _build(source, tmp_path, "one", specs=[SPECS[0], SPECS[0]])
+
+
+# --------------------------------------------------------------------------- #
+# Bytecode
+# --------------------------------------------------------------------------- #
+
+
+def test_every_python_image_carries_unchecked_hash_bytecode(tools, source, tmp_path):
+    report = _build(source, tmp_path, "one")
+
+    findings = bytecode_report(tmp_path / "one" / "oci", report.records)
+    assert set(findings) == {"fn-a", "fn-b", "chat"}
+    # The stand-in compiler is this interpreter, so the magic is checked for 3.12 only.
+    for key, problems in findings.items():
+        if sys.version_info[:2] == (3, 12):
+            assert problems == [], key
+        else:
+            assert all("magic" in p for p in problems), (key, problems)

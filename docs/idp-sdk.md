@@ -1775,7 +1775,10 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
 - `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
-- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. After the publish, every image it built is pushed there with [`publish.push_images()`](#publishpush_images). In this version a value is refused with `IDPConfigurationError` before anything is built, because the publish does not yet build the container images; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
+- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. After the publish, every image it built is pushed there with [`publish.push_images()`](#publishpush_images). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
+- `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is exported to every tool the publish runs, the container image build included. Default: `None` (the variable, else the tool's own default).
+- `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a reference without a digest is pinned by asking the registry). Default: `None` (the environment variable, else the pin).
+- `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
 
 **Returns:** `PublishResult` with:
 - `success` (bool)
@@ -1792,7 +1795,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs last, so every other artifact was already published
 
 **Raises:**
-- `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region or not yet available
+- `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region, or has nothing to push
 - `IDPStackError`: If the build pipeline fails
 
 ```python

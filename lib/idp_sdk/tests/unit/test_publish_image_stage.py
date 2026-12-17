@@ -1,0 +1,323 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The publisher's image stage and its mirror flags.
+
+The mirror flags are only useful if they reach the tools, so the npm case is tested
+end to end: the flag is parsed, exported, and read back from inside a stand-in
+``npm`` that the publisher's real UI validation runs. The uv case is in
+``test_images_engine.py``, where the image build's own uv calls are recorded.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+
+import idp_sdk.operations.publish as operations
+from idp_sdk._core import images
+from idp_sdk._core import publish as publish_mod
+from idp_sdk._core.publish import IDPPublisher
+
+pytestmark = pytest.mark.unit
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+STUB = Path(__file__).parent / "fixtures" / "images_stub_tools.py"
+EXPORTED = (
+    "npm_config_registry",
+    "NODE_MIRROR",
+    "UV_INDEX_URL",
+    "PIP_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "MAVEN_MIRROR_URL",
+    "BUILDKIT_IMAGE",
+    "IDP_REGISTRY_MIRRORS",
+)
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    shutil.copytree(REPO_ROOT / "images", tmp_path / "images")
+    monkeypatch.chdir(tmp_path)
+    for name in EXPORTED:
+        monkeypatch.delenv(name, raising=False)
+    return tmp_path
+
+
+def make_publisher() -> IDPPublisher:
+    publisher = IDPPublisher()
+    publisher.console = Console(file=io.StringIO(), no_color=True, width=200)
+    return publisher
+
+
+def test_every_mirror_flag_is_parsed(project):
+    publisher = make_publisher()
+    publisher.check_parameters(
+        [
+            "bucket",
+            "prefix",
+            "us-east-1",
+            "--python-index-url",
+            "https://p",
+            "--python-extra-index-url",
+            "https://a",
+            "--python-extra-index-url",
+            "https://b",
+            "--npm-registry",
+            "https://n",
+            "--node-mirror",
+            "https://o",
+            "--maven-mirror-url",
+            "https://m",
+            "--lambda-python-base-image",
+            "r/p",
+            "--lambda-java-base-image",
+            "r/j",
+            "--maven-image",
+            "r/m",
+            "--lambda-adapter-image",
+            "r/l",
+            "--buildkit-image",
+            "r/b",
+            "--registry-mirror",
+            "x=y",
+            "--registry-mirror",
+            "z=w",
+        ]
+    )
+    assert publisher.mirror_flags == {
+        "python_index_url": "https://p",
+        "python_extra_index_url": ["https://a", "https://b"],
+        "npm_registry": "https://n",
+        "node_mirror": "https://o",
+        "maven_mirror_url": "https://m",
+        "lambda_python_base_image": "r/p",
+        "lambda_java_base_image": "r/j",
+        "maven_image": "r/m",
+        "lambda_adapter_image": "r/l",
+        "buildkit_image": "r/b",
+        "registry_mirrors": ["x=y", "z=w"],
+    }
+
+
+def test_a_mirror_flag_without_a_value_exits(project):
+    publisher = make_publisher()
+    with pytest.raises(SystemExit):
+        publisher.check_parameters(["bucket", "prefix", "us-east-1", "--npm-registry"])
+
+
+def test_the_npm_registry_flag_reaches_npm(project, tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npm = bin_dir / "npm"
+    npm.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{STUB}" npm "$@"\n')
+    npm.chmod(npm.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("IMAGES_STUB_LOG", str(log))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    (project / "src" / "ui").mkdir(parents=True)
+
+    publisher = make_publisher()
+    publisher.check_parameters(
+        ["bucket", "prefix", "us-east-1", "--npm-registry", "https://npm.example.com/"]
+    )
+    publisher.apply_mirror_settings()
+    publisher.validate_ui_build()
+
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["argv"] for c in calls] == [["ci"], ["run", "build"]]
+    assert all(
+        c["env"]["npm_config_registry"] == "https://npm.example.com/" for c in calls
+    )
+
+
+def test_the_npm_registry_defaults_from_its_environment_variable(project, monkeypatch):
+    monkeypatch.setenv("NPM_CONFIG_REGISTRY", "https://env.example.com/")
+    publisher = make_publisher()
+    publisher.check_parameters(["bucket", "prefix", "us-east-1"])
+    publisher.apply_mirror_settings()
+    assert os.environ["npm_config_registry"] == "https://env.example.com/"
+
+
+def test_the_index_and_node_flags_are_exported_for_every_tool(project):
+    publisher = make_publisher()
+    publisher.check_parameters(
+        [
+            "bucket",
+            "prefix",
+            "us-east-1",
+            "--python-index-url",
+            "https://p",
+            "--node-mirror",
+            "https://o",
+        ]
+    )
+    publisher.apply_mirror_settings()
+    assert os.environ["UV_INDEX_URL"] == os.environ["PIP_INDEX_URL"] == "https://p"
+    assert os.environ["NODE_MIRROR"] == "https://o"
+
+
+def test_the_builder_is_created_from_the_pinned_buildkit_image(project):
+    lock = json.loads((project / "images" / "base-images.lock.json").read_text())
+    publisher = make_publisher()
+    publisher.check_parameters(["bucket", "prefix", "us-east-1"])
+    publisher.apply_mirror_settings()
+    pinned = lock["images"]["buildkit"]
+    assert os.environ["BUILDKIT_IMAGE"] == f"{pinned['ref']}@{pinned['digest']}"
+
+
+def test_a_registry_mirror_rewrites_the_buildkit_image_and_keeps_its_digest(project):
+    lock = json.loads((project / "images" / "base-images.lock.json").read_text())
+    publisher = make_publisher()
+    publisher.check_parameters(
+        [
+            "bucket",
+            "prefix",
+            "us-east-1",
+            "--registry-mirror",
+            "docker.io=hub.example.com",
+        ]
+    )
+    publisher.apply_mirror_settings()
+    digest = lock["images"]["buildkit"]["digest"]
+    assert (
+        os.environ["BUILDKIT_IMAGE"]
+        == f"hub.example.com/moby/buildkit:v0.35.2@{digest}"
+    )
+
+
+def test_an_explicit_buildkit_image_is_kept(project, monkeypatch):
+    monkeypatch.setenv("BUILDKIT_IMAGE", "mirror.example.com/buildkit:v0.20.0")
+    publisher = make_publisher()
+    publisher.check_parameters(["bucket", "prefix", "us-east-1"])
+    publisher.apply_mirror_settings()
+    assert os.environ["BUILDKIT_IMAGE"] == "mirror.example.com/buildkit:v0.20.0"
+
+
+def test_a_malformed_registry_mirror_stops_the_publish(project):
+    publisher = make_publisher()
+    publisher.check_parameters(
+        ["bucket", "prefix", "us-east-1", "--registry-mirror", "nothing"]
+    )
+    with pytest.raises(SystemExit):
+        publisher.apply_mirror_settings()
+
+
+def test_the_image_stage_builds_what_the_inventory_names(project, monkeypatch):
+    seen = {}
+
+    def fake_build(specs, options):
+        seen["specs"], seen["options"] = specs, options
+        return images.BuildReport([], Path("images.json"), [], [], 0.0, 0, 0)
+
+    spec = images.ImageSpec("k", "python", "src")
+    monkeypatch.setattr(images, "specs_from_inventory", lambda root: [spec])
+    monkeypatch.setattr(images, "build_images", fake_build)
+    publisher = make_publisher()
+    publisher.check_parameters(
+        ["bucket", "prefix", "us-east-1", "--python-index-url", "https://p"]
+    )
+    publisher.apply_mirror_settings()
+    publisher.build_container_images()
+
+    assert seen["specs"] == [spec]
+    options = seen["options"]
+    assert str(options.store_dir) == publish_mod.IMAGE_LAYOUT_DIR
+    assert str(options.work_dir) == publish_mod.IMAGE_WORK_DIR
+    assert options.builder == publish_mod.PUBLISH_BUILDER
+    assert options.settings.python_index_url == "https://p"
+
+
+def test_a_failed_image_build_fails_the_publish_with_its_message(project, monkeypatch):
+    def failing(specs, options):
+        raise images.BuildError("building image x (docker buildx build) failed")
+
+    monkeypatch.setattr(images, "specs_from_inventory", lambda root: [])
+    monkeypatch.setattr(images, "build_images", failing)
+    publisher = make_publisher()
+    with pytest.raises(
+        Exception, match="Container image build failed: building image x"
+    ):
+        publisher.build_container_images()
+
+
+def test_with_no_digest_images_the_stage_writes_an_empty_layout_without_docker(
+    project, monkeypatch
+):
+    monkeypatch.setattr(images, "specs_from_inventory", lambda root: [])
+    monkeypatch.setenv("PATH", "")  # no docker, uv or git reachable
+    publisher = make_publisher()
+    report = publisher.build_container_images()
+
+    data = json.loads(
+        (project / publish_mod.IMAGE_LAYOUT_DIR / "images.json").read_text()
+    )
+    assert data == {"schemaVersion": 1, "images": []} and report.records == []
+
+
+def test_clean_build_removes_the_image_caches_and_keeps_the_layout(project):
+    (project / publish_mod.IMAGE_WORK_DIR / "cache").mkdir(parents=True)
+    (project / publish_mod.IMAGE_LAYOUT_DIR).mkdir(parents=True)
+    make_publisher().clean_checksums()
+    assert not (project / publish_mod.IMAGE_WORK_DIR).exists()
+    assert (project / publish_mod.IMAGE_LAYOUT_DIR).exists()
+
+
+def test_the_sdk_forwards_every_mirror_setting_to_the_publisher(monkeypatch, tmp_path):
+    recorded = {}
+
+    class Recording:
+        def __init__(self, verbose=False):
+            self.headless = self.govcloud = None
+
+        def run(self, args):
+            recorded["args"] = args
+
+    monkeypatch.setattr("idp_sdk._core.publish.IDPPublisher", Recording)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+    monkeypatch.setenv(
+        "AWS_SECRET_ACCESS_KEY", "EXAMPLEKEYEXAMPLEKEYEXAMPLEKEYEXAMPLEKEY"
+    )
+    (tmp_path / ".aws-sam").mkdir()
+    (tmp_path / ".aws-sam" / "idp-main.yaml").write_text("Resources: {}\n")
+    (tmp_path / "VERSION").write_text("0.7.0\n")
+    from idp_sdk import IDPClient
+
+    IDPClient(region="us-west-2").publish.build(
+        source_dir=str(tmp_path),
+        bucket="b",
+        python_index_url="https://p",
+        python_extra_index_url=["https://a", "https://b"],
+        npm_registry="https://n",
+        registry_mirrors=["x=y"],
+        buildkit_image="r/b",
+    )
+    args = recorded["args"]
+    assert args[args.index("--python-index-url") + 1] == "https://p"
+    assert [
+        args[i + 1] for i, a in enumerate(args) if a == "--python-extra-index-url"
+    ] == [
+        "https://a",
+        "https://b",
+    ]
+    assert args[args.index("--npm-registry") + 1] == "https://n"
+    assert args[args.index("--registry-mirror") + 1] == "x=y"
+    assert args[args.index("--buildkit-image") + 1] == "r/b"
+    assert "--node-mirror" not in args
+
+
+def test_every_sdk_mirror_setting_is_a_publisher_flag():
+    flags = set(publish_mod.MIRROR_FLAGS.values())
+    assert (
+        set(operations.MIRROR_SETTINGS)
+        == flags
+        == set(images.settings.ENVIRONMENT_DEFAULTS)
+    )

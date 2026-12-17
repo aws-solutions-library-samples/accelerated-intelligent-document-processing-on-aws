@@ -8349,12 +8349,86 @@ def multi_discover(
     default=None,
     metavar="URI",
     help=(
-        "Not available in this version: refused before anything is built, because "
-        "publish does not yet build container images. Once it does, pushes every "
-        "image the publish built to this ECR repository "
+        "After the publish, push every image it built to this ECR repository "
         "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), "
-        "byte-preserving, skipping blobs already there"
+        "byte-preserving, skipping blobs already there. Refused before anything is "
+        "built when the templates declare no image in the digest form"
     ),
+)
+@click.option(
+    "--python-index-url",
+    default=None,
+    metavar="URL",
+    help="Python package index for every pip/uv the publish runs, the image build "
+    "included (default: UV_INDEX_URL, PIP_INDEX_URL, PyPI)",
+)
+@click.option(
+    "--python-extra-index-url",
+    multiple=True,
+    metavar="URL",
+    help="Extra Python index; repeatable (default: UV_EXTRA_INDEX_URL, "
+    "PIP_EXTRA_INDEX_URL)",
+)
+@click.option(
+    "--npm-registry",
+    default=None,
+    metavar="URL",
+    help="npm registry for every npm ci (default: npm_config_registry, "
+    "NPM_CONFIG_REGISTRY)",
+)
+@click.option(
+    "--node-mirror",
+    default=None,
+    metavar="URL",
+    help="Node.js download mirror for scripts/setup_node.sh (default: NODE_MIRROR, "
+    "N_NODE_MIRROR, NVM_NODEJS_ORG_MIRROR)",
+)
+@click.option(
+    "--maven-mirror-url",
+    default=None,
+    metavar="URL",
+    help="Maven repository mirror for the DMN engine build (default: MAVEN_MIRROR_URL)",
+)
+@click.option(
+    "--lambda-python-base-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda Python base image (default: "
+    "IDP_LAMBDA_PYTHON_BASE_IMAGE, then images/base-images.lock.json)",
+)
+@click.option(
+    "--lambda-java-base-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda java21 base image (default: "
+    "IDP_LAMBDA_JAVA_BASE_IMAGE, then the lock file)",
+)
+@click.option(
+    "--maven-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Maven image (default: IDP_MAVEN_IMAGE, then the lock file)",
+)
+@click.option(
+    "--lambda-adapter-image",
+    default=None,
+    metavar="REF",
+    help="Replace the pinned Lambda Web Adapter image (default: "
+    "IDP_LAMBDA_ADAPTER_IMAGE, then the lock file)",
+)
+@click.option(
+    "--buildkit-image",
+    default=None,
+    metavar="REF",
+    help="BuildKit image for the idp-publish builder (default: BUILDKIT_IMAGE, then "
+    "the lock file)",
+)
+@click.option(
+    "--registry-mirror",
+    multiple=True,
+    metavar="PREFIX=REPLACEMENT",
+    help="Rewrite every image reference starting with PREFIX, keeping its digest; "
+    "repeatable (default: IDP_REGISTRY_MIRRORS, comma-separated)",
 )
 def publish(
     source_dir: str,
@@ -8371,6 +8445,17 @@ def publish(
     lint: bool,
     terraform: bool,
     ecr_repository: Optional[str],
+    python_index_url: Optional[str],
+    python_extra_index_url: tuple,
+    npm_registry: Optional[str],
+    node_mirror: Optional[str],
+    maven_mirror_url: Optional[str],
+    lambda_python_base_image: Optional[str],
+    lambda_java_base_image: Optional[str],
+    maven_image: Optional[str],
+    lambda_adapter_image: Optional[str],
+    buildkit_image: Optional[str],
+    registry_mirror: tuple,
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
@@ -8405,6 +8490,12 @@ def publish(
       # Also push the images to your own ECR repository
       idp-cli publish --source-dir . --region us-east-1 \\
         --ecr-repository 123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images
+
+      # Build through mirrors (each flag also defaults from its environment variable)
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --python-index-url https://pypi.example.com/simple \\
+        --npm-registry https://npm.example.com/ \\
+        --registry-mirror public.ecr.aws=registry.example.com/ecr-public
     """
     try:
         client = IDPClient(region=region)
@@ -8423,6 +8514,17 @@ def publish(
             lint=lint,
             terraform=terraform,
             ecr_repository=ecr_repository,
+            python_index_url=python_index_url,
+            python_extra_index_url=list(python_extra_index_url) or None,
+            npm_registry=npm_registry,
+            node_mirror=node_mirror,
+            maven_mirror_url=maven_mirror_url,
+            lambda_python_base_image=lambda_python_base_image,
+            lambda_java_base_image=lambda_java_base_image,
+            maven_image=maven_image,
+            lambda_adapter_image=lambda_adapter_image,
+            buildkit_image=buildkit_image,
+            registry_mirrors=list(registry_mirror) or None,
         )
 
         if not result.success:
