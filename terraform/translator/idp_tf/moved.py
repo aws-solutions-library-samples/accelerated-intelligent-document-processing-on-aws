@@ -758,20 +758,32 @@ def after_call_moves(address: str, moves: list[tuple[str, str]]) -> str:
     return address
 
 
-def _move_sources(address: str, history: list[tuple[str, str]]) -> list[str]:
+def _move_sources(
+    address: str,
+    history: list[tuple[str, str]],
+    moves: list[tuple[str, str]] | None = None,
+) -> list[str]:
     """Every resource address a chain of recorded moves leads from to
-    ``address`` (not ``address`` itself). Moves of a module call are left out:
-    Terraform applies those before matching a ``removed`` block, which is
-    :func:`after_call_moves`'s side."""
+    ``address`` (not ``address`` itself), all of them where the module-call
+    ``moves`` put them, as ``address`` is. A move recorded inside a nested
+    stack that was renamed since names the stack's old path at both ends, so
+    each end is mapped before it is matched. Moves of a module call are not
+    followed back: Terraform applies those before matching a ``removed`` block,
+    which is :func:`after_call_moves`'s side."""
+    moves = moves or []
+    mapped = [
+        (after_call_moves(src, moves), after_call_moves(dst, moves))
+        for src, dst in history
+        if not _is_call(src)
+    ]
     out: list[str] = []
     pending = [address]
     while pending:
         target = pending.pop()
-        for src, dst in history:
-            if dst == target and not _is_call(src) and src not in out:
-                if src != address:
-                    out.append(src)
-                    pending.append(src)
+        for src, dst in mapped:
+            if dst == target and src not in out and src != address:
+                out.append(src)
+                pending.append(src)
     return out
 
 
@@ -836,7 +848,7 @@ def plan_forgets(
     found += [
         after_call_moves(a, moves)
         for address in list(found)
-        for a in _move_sources(address, history)
+        for a in _move_sources(address, history, moves)
     ]
     for address in found:
         if address in live:
@@ -844,8 +856,10 @@ def plan_forgets(
             continue
         if address not in result.addresses:
             result.addresses.append(address)
-    carried = list(previous.get("forgottenAddresses") or [])
-    carried += [a for c in list(carried) for a in _move_sources(c, history)]
+    carried = [
+        after_call_moves(a, moves) for a in previous.get("forgottenAddresses") or []
+    ]
+    carried += [a for c in list(carried) for a in _move_sources(c, history, moves)]
     for address in carried:
         address = after_call_moves(address, moves)
         if address in result.addresses:

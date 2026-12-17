@@ -243,6 +243,19 @@ def toy(tmp_path_factory) -> dict[str, Path]:
     (base / "midg2.yaml").write_text(yaml.safe_dump({"renames": forget_mid}))
     trees["mid"] = _translate(mid, out / "mid", base / "mid.yaml", trees["v1"])
     trees["midg2"] = _translate(midg2, out / "midg2", base / "midg2.yaml", trees["mid"])
+    # The ordinary rename inside CHILDSTACK (mid), then, in one release, the stack
+    # renamed and the Mid resource forgotten: the recorded move names the old
+    # module path at both ends.
+    midg2b = write_toy(base / "src-midg2b", "MidG2", "CHILDSTACKB")
+    stack_and_forget = [{**stack_rename, "reason": "s"}]
+    for e in forget_mid:
+        stack_and_forget.append(
+            {**e, "to": e["to"].replace("CHILDSTACK/", "CHILDSTACKB/")}
+        )
+    (base / "midg2b.yaml").write_text(yaml.safe_dump({"renames": stack_and_forget}))
+    trees["midg2b"] = _translate(
+        midg2b, out / "midg2b", base / "midg2b.yaml", trees["mid"]
+    )
     trees["renamed_later"] = _translate(
         v2r, out / "renamed_later", base / "stack.yaml", trees["v2"]
     )
@@ -1106,6 +1119,27 @@ def test_a_resource_under_a_renamed_stack_is_forgotten_not_destroyed(
     assert _with_old_id(calls) == [] and calls == NEW_CREATES
 
 
+def test_a_move_chain_inside_a_renamed_stack_is_followed_back():
+    previous = {
+        "moves": [
+            {
+                "from": "module.a.aws_lambda_invocation.x",
+                "to": "module.a.aws_lambda_invocation.mid",
+            },
+        ]
+    }
+    current = [
+        _entry("B", "MidG2", "Custom::X", "aws_lambda_invocation.mid_g2"),
+    ]
+    renames = _forget("A/Mid", "B/MidG2")
+    moves = [("module.a", "module.b")]
+    result = moved.plan_forgets(previous, current, renames, moves)
+    assert result.addresses == [
+        "module.b.aws_lambda_invocation.mid",
+        "module.b.aws_lambda_invocation.x",
+    ]
+
+
 def test_a_skipped_ordinary_rename_is_followed_back_to_the_first_address(toy):
     assert _manifest(toy["midg2"])["forgottenAddresses"] == sorted(
         FORGOTTEN
@@ -1135,6 +1169,27 @@ def test_a_deployment_that_skipped_an_ordinary_rename_still_forgets(
         a: ["forget"] for a in OLD_INVOCATIONS
     }
     assert _guard(plan, _manifest(toy["v1"]), _manifest(toy["midg2"])) == []
+    calls = wd.apply()
+    assert _with_old_id(calls) == []
+    assert calls == sorted(f"create:{i.replace('G2', 'MidG2')}" for i in NEW_IDS)
+
+
+@pytest.mark.parametrize("binary", pinned_binaries())
+def test_a_skipped_rename_inside_a_stack_renamed_with_the_forget_still_forgets(
+    binary, toy, fake, tmp_path
+):
+    """v1 upgraded straight to a release that renames CHILDSTACK and forgets the
+    ``…Mid`` resources, skipping the release that renamed v1's resources to
+    ``…Mid`` (inside CHILDSTACK for the child one)."""
+    wd = Workdir(_binary(binary), tmp_path / "deployment", fake)
+    wd.install(fixture(toy["v1"], tmp_path / "fx-v1"))
+    wd.plan()
+    wd.apply()
+    wd.install(fixture(toy["midg2b"], tmp_path / "fx-midg2b"))
+    plan = wd.plan()
+    moved_old = "module.childstackb[0].aws_lambda_invocation.child_resource"
+    assert _invocation_actions(plan)[moved_old] == ["forget"]
+    assert _guard(plan, _manifest(toy["v1"]), _manifest(toy["midg2b"])) == []
     calls = wd.apply()
     assert _with_old_id(calls) == []
     assert calls == sorted(f"create:{i.replace('G2', 'MidG2')}" for i in NEW_IDS)

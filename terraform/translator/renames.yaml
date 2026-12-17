@@ -11,7 +11,7 @@
 #   renames:
 #     - from: PATTERNSTACK/OldBucketName
 #       to: PATTERNSTACK/NewBucketName
-#       since: 0.7.0
+#       since: "0.7.0"
 #       reason: renamed for consistency with the other buckets
 #
 # The translation fails if `to` names nothing in the templates, or if `from`
@@ -29,7 +29,7 @@
 #   renames:
 #     - from: PATTERNSTACK/OldCustomResource
 #       to: PATTERNSTACK/OldCustomResourceG2
-#       since: 0.7.0
+#       since: "0.7.0"
 #       forget_old: true
 #       reason: the old release's Delete handler is destructive
 #

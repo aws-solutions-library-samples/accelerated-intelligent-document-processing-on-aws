@@ -425,7 +425,7 @@ templates, add an entry to `renames.yaml` in the same pull request:
 renames:
   - from: PATTERNSTACK/OldBucket
     to: PATTERNSTACK/NewBucket
-    since: 0.7.0
+    since: "0.7.0"
     reason: why it was renamed
 ```
 
@@ -447,7 +447,7 @@ handler the Delete. Such an entry carries `forget_old: true`:
 renames:
   - from: PATTERNSTACK/OldCustomResource
     to: PATTERNSTACK/OldCustomResourceG2
-    since: 0.7.0
+    since: "0.7.0"
     forget_old: true
     reason: the old release's Delete handler is destructive
 ```
@@ -499,8 +499,20 @@ deployment that skips the renaming release is still covered. A deployment that
 skipped an earlier ordinary move of the same resource still holds it at that
 move's source, and the move itself is dropped once its destination is gone, so
 every address the previous manifest's `moves` chain to a forgotten one is
-forgotten too. The old address is read from the previous manifest when it records
-the resource. A block naming an
+forgotten too, with both ends of each recorded move mapped through the module
+moves first, so a resource renamed inside a nested stack that is renamed later is
+still found. The old address is read from the previous manifest when it records
+the resource.
+
+One case is not covered. A release that only renames a nested stack, between a
+release that renamed a resource inside it with an ordinary move and the release
+that forgets that resource, drops the inner move from the manifest (`carry_history`
+drops a move whose destination is not live, and that destination still names the
+stack's old path), so a deployment that skips both releases holds the resource at
+an address nothing names, and destroys it. Until `carry_history` follows module
+moves, give such a resource a second `forget_old` entry from its original
+identity (for example `from: PATTERNSTACK/Original`, `to:` the same `…G2`
+resource), which forgets that address through the stack's move. A block naming an
 address absent from state is a no-op (a fresh install, a second apply, or a
 resource whose condition was false). A carried address the tree declares again is
 dropped with a warning, because Terraform refuses a `removed` block for a resource
@@ -994,8 +1006,8 @@ current translator `--offline --survey`. Each release gets only the entries of
 `renames.yaml` whose `since` is that release or an earlier one: the translator
 checks every entry it is given against the template, and an older release still
 has the `from` side and lacks the `to` side, so the whole table would fail every
-release before a rename. An entry with no `since` is checked only by the
-translation of the current templates. Measured on 2026-11-07, translator at this
+release before a rename. The translator refuses an entry with no `since`.
+Measured on 2026-11-07, translator at this
 branch:
 
 | Release | Types | New AWS types | New properties on hand-mapped types | Unmapped types | Failures |

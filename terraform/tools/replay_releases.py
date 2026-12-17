@@ -41,8 +41,8 @@ Each release is translated with the rename table as it applies to that release
 (:func:`renames_for`): only the entries of ``terraform/translator/renames.yaml``
 whose ``since`` is that release or an earlier one. The translator checks every
 entry it is given against the template (``to`` must exist, ``from`` must not), so
-the whole table would fail every release older than a rename; an entry with no
-``since`` is checked only by the translation of the current templates.
+the whole table would fail every release older than a rename. The translator
+refuses an entry with no ``since``.
 ``--renames`` replays with another table.
 """
 
@@ -187,7 +187,8 @@ def renames_for(tag: str, renames: Path = RENAMES_FILE) -> dict:
     A rename exists from its ``since`` release on, so an older release's
     template still has the ``from`` side and lacks the ``to`` side, which the
     translator reports as two failures per entry. An entry with no ``since``
-    applies to no past release; one whose ``since`` is not a release number
+    (which the translator refuses) is passed to no release; one whose ``since``
+    is not a release number
     (``0.7.0-rc1``) is refused, because dropping it would skip its check."""
     data = yaml.safe_load(renames.read_text()) if renames.is_file() else None
     entries = (data or {}).get("renames") or []
