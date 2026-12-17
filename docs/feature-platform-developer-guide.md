@@ -159,6 +159,24 @@ resource (provided by the scaffold's `ui-deployer/`) that invokes the host's
 exports as `<MainStackName>-RegisterFeatureFunctionArn`) on Create/Update and
 unregisters on Delete. Without it the feature never appears in the nav.
 
+**The UI deployer needs the host's KMS key.** The host encrypts its web UI
+bucket with its deployment key, so the role that copies your bundle into
+`features/<featureId>/` must hold `kms:GenerateDataKey` (for each upload) and
+`kms:Decrypt` (for a multipart copy) on that key, beside its `s3:PutObject`.
+Without them the copy is refused and the feature's install or update fails.
+The host exports the key's ARN as `<MainStackName>-CustomerManagedEncryptionKeyArn`,
+and hosts from earlier releases export it too, so adding the grant does not tie a
+feature to a newer host. The scaffold's `UiDeployerRole` carries it; a feature started from an earlier
+scaffold adds the statement to the policy that grants the bucket write:
+
+```yaml
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+```
+
 Validate the manifest against the schema any time:
 
 ```bash
