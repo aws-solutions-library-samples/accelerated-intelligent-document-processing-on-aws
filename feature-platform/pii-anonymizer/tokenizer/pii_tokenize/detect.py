@@ -28,6 +28,11 @@ from .patterns import Pattern
 _STATE_ZIP = regex.compile(
     r"^(?P<state>[\p{L}][\p{L} .]*?)\s+(?P<zip>\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)$"
 )
+#: A part that is only a US ZIP or a Canadian postal code, and a part that is only a
+#: two-letter state or province code: handwriting often puts them on lines of their
+#: own, where there is no "<state> <ZIP>" part to match.
+_ZIP_ONLY = regex.compile(r"^(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)$")
+_STATE_ONLY = regex.compile(r"^[A-Za-z]{2}\.?$")
 
 #: Comprehend PII entity types tokenized by default: every type except DATE_TIME,
 #: so statement and transaction dates stay usable. Dates of birth are covered by
@@ -166,6 +171,46 @@ def detect_comprehend(
     return spans
 
 
+#: An address that already ends in a ZIP or postal code is complete.
+_ENDS_WITH_ZIP = regex.compile(r"(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\W*$")
+#: The most parts (street, city, state, ZIP and a unit or two) one address may have.
+_MAX_ADDRESS_PARTS = 6
+
+
+def _join_address_lines(text: str, spans: Iterable[Span]) -> List[Span]:
+    """Join ``ADDRESS`` spans that sit on consecutive lines into one address.
+
+    Handwriting is read line by line, and a detector can report each line of an address
+    as an address of its own ("2006 Uphon Drive", "Las vegas", "NV, 89123"). Split on
+    their own, none of them is a city or a state, so the model fills the street, city
+    and state fields from the wrong tokens. Spans joined here are split as one address.
+    Only spans on adjacent lines are joined, a span that already ends in a ZIP closes
+    its address, and an address never grows past six parts.
+    """
+    joined: List[Span] = []
+    for span in sorted(spans, key=lambda s: (s.start, -s.end)):
+        previous = joined[-1] if joined else None
+        if (
+            previous is not None
+            and previous.entity_type == "ADDRESS"
+            and span.entity_type == "ADDRESS"
+            and regex.fullmatch(r"[ \t]*\n[ \t]*", text[previous.end : span.start])
+            and not _ENDS_WITH_ZIP.search(text[previous.start : previous.end])
+            and len(regex.findall(r"[^,\n]+", text[previous.start : span.end]))
+            <= _MAX_ADDRESS_PARTS
+        ):
+            joined[-1] = Span(
+                previous.start,
+                span.end,
+                "ADDRESS",
+                set(previous.sources) | set(span.sources),
+                previous.score,
+            )
+        else:
+            joined.append(span)
+    return joined
+
+
 def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
     """Split each ``ADDRESS`` span into street, city, state and ZIP spans.
 
@@ -179,7 +224,7 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
     span covered either stays inside a component or is punctuation.
     """
     out: List[Span] = []
-    for span in spans:
+    for span in _join_address_lines(text, spans):
         if span.entity_type != "ADDRESS":
             out.append(span)
             continue
@@ -209,6 +254,13 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             typed.append(
                 (last_start + tail.start("zip"), last_start + tail.end("zip"), "ZIP")
             )
+        elif _ZIP_ONLY.match(last_body):
+            # The ZIP is a part of its own, and so may the state be: label them as
+            # such, so the last middle part is the city and not the ZIP.
+            typed.append((last_start, last_end, "ZIP"))
+            if middle and _STATE_ONLY.match(middle[-1][2]):
+                state_start, state_end, _state = middle.pop()
+                typed.append((state_start, state_end, "STATE"))
         else:
             middle = parts[1:]
         for index, (start, end, _body) in enumerate(middle):
