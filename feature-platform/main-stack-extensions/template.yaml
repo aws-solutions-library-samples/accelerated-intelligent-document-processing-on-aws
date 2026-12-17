@@ -432,6 +432,23 @@ Resources:
         # confirming on the --govcloud transform-deploy tier rather than assuming.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
       Policies:
+        # The install hooks log to explicitly named groups. A late log delivery
+        # after this stack deletes a group would recreate it with no retention or
+        # key, under a name the next stack of the same name cannot create (#1754).
+        - !If
+          - HasConfigurationTable
+          - PolicyName: KeepInstallHookLogGroupsDeleted
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Deny
+                  Action: logs:CreateLogGroup
+                  Resource:
+                    - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${RegisterFeatureHooksFunctionLogGroup}"
+                    - !GetAtt RegisterFeatureHooksFunctionLogGroup.Arn
+                    - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ApplyFeatureConfigPresetFunctionLogGroup}"
+                    - !GetAtt ApplyFeatureConfigPresetFunctionLogGroup.Arn
+          - !Ref AWS::NoValue
         - PolicyName: InstalledFeaturesTableAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -650,6 +667,18 @@ Resources:
         # X-Ray write, as for FeaturePlatformLambdaRole (see the note there).
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
       Policies:
+        # The install hooks log to explicitly named groups. A late log delivery
+        # after this stack deletes a group would recreate it with no retention or
+        # key, under a name the next stack of the same name cannot create (#1754).
+        - PolicyName: KeepInstallHookLogGroupsDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${RegisterFeatureFunctionLogGroup}"
+                  - !GetAtt RegisterFeatureFunctionLogGroup.Arn
         - PolicyName: InstalledFeaturesTableAccess
           PolicyDocument:
             Version: '2012-10-17'
