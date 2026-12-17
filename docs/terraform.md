@@ -1600,7 +1600,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | Reserved concurrency not required; scales on demand | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
 | cfn_nag `W92` | ReservedConcurrentExecutions=12 pins concurrency (was 1, bumped to accommodate the migration state machine's Map MaxConcurrency=8 + 3 scheduled crons + 1 headroom); the setting is present, not absent | `DataMartRollupFunction` |
 | checkov `CKV_AWS_173` | Env vars are non-sensitive (table names, ARNs) | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
-| checkov `CKV_AWS_173` | Environment holds only the log level | `WORKFLOWSSTACK/EngineBuildFunction` |
+| checkov `CKV_AWS_173` | Environment holds only the log level | `WORKFLOWSSTACK/DmnEngineFunction`, `WORKFLOWSSTACK/EngineBuildFunction`, `WebUIClientOAuthUrlsFunction` |
 | checkov `CKV_AWS_173` | Environment holds table and bucket names and the log level | `WORKFLOWSSTACK/DocumentSignalFunction` |
 | checkov `CKV_AWS_173` | Environment holds table and bucket names, an ARN prefix and the log level | `WORKFLOWSSTACK/WorkflowTriggerFunction` |
 | checkov `CKV_AWS_173` | Environment holds table names, the engine function name and the log level | `WORKFLOWSSTACK/WorkflowsApiFunction` |
@@ -1627,7 +1627,6 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names only | `APIRESOLVERSTACK/ValueProtectionResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
-| checkov `CKV_AWS_173` | No environment variables | `WORKFLOWSSTACK/DmnEngineFunction` |
 | checkov `CKV_AWS_173` | No sensitive env vars | `MULTIDOCDISCOVERYSTACK/DockerBuildRunFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction` |
 | checkov `CKV_AWS_99` | Encryption is already enabled with SSE-KMS | `DocumentSectionsCrawlerSecurityConfigurationV2` |
 
