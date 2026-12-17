@@ -59,7 +59,7 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Auto-split** | `discovery.auto_split.model_id` | `discovery.auto_split.model_lambda_hook_arn` | Detecting section boundaries in a discovery sample |
 | **Policy discovery** | `discovery.rules.model` | `discovery.rules.model_lambda_hook_arn` | Discovering rules from a policy document; the agentic path (`rules.agentic.enabled`) sends a [Converse request with tools](#converse-requests-with-tools) per turn |
 | **Classification** (section embeddings) | `classification.split_then_classify.section_classification.embeddings.model` | `classification.split_then_classify.section_classification.embeddings.model_lambda_hook_arn` | The embedding requests of section classification by embeddings (`method: embeddings`); an [`embed` request](#embedding-requests) |
-| **Evaluation** (SEMANTIC method) | `evaluation.semantic_method.model_id` | `evaluation.semantic_method.model_lambda_hook_arn` | The embeddings a `SEMANTIC` field is compared with (YAML or JSON only); an [`embed` request](#embedding-requests) |
+| **Evaluation** (SEMANTIC method) | `evaluation.semantic_method.model_id` | `evaluation.semantic_method.model_lambda_hook_arn` | The embeddings a `SEMANTIC` field is compared with (Evaluation section, *SEMANTIC method*); an [`embed` request](#embedding-requests) |
 | **Multi-document discovery** (embeddings) | `discovery.multi_document.embedding_model_id` | `discovery.multi_document.model_lambda_hook_arn` | The document embeddings clustering runs on (YAML or JSON only); an [`embed` request](#embedding-requests) |
 
 These hookable calls are not selected by a configuration setting of their own:
