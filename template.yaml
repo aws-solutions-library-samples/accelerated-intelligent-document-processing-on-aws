@@ -8639,9 +8639,6 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 30
-            # A delete marker whose versions have all expired (an uninstalled
-            # extension's bundle) is removed too, rather than kept forever.
-            ExpiredObjectDeleteMarker: true
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
 
