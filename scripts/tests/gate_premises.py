@@ -718,6 +718,34 @@ def not_reachable_by_a_package_walk(member: str, root: str) -> Verdict:
     )
 
 
+def is_image_bootstrap(member: str) -> Verdict:
+    """This function is its stack's image bootstrap, the one function not an image.
+
+    ``member`` is ``<template>#<logical id>``. The bootstrap cannot be an image,
+    because it copies the images into the repository the other functions pull from,
+    so it is the single carve-out from "every function is an image". The premise is
+    three facts about the template, all computed by
+    ``scripts/image_inventory.bootstrap_verdict``: the function is an
+    ``AWS::Lambda::Function`` with ``Code.ZipFile``; that code (or the source files
+    the publisher concatenates into it) imports only the standard library, boto3 and
+    botocore; and it is the ``ServiceToken`` of exactly one
+    ``Custom::IdpImageBootstrap`` and of no other custom resource.
+    """
+    template, separator, logical_id = member.partition("#")
+    if not separator or not template or not logical_id:
+        return (False, f"{member!r} is not <template>#<logical id>")
+    if not (REPO_ROOT / template).is_file():
+        return (False, f"{template} does not exist")
+    scripts = str(REPO_ROOT / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import image_inventory
+
+    return image_inventory.bootstrap_verdict(
+        template, image_inventory.load_template(template, REPO_ROOT), logical_id
+    )
+
+
 #: Predicates a registry entry may name, by the exact string it names them with.
 #: ``JUDGEMENT`` is deliberately absent: it is not a predicate, it is the recorded
 #: admission that there is no predicate, and the registry treats it separately.
@@ -736,6 +764,7 @@ PREDICATES = {
     "installer_manifest_pins_parameter": installer_manifest_pins_parameter,
     "collects_zero_tests": collects_zero_tests,
     "not_reachable_by_a_package_walk": not_reachable_by_a_package_walk,
+    "is_image_bootstrap": is_image_bootstrap,
 }
 
 #: The marker an entry uses instead of a predicate when its premise genuinely

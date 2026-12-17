@@ -3664,6 +3664,60 @@
       "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
       "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
       "crossReferences": []
+    },
+    "scripts/tests/test_image_inventory.py::PENDING_IMAGE_CONVERSION": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a Lambda function that is still zip or inline packaged",
+      "turnsOff": "test_every_function_is_an_image_or_the_image_bootstrap's requirement that the function is a container image, per member; that test is a strict xfail while any member remains. test_the_non_image_functions_are_exactly_the_pending_conversions still requires every member to exist and still be zip or inline packaged.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is one function the prebuilt-image design converts to a container image and that has not been converted yet: an acknowledged backlog, generated from scripts/image_inventory.py when the gate was written. Why JUDGEMENT: whether a function ought to have been converted by now is a matter of work-package order, not of anything the tree records. What the tree does record, that the member exists and is still zip or inline packaged, is checked per member by the gate's stale direction.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
+    },
+    "scripts/tests/test_image_inventory.py::BOOTSTRAP_EXEMPT_PER_STACK": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming the function that serves a Custom::IdpImageBootstrap",
+      "turnsOff": "the requirement that the function is a container image, for each function gate_premises.is_image_bootstrap holds for, up to the pinned number per template",
+      "premise": [
+        "is_image_bootstrap"
+      ],
+      "reason": "The image bootstrap copies every image into the repository the other functions pull from, so it cannot itself be pulled from that repository. The gate calls the predicate on every function that is neither an image nor pending conversion, and pins one per template; a template declaring the bootstrap resource, or owning an image repository with nothing left to convert, must have exactly one.",
+      "ratchet": "count-pinned",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
+    },
+    "scripts/tests/test_image_inventory.py::TEMPLATES_NOT_IN_PUBLISH": {
+      "kind": "exemption",
+      "memberKind": "deployable path (a CloudFormation template declaring Lambda functions)",
+      "turnsOff": "the image-packaging gate, for every function the template declares",
+      "premise": [
+        "not_a_nested_stack_of_parent",
+        "built_separately_from_main_stack"
+      ],
+      "reason": "No published artifact contains these templates, so how their functions are packaged is outside the published-image rule. Each member carries its own reason in the constant, and both premises are computed per member by test_a_template_outside_the_publish_is_neither_nested_nor_built.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py"
+    },
+    "scripts/image_inventory.py::BOOTSTRAP_ALLOWED_THIRD_PARTY": {
+      "kind": "exemption",
+      "memberKind": "a top-level Python module name",
+      "turnsOff": "the refusal of a third-party import in the image bootstrap's code, for the module named",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "The bootstrap runs on the managed python runtime with nothing packaged beside its code, so it may import only what that runtime supplies. Why JUDGEMENT: what the runtime supplies is AWS's to decide and cannot be read from this tree. The evidence the tree does hold is checked per member: test_each_allowed_bootstrap_import_is_used_by_inline_code requires each member to be imported by at least one inline function in the inventoried templates, which already deploy and run that way.",
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "predicateConsidered": {
+        "is_image_bootstrap": "That predicate decides whether a function is the image bootstrap, and it reads this constant to do so. This entry is about which modules the bootstrap's code may import, which the predicate consumes rather than computes."
+      }
     }
   }
 }
