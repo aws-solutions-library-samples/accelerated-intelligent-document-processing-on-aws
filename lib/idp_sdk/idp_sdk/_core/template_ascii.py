@@ -15,6 +15,16 @@ schema the stack writes at deploy time is one such value. Keeping every
 published template ASCII makes any template read back from ``GetTemplate``
 identical to the one that was deployed.
 
+Measured on a deployed stack: a Lambda function description deployed as
+``Data-mart rollup Lambda <em dash> populates ...`` came back from
+``GetTemplate`` as ``Data-mart rollup Lambda ? populates ...``, through the
+AWS CLI and boto3 alike, while the function's own description still held the
+em dash. Resubmitting that output updated every resource whose properties held
+such a character, and the configuration schema stored by the custom resource
+then read ``?`` where the template had the dash. Reproduce it with
+``aws cloudformation get-template --stack-name <stack>`` on any stack whose
+template holds a non-ASCII character.
+
 What is checked
 ---------------
 Two things, because either one alone has a gap:

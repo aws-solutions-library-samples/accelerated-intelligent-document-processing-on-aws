@@ -256,7 +256,7 @@ def test_nested_build_templates_names_the_local_copies_sam_package_uploads(
     """The main ``sam package`` uploads the nested copies ``sam build`` wrote.
 
     Those copies are checked before it runs, so every local ``TemplateURL`` and
-    ``Location`` must be found; a URL, an intrinsic or a missing file is not local.
+    ``Location`` must be found; a URL or an intrinsic is not local.
     """
     build = tmp_path / ".aws-sam" / "build"
     _write(build / "PATTERNSTACK" / "template.yaml", "Resources: {}\n")
@@ -279,10 +279,6 @@ def test_nested_build_templates_names_the_local_copies_sam_package_uploads(
         "    Type: AWS::CloudFormation::Stack\n"
         "    Properties:\n"
         "      TemplateURL: !Sub 'https://${Bucket}/k'\n"
-        "  GONE:\n"
-        "    Type: AWS::CloudFormation::Stack\n"
-        "    Properties:\n"
-        "      TemplateURL: GONE/template.yaml\n"
         "  Topic:\n"
         "    Type: AWS::SNS::Topic\n"
     )
@@ -291,6 +287,24 @@ def test_nested_build_templates_names_the_local_copies_sam_package_uploads(
         str(build / "PATTERNSTACK" / "template.yaml"),
         str(build / "APP" / "template.yaml"),
     ]
+
+
+def test_a_local_nested_template_that_is_not_there_is_an_error(tmp_path):
+    """Skipping it would let the check pass having read nothing.
+
+    That is what happens when the build directory is resolved from another
+    working directory, so the copy's absence has to be reported, not ignored.
+    """
+    text = (
+        "Resources:\n"
+        "  GONE:\n"
+        "    Type: AWS::CloudFormation::Stack\n"
+        "    Properties:\n"
+        "      TemplateURL: GONE/template.yaml\n"
+    )
+
+    with pytest.raises(FileNotFoundError, match="GONE"):
+        nested_build_templates(text, str(tmp_path))
 
 
 # ---------------------------------------------------------------------------

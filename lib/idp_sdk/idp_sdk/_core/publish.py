@@ -91,12 +91,14 @@ def nested_build_templates(template_text: str, build_dir: str) -> list[str]:
 
     ``sam build`` copies each nested stack's template into ``build_dir`` and points
     the parent's ``TemplateURL`` (or ``Location``) at the copy by a relative path;
-    ``sam package`` then uploads those copies. A URL, an intrinsic, or a path with
-    no file behind it names nothing local and is skipped.
+    ``sam package`` then uploads those copies. A URL or an intrinsic names
+    nothing local and is skipped. A local path with no file behind it raises
+    ``FileNotFoundError``: skipping it would let the check pass having read
+    nothing, for instance when run from another working directory.
     """
     resources = load_cfn_yaml(template_text).get("Resources") or {}
     paths = []
-    for body in resources.values():
+    for name, body in resources.items():
         if not isinstance(body, dict):
             continue
         prop = _NESTED_TEMPLATE_PROPERTIES.get(body.get("Type", ""))
@@ -104,8 +106,13 @@ def nested_build_templates(template_text: str, build_dir: str) -> list[str]:
         if not isinstance(location, str) or "://" in location:
             continue
         path = os.path.join(build_dir, location)
-        if os.path.isfile(path):
-            paths.append(path)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"{name}: nested template {location!r} is not in {build_dir}, "
+                f"so it cannot be checked for non-ASCII text before sam package "
+                f"uploads it"
+            )
+        paths.append(path)
     return paths
 
 
