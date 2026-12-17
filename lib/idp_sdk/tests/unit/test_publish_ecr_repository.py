@@ -140,6 +140,7 @@ class TestBuildPushes:
         assert isinstance(push, ImagePushResult)
         assert push.images == {"fn-a": f"{REPO_URI}@{A}", "fn-b": f"{REPO_URI}@{B}"}
         assert (push.images_put, push.verified, push.blobs_uploaded) == (2, 2, 4)
+        assert push.untagged == []
         assert set(fake_ecr.images) == {A, B}
 
     def test_a_missing_layout_fails_the_publish_with_the_path(

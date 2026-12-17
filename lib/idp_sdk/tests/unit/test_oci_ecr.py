@@ -324,7 +324,10 @@ class TestCopySequence:
         expect_put(stub, B)
         expect_describe(stub, [A, B])
 
-        assert copier(ecr).copy(images()).complete
+        result = copier(ecr).copy(images())
+
+        assert result.complete
+        assert (result.images_put, result.images_present) == (1, 1)
 
 
 def synthetic_layout(tmp_path, layer):
@@ -1218,6 +1221,7 @@ class TestRoundTwoRegressions:
         result = copier(ecr, log=lines.append).copy(images())
 
         assert result.verify.untagged == sorted([A, B])
+        assert (result.images_tagged, result.images_present) == (0, 2)
         assert any("without their content tag" in line for line in lines)
 
     def test_a_manifest_that_is_not_utf8_is_a_layout_error(self, ecr, stub):

@@ -3,7 +3,7 @@
 
 """Publish-related models."""
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,13 @@ class ImagePushResult(BaseModel):
     bytes_uploaded: int = Field(default=0, description="Bytes uploaded by this push")
     verified: int = Field(
         default=0, description="Images DescribeImages found by digest after the push"
+    )
+    untagged: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Digests present after the push without their sha256-<hex> content "
+            "tag, which a lifecycle rule expiring untagged images could remove"
+        ),
     )
     seconds: float = Field(default=0.0, description="Wall time of the push")
 

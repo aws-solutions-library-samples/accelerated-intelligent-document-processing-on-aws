@@ -1942,9 +1942,9 @@ The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateL
 - `region` (str, optional): AWS region. Falls back to the client's region.
 - `workers` (int, optional): Concurrent blob uploads. Default: 16, the point past which a measured copy got no faster.
 
-`images.json` is `{"schemaVersion": 1, "images": [...]}`, one record per image with a unique `key` and the manifest `digest` (`sha256:<64 hex>`); other fields are ignored, and the blob list is always read from the manifest itself.
+`images.json` is `{"schemaVersion": 1, "images": [...]}`, one record per image with a unique `key` and the manifest `digest` (`sha256:<64 hex>`). `mediaType` (which must agree with the manifest's own) and `stacks` (a list of strings) are checked when present, any other field is ignored, and the blob list is always read from the manifest itself.
 
-**Returns:** `ImagePushResult` with `repository_uri`, `images` (image key to `<repository>@sha256:...`), `images_put`, `images_tagged` (present but missing their tag), `images_present`, `blobs_total`, `blobs_uploaded`, `bytes_uploaded`, `verified` (images `DescribeImages` found by digest after the push) and `seconds`.
+**Returns:** `ImagePushResult` with `repository_uri`, `images` (image key to `<repository>@sha256:...`), `images_put`, `images_tagged` (present but missing their tag), `images_present`, `blobs_total`, `blobs_uploaded`, `bytes_uploaded`, `verified` (images `DescribeImages` found by digest after the push), `untagged` (digests still without their content tag, which an untagged-expiry lifecycle rule could remove; normally empty) and `seconds`.
 
 **Raises:**
 - `IDPConfigurationError`: The URI is invalid or in another Region, or the repository does not exist

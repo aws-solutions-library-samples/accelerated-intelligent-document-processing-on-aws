@@ -8451,6 +8451,12 @@ def publish(
                 f"{push.blobs_uploaded} of {push.blobs_total} blobs uploaded, "
                 f"{push.bytes_uploaded / 1e6:.1f} MB, {push.seconds:.0f} s)"
             )
+            if push.untagged:
+                console.print(
+                    f"[yellow]⚠ {len(push.untagged)} images have no content tag, "
+                    "so a lifecycle rule expiring untagged images could remove "
+                    "them[/yellow]"
+                )
 
         # Print deployment URLs
         console.print()

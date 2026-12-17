@@ -563,6 +563,7 @@ class PublishOperation:
             blobs_uploaded=result.blobs_uploaded,
             bytes_uploaded=result.bytes_uploaded,
             verified=result.verify.found if result.verify else 0,
+            untagged=list(result.verify.untagged) if result.verify else [],
             seconds=round(result.seconds, 2),
         )
 

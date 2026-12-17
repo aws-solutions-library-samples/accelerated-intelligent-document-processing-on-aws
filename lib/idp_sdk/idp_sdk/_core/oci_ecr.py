@@ -1024,7 +1024,8 @@ class Copier:
             if not token:
                 return found
 
-    def put_image(self, manifest: ImageManifest) -> None:
+    def put_image(self, manifest: ImageManifest) -> bool:
+        """Store one manifest; ``False`` when ECR says it already exists."""
         params: Dict[str, Any] = {
             "imageManifest": _manifest_text(manifest),
             "imageManifestMediaType": manifest.media_type,
@@ -1036,7 +1037,7 @@ class Copier:
             response = self._ecr("PutImage", **params)
         except AwsCallError as error:
             if error.code == "ImageAlreadyExistsException":
-                return
+                return False
             if error.code in (
                 "LayersNotFoundException",
                 "ReferencedImagesNotFoundException",
@@ -1062,6 +1063,7 @@ class Copier:
         got = response.get("image", {}).get("imageId", {}).get("imageDigest")
         if got != manifest.digest:
             raise DigestMismatchError(manifest.digest, got, "ECR PutImage")
+        return True
 
     def put_images(self, manifests: Dict[str, ImageManifest]) -> Tuple[int, int, int]:
         """PutImage what is missing; returns ``(put, tagged, present)``."""
@@ -1074,11 +1076,20 @@ class Copier:
                 retag.append(manifest)
             else:
                 present += 1
-        todo = new + retag
-        if todo:
-            with concurrent.futures.ThreadPoolExecutor(self.put_workers) as pool:
-                list(pool.map(self.put_image, todo))
-        return len(new), len(retag), present
+        # Count what ECR actually stored: a put it answers with "already exists"
+        # (another copier won the race) changed nothing, so it counts as present.
+        stored_new = stored_tag = 0
+        with concurrent.futures.ThreadPoolExecutor(self.put_workers) as pool:
+            for manifest, stored in zip(
+                new + retag, pool.map(self.put_image, new + retag)
+            ):
+                if not stored:
+                    present += 1
+                elif manifest in new:
+                    stored_new += 1
+                else:
+                    stored_tag += 1
+        return stored_new, stored_tag, present
 
     # -- step 5: verify -----------------------------------------------------------------
 
