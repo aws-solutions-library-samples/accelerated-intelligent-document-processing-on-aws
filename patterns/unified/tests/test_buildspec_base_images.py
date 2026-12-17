@@ -42,6 +42,10 @@ def _docker_calls(tmp_path: Path, variables: dict[str, str]) -> list[list[str]]:
     docker = tmp_path / "docker"
     docker.write_text(f'#!/bin/bash\nprintf "%s\\0" "$@" >> "{log}"\necho >> "{log}"\n')
     docker.chmod(0o755)
+    # bash, not sh: the block uses bash arrays. CodeBuild runs it with /bin/sh,
+    # which is bash on the project's image (amazonlinux2-x86_64-standard:5.0);
+    # on a dash-based image it would fail, which is the image's problem, not
+    # this call's.
     result = subprocess.run(
         ["bash", "-c", create],
         env={"PATH": f"{tmp_path}:/usr/bin:/bin", **variables},

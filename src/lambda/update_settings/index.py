@@ -40,7 +40,7 @@ def handler(event, context):
         try:
             updateSSMParameter(props)
         except Exception as e:
-            logger.error(e)
+            logger.exception("Failed to update the settings parameter")
             reason = f"Exception thrown: {e}"
             status = cfnresponse.FAILED              
     cfnresponse.send(event, context, status, responseData, reason=reason)

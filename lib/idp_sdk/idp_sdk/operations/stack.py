@@ -634,7 +634,10 @@ class StackOperation:
             manifest.get("retainedAddresses") or [], runner.state_list()
         )
         for addr in absent:
-            logger.info("Retained address not in state, skipped: %s", addr)
+            # Usually a resource the deployment's conditions did not create; a
+            # mistyped address in a plug-in's ModuleCall.retained reads the same,
+            # and then the bucket it meant is emptied and destroyed below.
+            logger.warning("Retained address not in state, skipped: %s", addr)
 
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:
