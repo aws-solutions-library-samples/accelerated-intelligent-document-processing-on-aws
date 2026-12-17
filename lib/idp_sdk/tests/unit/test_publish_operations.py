@@ -1320,6 +1320,7 @@ def test_publish_refuses_a_non_ascii_transformed_template_before_uploading_it(
     from unittest.mock import MagicMock
 
     def transformed(self, source_template, output_path=None, **kw):
+        assert output_path is not None, "publish always names the transform output"
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as handle:
             handle.write('Description: "a \\u2014 b"\nResources: {}\n')
