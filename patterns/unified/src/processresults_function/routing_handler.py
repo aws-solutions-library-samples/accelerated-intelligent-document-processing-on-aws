@@ -15,6 +15,16 @@ state machine puts in the execution output for the workflow tracker
 (``idp_common.run_plan.routing_rerun``). The routing record of a rerun holds the
 values the routing rule read, so it goes onto the document's tracking row, not
 into the answer: nothing in the answer is a value read from the document.
+
+**At a hook point.** An event with ``hook_stage`` evaluates the tables of that
+stage instead (``routing_step.decide_at_hook``). The pipeline-hooks dispatcher
+sends one for each table it runs among a point's Lambda hooks, with
+``table_id`` and ``hook_results`` (what the hooks before the table returned),
+and the state after the section map sends one for the ``post_extraction``
+tables, with the run's ``$.HookResults``. It answers
+``{decision, reason, rule_id, table_id, stage}``: ``continue``, or ``rerun`` with
+``rerun`` and ``document`` as above. A table that cannot be evaluated raises,
+which stops the document.
 """
 
 import json
@@ -26,7 +36,8 @@ from idp_common import utils
 from idp_common.config import get_config
 from idp_common.docs_service import create_document_service
 from idp_common.models import Document
-from idp_common.review_queues.routing_step import RERUN, decide
+from idp_common.review_queues.hook_results import HookResults
+from idp_common.review_queues.routing_step import RERUN, decide, decide_at_hook
 from idp_common.review_queues.store import create_review_store
 from idp_common.run_plan.routing_rerun import (
     OUTPUT_KEY,
@@ -96,6 +107,8 @@ def handler(event, context):
 
 
 def _handle(event, context):
+    if event.get("hook_stage"):
+        return _handle_at_hook(event, context)
     start_time = time.time()
     working_bucket = os.environ.get("WORKING_BUCKET")
     document = Document.load_document(event.get("document", {}), working_bucket, logger)
@@ -157,5 +170,68 @@ def _handle(event, context):
             else {},
         )
         response[OUTPUT_KEY] = request.model_dump(mode="json")
+    logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
+    return response
+
+
+def _handle_at_hook(event, context):
+    """Evaluate the tables of a hook stage. See the module docstring."""
+    start_time = time.time()
+    working_bucket = os.environ.get("WORKING_BUCKET")
+    document = Document.load_document(event.get("document", {}), working_bucket, logger)
+    config = get_config(
+        as_model=True,
+        version=getattr(document, "config_version", None),
+        revision=getattr(document, "config_revision", None),
+    )
+    execution_input = event.get("execution_input") or {}
+    execution_arn = event.get("execution_arn", "")
+    documents = create_document_service()
+    decision = decide_at_hook(
+        document,
+        config,
+        stage=event["hook_stage"],
+        table_id=event.get("table_id"),
+        mode=processing_mode(execution_input),
+        execution_arn=execution_arn,
+        run_plan=execution_input.get("runPlan"),
+        hook_results=HookResults.from_event(event.get("hook_results")),
+        store=_REVIEW_STORE,
+        document_service=documents,
+        output_bucket=document.output_bucket or os.environ.get("OUTPUT_BUCKET"),
+        rerun_check=_rerun_check(document),
+    )
+    response = {
+        "decision": decision.decision,
+        "reason": decision.reason,
+        "rule_id": decision.rule_id,
+        "table_id": decision.table_id,
+        "stage": decision.stage,
+    }
+    if decision.decision == RERUN:
+        # The run ends here: the document goes to the workflow tracker with this
+        # step's usage, as it does from the Review Routing step.
+        try:
+            document.metering = utils.merge_metering_data(
+                document.metering,
+                utils.calculate_lambda_metering(METERING_CONTEXT, context, start_time),
+            )
+        except Exception as e:
+            logger.warning(f"Failed to add Lambda metering for routing: {str(e)}")
+        request = request_for(
+            decision.start_at, decision.profile, execution_arn, decision.overrides
+        )
+        store_record(
+            documents,
+            document.input_key,
+            request.token,
+            decision.routed_by.model_dump(mode="json", exclude_none=True)
+            if decision.routed_by is not None
+            else {},
+        )
+        response[OUTPUT_KEY] = request.model_dump(mode="json")
+        response["document"] = document.serialize_document(
+            working_bucket, "routing", logger
+        )
     logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
     return response

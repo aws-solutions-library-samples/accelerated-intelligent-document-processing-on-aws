@@ -40,6 +40,7 @@ from idp_common.field_paths import FieldPathError, extract_path
 from idp_common.field_values import collect_missing_required_fields
 from idp_common.section_exclusion import is_section_excluded
 
+from .hook_results import HookResults
 from .models import ReviewResultEntry
 from .reasons import (
     count_confidence_reasons,
@@ -261,10 +262,13 @@ class InputReader:
         s3: Any = None,
         max_workers: int = MAX_WORKERS,
         review_result: Optional[ReviewResultEntry] = None,
+        hook_results: Optional[HookResults] = None,
     ):
         """``review_result`` is the review that just ended (accepted or rerouted),
         on the run after it; ``None`` otherwise, and ``review_result`` and
-        ``review_reason`` then read as nothing."""
+        ``review_reason`` then read as nothing. ``hook_results`` is what the hooks
+        before a table at a hook point returned; ``hook_result`` reads nothing
+        without it."""
         self.document = document
         self.config = config
         self.mode = mode
@@ -277,6 +281,7 @@ class InputReader:
         self._summary: Any = None
         self._summary_read = False
         self._review_result = review_result
+        self._hook_results = hook_results or HookResults()
 
     def _note_stale(self, reference: str) -> None:
         if reference not in self.stale:
@@ -529,6 +534,12 @@ class InputReader:
         if name == "review_reason":
             result = self._review_result
             return result.review_reason if result is not None else None
+        if name == "hook_result":
+            value, found = self._hook_results.value(condition.path)
+            if not found:
+                # The path, never the value: a hook's result can be personal data.
+                self._note_stale(f"hook_result:{condition.path}")
+            return value
         # Refused when the rules were saved. An input this code does not know
         # reads as nothing, so a test on it does not hold.
         self._note_stale(f"input:{name}")
@@ -583,6 +594,7 @@ def build_inputs(
     | ``failed_policy_rule_count`` | The rules whose verdict is ``fail``, of every policy or of the named one; 0 with no summary |
     | ``reviewed`` | Every processed section's result is confirmed by a reviewer; false with no such section |
     | ``processing_mode`` | ``pipeline`` or ``bda`` |
+    | ``hook_result`` | The value at the path in the result of the hook it names (``hook_results.HookResults``); ``None`` when that hook did not return one |
 
     A processed section is one that is not excluded. A list input with the
     ``count`` aggregate is the number of values.

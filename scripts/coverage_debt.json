@@ -323,6 +323,7 @@
         "idp_common/review_queues/draft_diff.py": 100.0,
         "idp_common/review_queues/exceptions.py": 90.91,
         "idp_common/review_queues/finalize.py": 27.16,
+        "idp_common/review_queues/hook_results.py": 100.0,
         "idp_common/review_queues/keys.py": 66.09,
         "idp_common/review_queues/legacy_skip.py": 98.85,
         "idp_common/review_queues/models.py": 97.36,

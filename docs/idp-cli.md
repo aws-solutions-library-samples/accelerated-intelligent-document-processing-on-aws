@@ -3419,24 +3419,35 @@ This uses the same mechanism as the Web UI configuration management system.
 
 ### `config-routing-export` and `config-routing-import`
 
-Convert a configuration's [review routing](./review-routing.md) table to DMN XML and
-back. Both work on local files: no stack is read and no AWS call is made.
+Convert one of a configuration's [routing](./review-routing.md) tables to DMN XML
+and back. Both work on local files: no stack is read and no AWS call is made.
 
 ```bash
-# Write the routing table of a configuration file as DMN (1.5 by default)
+# Write the Review Routing table of a configuration file as DMN (1.5 by default)
 idp-cli config-routing-export --config-file ./config.yaml --output routing.dmn
 idp-cli config-routing-export -f ./config.yaml -o routing.dmn --dmn-version 1.3
+
+# Write a table at a hook point, by its id
+idp-cli config-routing-export -f ./config.yaml -o after-ocr.dmn --table-id ocr-quality
 
 # Read a DMN file as a routing section, and upload it to a profile
 idp-cli config-routing-import --dmn-file routing.dmn --output routing.yaml
 idp-cli config-upload --stack-name my-stack \
     --config-file routing.yaml --config-profile claims
+
+# Replace one table and keep the profile's other tables
+idp-cli config-routing-import --dmn-file after-ocr.dmn \
+    --config-file ./config.yaml --output routing.yaml
 ```
 
-`config-routing-import` writes a configuration file that holds only the `routing`
-section (YAML, or JSON when the name ends in `.json`; `-` writes YAML to stdout).
-Uploading it replaces the profile's routing table. The queues the rules name are
-checked when the file is uploaded. A DMN file the importer cannot represent is
+`config-routing-export` writes the Review Routing step's table, or the table
+`--table-id` names. `config-routing-import` writes a configuration file that holds
+only the `routing` section (YAML, or JSON when the name ends in `.json`; `-` writes
+YAML to stdout). The table keeps the id in the file, or takes the one `--table-id`
+gives. Uploading the file replaces the profile's routing section. With
+`--config-file`, the section is that file's, with the imported table in place of the
+one with its id, so the profile keeps its other tables. The queues the rules name
+are checked when the file is uploaded. A DMN file the importer cannot represent is
 refused with the construct it stopped at; see
 [DMN XML export and import](./review-routing.md#dmn-xml-export-and-import).
 
