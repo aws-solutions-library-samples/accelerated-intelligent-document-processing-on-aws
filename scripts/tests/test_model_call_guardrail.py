@@ -1546,6 +1546,13 @@ _BINDING_PROBES = {
         _GUARD_HEAD + _PLAIN_CALL + "globals()['Guard'] = other\n" + _LITERAL_INSTALL,
         "unaccounted",
     ),
+    "install: the method variable is handed out": (
+        _GUARD_HEAD
+        + _PLAIN_CALL
+        + "def install(client):\n    method = getattr(client, 'converse', None)\n"
+        "    client.converse = Guard(method)\n    return method\n",
+        "unaccounted",
+    ),
     "install: except-as rebinds the method variable": (
         _GUARD_HEAD
         + _PLAIN_CALL
