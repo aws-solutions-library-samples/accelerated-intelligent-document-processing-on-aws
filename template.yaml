@@ -17980,10 +17980,10 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
               # WebUIBucket is encrypted with the deployment's key (#2626).
               # GenerateDataKey for each upload; Decrypt because the CLI's
-              # multipart upload of a large asset needs it.
+              # multipart upload of a large asset needs it. S3 never calls
+              # kms:Encrypt for an object, so it is not granted.
               - Effect: Allow
                 Action:
-                  - kms:Encrypt
                   - kms:GenerateDataKey
                   - kms:Decrypt
                 Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]

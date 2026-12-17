@@ -130,7 +130,7 @@ def cloudfront_statement(distribution_arn: str) -> dict[str, Any]:
     account = parts[4] if len(parts) > 4 else ""
     suffix = "amazonaws.com.cn" if partition == "aws-cn" else "amazonaws.com"
     return {
-        "Sid": "Allow CloudFront to read the IDP Web UI bucket",
+        "Sid": "Allow CloudFront to read the Web UI bucket",
         "Effect": "Allow",
         "Principal": {"Service": f"cloudfront.{suffix}"},
         "Action": "kms:Decrypt",
