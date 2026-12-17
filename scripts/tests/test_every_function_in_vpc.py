@@ -331,7 +331,9 @@ def _vpc_refs(template: str) -> set[str]:
 
 
 @pytest.mark.parametrize("logical_id,template", NESTED, ids=lambda v: str(v))
-def test_nested_stack_receives_the_vpc_placement(logical_id: str, template: str) -> None:
+def test_nested_stack_receives_the_vpc_placement(
+    logical_id: str, template: str
+) -> None:
     parent = vpc_egress.load_template(vpc_egress.PARENT_TEMPLATE)["Resources"]
     passed = (parent[logical_id].get("Properties") or {}).get("Parameters") or {}
     doc = vpc_egress.load_template(template)
@@ -366,7 +368,10 @@ def test_the_evaluators() -> None:
     assert _branches(node, {VPC_CONDITION: True}) == [
         {"SubnetIds": {"Ref": "S"}, "SecurityGroupIds": [{"Ref": "G"}]}
     ]
-    assert _resolve({"VpcConfig": node}, {VPC_CONDITION: False, "UsePrivateApi": False}) == {}
+    assert (
+        _resolve({"VpcConfig": node}, {VPC_CONDITION: False, "UsePrivateApi": False})
+        == {}
+    )
     doc = {
         "Conditions": {
             "A": {"Fn::And": [{"Condition": VPC_CONDITION}, {"Fn::Equals": [1, 1]}]},
@@ -384,6 +389,14 @@ def test_the_evaluators() -> None:
         },
     }
     off = _implied_off(doc, {VPC_CONDITION: False, "param:Flag": False})
-    assert off == {VPC_CONDITION: False, "param:Flag": False, "A": False, "B": False, "C": False}
-    assert _grants_eni({"ManagedPolicyArns": [f"arn:aws:iam::aws:policy/{VPC_ACCESS_POLICY}"]})
+    assert off == {
+        VPC_CONDITION: False,
+        "param:Flag": False,
+        "A": False,
+        "B": False,
+        "C": False,
+    }
+    assert _grants_eni(
+        {"ManagedPolicyArns": [f"arn:aws:iam::aws:policy/{VPC_ACCESS_POLICY}"]}
+    )
     assert not _grants_eni({"ManagedPolicyArns": []})
