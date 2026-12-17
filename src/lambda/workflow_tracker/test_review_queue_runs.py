@@ -205,6 +205,8 @@ def test_an_ordinary_run_takes_the_existing_path(index_module, stubs, handler_mo
         None,
         execution_arn=EXEC_ARN,
         input_data={"document": {"document_id": "claim.pdf"}},
+        # The output carries no request from a routing rule's run_from outcome.
+        rerun=False,
     )
     # The run is recorded as an ordinary run, with the stable stopDate timestamp.
     assert mocks.order.record_document_run.call_args == call(

@@ -3903,6 +3903,10 @@
     "message": "Retraité",
     "sourceHash": "b89204eeb0f00663"
   },
+  "documentHistory.event.rerunByRouting": {
+    "message": "Traité de nouveau par une règle d’acheminement",
+    "sourceHash": "ac5037433590c964"
+  },
   "documentHistory.event.reuploaded": {
     "message": "Téléversé de nouveau",
     "sourceHash": "4b95fc6e1fde0eeb"

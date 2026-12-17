@@ -50,14 +50,14 @@ from idp_common.config_scope import scope_allows
 from idp_common.document_versions import delete_current_output_objects
 from idp_common.dynamodb.service import (
     REVIEW_HISTORY_ATTRIBUTE,
-    REVIEW_RESULTS_ATTRIBUTE,
 )
 from idp_common.models import Document, Status, attributes_dropped_issue
 from idp_common.review_queues.exceptions import ReviewConflict
 from idp_common.review_queues.statuses import is_review_finished
 
-from .clearing import clear_for_start
+from .clearing import requeue_for_later_start
 from .eligibility import (
+    OTHER_PROFILE_BEGINNING_ONLY,
     OUTPUT_MISSING,
     Eligibility,
     EligibilityContext,
@@ -79,8 +79,22 @@ logger = logging.getLogger(__name__)
 PROFILE_NOT_FOUND = "PROFILE_NOT_FOUND"
 
 
-class _ProfileGone(Exception):
+class _PinRefused(Exception):
+    """One document's configuration cannot be decided: it is refused, the others run."""
+
+    code = ""
+
+
+class _ProfileGone(_PinRefused):
     """The profile a reprocess would keep a document on no longer exists."""
+
+    code = PROFILE_NOT_FOUND
+
+
+class _MappingDisagrees(_PinRefused):
+    """A prefix mapping assigns another profile than the one a later start names."""
+
+    code = OTHER_PROFILE_BEGINNING_ONLY
 
 
 __all__ = [
@@ -408,7 +422,7 @@ class ReprocessService:
         # here is for the request, and a part-applied routing policy is harder to
         # reason about than a refused request.
         pins: Dict[str, _Pins] = {}
-        gone: Dict[str, str] = {}
+        gone: Dict[str, _PinRefused] = {}
         for object_key, answer in checked:
             if isinstance(answer, Eligibility) and answer.ok:
                 try:
@@ -421,9 +435,9 @@ class ReprocessService:
                         allowed_versions,
                         chooses,
                     )
-                except _ProfileGone as refusal:
-                    # This document's own profile is gone; the others still run.
-                    gone[object_key] = str(refusal)
+                except _PinRefused as refusal:
+                    # This document's profile cannot be decided; the others run.
+                    gone[object_key] = refusal
 
         outcomes: List[ReprocessOutcome] = []
         for object_key, answer in checked:
@@ -431,14 +445,15 @@ class ReprocessService:
                 outcomes.append(answer)
                 continue
             if object_key in gone:
-                logger.warning("Not reprocessing %s: %s", object_key, gone[object_key])
+                refusal = gone[object_key]
+                logger.warning("Not reprocessing %s: %s", object_key, refusal)
                 outcomes.append(
                     ReprocessOutcome(
                         object_key=object_key,
                         status=REFUSED,
                         start_step=answer.start,
-                        reason=PROFILE_NOT_FOUND,
-                        message=gone[object_key],
+                        reason=refusal.code,
+                        message=str(refusal),
                     )
                 )
                 continue
@@ -601,12 +616,16 @@ class ReprocessService:
         One that names a profile that does not exist is refused the same way.
         One that names an existing profile, and one of a document with no
         recorded profile, are assigned a configuration the way a new upload is:
-        see ``_version_for_document``. A later start keeps the
-        document's own profile, which ``eligibility.check`` has enforced, at the
-        revision the caller named or else the profile's published revision.
-        Prefix mappings are not consulted for it: they assign a profile, and a
-        later start does not change the profile. A send-back and a restart keep
-        the pinned revision too.
+        see ``_version_for_document``. A later start that names no other
+        profile keeps the document's own, at the revision the caller named or
+        else the profile's published revision, and reads no mapping. A later
+        start under another profile (``eligibility.check`` has checked it has
+        the same processing mode and no preprocessing hook) is assigned like a
+        start from the beginning that names one, and is refused when a mapping
+        assigns a profile other than the one checked
+        (``OTHER_PROFILE_BEGINNING_ONLY``). It runs at the named revision, else
+        that profile's published revision. A send-back and a restart keep the
+        pinned revision.
         """
         document = answer.document
         if chooses and answer.start == BEGINNING:
@@ -649,6 +668,15 @@ class ReprocessService:
 
         profile = getattr(document, "config_version", None)
         revision = getattr(document, "config_revision", None)
+        if chooses and requested_version and requested_version != profile:
+            return self._other_profile_later(
+                call,
+                object_key,
+                requested_version,
+                requested_revision,
+                allowed_versions,
+                document,
+            )
         if chooses:
             # The revision the eligibility check judged the request against.
             if requested_revision is not None:
@@ -662,6 +690,45 @@ class ReprocessService:
             getattr(document, "config_source", None),
             getattr(document, "config_mapping_prefix", None),
         )
+
+    def _other_profile_later(
+        self,
+        call: _Call,
+        object_key: str,
+        requested_version: str,
+        requested_revision: Optional[int],
+        allowed_versions: Optional[Sequence[str]],
+        document: Any,
+    ) -> _Pins:
+        """The pins of a later start under another profile (see ``_pins_for``)."""
+        self._refuse_a_deleted_profile(call, object_key, requested_version, named=True)
+        version, revision, source, prefix = self._version_for_document(
+            requested_version,
+            requested_revision,
+            object_key,
+            allowed_versions,
+            mappings=call.mappings(),
+            manager=call.manager,
+            seam_cache=call.seams,
+            attributes=getattr(document, "attributes", None),
+            attribute_mappings=(
+                call.attribute_mappings()
+                if getattr(document, "attributes", None)
+                else []
+            ),
+        )
+        if version != requested_version:
+            # Eligibility checked the profile asked for; the mapping's was not.
+            raise _MappingDisagrees(
+                f"Cannot run {object_key!r} again from a later step under "
+                f"Configuration Profile {requested_version!r}: the configuration "
+                f"prefix mapping for {prefix!r} assigns it {version!r}. Start at "
+                f"the beginning, or name {version!r}."
+            )
+        if revision is None:
+            # The revision eligibility judged: the profile's published one.
+            revision = call.published_revision(requested_version)
+        return _Pins(version, revision, source, prefix)
 
     def _refuse_a_deleted_profile(
         self, call: _Call, object_key: str, profile: str, *, named: bool = False
@@ -1387,34 +1454,22 @@ class ReprocessService:
 
     def _start_later(self, document: Any, answer: Eligibility, pins: _Pins) -> Any:
         """Clear the outputs of the start step and later, and update the row."""
-        document.input_bucket = self._input_bucket
-        document.output_bucket = self._output_bucket
-        removed = clear_for_start(
+        return requeue_for_later_start(
             document,
             answer.start,
             sections=answer.sections,
+            document_service=self._documents,
             s3=self._s3,
+            input_bucket=self._input_bucket,
             output_bucket=self._output_bucket,
+            # The document's own profile, or the one a later start under another
+            # profile was assigned (``_pins_for``).
+            version=pins.version,
+            revision=pins.revision,
+            source=pins.source,
+            mapping_prefix=pins.mapping_prefix,
             before_delete=lambda uri: self._carry_edits(document.input_key, [uri]),
         )
-        document.status = Status.QUEUED
-        document.start_time = None
-        document.completion_time = None
-        document.workflow_execution_arn = None
-        document.config_revision = pins.revision
-        # A reprocess, a Send back included, starts a new processing: the review
-        # results of the last one are no longer the document's (#1980). The
-        # results themselves stay with their review items.
-        had_results = bool(document.review_results)
-        document.review_results = []
-        self._documents.update_document(document)
-        if had_results:
-            removed = [*removed, REVIEW_RESULTS_ATTRIBUTE]
-        if removed:
-            # `update_document` sets attributes and removes none, so what was
-            # cleared would stay on the row.
-            self._documents.remove_attributes(document.input_key, removed)
-        return document
 
     # ----- reporting ----------------------------------------------------------
 

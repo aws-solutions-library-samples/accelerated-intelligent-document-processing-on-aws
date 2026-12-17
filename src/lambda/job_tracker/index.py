@@ -85,18 +85,20 @@ def handler(event, context):
 
     # Map workflow status to file status. A SUCCEEDED run keeps a status the
     # state machine put on the output wrapper: HITL_IN_PROGRESS (phase 1 ended at
-    # a review hold; not terminal, so the job ZIP waits for the review) or
-    # REJECTED (terminal).
+    # a review hold; not terminal, so the job ZIP waits for the review), QUEUED
+    # (a routing rule runs the document again; not terminal either) or REJECTED
+    # (terminal).
     output = event["detail"].get("output")
     file_status = terminal_document_status(
         workflow_status, document_wrapper_status(output)
     )
 
-    if file_status == Status.HITL_IN_PROGRESS:
-        # Not terminal: record the hold so the job shows the file as under
-        # review, and leave the job open. finalize_job_file refuses a
-        # non-terminal status by design; the finalize execution that ends the
-        # review reaches this handler again with a terminal one.
+    if file_status in (Status.HITL_IN_PROGRESS, Status.QUEUED):
+        # Not terminal: record the hold or the queued run so the job shows the
+        # file's state, and leave the job open. finalize_job_file refuses a
+        # non-terminal status by design; the execution that ends the review, or
+        # the run the routing rule asked for, reaches this handler again with a
+        # terminal one.
         if not job_service.update_file_status(job_id, filename, file_status):
             return {"statusCode": 404, "body": "Job not found"}
         return {"statusCode": 200, "body": "Job still processing"}

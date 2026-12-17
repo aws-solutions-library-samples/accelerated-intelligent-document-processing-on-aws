@@ -412,3 +412,73 @@ class TestTheQueueLookup:
         assert lookup("paused") == ("paused", "Paused", False)
         assert lookup("default") == ("default", "Default", True)
         assert lookup("never-created") is None
+
+
+def _run_from_routing(profile):
+    return {
+        "tables": [
+            {
+                "rules": [
+                    {
+                        "id": "rerun",
+                        "actions": [
+                            {
+                                "type": "run_from",
+                                "start_at": "extraction",
+                                "profile": profile,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+
+
+class TestARunFromAction:
+    """The profile a run_from action names is checked for the caller who saves it."""
+
+    @pytest.fixture
+    def target(self, stack):
+        stack.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(), version="careful")
+        return stack
+
+    def test_an_admin_saves_one_naming_an_existing_profile(self, target):
+        result = _save({"routing": _run_from_routing("careful")}, "Admin")
+
+        assert result["success"] is True
+        (rule,) = _stored_routing(target).tables[0].rules
+        assert rule.actions[0].profile == "careful"
+
+    def test_a_profile_that_does_not_exist_is_a_validation_error(self, target):
+        result = _save({"routing": _run_from_routing("gone")}, "Admin")
+
+        assert result["success"] is False
+        assert result["error"]["type"] == "ValidationError"
+        assert (
+            "'gone' does not exist, or you cannot use it" in result["error"]["message"]
+        )
+
+    def test_the_callers_scope_is_what_the_profile_is_checked_against(
+        self, target, monkeypatch
+    ):
+        """A scoped caller learns nothing about a profile outside the scope; inside
+        it, the Admin-only rule for routing still applies."""
+        monkeypatch.setattr(
+            index, "_get_user_allowed_config_versions", lambda email, sub="": [PROFILE]
+        )
+
+        outside = _save({"routing": _run_from_routing("careful")}, "Author")
+
+        assert outside["success"] is False
+        assert outside["error"]["type"] == "ValidationError"
+        assert "you cannot use it" in outside["error"]["message"]
+
+        monkeypatch.setattr(
+            index,
+            "_get_user_allowed_config_versions",
+            lambda email, sub="": [PROFILE, "careful"],
+        )
+        with pytest.raises(PermissionError, match="only Admins"):
+            _save({"routing": _run_from_routing("careful")}, "Author")
+        assert _stored_routing(target) == RoutingConfig()

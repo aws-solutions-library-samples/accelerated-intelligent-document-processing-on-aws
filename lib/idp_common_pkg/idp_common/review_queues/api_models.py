@@ -123,13 +123,18 @@ class RoutingTestResult(_View):
     The result of an evaluation that places nothing.
     """
 
-    #: ``hold`` when the outcome is a queue, ``continue`` when it is no review.
+    #: ``hold`` when the outcome is a queue, ``continue`` when it is no review,
+    #: ``rerun`` when it runs the document again under another profile.
     decision: str
     #: The rule that matched; ``None`` when the table's default outcome applied.
     matched_rule_id: Optional[str] = None
     rule_label: Optional[str] = None
-    #: ``queue`` or ``no_review``.
+    #: ``queue``, ``no_review`` or ``run_from``.
     outcome_kind: str
+    #: For a ``run_from`` outcome: the step and the profile the document would
+    #: run again from and under.
+    start_at: Optional[str] = None
+    profile: Optional[str] = None
     #: The queue the outcome names.
     outcome_queue: Optional[str] = None
     #: The queue a run would place the document in: the outcome's queue, or the
