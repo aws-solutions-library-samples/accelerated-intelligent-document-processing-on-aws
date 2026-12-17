@@ -108,14 +108,14 @@ global_settings:
     - rule_id: 'GHSA-4r6h-8v6p-xvw6'
       path: 'src/ui/**'
       reason: >-
-        SheetJS prototype pollution, affected range "< 0.19.3". src/ui pins 0.20.2
-        from cdn.sheetjs.com. The advisory has no `fixed` event because npm's xlsx
+        SheetJS prototype pollution, affected range "< 0.19.3". src/ui pins 0.20.2,
+        the cdn.sheetjs.com build vendored as src/ui/vendor/xlsx-0.20.2.tgz. The advisory has no `fixed` event because npm's xlsx
         is abandoned, so every version matches its open-ended range.
     - rule_id: 'GHSA-5pgg-2g8v-p4x9'
       path: 'src/ui/**'
       reason: >-
-        SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2 from
-        cdn.sheetjs.com — the version the advisory names as the fix. Same
+        SheetJS ReDoS, affected range "< 0.20.2". src/ui pins exactly 0.20.2, the
+        cdn.sheetjs.com build vendored in src/ui/vendor/ — the version the advisory names as the fix. Same
         open-ended-range artifact as GHSA-4r6h-8v6p-xvw6.
     # The entries below twin allowlist entries marked "unmapped": GitHub has not
     # yet tied these advisories to a package, so a scanner matching by package
