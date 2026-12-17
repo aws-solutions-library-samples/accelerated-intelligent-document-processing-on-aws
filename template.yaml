@@ -17978,6 +17978,14 @@ Resources:
                   - s3:DeleteObject
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
+              # The post-build sync lists assets/ to find the hashed assets the
+              # new build no longer has; it lists nothing else.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}"
+                Condition:
+                  StringLike:
+                    "s3:prefix": "assets/*"
               # WebUIBucket is encrypted with the deployment's key (#2626).
               # GenerateDataKey for each upload; Decrypt because the CLI's
               # multipart upload of a large asset needs it. S3 never calls
@@ -18090,6 +18098,14 @@ Resources:
                 - echo Copying Web UI
                 - find build -ls
                 - aws s3 cp --recursive build s3://${WEBAPP_BUCKET}/
+                # Remove hashed assets the new build no longer has. Their names
+                # change with their content, so the copy above never overwrites
+                # them, and on a stack upgraded from a release whose bucket used
+                # SSE-S3 they would otherwise stay SSE-S3. Only assets/ is
+                # touched: features/ holds the extensions' bundles. The bucket
+                # is versioned, so a removed asset stays restorable until its
+                # noncurrent version expires.
+                - aws s3 sync build/assets/ s3://${WEBAPP_BUCKET}/assets/ --delete --size-only
                 - |
                   if [ "$WEB_UI_HOSTING" = "CloudFront" ]; then
                     echo "Invalidating CloudFront Distribution"

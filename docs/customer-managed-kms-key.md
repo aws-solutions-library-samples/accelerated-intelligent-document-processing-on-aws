@@ -253,9 +253,15 @@ Updating an existing stack to a release that encrypts the web UI bucket and the
 remaining log groups with the deployment's key changes them in place; no resource
 is replaced and no data is re-encrypted.
 
-- The web UI bucket's default encryption changes to SSE-KMS. Objects already in it
-  keep S3-managed encryption, which stays readable, until the next UI build
-  overwrites them; the update runs that build.
+- The web UI bucket's default encryption changes to SSE-KMS. The update runs a UI
+  build, which overwrites the objects whose names it reuses, such as `index.html`,
+  with SSE-KMS copies. The earlier build's hashed assets under `assets/` (for
+  example `assets/index-<hash>.js`) have names the new build does not reuse, so the
+  build removes them once its own assets are copied. The bucket is versioned, so
+  their SSE-S3 bytes remain as noncurrent versions until the bucket's lifecycle
+  rule expires them, 30 days after the update; delete those versions sooner if
+  you need every stored object under the key. Extension bundles under `features/`
+  are left as they are, and an extension's next update rewrites its own.
 - Functions that used Lambda's automatically created
   `/aws/lambda/<function name>` log group now log to a log group the stack creates,
   with the key and the stack's `LogRetentionDays`. Their earlier
