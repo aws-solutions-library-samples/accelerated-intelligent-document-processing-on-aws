@@ -405,7 +405,7 @@ runs it as its own job, `images_smoke`: on GitHub on the runner's Docker, on Git
 with a docker-in-docker service. Without a Docker daemon it prints `SKIPPED` and exits
 0, except where `IMAGES_SMOKE_REQUIRE_DOCKER=1` is set, as both CIs do, so a job that
 cannot reach Docker fails rather than passing having checked nothing. The engine's
-logic beyond these four properties (build options, digests by content, cache keys,
+logic beyond these properties (build options, digests by content, cache keys,
 mirror settings reaching `uv` and `npm`) is unit-tested against stand-in tools in
 `lib/idp_sdk/tests/unit/test_images_*.py` and `test_publish_image_stage.py`.
 

@@ -64,13 +64,12 @@ One image is pulled from Docker Hub by default, the BuildKit daemon of the
 Public (`public.ecr.aws`). Where Docker Hub is unreachable or rate-limited, as on many CI
 runners, set `BUILDKIT_IMAGE` (or a `docker.io=` registry mirror) to a copy you
 host. The builder keeps the image it was created from, so remove it
-(`docker buildx rm idp-publish`) after changing this setting. The same applies to a
-builder created before the first publish: `make setup` creates `idp-publish` from
-`BUILDKIT_IMAGE` when that is set and otherwise from Docker's default BuildKit
-image, not from the pin, and a publish uses an existing builder as it is. The
-BuildKit version of the builder is part of every image cache key, so a different
-BuildKit never reuses an image another built, but it can produce different digests;
-remove the builder for the pinned one.
+(`docker buildx rm idp-publish`) after changing this setting. `make setup` and the
+publish both create `idp-publish` from `BUILDKIT_IMAGE` when it is set and from the
+pin otherwise, and both use an existing builder as it is. The BuildKit version of
+the builder is part of every image cache key, so a different BuildKit never reuses
+an image another built, but it can produce different digests; remove an older
+builder to get the pinned one.
 
 A copy that keeps the digest can be made with `docker buildx imagetools create --tag
 <your registry>/buildkit:v0.35.2 docker.io/moby/buildkit:v0.35.2@sha256:<pinned digest>`
@@ -86,6 +85,10 @@ setting is read from:
   `BuildKitImage` parameter, exported to its CodeBuild project as `BUILDKIT_IMAGE`.
 
 Left unset, each is empty and the pin applies.
+
+The first-party wheels (`lib/*`) are built with the build backend pinned, with
+hashes, in `images/build-constraints.txt` (setuptools, wheel and packaging). A
+private Python index must serve those exact files.
 
 A requirements file of a Lambda function may list requirements only: an index option
 (`--index-url`, `--extra-index-url`), an include (`-r`, `-c`) or an editable install

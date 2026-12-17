@@ -555,6 +555,34 @@ def test_a_tree_an_enclosing_repository_ignores_is_read_without_git(tmp_path):
     assert not python_build.ignored_by_git(plain)
 
 
+def test_a_first_party_name_the_resolver_pins_from_an_index_fails_the_build(
+    tools, source, tmp_path
+):
+    """The engine passes every lib/ name, so a pin nobody named is still caught."""
+    (source / "functions" / "b" / "requirements.txt").write_text("pulls-first-party\n")
+    with pytest.raises(
+        BuildError, match=r"resolved from the package index.*idp-common"
+    ):
+        _build(source, tmp_path, "one", specs=[SPECS[1]])
+
+
+def test_a_changed_build_backend_pin_rebuilds_the_wheel(tools, source, tmp_path):
+    _build(source, tmp_path, "one", specs=[SPECS[0]])
+    constraints = source / "images" / "build-constraints.txt"
+    constraints.write_text(constraints.read_text() + "# changed\n")
+    _build(source, tmp_path, "one", specs=[SPECS[0]])
+    assert len(tools("uv", ["build"])) == 2
+
+
+def test_outside_git_build_output_is_not_source(tmp_path):
+    (tmp_path / "pkg" / "build" / "lib").mkdir(parents=True)
+    (tmp_path / "pkg" / "build" / "lib" / "stale.py").write_text("")
+    (tmp_path / "pkg" / "x.egg-info").mkdir()
+    (tmp_path / "pkg" / "x.egg-info" / "PKG-INFO").write_text("")
+    (tmp_path / "pkg" / "mod.py").write_text("")
+    assert python_build.source_files(tmp_path / "pkg") == ["mod.py"]
+
+
 def test_a_failed_build_names_the_image(tools, source, tmp_path, monkeypatch):
     monkeypatch.setenv("IMAGES_STUB_FAIL_BUILD", "1")
     with pytest.raises(BuildError, match=r"building image \S+ \(docker buildx build\)"):

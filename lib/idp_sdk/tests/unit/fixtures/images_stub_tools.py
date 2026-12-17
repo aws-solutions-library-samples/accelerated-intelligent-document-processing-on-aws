@@ -253,6 +253,10 @@ def uv(argv):
                 pin = "pydantic==1.0 \\"
                 if pin not in lines:
                     lines += [pin, "    --hash=sha256:" + "1" * 64]
+            elif line.strip() == "pulls-first-party":
+                # A dependency whose own requirements name a first-party package by
+                # bare name, as idp_sdk's wheel names idp_common: an index answers.
+                lines += ["idp-common==0.1.0 \\", "    --hash=sha256:" + "2" * 64]
             elif line.strip():
                 name = _dist_name(line)
                 lines += [

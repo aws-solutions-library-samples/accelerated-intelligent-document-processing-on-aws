@@ -553,8 +553,34 @@ def source_files(root: Path) -> list[str]:
     except (OSError, subprocess.CalledProcessError):
         pass
     return sorted(
-        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_file() and not _build_output(p.relative_to(root).parts[:-1])
     )
+
+
+#: Directories never read outside git: build output and environments, which a
+#: checkout's ignore rules would otherwise have kept out.
+_NOT_SOURCE_DIRS = frozenset(
+    {
+        ".git",
+        ".venv",
+        "venv",
+        "build",
+        "dist",
+        "node_modules",
+        "__pycache__",
+        ".aws-sam",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+    }
+)
+
+
+def _build_output(parts: tuple[str, ...]) -> bool:
+    return any(p in _NOT_SOURCE_DIRS or p.endswith(".egg-info") for p in parts)
 
 
 def ignored_by_git(path: Path) -> bool:

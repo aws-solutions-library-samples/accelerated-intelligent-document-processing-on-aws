@@ -87,6 +87,28 @@ def test_a_source_archive_without_git_reads_the_same_templates(checkout):
     assert specs_from_inventory(checkout) == with_git
 
 
+def test_a_tree_an_enclosing_repository_ignores_reads_its_feature_templates(tmp_path):
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    (outer / ".gitignore").write_text("export/\n")
+    tree = outer / "export"
+    shutil.copytree(REPO_ROOT / "scripts", tree / "scripts", ignore=shutil.ignore_patterns("tests"))
+    core = tree / "lib" / "idp_sdk" / "idp_sdk" / "_core"
+    core.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py", core)
+    (tree / "template.yaml").write_text("Resources: {}\n")
+    feature = tree / "feature-platform" / "thing"
+    (feature / "src").mkdir(parents=True)
+    (feature / "template.yaml").write_text(
+        "Resources:\n  Fn:\n    Type: AWS::Serverless::Function\n    Metadata:\n"
+        "      IdpImage: {source: feature-platform/thing/src, recipe: python}\n"
+        "    Properties:\n      PackageType: Image\n"
+        '      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:fn>"\n'
+    )
+    assert [s.key for s in specs_from_inventory(tree)] == ["thing/fn"]
+
+
 def test_specs_come_from_the_digest_form_images_of_the_checkout(checkout):
     specs = {s.key: s for s in specs_from_inventory(checkout)}
 
