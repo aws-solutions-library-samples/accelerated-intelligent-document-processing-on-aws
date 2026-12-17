@@ -747,6 +747,7 @@
         "idp_sdk/_core/load_test.py": 100.0,
         "idp_sdk/_core/manifest_parser.py": 98.88,
         "idp_sdk/_core/naming.py": 100.0,
+        "idp_sdk/_core/oci_ecr.py": 92.85,
         "idp_sdk/_core/progress_monitor.py": 100.0,
         "idp_sdk/_core/publish.py": 99.51,
         "idp_sdk/_core/region.py": 100.0,

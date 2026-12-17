@@ -8344,6 +8344,18 @@ def multi_discover(
         "upload it beside the templates"
     ),
 )
+@click.option(
+    "--ecr-repository",
+    default=None,
+    metavar="URI",
+    help=(
+        "Not available in this version: refused before anything is built, because "
+        "publish does not yet build container images. Once it does, pushes every "
+        "image the publish built to this ECR repository "
+        "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), "
+        "byte-preserving, skipping blobs already there"
+    ),
+)
 def publish(
     source_dir: str,
     bucket_basename: Optional[str],
@@ -8358,6 +8370,7 @@ def publish(
     verbose: bool,
     lint: bool,
     terraform: bool,
+    ecr_repository: Optional[str],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
@@ -8388,6 +8401,10 @@ def publish(
 
       # Also publish the Terraform module
       idp-cli publish --source-dir . --region us-east-1 --terraform
+
+      # Also push the images to your own ECR repository
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --ecr-repository 123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images
     """
     try:
         client = IDPClient(region=region)
@@ -8405,11 +8422,41 @@ def publish(
             verbose=verbose,
             lint=lint,
             terraform=terraform,
+            ecr_repository=ecr_repository,
         )
 
         if not result.success:
+            push_failed = (result.error or "").startswith("Pushing images to")
+            if push_failed and result.template_url:
+                # Only the image push failed; everything else was published.
+                console.print()
+                client.publish.print_deployment_urls(
+                    template_url=result.template_url,
+                    region=region,
+                    headless_template_url=result.headless_template_url,
+                    govcloud_template_url=result.govcloud_template_url,
+                    terraform_module_url=result.terraform_module_url,
+                    terraform_pointer_url=result.terraform_pointer_url,
+                    terraform_variant_modules=result.terraform_variant_modules,
+                )
             console.print(f"[red]✗ Publish failed: {result.error}[/red]")
             sys.exit(1)
+
+        if result.image_push:
+            push = result.image_push
+            console.print(
+                f"[green]✓ {push.verified} images verified in "
+                f"{push.repository_uri}[/green] ({push.images_put} new, "
+                f"{push.images_present + push.images_tagged} already present; "
+                f"{push.blobs_uploaded} of {push.blobs_total} blobs uploaded, "
+                f"{push.bytes_uploaded / 1e6:.1f} MB, {push.seconds:.0f} s)"
+            )
+            if push.untagged:
+                console.print(
+                    f"[yellow]⚠ {len(push.untagged)} images have no content tag, "
+                    "so a lifecycle rule expiring untagged images could remove "
+                    "them[/yellow]"
+                )
 
         # Print deployment URLs
         console.print()
