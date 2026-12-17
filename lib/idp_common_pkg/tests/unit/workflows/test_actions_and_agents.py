@@ -955,6 +955,51 @@ def test_a_stack_without_a_model_refers():
         run_agent_step(runner, {"caseId": "c"}, "draft", {}, {})
 
 
+@pytest.fixture
+def hook_only_profile(monkeypatch):
+    """Whether the active profile reads as hook-only, and which table was read."""
+    from idp_common.config import hook_only
+
+    hook_only.reset_cache()
+    state: dict[str, Any] = {"on": True, "tables": []}
+
+    def active(config_table_name=None):
+        state["tables"].append(config_table_name)
+        return state["on"]
+
+    monkeypatch.setattr(hook_only, "active_profile_requires_lambda_hook", active)
+    yield state
+    hook_only.reset_cache()
+
+
+def test_a_hook_only_profile_refers_the_case_before_bedrock(world, hook_only_profile):
+    # #2611: the step's model call cannot go through a LambdaHook.
+    from idp_common.config.hook_only import refusal_message
+
+    world["runner"].agents.config_table_name = "config-table"
+    _approve(world)
+    case_id = _start(world)
+    world["bedrock"].answers = [{"text": "Dear clinic."}]
+    result = world["runner"].run(_agent_event(case_id))
+    assert result["status"] == "refer"
+    assert result["reason"] == refusal_message("workflow_agent_steps")
+    assert world["bedrock"].calls == []
+    assert hook_only_profile["tables"] == ["config-table"]
+    assert "agent_output" not in [
+        e["type"] for e in world["runner"].cases.events(case_id)
+    ]
+
+
+def test_with_the_setting_off_the_agent_step_reaches_bedrock(world, hook_only_profile):
+    hook_only_profile["on"] = False
+    _approve(world)
+    case_id = _start(world)
+    world["bedrock"].answers = [{"text": "Dear clinic."}]
+    result = world["runner"].run(_agent_event(case_id))
+    assert result == {"status": "ok", "output": {"text": "Dear clinic."}}
+    assert len(world["bedrock"].calls) == 1
+
+
 def test_render_places_values_and_keeps_the_rest():
     text, rest = render(
         "To {{ a.b }}, about {{a.c}}: {{ unknown }}", {"a.b": "X", "a.c": [1], "d": 2}

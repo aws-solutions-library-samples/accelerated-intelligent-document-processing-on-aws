@@ -9779,6 +9779,78 @@
     "defaultMessage": "Who uses it",
     "description": "Sub-heading in a Home info panel, above the list of roles that use the page."
   },
+  "hookOnly.feature.agentCompanionChat": {
+    "defaultMessage": "The agent chat is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the agents have no hook path.",
+    "description": "Shown on the Agent Companion Chat and Agent Analysis pages in place of the question box, and as the reason a setting of the agent chat is disabled. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.errorAnalyzer": {
+    "defaultMessage": "Troubleshoot is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the error analyzer has no hook path.",
+    "description": "Reason on the disabled Troubleshoot button of a document, which runs the error analyzer agent, and on its model setting. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.generic": {
+    "defaultMessage": "This feature is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and this feature has no hook path.",
+    "description": "Why a feature is not offered, for a feature with no message of its own. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.knowledgeBaseQuery": {
+    "defaultMessage": "Knowledge base queries are turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the knowledge base has no hook path.",
+    "description": "Shown on the Knowledge Base page in place of the question box. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.multiDocumentDiscovery": {
+    "defaultMessage": "Multi-document discovery is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and multi-document discovery has no hook path.",
+    "description": "Shown on the Multiple Documents tab of the Discovery page in place of the upload form, and as the reason its model settings are disabled. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.quickStart": {
+    "defaultMessage": "Quick Start is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and Quick Start has no hook path.",
+    "description": "Why Quick Start is not offered. A hook-only configuration profile sends every model call to a custom Lambda function (the LambdaHook); keep LambdaHook as it is."
+  },
+  "hookOnly.feature.workflowAgentSteps": {
+    "defaultMessage": "Workflow agent steps are turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and an agent step has no hook path.",
+    "description": "Why the agent steps of a workflow do not run. Keep LambdaHook as it is."
+  },
+  "hookOnly.field.enterLambdaHook": {
+    "defaultMessage": "Hook-only profile: enter LambdaHook and set its hook ARN.",
+    "description": "Under a free-text model setting (the embeddings model) on the Configuration page when the profile is hook-only. Keep LambdaHook and ARN as they are."
+  },
+  "hookOnly.field.lambdaHookOnly": {
+    "defaultMessage": "Hook-only profile: LambdaHook is the only model offered. Set its hook ARN below.",
+    "description": "Under a model setting on the Configuration page when the profile is hook-only, so the picker offers only LambdaHook (a custom Lambda function). Keep LambdaHook and ARN as they are."
+  },
+  "hookOnly.field.schemaOverride": {
+    "defaultMessage": "Hook-only profile: an override can only be LambdaHook, or empty to use the global setting.",
+    "description": "Under the model override pickers of a document class in the schema editor, when the profile is hook-only (every model call goes through a LambdaHook). Keep LambdaHook as it is."
+  },
+  "hookOnly.field.valueNotAllowed": {
+    "defaultMessage": "{value} is not allowed in a hook-only profile, and a save is refused: choose LambdaHook.",
+    "description": "Warning under a model setting on the Configuration page when the profile is hook-only and the setting still names another model. {value} is that model id, as stored. Keep LambdaHook as it is."
+  },
+  "hookOnly.option.bdaOcrBackend": {
+    "defaultMessage": "Bedrock Data Automation is not offered in a hook-only profile: it runs its own models on the document, which cannot go through a LambdaHook.",
+    "description": "Under the OCR backend picker on the Configuration page, when the profile is hook-only, so the Bedrock Data Automation choice is not offered. Keep the product name and LambdaHook as they are."
+  },
+  "hookOnly.option.blueprintMode": {
+    "defaultMessage": "Blueprint mode cannot be on in a hook-only profile: the managed service calls its own models, which cannot go through a LambdaHook.",
+    "description": "Under the Blueprint mode toggle on the Configuration page, when the profile is hook-only. Keep LambdaHook as it is."
+  },
+  "hookOnly.option.generic": {
+    "defaultMessage": "Some choices are not offered in a hook-only profile, because their model calls cannot go through a LambdaHook.",
+    "description": "Under a setting on the Configuration page when the profile is hook-only, for an option with no message of its own. Keep LambdaHook as it is."
+  },
+  "hookOnly.setting.agentCompanionChat": {
+    "defaultMessage": "Not used in a hook-only profile: the agent chat is turned off while a hook-only profile is active.",
+    "description": "Under a disabled model setting of the agent chat on the Configuration page, when the profile being edited is hook-only (every model call goes through a LambdaHook)."
+  },
+  "hookOnly.setting.errorAnalyzer": {
+    "defaultMessage": "Not used in a hook-only profile: Troubleshoot (the error analyzer) is turned off while a hook-only profile is active.",
+    "description": "Under the disabled model setting of the error analyzer agent on the Configuration page, when the profile being edited is hook-only. Troubleshoot is the name of the button on a document."
+  },
+  "hookOnly.setting.generic": {
+    "defaultMessage": "Not used in a hook-only profile: the feature this setting belongs to is turned off while a hook-only profile is active.",
+    "description": "Under a disabled setting on the Configuration page, when the profile being edited is hook-only, for a feature with no message of its own."
+  },
+  "hookOnly.setting.multiDocumentDiscovery": {
+    "defaultMessage": "Not used in a hook-only profile: multi-document discovery is turned off while a hook-only profile is active.",
+    "description": "Under a disabled model setting of multi-document discovery on the Configuration page, when the profile being edited is hook-only."
+  },
   "i18n.switcher.ariaLabel": {
     "defaultMessage": "Language, currently {language}",
     "description": "Screen-reader label of the language menu button. {language} is the current language by its own name, e.g. \"English\"."

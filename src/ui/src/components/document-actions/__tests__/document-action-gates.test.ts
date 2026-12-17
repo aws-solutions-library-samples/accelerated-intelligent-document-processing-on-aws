@@ -82,6 +82,7 @@ interface Situation {
   configLoading?: boolean;
   baselineRequestInFlight?: boolean;
   defaultQueueEnabled?: boolean | null;
+  activeProfileHookOnly?: boolean;
   roles?: ActionRoles;
 }
 
@@ -300,5 +301,25 @@ describe('Use As Evaluation Baseline on a Test Studio run document', () => {
     const gates = gatesFor({ doc: { isTestRunDocument: true } });
     for (const action of ['reprocess', 'delete', 'download', 'evaluation'] as DocumentActionId[])
       expect(gates[action].shown, action).toBe(true);
+  });
+});
+
+describe('Troubleshoot while the active configuration profile is hook-only', () => {
+  const HOOK_ONLY_REASON =
+    'Troubleshoot is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the error analyzer has no hook path.';
+
+  it('is disabled with the reason, as the error analyzer has no hook path', () => {
+    const gate = gatesFor({ activeProfileHookOnly: true }).troubleshoot;
+    expect(gate.shown).toBe(true);
+    expect(gate.disabledReason).toBe(HOOK_ONLY_REASON);
+  });
+
+  it('is enabled otherwise, and the other actions do not change', () => {
+    expect(reason('troubleshoot')).toBeUndefined();
+    expect(reason('troubleshoot', { activeProfileHookOnly: false })).toBeUndefined();
+    const on = gatesFor({ activeProfileHookOnly: true });
+    const off = gatesFor();
+    for (const action of ['reprocess', 'reextract', 'summary', 'download'] as DocumentActionId[])
+      expect(on[action], action).toEqual(off[action]);
   });
 });

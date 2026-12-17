@@ -119,6 +119,10 @@ _DYNAMODB_METADATA_FIELDS = {
     "Managed",
     "LatestRevision",
     "PublishedRevision",
+    # Whether the profile is hook-only (model_routing.require_lambda_hook), copied
+    # from the configuration on every write so the profile list can show it
+    # without decompressing every profile.
+    "RequireLambdaHook",
 }
 
 # Head-item attributes that are maintained by targeted update_item calls rather
@@ -2151,7 +2155,7 @@ class ConfigurationManager:
             List of profile info dicts with versionName, isActive, createdAt,
             updatedAt, description, bdaProjectArn, bdaSyncStatus,
             bdaLastSyncedAt, managed, adminOnlyWrite, latestRevision,
-            publishedRevision. ``adminOnlyWrite`` is True when only an Admin may
+            publishedRevision, requireLambdaHook. ``adminOnlyWrite`` is True when only an Admin may
             write the profile, by the rule `profile_write_refusal` applies.
         """
         try:
@@ -2163,7 +2167,7 @@ class ConfigurationManager:
                 "ExpressionAttributeValues": {
                     ":config_prefix": f"{CONFIG_TYPE_CONFIG}#"
                 },
-                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision",
+                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision, RequireLambdaHook",
             }
 
             versions = []
@@ -2215,6 +2219,10 @@ class ConfigurationManager:
                                 "publishedRevision": int(published)
                                 if published is not None
                                 else None,
+                                # Written by every save since hook-only profiles
+                                # exist; an older head has none and is not one.
+                                "requireLambdaHook": item.get("RequireLambdaHook")
+                                is True,
                             }
                         )
 
@@ -2834,6 +2842,7 @@ class ConfigurationManager:
             # Frontend sends the complete config to become the new default
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
+            self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
             self._collect_model_region_warnings(config, config_dict, warnings)
@@ -2881,6 +2890,7 @@ class ConfigurationManager:
                 # Validate
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
+                self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
                 )
@@ -2908,6 +2918,7 @@ class ConfigurationManager:
                 # No default available, try to save as-is
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
+                self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
                 )
@@ -2970,6 +2981,7 @@ class ConfigurationManager:
         # Validate and save the full config
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
+        self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
@@ -3029,6 +3041,32 @@ class ConfigurationManager:
         reject_inert_gating_hooks(
             config.model_dump(mode="python"), delta, log=logger
         )
+
+    @staticmethod
+    def _reject_hook_only_violations(config: IDPConfig) -> None:
+        """Refuse a hook-only profile that selects a model call with no hook path.
+
+        Runs only when the profile about to be stored sets
+        ``model_routing.require_lambda_hook``; otherwise nothing is checked. The
+        whole merged profile is checked, not only what this write changed, because
+        the setting is a promise about every call the profile makes: turning it on
+        over a profile that still names Bedrock models must name each of them.
+        See ``idp_common.config.hook_only``.
+
+        Like the other cross-field rules this is the WRITE boundary only, not an
+        ``IDPConfig`` validator, so a stored profile always loads. Reset to default
+        and ``restore_revision`` do not run it: both copy a body that was checked
+        when it was saved, and both are how an Admin gets out of a bad profile.
+
+        Raises:
+            ConfigurationValidationError: naming every offending setting.
+        """
+        from .hook_only import HookOnlyProfileError, reject_hook_only_violations
+
+        try:
+            reject_hook_only_violations(config)
+        except HookOnlyProfileError as e:
+            raise ConfigurationValidationError(str(e)) from e
 
     @staticmethod
     def _validate_routing(
@@ -3335,6 +3373,9 @@ class ConfigurationManager:
         # Add full config format marker for Config type versions
         if record.configuration_type == CONFIG_TYPE_CONFIG:
             item[_FULL_CONFIG_MARKER] = _FULL_CONFIG_VALUE
+            from .hook_only import requires_lambda_hook
+
+            item["RequireLambdaHook"] = requires_lambda_hook(record.config)
 
         config_key = item["Configuration"]
         subject = (

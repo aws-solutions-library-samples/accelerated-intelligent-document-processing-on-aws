@@ -34,6 +34,8 @@ vi.mock('../../../hooks/use-configuration-versions', () => ({
 }));
 vi.mock('../../../hooks/use-configuration', () => ({ default: () => state.config }));
 vi.mock('../../../hooks/use-user-role', () => ({ default: () => state.role }));
+// The active profile's hook-only answer is its own request; these tests count the page's.
+vi.mock('../../../hooks/use-active-profile-hook-only', () => ({ default: () => false }));
 vi.mock('../../../hooks/use-pricing', () => ({ default: () => ({ pricing: null, nonChargeableUnits: [], loading: false }) }));
 vi.mock('../../../hooks/use-polling', () => ({
   default: (_fn: unknown, options: { enabled?: boolean }) => {

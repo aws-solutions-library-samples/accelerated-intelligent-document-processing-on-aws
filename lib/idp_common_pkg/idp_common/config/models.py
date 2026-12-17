@@ -6004,6 +6004,34 @@ class SchemaConfig(BaseModel):
     )
 
 
+class ModelRoutingConfig(BaseModel):
+    """Where the profile's model calls may go.
+
+    ``require_lambda_hook`` makes the profile **hook-only**: every model call it
+    selects must go through a LambdaHook. Saving refuses a hook-only profile that
+    selects a Bedrock model, an option with no hook path or a class-schema model
+    override that is not ``LambdaHook``, and while the active profile is hook-only
+    the features that cannot use a hook (Quick Start, the agent companion chat,
+    the error analyzer, multi-document discovery, the Knowledge Base query and
+    workflow agent steps) refuse their requests. The rules are in
+    ``idp_common.config.hook_only``.
+
+    Off (the default), nothing changes: a profile may mix the hook and Bedrock.
+    It is a check at save time and a refusal at those routes, not an IAM control;
+    a deployment that must never reach Bedrock denies it in IAM as well.
+    """
+
+    require_lambda_hook: bool = Field(
+        default=False,
+        description=(
+            "Hook-only profile: every model setting must be 'LambdaHook', options "
+            "and class-schema overrides with no hook path are refused on save, and "
+            "features that cannot use a hook are turned off while this profile is "
+            "active."
+        ),
+    )
+
+
 class IDPConfig(BaseModel):
     """
     Complete IDP configuration model.
@@ -6090,6 +6118,10 @@ class IDPConfig(BaseModel):
     )
 
     notes: Optional[str] = Field(default=None, description="Configuration notes")
+    model_routing: ModelRoutingConfig = Field(
+        default_factory=ModelRoutingConfig,
+        description="Where the profile's model calls may go (hook-only profiles)",
+    )
     malware_scanning: MalwareScanningConfig = Field(
         default_factory=MalwareScanningConfig,
         description="Policy applied to GuardDuty Malware Protection verdicts on "
@@ -6761,6 +6793,8 @@ class ConfigurationRecord(BaseModel):
             # by ConfigRevisionStore, not by this model.
             "LatestRevision",
             "PublishedRevision",
+            # Copied from model_routing.require_lambda_hook on every write.
+            "RequireLambdaHook",
             "_config_format",
             "_config_storage",
         }

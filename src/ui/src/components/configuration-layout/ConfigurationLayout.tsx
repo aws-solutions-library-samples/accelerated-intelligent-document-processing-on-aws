@@ -1378,7 +1378,15 @@ const ConfigurationLayout = (): React.JSX.Element => {
       }
 
       console.log('Save parameters:', { currentVersionName, configToSave, versionDescription });
-      const success = await updateConfiguration(currentVersionName, configToSave, versionDescription);
+      // The server's reason for refusing the save (a hook-only profile that names a
+      // Bedrock model, a routing rule) is shown in the save's alert, above the editor,
+      // which stays as it is so the user can correct what it names.
+      let refusal: string | null = null;
+      const success = await updateConfiguration(currentVersionName, configToSave, versionDescription, {
+        onError: (message) => {
+          refusal = message;
+        },
+      });
 
       if (success) {
         setSuccessMessage(saveAsDefault ? 'Configuration saved as new default.' : 'Configuration saved successfully.');
@@ -1388,7 +1396,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
         // Refresh versions list after successful save
         await fetchVersions();
       } else {
-        setSaveError('Failed to save configuration. Please try again.');
+        setSaveError(refusal || 'Failed to save configuration. Please try again.');
       }
     } catch (err) {
       console.error('Save error:', err);
@@ -1515,6 +1523,8 @@ const ConfigurationLayout = (): React.JSX.Element => {
         await fetchConfiguration(currentVersionName);
         // Reset description to current version's description
         setVersionDescription(currentVersion?.description || '');
+        // A reset can turn the profile's hook-only setting off, which the app reads from the list.
+        await fetchVersions();
       } else {
         setSaveError('Failed to reset configuration. Please try again.');
       }

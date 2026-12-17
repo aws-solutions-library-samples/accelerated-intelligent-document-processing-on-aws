@@ -1061,6 +1061,7 @@ def validate_config(
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
     _validate_pipeline_hook_reachability(merged, result)
+    _validate_hook_only(validated, result)
 
     return result
 
@@ -1154,6 +1155,23 @@ def _validate_pipeline_hook_reachability(
             result["errors"].append(finding["message"])
         else:
             result["warnings"].append(finding["message"])
+
+
+def _validate_hook_only(validated: Any, result: Dict[str, Any]) -> None:
+    """Reject a hook-only profile that selects a model call with no hook path.
+
+    One error per offending setting, from the same rules the save path refuses by
+    (``idp_common.config.hook_only``). Nothing is checked unless the profile
+    sets ``model_routing.require_lambda_hook``.
+    """
+    from .hook_only import hook_only_violations
+
+    violations = hook_only_violations(validated)
+    if not violations:
+        return
+    result["valid"] = False
+    for violation in violations:
+        result["errors"].append(f"Hook-only profile: {violation.message}")
 
 
 def _load_valid_bedrock_models() -> set:

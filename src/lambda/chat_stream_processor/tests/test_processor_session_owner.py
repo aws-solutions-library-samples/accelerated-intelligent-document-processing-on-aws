@@ -26,6 +26,8 @@ pytest.importorskip("idp_common.chat_session_owner")
 
 import idp_common.chat_session_agents as chat_session_agents  # noqa: E402
 import idp_common.chat_session_owner as chat_session_owner  # noqa: E402
+import idp_common.config as idp_config  # noqa: E402
+import idp_common.config.hook_only as hook_only  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
@@ -96,6 +98,9 @@ def _stubs(factory) -> dict[str, types.ModuleType]:
     mod("idp_common.config_scope", unscoped_is_denied=lambda: False)
     made["idp_common.chat_session_owner"] = chat_session_owner
     made["idp_common.chat_session_agents"] = chat_session_agents
+    # The real hook-only rule; with no configuration table set it reads as off.
+    made["idp_common.config"] = idp_config
+    made["idp_common.config.hook_only"] = hook_only
     mod("idp_common.utils")
     mod("idp_common.utils.log_sanitizer", sanitize_event_for_logging=lambda e, *a: e)
     return made

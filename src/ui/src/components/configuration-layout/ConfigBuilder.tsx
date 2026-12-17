@@ -32,6 +32,15 @@ import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator'
 import useUserRole from '../../hooks/use-user-role';
 import { TEST_STUDIO_PATH } from '../../routes/constants';
 import { blueprintService, blueprintServiceName, isBlueprintModeFlagPath, usesAwsBlueprints } from '../../utils/blueprint-mode';
+import {
+  HOOK_ONLY_POLICY,
+  hookOnlyFieldRule,
+  isHookOnlyProfile,
+  isRejectedValue,
+  type HookOnlyFieldRule,
+} from '../../utils/hook-only-policy';
+import { HookOnlyProfileContext } from '../../contexts/hook-only-profile';
+import { hookOnlyFieldMessages, hookOnlyOptionMessage, hookOnlySettingMessage } from '../common/hook-only-messages';
 
 const messages = defineMessages<{
   routingTab: NoMessageValues;
@@ -88,6 +97,34 @@ const BlueprintModeChangeWarning = ({
   ) : (
     <FormattedMessage {...messages.blueprintModeOff} />
   );
+};
+
+/**
+ * What a field says in a hook-only profile (see utils/hook-only-policy.ts): the
+ * constraint under it, and a warning when its current value is one a save is refused
+ * for. Built only while the edited profile is hook-only, so a form without the setting
+ * renders exactly as before.
+ */
+const hookOnlyNotes = (
+  rule: HookOnlyFieldRule,
+  value: unknown,
+  hasChoices: boolean,
+): { constraint: React.ReactNode; warning?: React.ReactNode } => {
+  if (rule.kind === 'refused_feature') {
+    return { constraint: <FormattedMessage {...hookOnlySettingMessage(rule.feature)} /> };
+  }
+  if (rule.kind === 'rejected_option') {
+    const reason = <FormattedMessage {...hookOnlyOptionMessage(rule.option)} />;
+    return isRejectedValue(rule, value) ? { constraint: undefined, warning: reason } : { constraint: reason };
+  }
+  const named = value !== undefined && value !== null && String(value) !== '' ? String(value) : null;
+  return {
+    constraint: <FormattedMessage {...(hasChoices ? hookOnlyFieldMessages.lambdaHookOnly : hookOnlyFieldMessages.enterLambdaHook)} />,
+    warning:
+      named && named !== HOOK_ONLY_POLICY.lambdaHookModel ? (
+        <FormattedMessage {...hookOnlyFieldMessages.valueNotAllowed} values={{ value: named }} />
+      ) : undefined,
+  };
 };
 
 // Turn a schema key into a concise, human-readable field label.
@@ -728,6 +765,9 @@ const ConfigBuilder = ({
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
   const { isAdmin, canWrite } = useUserRole();
+  // The profile being edited is hook-only: its model choices offer only LambdaHook, and
+  // what has no hook path is disabled or not offered (utils/hook-only-policy.ts).
+  const hookOnly = isHookOnlyProfile(formValues);
 
   // Deep-link to Test Studio with the generate modal pre-filled for this version.
   const goGenerateTestSet = (): void => {
@@ -1799,6 +1839,10 @@ const ConfigBuilder = ({
       displayValue = property.default;
     }
 
+    // In a hook-only profile: what this setting may hold (null for a setting it leaves alone).
+    const hookRule = hookOnly ? hookOnlyFieldRule(path) : null;
+    const hookDisabled = hookRule?.kind === 'refused_feature';
+
     // Dependencies are now checked in the main renderField function
 
     // If this is an object type, it should be rendered as an object field, not an input field
@@ -1897,11 +1941,15 @@ const ConfigBuilder = ({
       );
     } else if (property.enum) {
       const labelFor = (opt: string): string => enumOptionLabel(property, opt);
+      let choices = property.enum as string[];
+      if (hookRule?.kind === 'hookable') choices = [HOOK_ONLY_POLICY.lambdaHookModel];
+      else if (hookRule?.kind === 'rejected_option') choices = choices.filter((opt) => !isRejectedValue(hookRule, opt));
       input = (
         <Select
           selectedOption={{ value: String(displayValue || ''), label: labelFor(String(displayValue || '')) }}
           onChange={({ detail }) => updateValue(path, detail.selectedOption.value)}
-          options={(property.enum as string[]).map((opt: string) => ({ value: opt, label: labelFor(opt) }))}
+          options={choices.map((opt: string) => ({ value: opt, label: labelFor(opt) }))}
+          disabled={hookDisabled}
         />
       );
     } else if (
@@ -1933,6 +1981,7 @@ const ConfigBuilder = ({
             onChange={({ detail }) => updateValue(path, detail.value)}
             rows={isPromptField ? 8 : 3}
             className="expandable-textarea"
+            disabled={hookDisabled}
           />
           {isPromptField && (
             <Box textAlign="right">
@@ -1955,7 +2004,12 @@ const ConfigBuilder = ({
       const isUseBda = isBlueprintModeFlagPath(path);
       const savedUseBda = isUseBda && mergedConfig ? usesAwsBlueprints(mergedConfig) : undefined;
       const useBdaChanged = isUseBda && savedUseBda !== undefined && savedUseBda !== !!displayValue;
-      const toggle = <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} />;
+      // A hook-only profile cannot turn on an option with no hook path (Blueprint mode),
+      // but a profile that already has it on can still turn it off.
+      const toggleRefused = hookDisabled || (isRejectedValue(hookRule, !displayValue) && !isRejectedValue(hookRule, !!displayValue));
+      const toggle = (
+        <Toggle checked={!!displayValue} onChange={({ detail }) => updateValue(path, detail.checked)} disabled={toggleRefused} />
+      );
       input = useBdaChanged ? (
         <SpaceBetween size="xs">
           {toggle}
@@ -1984,6 +2038,7 @@ const ConfigBuilder = ({
             updateValue(path, finalValue);
           }}
           placeholder={undefined}
+          disabled={hookDisabled}
         />
       );
     }
@@ -2008,8 +2063,16 @@ const ConfigBuilder = ({
       </ExtBox>
     );
 
-    // Use standard constraints
-    const finalConstraints = constraints.length > 0 ? constraints : undefined;
+    // Use standard constraints, after what a hook-only profile says about the field.
+    const hookNotes = hookRule ? hookOnlyNotes(hookRule, displayValue, Boolean(property.enum)) : null;
+    const finalConstraints = hookNotes?.constraint ? (
+      <>
+        {hookNotes.constraint}
+        {constraints.length > 0 ? ` ${constraints}` : null}
+      </>
+    ) : constraints.length > 0 ? (
+      constraints
+    ) : undefined;
 
     // Build CSS class: modified-field (different from default), unsaved-field (unsaved edit)
     const fieldClasses = ['compact-form-field'];
@@ -2034,6 +2097,7 @@ const ConfigBuilder = ({
         // present and reserves its spacing. See the same guard below.
         description={fieldDescription?.trim() ? <FieldDescription>{fieldDescription}</FieldDescription> : undefined}
         constraintText={finalConstraints}
+        warningText={hookNotes?.warning}
         stretch
         className={fieldClasses.join(' ')}
       >
@@ -2186,12 +2250,15 @@ const ConfigBuilder = ({
                   </Box>
                 )}
                 <ExtBox style={{ height: 'calc(70vh - 60px)' }}>
-                  <SchemaBuilder
-                    key={`schema-${currentVersionName || 'default'}`}
-                    initialSchema={extractionSchema as Record<string, unknown> | null}
-                    onChange={onSchemaChange}
-                    onValidate={onSchemaValidate}
-                  />
+                  {/* The class editor's model overrides follow the profile's hook-only setting. */}
+                  <HookOnlyProfileContext.Provider value={hookOnly}>
+                    <SchemaBuilder
+                      key={`schema-${currentVersionName || 'default'}`}
+                      initialSchema={extractionSchema as Record<string, unknown> | null}
+                      onChange={onSchemaChange}
+                      onValidate={onSchemaValidate}
+                    />
+                  </HookOnlyProfileContext.Provider>
                 </ExtBox>
               </SpaceBetween>
             ),

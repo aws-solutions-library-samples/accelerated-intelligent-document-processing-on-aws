@@ -879,6 +879,28 @@ the file's structure, not its extracted text — is invisible to them. Scanning 
 file itself is a separate, optional control: see
 [Malware Scanning](#malware-scanning) below.
 
+## Hook-only profiles
+
+`model_routing.require_lambda_hook` (**Model routing** on the Configuration page,
+default `false`) makes a profile hook-only: every model call it selects must go to a
+[LambdaHook](lambda-hook-inference.md) rather than to Bedrock.
+
+```yaml
+model_routing:
+  require_lambda_hook: true
+```
+
+With it on, the Configuration page offers only `LambdaHook` in model choices and
+shows the options and class-schema overrides that have no hook path as disabled,
+with the reason. A save that selects any of them is refused with a message naming
+each setting, on every save path: the Configuration page, the API,
+`idp-cli config-validate` and `idp-cli config-upload`. While the active profile is
+hook-only, the features that cannot use a hook (Quick Start, the agent companion
+chat, the error analyzer, multi-document discovery, the Knowledge Base query and
+workflow agent steps) are not offered and their routes refuse. With it off, nothing
+changes. The full rules are in
+[Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
+
 ## Malware Scanning
 
 Uploaded documents can be held at ingest until Amazon GuardDuty Malware
