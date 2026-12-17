@@ -616,6 +616,7 @@ describe('a routing rule that overrides settings', () => {
   it('draws none from the Review Routing step, which takes no override', () => {
     const graph = buildWorkflowGraph(
       profile({
+        hitl: { enabled: true },
         routing: {
           tables: [
             {
@@ -628,6 +629,7 @@ describe('a routing rule that overrides settings', () => {
       { showDisabled: false },
     );
 
+    expect(nodeOf(graph, 'rule:review-routing:0').disabled).toBe(false);
     expect(edgesOf(graph, 'override')).toEqual([]);
   });
 });
