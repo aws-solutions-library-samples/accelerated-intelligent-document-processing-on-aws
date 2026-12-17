@@ -2306,6 +2306,10 @@ activates the profile.
   `quality_threshold`, `augment`, `model_id`: as the `bootstrap` command's options
 - `generate_test_set` (bool): `False` skips the synthetic test set (default `True`)
 - `status_callback` (callable, optional): Receives `(percent, message)`
+- `model_lambda_hook_arn` (str, optional): As the command's `--model-lambda-hook-arn`:
+  every model call goes to this `GENAIIDP-` Lambda function, `model_id` is implied as
+  `LambdaHook` (another value raises `ValueError`), and the synthetic test set is
+  skipped
 
 **Returns:** `ConfigBootstrapResult` with `success`, `config_profile`, `class_schema`,
 `resolution_tier`, `catalog_match`, `test_set_id`, `docs_generated` and `error` (a

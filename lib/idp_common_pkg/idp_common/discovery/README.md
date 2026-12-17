@@ -461,6 +461,25 @@ silently dropped rather than reported.** `without_ground_truth`,
 `model` and `task_prompt`. `discovery.rules.model_id` and
 `discovery.without_ground_truth.model` are both unread keys.
 
+### Sending discovery calls to a LambdaHook
+
+`without_ground_truth`, `with_ground_truth`, `auto_split` and `rules` take
+`model_id` (`model` for `rules`) `LambdaHook` with a `model_lambda_hook_arn` beside
+it, and their calls then go to that Lambda function instead of Bedrock (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The sample
+document is a Converse `document` block, which `BedrockClient` uploads under
+`temp/lambdahook/` and sends as `document.source.s3Location`; the discovery
+functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
+falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Rule discovery's agentic path
+(`rules.agentic.enabled`) does not take a hook.
+
+`multi_document.model_lambda_hook_arn` reaches the reflection report only, the one
+single-call step. The per-cluster analysis agent reads the same
+`analysis_model_id` and has no hook route yet, so `analysis_model_id: LambdaHook`
+fails the analysis step; the save step reads the profile and uses the hook for the
+reflection only when `analysis_model_id` is `LambdaHook`, and otherwise keeps the
+built-in analysis model, as before.
+
 ### Models written in code follow the Region
 
 A model written in code is not rewritten at deploy time, so a code fallback names

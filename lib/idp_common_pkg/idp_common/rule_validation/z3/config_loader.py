@@ -13,7 +13,7 @@ for the Rule Translator component. The configuration includes:
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import yaml
 
@@ -30,6 +30,8 @@ class TranslatorConfig:
         system_prompt: System-level instructions for the LLM
         task_prompt_template: Template for task-specific prompts
         few_shot_examples: List of example translations for few-shot learning
+        model_lambda_hook_arn: Lambda function the call is sent to when
+            ``model_id`` is ``LambdaHook``; ignored for any other model
     """
 
     model_id: str
@@ -38,6 +40,7 @@ class TranslatorConfig:
     system_prompt: str
     task_prompt_template: str
     few_shot_examples: List[Dict[str, Any]] = field(default_factory=list)
+    model_lambda_hook_arn: Optional[str] = None
 
     def __post_init__(self):
         """Validate configuration after initialization."""
@@ -137,6 +140,8 @@ class ValueExtractionConfig:
         max_tokens: Maximum tokens in LLM response
         system_prompt: System-level instructions for the LLM
         task_prompt_template: Template for extraction tasks
+        model_lambda_hook_arn: Lambda function the call is sent to when
+            ``model_id`` is ``LambdaHook``; ignored for any other model
     """
 
     model_id: str
@@ -144,6 +149,7 @@ class ValueExtractionConfig:
     max_tokens: int
     system_prompt: str
     task_prompt_template: str
+    model_lambda_hook_arn: Optional[str] = None
 
     def __post_init__(self):
         """Validate configuration after initialization."""
@@ -317,6 +323,7 @@ class ConfigLoader:
                 system_prompt=translator_data["system_prompt"],
                 task_prompt_template=translator_data["task_prompt_template"],
                 few_shot_examples=translator_data.get("few_shot_examples", []),
+                model_lambda_hook_arn=translator_data.get("model_lambda_hook_arn"),
             )
         except Exception as e:
             raise ValueError(f"Invalid rule_translator configuration: {e}")
@@ -353,6 +360,7 @@ class ConfigLoader:
                 max_tokens=extraction_data["max_tokens"],
                 system_prompt=extraction_data["system_prompt"],
                 task_prompt_template=extraction_data["task_prompt_template"],
+                model_lambda_hook_arn=extraction_data.get("model_lambda_hook_arn"),
             )
         except Exception as e:
             raise ValueError(f"Invalid value_extraction configuration: {e}")
