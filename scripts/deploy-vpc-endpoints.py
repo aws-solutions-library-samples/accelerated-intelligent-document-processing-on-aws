@@ -18,6 +18,7 @@ Usage:
         [--subnet-ids subnet-a,subnet-b] \\
         [--region us-east-1] \\
         [--profile <aws-profile>] \\
+        [--optional-endpoints sns,servicequotas] \\
         [--dry-run]
 
 Requirements:
@@ -74,6 +75,33 @@ REQUIRED_ENDPOINTS = {
     "CreateMonitoringEndpoint":      "monitoring",
 }
 
+# Interface endpoints vpc-endpoints.yaml offers but creates only when asked
+# (parameter default "false"), named with --optional-endpoints by their service
+# short name. Each is needed only when the feature that calls the service runs in
+# the VPC without an egress route; scripts/vpc_endpoint_inventory.yaml names the
+# functions behind each one, and the tests check both maps against it.
+OPTIONAL_ENDPOINTS = {
+    "CreateCodeBuildEndpoint":                     "codebuild",
+    "CreateEcrApiEndpoint":                        "ecr.api",
+    "CreateEcrDkrEndpoint":                        "ecr.dkr",
+    "CreateGlueEndpoint":                          "glue",
+    "CreateSnsEndpoint":                           "sns",
+    "CreateServiceQuotasEndpoint":                 "servicequotas",
+    "CreateCloudFormationEndpoint":                "cloudformation",
+    "CreateTaggingEndpoint":                       "tagging",
+    "CreateBedrockDataAutomationEndpoint":         "bedrock-data-automation",
+    "CreateBedrockDataAutomationRuntimeEndpoint":  "bedrock-data-automation-runtime",
+    "CreateBedrockEndpoint":                       "bedrock",
+    "CreateBedrockAgentEndpoint":                  "bedrock-agent",
+    "CreateBedrockAgentRuntimeEndpoint":           "bedrock-agent-runtime",
+    "CreateBedrockAgentCoreControlEndpoint":       "bedrock-agentcore-control",
+    "CreateBedrockAgentCoreEndpoint":              "bedrock-agentcore",
+    "CreateRdsDataEndpoint":                       "rds-data",
+    "CreateSageMakerRuntimeEndpoint":              "sagemaker.runtime",
+    "CreateWafv2Endpoint":                         "wafv2",
+    "CreateXrayEndpoint":                          "xray",
+}
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -104,7 +132,25 @@ def parse_args():
         action="store_true",
         help="Check and print what would be deployed without actually deploying",
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--optional-endpoints",
+        default="",
+        help="Comma-separated optional interface endpoints to create as well, by "
+             "service short name (for example sns,servicequotas,cloudformation). "
+             f"One of: {', '.join(sorted(OPTIONAL_ENDPOINTS.values()))}. Once created "
+             "by this stack, an optional endpoint is kept on later runs that do not "
+             "name it.",
+    )
+    args = parser.parse_args()
+    by_service = {service: param for param, service in OPTIONAL_ENDPOINTS.items()}
+    requested = [s.strip() for s in args.optional_endpoints.split(",") if s.strip()]
+    unknown = sorted(set(requested) - set(by_service))
+    if unknown:
+        parser.error(
+            f"--optional-endpoints: not an optional endpoint: {', '.join(unknown)}"
+        )
+    args.optional_params = {by_service[s]: s for s in requested}
+    return args
 
 
 def get_boto3_session(profile, region):
@@ -247,6 +293,17 @@ def main():
             print(f"   ➕ {full:<50} missing — will create")
             create_list.append(service)
 
+    enable_params = []  # optional CFN params to pass as "true"
+    for param, service in sorted(args.optional_params.items()):
+        full = f"com.amazonaws.{region}.{service}"
+        if endpoint_exists(ec2, args.vpc_id, region, service):
+            print(f"   ✅ {full:<50} already exists — will skip (optional)")
+            skip_list.append(service)
+        else:
+            print(f"   ➕ {full:<50} missing — will create (optional)")
+            enable_params.append(param)
+            create_list.append(service)
+
     # ── Warn if Cognito endpoints exist (they break login) ───────────────
     cognito_found = []
     for service in ("cognito-idp", "cognito-identity"):
@@ -320,6 +377,23 @@ def main():
             parameters.append({"ParameterKey": param, "UsePreviousValue": True})
         else:
             parameters.append({"ParameterKey": param, "ParameterValue": "false"})
+    # Optional endpoints default to "false", so on an UPDATE an omitted one would be
+    # deleted if an earlier run enabled it. Keep the stack's previous value for every
+    # optional parameter the stack already has and this run does not enable; a
+    # parameter the stack predates has no previous value, and its default is right.
+    previous_params = set()
+    if stack_exists:
+        previous_params = {
+            p["ParameterKey"]
+            for p in cf.describe_stacks(StackName=endpoints_stack_name)["Stacks"][0].get(
+                "Parameters", []
+            )
+        }
+    for param in sorted(OPTIONAL_ENDPOINTS):
+        if param in enable_params:
+            parameters.append({"ParameterKey": param, "ParameterValue": "true"})
+        elif param in previous_params:
+            parameters.append({"ParameterKey": param, "UsePreviousValue": True})
 
     # ── Dry run ───────────────────────────────────────────────────────────
     if args.dry_run:

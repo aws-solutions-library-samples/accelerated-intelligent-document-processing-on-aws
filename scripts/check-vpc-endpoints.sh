@@ -15,7 +15,8 @@
 #     --endpoints-stack-name <endpoints-stack-name> \
 #     [--subnet-ids <subnet1,subnet2>] \
 #     [--region <region>] \
-#     [--profile <aws-profile>]
+#     [--profile <aws-profile>] \
+#     [--optional-endpoints <sns,servicequotas,...>]
 #
 # If --subnet-ids is omitted, the script reads LambdaSubnetIds from the IDP stack.
 # If --endpoints-stack-name is omitted, defaults to "<stack-name>-VPCEndpoints".
@@ -39,6 +40,7 @@ ENDPOINTS_STACK_NAME=""
 SUBNET_IDS=""
 REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 PROFILE=""
+OPTIONAL_REQUESTED=""
 
 # ──────────────────────────────────────────────────────────
 # Parse arguments
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --subnet-ids)          SUBNET_IDS="$2";            shift 2 ;;
     --region)              REGION="$2";                shift 2 ;;
     --profile)             PROFILE="$2";               shift 2 ;;
+    --optional-endpoints)  OPTIONAL_REQUESTED="$2";    shift 2 ;;
     -h|--help)
       sed -n '/^# Usage:/,/^#$/p' "$0" | sed 's/^# \?//'
       exit 0
@@ -169,6 +172,48 @@ declare -A ENDPOINTS=(
   [CreateStsEndpoint]="sts"
 )
 
+# Optional interface endpoints: vpc-endpoints.yaml creates them only when their
+# parameter is "true", so they are checked only when named with
+# --optional-endpoints (by service short name). Each is needed only when the
+# feature that calls it runs in the VPC without an egress route;
+# scripts/vpc_endpoint_inventory.yaml names the functions behind each one.
+declare -A OPTIONAL_ENDPOINTS=(
+  [CreateCodeBuildEndpoint]="codebuild"
+  [CreateEcrApiEndpoint]="ecr.api"
+  [CreateEcrDkrEndpoint]="ecr.dkr"
+  [CreateGlueEndpoint]="glue"
+  [CreateSnsEndpoint]="sns"
+  [CreateServiceQuotasEndpoint]="servicequotas"
+  [CreateCloudFormationEndpoint]="cloudformation"
+  [CreateTaggingEndpoint]="tagging"
+  [CreateBedrockDataAutomationEndpoint]="bedrock-data-automation"
+  [CreateBedrockDataAutomationRuntimeEndpoint]="bedrock-data-automation-runtime"
+  [CreateBedrockEndpoint]="bedrock"
+  [CreateBedrockAgentEndpoint]="bedrock-agent"
+  [CreateBedrockAgentRuntimeEndpoint]="bedrock-agent-runtime"
+  [CreateBedrockAgentCoreControlEndpoint]="bedrock-agentcore-control"
+  [CreateBedrockAgentCoreEndpoint]="bedrock-agentcore"
+  [CreateRdsDataEndpoint]="rds-data"
+  [CreateSageMakerRuntimeEndpoint]="sagemaker.runtime"
+  [CreateWafv2Endpoint]="wafv2"
+  [CreateXrayEndpoint]="xray"
+)
+
+# Resolve --optional-endpoints service names to their parameters.
+OPTIONAL_PARAMS=""
+for WANTED in ${OPTIONAL_REQUESTED//,/ }; do
+  FOUND=""
+  for PARAM in "${!OPTIONAL_ENDPOINTS[@]}"; do
+    [[ "${OPTIONAL_ENDPOINTS[$PARAM]}" == "$WANTED" ]] && FOUND="$PARAM"
+  done
+  if [[ -z "$FOUND" ]]; then
+    echo "Error: --optional-endpoints: not an optional endpoint: $WANTED" >&2
+    echo "One of: $(printf '%s\n' "${OPTIONAL_ENDPOINTS[@]}" | sort | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  OPTIONAL_PARAMS="$OPTIONAL_PARAMS $FOUND"
+done
+
 # ──────────────────────────────────────────────────────────
 # Check each endpoint
 # ──────────────────────────────────────────────────────────
@@ -189,6 +234,21 @@ for PARAM in $(echo "${!ENDPOINTS[@]}" | tr ' ' '\n' | sort); do
     ((SKIP_COUNT++)) || true
   else
     printf "   %-35s ➕ missing — will create\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ((CREATE_COUNT++)) || true
+  fi
+done
+
+# Optional endpoints: an existing one needs no parameter (its default is "false");
+# a missing one is switched on.
+ENABLE_PARAMS=""
+for PARAM in $(echo "$OPTIONAL_PARAMS" | tr ' ' '\n' | sort -u); do
+  SERVICE="${OPTIONAL_ENDPOINTS[$PARAM]}"
+  if endpoint_exists "$SERVICE"; then
+    printf "   %-35s ✅ already exists — will skip (optional)\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ((SKIP_COUNT++)) || true
+  else
+    printf "   %-35s ➕ missing — will create (optional)\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ENABLE_PARAMS="$ENABLE_PARAMS $PARAM=true"
     ((CREATE_COUNT++)) || true
   fi
 done
@@ -228,7 +288,7 @@ PARAM_OVERRIDES+="    VpcCidr=$VPC_CIDR \\\n"
 PARAM_OVERRIDES+="    SubnetIds=$SUBNET_IDS \\\n"
 PARAM_OVERRIDES+="    LambdaSecurityGroupId=$LAMBDA_SG"
 
-for PARAM in $SKIP_PARAMS; do
+for PARAM in $SKIP_PARAMS $ENABLE_PARAMS; do
   PARAM_OVERRIDES+=" \\\n    $PARAM"
 done
 

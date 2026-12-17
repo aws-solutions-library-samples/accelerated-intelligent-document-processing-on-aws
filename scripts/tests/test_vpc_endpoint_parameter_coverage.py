@@ -4,9 +4,12 @@
 
 ``scripts/vpc-endpoints.yaml`` declares one ``Create<Service>Endpoint`` parameter per
 interface endpoint a PRIVATE deployment can need. Two helpers carry a *copy* of that
-list — ``scripts/deploy-vpc-endpoints.py``'s ``REQUIRED_ENDPOINTS`` (which creates them)
-and ``scripts/check-vpc-endpoints.sh``'s ``ENDPOINTS`` (which reports on them) — and
-each deliberately omits the two retired AppSync parameters.
+list — ``scripts/deploy-vpc-endpoints.py``'s ``REQUIRED_ENDPOINTS`` and
+``OPTIONAL_ENDPOINTS`` (which create them) and ``scripts/check-vpc-endpoints.sh``'s
+``ENDPOINTS`` and ``OPTIONAL_ENDPOINTS`` (which report on them) — and each
+deliberately omits the two retired AppSync parameters. A parameter that defaults to
+"true" belongs in the required map, one that defaults to "false" in the optional map,
+which the helpers act on only when it is named with ``--optional-endpoints``.
 
 Nothing compared any of the three. A new endpoint parameter added to the template was
 simply not deployed by the helper, and the failure surfaced at deploy time as a PRIVATE
@@ -22,9 +25,13 @@ rather than asserted, and a third retirement needs no edit to this file. A param
 that is neither deployed nor marked deprecated fails, in both directions: an
 undeployed live parameter, and a deprecated one a helper still names.
 
-Scope: this is about the *parameter* list. Whether each endpoint's service name is
-right, and whether the resources behind the two deprecated parameters still work, are
-different questions — both deprecated parameters do still declare real
+Each helper's service short names are checked against
+``scripts/vpc_endpoint_inventory.yaml``, which the template's own ``ServiceName``
+values are checked against by ``test_vpc_endpoint_inventory.py``, so a helper member
+pointing at the wrong ``com.amazonaws.<region>.<service>`` fails here.
+
+Scope: whether the resources behind the two deprecated parameters still work is a
+different question — both deprecated parameters do still declare real
 ``AWS::EC2::VPCEndpoint`` resources behind a condition, so omitting them from the
 helpers is correct rather than lossy: a caller whose old parameter file sets one to
 "true" still gets the endpoint from CloudFormation.
@@ -34,6 +41,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,6 +49,9 @@ import pytest
 pytestmark = pytest.mark.unit
 
 _REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO / "scripts"))
+import vpc_endpoint_inventory as inventory  # noqa: E402
+
 _TEMPLATE = _REPO / "scripts" / "vpc-endpoints.yaml"
 _PY_HELPER = _REPO / "scripts" / "deploy-vpc-endpoints.py"
 _SH_HELPER = _REPO / "scripts" / "check-vpc-endpoints.sh"
@@ -92,8 +103,8 @@ def _is_deprecated(block: str) -> bool:
     return "DEPRECATED" in block and re.search(r'Default:\s*"false"', block) is not None
 
 
-def _python_helper_keys() -> set[str]:
-    """``REQUIRED_ENDPOINTS``' keys, parsed rather than imported.
+def _python_helper_map(name: str) -> dict[str, str]:
+    """A ``{parameter: service}`` dict literal in the deploy helper, parsed from source.
 
     The module runs argument parsing and boto3 setup at import, so it is read as source
     — the same reason ``exemption_discovery`` reads source.
@@ -102,65 +113,116 @@ def _python_helper_keys() -> set[str]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
             continue
-        if not any(
-            isinstance(t, ast.Name) and t.id == "REQUIRED_ENDPOINTS"
-            for t in node.targets
-        ):
+        if not any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
             continue
-        assert isinstance(node.value, ast.Dict), "REQUIRED_ENDPOINTS is not a dict"
-        return {
-            k.value
-            for k in node.value.keys
-            if isinstance(k, ast.Constant) and isinstance(k.value, str)
+        assert isinstance(node.value, ast.Dict), f"{name} is not a dict"
+        result = {
+            k.value: v.value
+            for k, v in zip(node.value.keys, node.value.values)
+            if isinstance(k, ast.Constant)
+            and isinstance(k.value, str)
+            and isinstance(v, ast.Constant)
+            and isinstance(v.value, str)
         }
-    raise AssertionError(f"REQUIRED_ENDPOINTS not found in {_PY_HELPER.name}")
+        assert len(result) == len(node.value.keys), f"{name} has a non-literal entry"
+        return result
+    raise AssertionError(f"{name} not found in {_PY_HELPER.name}")
 
 
-def _shell_helper_keys() -> set[str]:
-    """The ``ENDPOINTS`` associative-array keys in the shell reporter."""
+def _python_helper_keys() -> set[str]:
+    return set(_python_helper_map("REQUIRED_ENDPOINTS"))
+
+
+def _shell_helper_map(name: str) -> dict[str, str]:
+    """A ``declare -A <name>=(...)`` associative array in the shell reporter."""
     text = _SH_HELPER.read_text(encoding="utf-8")
-    body = re.search(r"declare -A ENDPOINTS=\((.*?)\n\)", text, re.DOTALL)
-    assert body, f"ENDPOINTS array not found in {_SH_HELPER.name}"
-    keys = set(re.findall(r"\[(\w+)\]=", body.group(1)))
-    assert keys, f"ENDPOINTS in {_SH_HELPER.name} parsed as empty"
-    return keys
+    body = re.search(rf"declare -A {name}=\((.*?)\n\)", text, re.DOTALL)
+    assert body, f"{name} array not found in {_SH_HELPER.name}"
+    pairs = dict(re.findall(r'\[(\w+)\]="([^"]+)"', body.group(1)))
+    assert pairs, f"{name} in {_SH_HELPER.name} parsed as empty"
+    return pairs
+
+
+def _inventory_services() -> dict[str, str]:
+    """Template parameter → endpoint short name, from the inventory."""
+    return {
+        param: entry.endpoint or ""
+        for param, entry in inventory.template_offers(inventory.load()).items()
+    }
 
 
 @pytest.mark.parametrize("parameter", sorted(_declared_parameters()))
 def test_every_endpoint_parameter_is_deployed_or_deprecated(parameter: str) -> None:
-    """Universe closure, one parameter at a time."""
+    """Universe closure, one parameter at a time.
+
+    A live parameter that defaults to "true" is in ``REQUIRED_ENDPOINTS``; one that
+    defaults to "false" is in ``OPTIONAL_ENDPOINTS`` (created only when named with
+    ``--optional-endpoints``); a deprecated one is in neither.
+    """
     block = _declared_parameters()[parameter]
-    in_python = parameter in _python_helper_keys()
+    in_required = parameter in _python_helper_map("REQUIRED_ENDPOINTS")
+    in_optional = parameter in _python_helper_map("OPTIONAL_ENDPOINTS")
     deprecated = _is_deprecated(block)
 
     if deprecated:
-        assert not in_python, (
+        assert not (in_required or in_optional), (
             f'{parameter} is marked DEPRECATED with Default "false" in '
             f"{_TEMPLATE.name}, but {_PY_HELPER.name} still lists it, so the helper "
-            "would report it as 'missing — will create' for an endpoint nothing needs. "
-            "Drop it from REQUIRED_ENDPOINTS, or un-deprecate the parameter."
+            "would offer to create an endpoint nothing needs. Drop it from "
+            "REQUIRED_ENDPOINTS / OPTIONAL_ENDPOINTS, or un-deprecate the parameter."
         )
         return
 
-    assert in_python, (
-        f"{parameter} is declared in {_TEMPLATE.name} and is not deprecated, but "
-        f"{_PY_HELPER.name}'s REQUIRED_ENDPOINTS does not name it — so the helper never "
-        "creates it and nothing says so until a PRIVATE deployment fails at runtime. "
-        "Add it with the service short name, or mark the parameter DEPRECATED with "
-        'Default: "false" if it is retired.'
+    default_on = re.search(r'Default:\s*"true"', block) is not None
+    if default_on:
+        assert in_required and not in_optional, (
+            f'{parameter} is declared in {_TEMPLATE.name} with Default "true", but '
+            f"{_PY_HELPER.name}'s REQUIRED_ENDPOINTS does not name it (or "
+            "OPTIONAL_ENDPOINTS does) — so the helper never checks for it and nothing "
+            "says so until a PRIVATE deployment fails at runtime. Add it with the "
+            "service short name, or mark the parameter DEPRECATED with "
+            'Default: "false" if it is retired.'
+        )
+    else:
+        assert in_optional and not in_required, (
+            f'{parameter} is declared in {_TEMPLATE.name} with Default "false" and is '
+            f"not deprecated, so it is optional, but {_PY_HELPER.name}'s "
+            "OPTIONAL_ENDPOINTS does not name it (or REQUIRED_ENDPOINTS does, which "
+            "would report it as 'missing — will create' for an endpoint the stack "
+            "never creates). Add it to OPTIONAL_ENDPOINTS."
+        )
+
+
+@pytest.mark.parametrize("name", ["REQUIRED_ENDPOINTS", "OPTIONAL_ENDPOINTS"])
+def test_every_helper_service_name_matches_the_inventory(name: str) -> None:
+    """The parameter names are closed above; this closes what each one deploys."""
+    expected = _inventory_services()
+    wrong = {
+        param: (service, expected.get(param))
+        for param, service in _python_helper_map(name).items()
+        if expected.get(param) != service
+    }
+    assert not wrong, (
+        f"{_PY_HELPER.name}'s {name} maps parameters to a service short name that "
+        "scripts/vpc_endpoint_inventory.yaml does not (helper value, inventory value), "
+        f"so the helper would check for the wrong endpoint: {wrong}"
     )
 
 
-def test_the_two_helpers_carry_the_same_list() -> None:
+@pytest.mark.parametrize(
+    ("python_name", "shell_name"),
+    [("REQUIRED_ENDPOINTS", "ENDPOINTS"), ("OPTIONAL_ENDPOINTS", "OPTIONAL_ENDPOINTS")],
+)
+def test_the_two_helpers_carry_the_same_list(python_name: str, shell_name: str) -> None:
     """One list in two files must not drift; they are read by the same operator."""
-    python_keys = _python_helper_keys()
-    shell_keys = _shell_helper_keys()
-    assert python_keys == shell_keys, (
-        "scripts/deploy-vpc-endpoints.py and scripts/check-vpc-endpoints.sh disagree "
-        "about which endpoint parameters exist, so the reporter and the deployer would "
-        "give different answers for the same stack.\n"
-        f"  only in deploy-vpc-endpoints.py: {sorted(python_keys - shell_keys)}\n"
-        f"  only in check-vpc-endpoints.sh:  {sorted(shell_keys - python_keys)}"
+    python_map = _python_helper_map(python_name)
+    shell_map = _shell_helper_map(shell_name)
+    assert python_map == shell_map, (
+        f"scripts/deploy-vpc-endpoints.py's {python_name} and "
+        f"scripts/check-vpc-endpoints.sh's {shell_name} disagree, so the reporter and "
+        "the deployer would give different answers for the same stack.\n"
+        f"  only in deploy-vpc-endpoints.py: {sorted(set(python_map.items()) - set(shell_map.items()))}\n"
+        f"  only in check-vpc-endpoints.sh:  {sorted(set(shell_map.items()) - set(python_map.items()))}"
     )
 
 
