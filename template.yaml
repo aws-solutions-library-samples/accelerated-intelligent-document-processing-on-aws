@@ -1076,8 +1076,8 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
     Description: >-
-      Set to 'true' to place all document-processing Lambdas inside the
-      customer-supplied VPC. Required when ApiGatewayVisibility=PRIVATE and
+      Set to 'true' to place every Lambda function of this stack and its
+      nested stacks inside the customer-supplied VPC. Required when ApiGatewayVisibility=PRIVATE and
       for Jobs API deployments, and recommended for any
       compliance/exfil-control use case. Default 'false' = Lambdas run
       in the default AWS-owned network. When 'true', you must populate
@@ -18129,11 +18129,10 @@ Resources:
             reason: "Role requires * resource access for CloudWatch Logs and CloudFormation custom resource operations"
     # checkov:skip=CKV_AWS_111: "Write access required for CloudWatch Logs and CloudFormation custom resource operations"
     Properties:
-      ManagedPolicyArns:
-        - !If
-          - DeployInVPC
-          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-          - !Ref AWS::NoValue
+      ManagedPolicyArns: !If
+        - DeployInVPC
+        - - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        - !Ref AWS::NoValue
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:

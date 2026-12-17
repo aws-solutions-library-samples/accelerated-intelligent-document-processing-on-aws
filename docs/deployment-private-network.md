@@ -616,11 +616,11 @@ Things to know before relying on it:
   an outbound rule for HTTPS to the NAT or proxy destination after deploying the
   endpoints, for example
   `aws ec2 authorize-security-group-egress --group-id <lambda-sg-id> --ip-permissions 'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}]'`.
-- **The functions placed outside the VPC today are unaffected.** `DeployInVPC=true`
-  attaches only part of the functions; the ones it leaves outside, such as user
-  management, reach Cognito directly, and the generated table marks them *outside the
-  VPC*. A function moved into the VPC later is attached to the egress subnets if the
-  inventory says it needs one.
+- **Every function is in the VPC, so every function the inventory names moves.**
+  `DeployInVPC=true` attaches every function (see
+  [Every function runs in the VPC](#every-function-runs-in-the-vpc)), so each function
+  in the generated table runs on the egress subnets when `EgressSubnetIds` is set, and
+  on the Lambda subnets, without a route to its service, when it is not.
 - **Callers named only as shared library code are not attached.** OpenAI models on
   Bedrock (`bedrock-mantle`) are reached by the processing functions through the
   shared Bedrock client, and those stay on `PrivateSubnetIds`; leave such models
@@ -642,6 +642,57 @@ aws lambda get-function-configuration --function-name <workflow-tracker-function
   --region <region> --query 'VpcConfig.SubnetIds'
 # returns the EgressSubnetIds subnets; any other function returns PrivateSubnetIds
 ```
+
+### Every function runs in the VPC
+
+With `DeployInVPC=true`, every Lambda function of the main stack and of every nested
+stack it creates is attached to the VPC: the document processing functions, the API
+resolvers behind the Web UI, the knowledge base, workflows and multi-document
+discovery functions, the feature platform's main-stack extensions, and the functions
+that run only while the stack is created, updated or deleted (the custom resources).
+There is no exception list. `scripts/tests/test_every_function_in_vpc.py` fails when a
+function is added without a `VpcConfig`, and when one keeps a cfn_nag `W89` or checkov
+`CKV_AWS_117` suppression saying it needs no VPC.
+
+Where each function attaches:
+
+| Function | Subnets | Security group |
+|---|---|---|
+| The ones listed under [Egress subnets](#egress-subnets-for-the-functions-that-need-a-public-endpoint), when `EgressSubnetIds` is set | `EgressSubnetIds` | `EgressSecurityGroupId`, or `LambdaSecurityGroupId` when it is empty |
+| The API resolver functions with `ApiGatewayVisibility=PRIVATE` | `LambdaSubnetIds` | the stack's own `LambdaVpcSecurityGroup` |
+| Every other function | `PrivateSubnetIds` | `LambdaSecurityGroupId` |
+
+The extensions you install from the feature catalog (the directories under
+`feature-platform/` other than `main-stack-extensions`) are separate stacks with their
+own parameters. `DeployInVPC` does not reach them.
+
+Things to know before relying on it:
+
+- **A function in the VPC reaches only what its subnets can reach.** Each one needs the
+  endpoints of the services it calls, or a NAT or proxy route. The
+  [endpoint inventory](#endpoint-inventory) lists the callers of each service. Several
+  of the endpoints the deploy-time functions call are optional and off by default, so
+  in a VPC with no egress turn on the ones your configuration uses, for example
+  `cloudformation` (stack lookups and the customer-managed key check), `codebuild` and
+  `ecr.api` (the deploy-time builds), `servicequotas` (the capacity view),
+  `bedrock-data-automation` (the deploy-time OCR project), and `bedrock-agent` and
+  `s3vectors` for the default knowledge base.
+- ⚠️ **Updating a stack that already uses `DeployInVPC=true` moves the functions that
+  used to run outside the VPC.** If its subnets have no NAT route, check the endpoint
+  inventory against the features you use before the update; a deploy-time function
+  that cannot reach its service makes the update fail and roll back.
+- **Network-interface permissions.** A function whose role AWS SAM generates gets the
+  `AWSLambdaVPCAccessExecutionRole` managed policy from SAM. SAM adds it whenever the
+  function has a `VpcConfig`, even one that resolves to nothing, so these roles carry
+  it on every stack, also with `DeployInVPC=false`. A function with its own role gets
+  the same policy under `!If [DeployInVPC, ...]`, so with `DeployInVPC=false` that
+  role is unchanged.
+- **Deleting the stack takes longer.** When a function in a VPC is deleted, Lambda
+  releases its network interfaces afterwards, and CloudFormation cannot delete the
+  subnets or security groups they sit in until it has. In the live test of this
+  change, deleting the stack took DELETION_TIME_TBD. Delete the IDP stack, and wait for
+  it to finish, before deleting the endpoints stack, the security groups or the
+  subnets.
 
 ### Monaco editor CDN egress (browser-only consideration)
 
@@ -715,7 +766,7 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 - **Web UI bucket policy** → APIGateway branch restricts reads to the `WebUIProxyRole` (API Gateway S3 proxy)
 - **App bucket policies** → `aws:sourceVpce` condition restricts access to the BYO S3 VPCE when `S3PresignedUrlViaVpcEndpoint=true`
 - **CodeBuild projects** (WebUI build, Docker image builds, SDLC pipeline) → placed in VPC with `LambdaSecurityGroup`; requires NAT or internal artifact repository for dependency resolution
-- **Lambda functions (~21)** → placed in `LambdaSubnetIds` with `LambdaSecurityGroup`
+- **Lambda functions** → every function is placed in the VPC; the API resolvers use `LambdaSubnetIds` with `LambdaSecurityGroup`, the others `PrivateSubnetIds` with `LambdaSecurityGroupId` (see [Every function runs in the VPC](#every-function-runs-in-the-vpc))
 - **`S3_ENDPOINT_URL` env** injected on presigner Lambdas (only when `S3PresignedUrlViaVpcEndpoint=true` or BYO endpoint override is set):
   - `UploadResolverFunction` (browser presigned POST)
   - `DiscoveryUploadResolverFunction`

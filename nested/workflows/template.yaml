@@ -314,11 +314,10 @@ Resources:
   EngineBuildFunctionRole:
     Type: AWS::IAM::Role
     Properties:
-      ManagedPolicyArns:
-        - !If
-          - DeployInVPC
-          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-          - !Ref AWS::NoValue
+      ManagedPolicyArns: !If
+        - DeployInVPC
+        - - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        - !Ref AWS::NoValue
       Path: /
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:

@@ -722,11 +722,10 @@ Resources:
             reason: Specified permissions do not appy to specific resources
     Condition: UseOpenSearchServerless
     Properties:
-      ManagedPolicyArns:
-        - !If
-          - DeployInVPC
-          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-          - !Ref AWS::NoValue
+      ManagedPolicyArns: !If
+        - DeployInVPC
+        - - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        - !Ref AWS::NoValue
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:

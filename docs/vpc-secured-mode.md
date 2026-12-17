@@ -13,7 +13,7 @@ This guide covers whats required for supporting the GenAI IDP solution in a VPC-
 
 VPC-secured mode enables the GenAI IDP solution to run within your private network infrastructure, providing:
 
-- Network isolation for Lambda functions
+- Network isolation for every Lambda function of the stack and its nested stacks, including the ones that run only while the stack is created, updated or deleted (see [Every function runs in the VPC](./deployment-private-network.md#every-function-runs-in-the-vpc))
 - Private communication between AWS services through VPC endpoints
 - Enhanced security through security group controls
 
@@ -265,8 +265,10 @@ can be repeated.
 
 After deployment, verify VPC configuration:
 
-1. **Lambda Functions**: Check that functions are deployed in the specified VPC and subnets
+1. **Lambda Functions**: Check that functions are deployed in the specified VPC and subnets. With `DeployInVPC=true` every function of the stack and its nested stacks has a `VpcConfig`; there is no exception list.
 2. **Network Connectivity**: Test document processing to ensure all services can communicate through VPC endpoints
+
+**Deleting the stack.** Lambda releases the network interfaces of a deleted in-VPC function afterwards, so deleting the stack takes longer than without a VPC, and the subnets and security groups can be removed only once the interfaces are gone. Delete the IDP stack first, and the endpoints, security groups and subnets after it has finished. The [private network guide](./deployment-private-network.md#every-function-runs-in-the-vpc) gives the time measured in a live test.
 
 ## Troubleshooting
 
