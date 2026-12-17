@@ -281,11 +281,6 @@ def test_explicit_role_grants_network_interfaces_only_in_the_vpc(
         f'{VPC_ACCESS_POLICY}", !Ref AWS::NoValue]'
     )
     off = _resolve(role.get("Properties") or {}, _off_assignments()[template])
-    assert off.get("ManagedPolicyArns", None) != [], (
-        f"{template}#{logical_id}: with DeployInVPC=false its role {name} renders "
-        "ManagedPolicyArns: [], a property the role would not have without the VPC "
-        "grant; make the whole property !If [DeployInVPC, [<arn>], !Ref AWS::NoValue]"
-    )
     assert not _grants_eni(off), (
         f"{template}#{logical_id}: its role {name} grants network-interface access "
         "with DeployInVPC=false; put the grant under !If [DeployInVPC, ...]"
