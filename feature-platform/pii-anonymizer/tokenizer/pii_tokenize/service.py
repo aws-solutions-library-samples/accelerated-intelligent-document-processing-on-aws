@@ -40,7 +40,15 @@ from .detect import Span, detect_comprehend, detect_regex
 from .detokenize import detokenize_extraction_result
 from .masking import mask_boxes_from_textract, placeholder_image, tokenized_image
 from .normalize import normalize_value
-from .ocr_artifacts import detect_page, mint_tokens, tokenize_page
+from .ocr_artifacts import (
+    detect_page,
+    line_parts,
+    mint_tokens,
+    misread_name_variants,
+    parsed_text_values,
+    text_confidence_values,
+    tokenize_page,
+)
 from .patterns import select_patterns
 from .settings import Settings, parse_settings
 from .vault import DynamoVaultStore
@@ -530,6 +538,33 @@ def run_post_ocr(
     }
     for pid, art in loaded.items():
         mint_tokens(art["raw_text"], spans[pid], vault, pid)
+    if settings.detect_on_parsed_text:
+        # Values the detectors find on Textract's markdown, which keeps a table row
+        # together. They are minted before any page is rewritten, so the rewrite
+        # replaces them on every page and in every artifact. A multi-word value is
+        # also minted line by line where whole lines hold its words in order, because
+        # the canonical text splits a table cell over lines the full value never spans.
+        for pid, art in loaded.items():
+            for value, entity_type in parsed_text_values(art["parsed_text"], detectors):
+                vault.token_for(value, entity_type, pid)
+                for part in line_parts(art["raw_text"], value):
+                    vault.token_for(part, entity_type, pid)
+    if settings.detect_on_confidence_text:
+        # The same, for the confidence file's one-row-per-line table, where some names
+        # are only detected whole.
+        for pid, art in loaded.items():
+            for value, entity_type in text_confidence_values(
+                art["text_confidence"], detectors
+            ):
+                vault.token_for(value, entity_type, pid)
+                for part in line_parts(art["raw_text"], value):
+                    vault.token_for(part, entity_type, pid)
+    if settings.match_misread_names:
+        # After every page's names are in the vault, so a misreading on one page is
+        # matched against a name another page (or the parsed text) found.
+        for pid, art in loaded.items():
+            for variant in misread_name_variants(art["raw_text"], vault):
+                vault.token_for(variant, "NAME", pid)
     # Saved before any page is rewritten, and again before each page's artifacts are
     # written (the rewrite can mint a token for a span merged with a vault surface),
     # so a failure part-way through the pages leaves no token in the Output bucket
@@ -605,6 +640,9 @@ def run_post_ocr(
         "entityCounts": counts,
         "imageMode": settings.image_mode,
         "methods": settings.methods,
+        "detectOnParsedText": settings.detect_on_parsed_text,
+        "detectOnConfidenceText": settings.detect_on_confidence_text,
+        "matchMisreadNames": settings.match_misread_names,
     }
     if skipped_review_images:
         summary["reviewImagesSkipped"] = skipped_review_images

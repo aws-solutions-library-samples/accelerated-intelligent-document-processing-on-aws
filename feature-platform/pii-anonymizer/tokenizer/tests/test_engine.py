@@ -566,3 +566,96 @@ def test_the_tokenized_image_blacks_out_figures_and_fits_a_long_token():
         assert isinstance(figure_px, int) and isinstance(box_px, int)
         assert figure_px < 30, "the figure is black"
         assert box_px > 200, "an empty label still whites the box out"
+
+
+def test_a_zip_and_state_on_lines_of_their_own_are_labelled_as_such():
+    lines = ["2006 Uphon Drive", "Las vegas", "NV", "89123"]
+    page = make_page(lines)
+    detector, _ = _comprehend([("\n".join(lines), "ADDRESS")])
+    _, vault = _run({"1": page}, [detector])
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings == {
+        "ADDRESS": "2006 Uphon Drive",
+        "CITY": "Las vegas",
+        "STATE": "NV",
+        "ZIP": "89123",
+    }
+
+
+def test_a_zip_on_its_own_line_after_a_city_and_state_part():
+    value = "1007 Western View, Pasadena, CA, 10007"
+    page = make_page([value])
+    detector, _ = _comprehend([(value, "ADDRESS")])
+    _, vault = _run({"1": page}, [detector])
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings["CITY"] == "Pasadena"
+    assert spellings["STATE"] == "CA" and spellings["ZIP"] == "10007"
+
+
+def test_address_lines_a_detector_reports_one_by_one_are_split_as_one_address():
+    page = make_page(["Hi", "2006 Uphon Drive", "Las vegas", "NV, 89123"])
+    detector, _ = _comprehend(
+        [
+            ("2006 Uphon Drive", "ADDRESS"),
+            ("Las vegas", "ADDRESS"),
+            ("NV, 89123", "ADDRESS"),
+        ]
+    )
+    _, vault = _run({"1": page}, [detector])
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings == {
+        "ADDRESS": "2006 Uphon Drive",
+        "CITY": "Las vegas",
+        "STATE": "NV",
+        "ZIP": "89123",
+    }
+
+
+def test_two_addresses_on_adjacent_lines_are_not_run_together():
+    lines = ["1 Oak Street", "Austin", "TX 73301", "2 Elm Road", "Denver", "CO 80201"]
+    page = make_page(lines)
+    detector, _ = _comprehend([(line, "ADDRESS") for line in lines])
+    _, vault = _run({"1": page}, [detector])
+    kinds = sorted(r.entity_type for r in vault.by_token.values())
+    assert kinds.count("ZIP") == 2 and kinds.count("CITY") == 2
+    assert kinds.count("STATE") == 2
+
+
+def test_a_one_letter_detection_is_never_tokenized():
+    page = make_page(["Born in the U.S. and the customer's letter"])
+    detector, _ = _comprehend([("U", "ADDRESS"), ("S", "ADDRESS")])
+    results, vault = _run({"1": page}, [detector])
+    assert not vault.by_token
+    assert "customer's" in _all_text(results["1"])
+
+
+def test_one_letter_values_left_in_an_old_vault_are_not_applied():
+    from pii_tokenize.ocr_artifacts import vault_surfaces
+    from pii_tokenize.vault import TokenRecord, TokenVault
+
+    vault = TokenVault("doc")
+    vault.by_token["[PII_ADDRESS_0010]"] = TokenRecord(
+        "[PII_ADDRESS_0010]", "ADDRESS", "S", "k", [{"page": "1", "text": "S"}]
+    )
+    assert (
+        vault_surfaces(vault).apply("the customer's letter") == "the customer's letter"
+    )
+
+
+def test_the_placeholder_note_is_not_scanned_for_residual_values():
+    from pii_tokenize.ocr_artifacts import (
+        PLACEHOLDER_NOTE,
+        PageResult,
+        SurfaceMap,
+        assert_no_residual,
+    )
+
+    surfaces = SurfaceMap()
+    surfaces.add("placeholder", "[PII_NAME_0001]")  # a word the note itself contains
+    result = PageResult(
+        raw_text={"Blocks": []},
+        text_confidence={"text": ""},
+        page_data=None,
+        parsed_text={"text": f"{PLACEHOLDER_NOTE}\n\nDear [PII_NAME_0001]"},
+    )
+    assert_no_residual(result, surfaces)
