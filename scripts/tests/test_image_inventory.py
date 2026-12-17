@@ -57,8 +57,8 @@ REPO_ROOT = gate_premises.REPO_ROOT
 #: Functions not yet converted to images, per template: the backlog of the template
 #: conversion work packages. Each member is one function, named by logical id under its
 #: template. The reason is the same for every member and it is a fact about the plan, not
-#: about the function: the design converts every function, and this one has not been
-#: converted yet. Generated from the inventory when the gate was written; remove a member
+#: about the function: the design converts every function, or removes it where it only
+#: builds images at deploy time today, and this one has not been converted or removed yet. Generated from the inventory when the gate was written; remove a member
 #: when its function becomes an image, and lower PENDING_CEILING to match. A function
 #: added before the publisher stamps image digests has nowhere else to go, so it is added
 #: here, in its template's block, and the ceiling is raised in the same change, where a
@@ -530,10 +530,15 @@ def test_the_legacy_build_comparison_is_not_vacuous_while_the_legacy_build_exist
     unified = "patterns/unified/template.yaml"
     if not _legacy_keys(unified):
         pytest.skip("the unified stack no longer uses the legacy image build")
+    for template in (unified, "nested/multi-doc-discovery/template.yaml"):
+        if _legacy_keys(template):
+            assert image_inventory.expected_images(
+                image_inventory.load_template(template)
+            ), (
+                f"{template} builds images today, and no ExpectedImages was read from "
+                "it, so its build is no longer compared with the inventory"
+            )
     document = image_inventory.load_template(unified)
-    assert image_inventory.expected_images(document), (
-        "the unified stack builds images today, and no ExpectedImages was read from it"
-    )
     assert image_inventory.buildspec_files(document), (
         "the unified stack builds images today, and no buildspec file was read from "
         "it, so the inventory is no longer compared with what the build produces"
@@ -829,3 +834,27 @@ def test_a_buildspec_loop_variable_without_an_export_is_refused(tmp_path: Path) 
         "      - for func_var in FUNCTION_a; do echo; done\n",
     )
     assert image_inventory.buildspec_loop_images("b.yml", tmp_path) == ["a-function"]
+
+
+def test_a_commented_buildspec_loop_builds_nothing(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "b.yml",
+        'phases:\n  build:\n    commands:\n      - export FUNCTION_a="x/a_function"\n'
+        '      # - export FUNCTION_old="x/old_function"\n'
+        "      # - for func_var in FUNCTION_old; do echo; done\n"
+        "      - for func_var in FUNCTION_a; do echo; done\n",
+    )
+    assert image_inventory.buildspec_loop_images("b.yml", tmp_path) == ["a-function"]
+
+
+def test_a_source_outside_the_checkout_is_refused(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    text = _SYNTHETIC.replace(
+        "source: src/lambda/a, recipe: python}\n    Properties:\n      PackageType: Image\n      Code",
+        "source: .., recipe: python}\n    Properties:\n      PackageType: Image\n      Code",
+    )
+    text = text.replace("source: src/lambda/a,", "source: ..,")
+    _write(checkout, "template.yaml", text)
+    with pytest.raises(image_inventory.InventoryError, match="inside the checkout"):
+        image_inventory.build_inventory(checkout, ["template.yaml"])

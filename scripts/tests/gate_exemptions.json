@@ -3672,7 +3672,7 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Each member is one function the prebuilt-image design converts to a container image and that has not been converted yet: an acknowledged backlog, generated from scripts/image_inventory.py when the gate was written. Why JUDGEMENT: whether a function ought to have been converted by now is a matter of work-package order, not of anything the tree records. What the tree does record, that the member exists and is still zip or inline packaged, is checked per member by the gate's stale direction.",
+      "reason": "Each member is one function the prebuilt-image design either converts to a container image or, where it only builds images at deploy time today (the CodeBuild triggers and build-run handlers), removes, and that has not been converted or removed yet: an acknowledged backlog, generated from scripts/image_inventory.py when the gate was written. Why JUDGEMENT: whether a function ought to have been converted by now is a matter of work-package order, not of anything the tree records. What the tree does record, that the member exists and is still zip or inline packaged, is checked per member by the gate's stale direction.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_image_inventory.py",
       "issues": [
