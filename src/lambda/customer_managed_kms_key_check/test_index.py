@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -199,7 +200,15 @@ def _run_handler(event, cfn_responses, kms_responses):
                     expected_params=params,
                 )
         for op, resp, params in kms_responses:
-            ks.add_response(op, resp, params)
+            if isinstance(resp, dict):
+                ks.add_response(op, resp, params)
+            else:
+                ks.add_client_error(
+                    op,
+                    service_error_code=resp[0],
+                    service_message=resp[1],
+                    expected_params=params,
+                )
 
         def client(name, **_):
             return {"cloudformation": cfn, "kms": kms}[name]
@@ -661,3 +670,90 @@ def test_api_gateway_hosting_has_nothing_to_check():
         _grant_event("Create", dist=""), boom, boom
     )
     assert status == mod.SUCCESS and "not served through CloudFront" in reason
+
+
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_an_unreadable_policy_pass_is_logged_at_the_default_level(caplog):
+    """At LogLevel WARN (the stack default) the reason a grant check passed without
+    reading the policy reaches the log; the response body is not logged anywhere."""
+    with caplog.at_level(logging.WARNING):
+        sent = _run_handler(
+            _grant_event("Create"),
+            [],
+            [("get_key_policy", ("AccessDeniedException", "no"), None)],
+        )
+    assert sent["status"] == mod.SUCCESS
+    logged = _warnings(caplog)
+    assert any("Could not read the key policy" in m and "SUCCESS" in m for m in logged)
+
+
+def test_an_unconfirmed_grant_pass_is_logged_at_the_default_level(caplog):
+    statement = _cf({"NumericLessThan": {"AWS:SourceAccount": "1"}})
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [ROOT, statement]})
+    with caplog.at_level(logging.WARNING):
+        sent = _run_handler(
+            _grant_event("Create"),
+            [],
+            [
+                (
+                    "get_key_policy",
+                    {"Policy": policy},
+                    {"KeyId": KEY, "PolicyName": "default"},
+                )
+            ],
+        )
+    assert sent["status"] == mod.SUCCESS
+    assert any("Could not confirm" in m for m in _warnings(caplog))
+
+
+def test_a_refusal_is_logged_at_the_default_level(caplog):
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [ROOT]})
+    with caplog.at_level(logging.WARNING):
+        sent = _run_handler(
+            _grant_event("Create"),
+            [],
+            [
+                (
+                    "get_key_policy",
+                    {"Policy": policy},
+                    {"KeyId": KEY, "PolicyName": "default"},
+                )
+            ],
+        )
+    assert sent["status"] == mod.FAILED
+    assert any(m.startswith("FAILED: ") and DIST in m for m in _warnings(caplog))
+
+
+def test_a_refused_key_change_is_logged_at_the_default_level(caplog):
+    with caplog.at_level(logging.WARNING):
+        sent = _run_handler(
+            _event("Update", "", old=KEY),
+            [
+                (
+                    "describe_stacks",
+                    {
+                        "Stacks": [
+                            {
+                                "StackName": "idp",
+                                "CreationTime": "2026-01-01T00:00:00Z",
+                                "StackStatus": "UPDATE_IN_PROGRESS",
+                            }
+                        ]
+                    },
+                    {"StackName": STACK_ID},
+                )
+            ],
+            [],
+        )
+    assert sent["status"] == mod.FAILED
+    assert any(m.startswith("FAILED: ") for m in _warnings(caplog))
+
+
+def test_an_accepted_key_is_not_logged_at_warning(caplog):
+    with caplog.at_level(logging.WARNING):
+        sent = _run_handler(_event("Create", ""), [], [])
+    assert sent["status"] == mod.SUCCESS
+    assert not [m for m in _warnings(caplog) if m.startswith("SUCCESS")]

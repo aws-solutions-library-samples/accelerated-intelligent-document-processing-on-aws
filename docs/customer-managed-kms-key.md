@@ -138,8 +138,10 @@ otherwise deploy and the web UI would answer every request with HTTP 403. The ch
 refuses only when it is sure: if the stack cannot read the key policy
 (`kms:GetKeyPolicy`), or a statement could grant the access under a condition the
 check does not evaluate (it evaluates `aws:SourceArn` and `aws:SourceAccount` with
-the string and ARN operators), it lets the operation continue and logs why. It does
-not read KMS grants.
+the string and ARN operators), it lets the operation continue and logs why, at
+`WARNING`, so the line is in the function's log group at the stack's default
+`LogLevel` of `WARN`. If the web UI answers 403 after a deployment that passed
+the check, look there first. It does not read KMS grants.
 
 The first statement is the default key policy AWS KMS gives a new key. It delegates
 access to IAM, so an IAM policy in the account can grant use of the key; without
@@ -231,8 +233,8 @@ main template gains a nested stack the gate does not cover.
 | Resource | Encryption | Why |
 |---|---|---|
 | `LoggingBucket` | S3-managed (`AES256`) | It receives the S3 server access logs of the stack's other buckets and the CloudFront standard logs. Amazon S3 requires a server access log destination bucket to use SSE-S3, and with SSE-KMS it might deliver log objects encrypted with a key you cannot access ([Enabling Amazon S3 server access logging](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html)). |
-| `StacknameCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function that checks the stack name's length. The deployment's key waits for that check, so that a stack name that is too long fails before the stack creates a key it would keep after the rollback, and a log group encrypted with the key would have to wait for the key in turn. It logs only the stack name and the verdict. |
-| `CustomerManagedKmsKeyCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function behind `CustomerManagedKmsKeyCheck` and `CustomerManagedKmsKeyCloudFrontGrantCheck`. The deployment's key waits for the first check for the same reason. It logs only the request type, the key and distribution ARNs and the verdict. |
+| `StacknameCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function that checks the stack name's length. The deployment's key waits for that check, so that a stack name that is too long fails before the stack creates a key it would keep after the rollback, and a log group encrypted with the key would have to wait for the key in turn. At `LogLevel` `INFO` or `DEBUG` it logs the request type, the resource's logical id and the verdict, which names the stack name; at the default `WARN` it logs only a refusal and errors. It does not log the request event. |
+| `CustomerManagedKmsKeyCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function behind `CustomerManagedKmsKeyCheck` and `CustomerManagedKmsKeyCloudFrontGrantCheck`. The deployment's key waits for the first check for the same reason. At `LogLevel` `INFO` or `DEBUG` it logs the request type, the key and distribution ARNs and the verdict. At the default `WARN` it logs a refusal of either check, and every verdict of the CloudFront check with its reason, including a pass because the key policy could not be read or a statement's condition could not be evaluated; it does not log the request event. |
 
 The Feature Platform's installed-features table uses the AWS managed DynamoDB key.
 Installable feature stacks and the sample stacks own their own buckets and log

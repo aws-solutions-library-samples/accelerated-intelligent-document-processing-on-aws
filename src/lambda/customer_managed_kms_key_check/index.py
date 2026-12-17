@@ -35,8 +35,8 @@ the key it creates, but cannot edit a supplied key's policy, so this check reads
 the policy once the distribution exists (its ARN is not known any earlier) and
 fails the stack operation, naming the statement to add, when no statement grants
 it. It fails only when it is sure: a policy it cannot read, or a statement with a
-condition it does not model, passes with the reason logged, because refusing a
-key that does work would block a valid deployment. See
+condition it does not model, passes with the reason logged at WARNING, because
+refusing a key that does work would block a valid deployment. See
 :func:`cloudfront_grant_verdict`.
 
 Under the Terraform custom-resource bridge there is no CloudFormation stack, and
@@ -444,7 +444,15 @@ def handler(event, context):
         reason = f"CustomerManagedKmsKeyArn check failed: {e}"
         if request == "Delete":
             status = SUCCESS
-    logger.info("%s: %s", status, reason)
+    # The verdict is the only record of why a check passed or failed: the
+    # response body is not logged. A refusal, and every CloudFront grant verdict
+    # (whose pass may mean "the policy could not be read" or "a condition was
+    # not evaluated"), is logged at WARNING so it is visible at the stack's
+    # default LogLevel of WARN.
+    if grant_check or status == FAILED:
+        logger.warning("%s: %s", status, reason)
+    else:
+        logger.info("%s: %s", status, reason)
     suffix = "kms-key-cloudfront-grant-check" if grant_check else "kms-key-check"
     physical_id = (
         event.get("PhysicalResourceId") or f"{props.get('StackName', 'stack')}-{suffix}"

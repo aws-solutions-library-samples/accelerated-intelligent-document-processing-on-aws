@@ -2130,7 +2130,9 @@ Resources:
             return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
 
         def handler(event, context):
-            logger.info(json.dumps(event))
+            # Not the whole event: it carries the presigned ResponseURL, and this
+            # function's log group cannot use the deployment's key.
+            logger.info("%s %s", event.get('RequestType'), event.get('LogicalResourceId'))
             input = event['ResourceProperties'].get('InputString', '')
             max_length = int(event['ResourceProperties'].get('MaxLength', 0))
             status = cfnresponse.SUCCESS
@@ -2141,6 +2143,10 @@ Resources:
                 reason = f"Stack Name ({input}) length ({len(input)}) too long - max length {max_length} - FAILED"
             else:
               logger.info(f"Request type is {event['RequestType']} - skipping")
+            if status == cfnresponse.FAILED:
+              logger.warning(reason)
+            else:
+              logger.info(reason)
             cfnresponse.send(event, context, status, {}, reason=reason, physicalResourceId=physical_id(event))
       Environment:
         Variables:
