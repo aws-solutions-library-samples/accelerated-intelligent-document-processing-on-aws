@@ -749,7 +749,10 @@ def test_headless_drops_the_key_policys_cloudfront_statement():
     """On the real template: the headless stack keeps its KMS key but has no
     CloudFront distribution, so the key policy grants CloudFront nothing."""
     template = _load_real_template_plain()
-    key = template["Resources"]["CustomerManagedEncryptionKey"]
+    assert isinstance(template, dict)
+    resources = template["Resources"]
+    assert isinstance(resources, dict)
+    key = resources["CustomerManagedEncryptionKey"]
     assert "cloudfront." in json.dumps(key["Properties"]["KeyPolicy"]), (
         "the source key policy no longer grants CloudFront; this test reads nothing"
     )
