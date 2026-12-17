@@ -26,7 +26,7 @@ Rules
    ARN (``deployment_key.py``), in a feature template the
    ``<main>-CustomerManagedEncryptionKeyArn`` import.
 3. Non-vacuity, per role: removing that role's KMS statements makes rule 2 report
-   it. And the universe must include the roles named in ``EXPECTED_ROLES`` and a
+   it. And the universe must include the roles named in ``ROOT_ROLE_FLOOR`` and a
    role in every importing feature template, so a change to how the bucket is
    spelled cannot shrink the universe to nothing with the gate green.
 """
@@ -54,7 +54,7 @@ KEY_IMPORT = "-CustomerManagedEncryptionKeyArn"
 # What the root template must contain, at least. The feature templates are covered
 # by "at least one role per importing template" instead, because their role names
 # are each extension's own.
-EXPECTED_ROLES = {(MAIN, "WebUIProxyRole"), (MAIN, "UICodeBuildServiceRole")}
+ROOT_ROLE_FLOOR = {(MAIN, "WebUIProxyRole"), (MAIN, "UICodeBuildServiceRole")}
 
 _ROOT_BUCKET = re.compile(r"\$\{WebUIBucket(?:\.Arn)?\}")
 _LOG_GATE = REPO_ROOT / "scripts" / "tests" / "test_log_group_encryption.py"
@@ -210,9 +210,9 @@ def _universe() -> tuple[tuple[str, str], ...]:
 
 def test_the_universe_holds_every_known_reader_and_writer() -> None:
     universe = set(_universe())
-    assert EXPECTED_ROLES <= universe, (
+    assert ROOT_ROLE_FLOOR <= universe, (
         f"roles that read or write WebUIBucket were not found: "
-        f"{sorted(EXPECTED_ROLES - universe)}; the gate's bucket matching no longer "
+        f"{sorted(ROOT_ROLE_FLOOR - universe)}; the gate's bucket matching no longer "
         f"recognises how the template names the bucket"
     )
     for rel_path in _templates()[1:]:
