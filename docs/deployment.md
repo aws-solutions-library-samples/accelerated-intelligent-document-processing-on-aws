@@ -136,9 +136,10 @@ You need to have the following packages installed on your computer:
 4. Python 3.12 or 3.13 (the `idp_common`, `idp_sdk` and `idp_cli` packages declare `>=3.12,<3.14`)
 5. [uv](https://docs.astral.sh/uv/getting-started/installation/) (the publisher refuses to run without it)
 6. Python packages: `pip install boto3 rich typer PyYAML botocore setuptools ruff build cfn-lint`
-7. **Node.js 26+** and **npm** (required for UI validation in publish script)
+7. **Node.js 26+** and **npm** (the publish script checks the version and builds the web UI with them)
+8. **Docker** with a running daemon and the **buildx** plugin. The publish script checks for them, creates a docker-container builder named `idp-publish` if there is none, and requires BuildKit 0.13 or later in it. Set `BUILDKIT_IMAGE` to create the builder from a mirrored BuildKit image.
 
-> **Docker is NOT required on your workstation.** Lambda functions are packaged as source code by `idp-cli publish` and uploaded to S3; AWS CodeBuild builds the container images during stack deployment.
+> Run `make check-build-tools` from the repository root to see every tool the publish script needs, with the install command for your host. `make setup` and `make setup-venv` install the buildx plugin for your user and create the builder; Docker itself you install with your system's package manager or Docker Desktop. Deploying an already-published template needs none of these tools.
 
 For guidance on setting up a development environment, see:
 
@@ -319,7 +320,7 @@ The solution **automatically** deploys the processing functions whose dependenci
 
 ### Prerequisites
 
-- **Docker is NOT required on your workstation** — `idp-cli publish` packages source code and uploads it to S3; AWS CodeBuild builds all Lambda container images in the cloud during stack deployment.
+- `idp-cli publish` requires Docker with buildx on the publishing machine (see [Dependencies](#dependencies)). The Lambda container images themselves are built by AWS CodeBuild in the cloud during stack deployment.
 - Your AWS credentials must have **ECR permissions** (for CodeBuild to push images during deployment)
 
 ### How It Works

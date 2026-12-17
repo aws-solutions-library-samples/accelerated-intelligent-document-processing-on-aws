@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import traceback
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NoReturn
 from urllib.parse import quote
 
 import boto3
@@ -223,6 +225,41 @@ def resolve_pinned_tool(tool: str, package: str, pin, pin_source: str = "Makefil
         f"provide it. Install it with `pip install '{package}=={pin}'`, or pass "
         "`--lint off` (`--no-lint` for idp-cli) to skip validation explicitly."
     )
+
+
+#: The docker-container builder publishing builds with. The default ``docker`` driver
+#: cannot export an OCI layout, so publishing needs a builder of its own.
+PUBLISH_BUILDER = "idp-publish"
+
+#: The oldest BuildKit with the ``rewrite-timestamp`` exporter option, which makes image
+#: layers reproducible. The check is on the BuildKit inside the builder, not on the
+#: buildx client, because the client passes exporter options through unchanged.
+MIN_BUILDKIT_VERSION = "0.13.0"
+
+#: The Node the web UI declares in ``src/ui/package.json``.
+MIN_NODE_VERSION = "26.0.0"
+
+_LEADING_VERSION = re.compile(r"(\d+(?:\.\d+)*)")
+
+
+def leading_version(text: str) -> str | None:
+    """The first dotted number in ``text``: ``"v0.35.2"`` and ``"0.12.6-m.3"`` alike."""
+    match = _LEADING_VERSION.search(text or "")
+    return match.group(1) if match else None
+
+
+def buildx_inspect_field(output: str, *names: str) -> str | None:
+    """The value of the first ``<name>:`` line in ``docker buildx inspect`` output.
+
+    Clients print the BuildKit version as ``BuildKit version: v0.35.2`` (newer) or
+    ``Buildkit:  v0.12.6`` (older); names are matched case-insensitively for that.
+    """
+    wanted = {name.lower() for name in names}
+    for line in (output or "").splitlines():
+        key, separator, value = line.strip().partition(":")
+        if separator and key.strip().lower() in wanted and value.strip():
+            return value.strip()
+    return None
 
 
 class IDPPublisher:
@@ -739,7 +776,117 @@ STDERR:
             )
             sys.exit(1)
 
+        self._check_build_toolchain()
         self._export_build_python()
+
+    def _toolchain_failure(self, message: str) -> NoReturn:
+        """Stop the publish naming what is missing, and how to see the whole toolchain."""
+        self.console.print(f"[red]Error: {message}[/red]")
+        self.console.print(
+            "[yellow]From a checkout, `make check-build-tools` reports every tool "
+            "publishing needs with the install command for this host, and "
+            "`make setup-build-tools` installs what it can.[/yellow]"
+        )
+        sys.exit(1)
+
+    def _run_tool(self, command, timeout=120):
+        """Run ``command``; ``None`` when it cannot be run at all or times out."""
+        try:
+            return subprocess.run(
+                command, capture_output=True, text=True, timeout=timeout
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _check_build_toolchain(self):
+        """Docker with a reachable daemon, buildx, the publish builder, Node and npm.
+
+        Publishing builds container images with BuildKit through a docker-container
+        builder named ``idp-publish``, created here when it is missing (from
+        ``BUILDKIT_IMAGE`` when that is set, so a registry mirror can supply it), and
+        builds the web UI with Node. Each missing piece stops the publish before any
+        work starts, naming the piece.
+        """
+        for command in ("docker", "node", "npm"):
+            if not shutil.which(command):
+                self._toolchain_failure(f"{command} is required but not installed")
+
+        info = self._run_tool(["docker", "info"])
+        if info is None or info.returncode != 0:
+            detail = (info.stderr or "").strip().splitlines()[-1:] if info else []
+            self._toolchain_failure(
+                "Docker is installed but its daemon is not reachable"
+                + (f": {detail[0]}" if detail else "")
+            )
+
+        buildx = self._run_tool(["docker", "buildx", "version"])
+        if buildx is None or buildx.returncode != 0:
+            self._toolchain_failure("the docker buildx plugin is required")
+
+        exists = self._run_tool(["docker", "buildx", "inspect", PUBLISH_BUILDER])
+        if exists is None or exists.returncode != 0:
+            create = [
+                "docker",
+                "buildx",
+                "create",
+                "--name",
+                PUBLISH_BUILDER,
+                "--driver",
+                "docker-container",
+            ]
+            if os.environ.get("BUILDKIT_IMAGE"):
+                create += ["--driver-opt", f"image={os.environ['BUILDKIT_IMAGE']}"]
+            self.console.print(
+                f"[dim]Creating the docker-container builder {PUBLISH_BUILDER}[/dim]"
+            )
+            created = self._run_tool(create)
+            if created is None or created.returncode != 0:
+                self._toolchain_failure(
+                    f"could not create the docker-container builder {PUBLISH_BUILDER}"
+                )
+
+        # --bootstrap starts the BuildKit container, which is what reports its version.
+        inspect = self._run_tool(
+            ["docker", "buildx", "inspect", "--bootstrap", PUBLISH_BUILDER], timeout=600
+        )
+        if inspect is None or inspect.returncode != 0:
+            self._toolchain_failure(f"the builder {PUBLISH_BUILDER} did not start")
+        driver = buildx_inspect_field(inspect.stdout, "Driver")
+        if driver != "docker-container":
+            self._toolchain_failure(
+                f"the builder {PUBLISH_BUILDER} uses the {driver or 'unknown'} driver, "
+                "which cannot export an OCI layout; remove it with "
+                f"`docker buildx rm {PUBLISH_BUILDER}` and publish again"
+            )
+        buildkit = leading_version(
+            buildx_inspect_field(inspect.stdout, "BuildKit version", "BuildKit") or ""
+        )
+        if buildkit is None:
+            self._toolchain_failure(
+                f"the builder {PUBLISH_BUILDER} did not report a BuildKit version"
+            )
+        if self.version_compare(buildkit, MIN_BUILDKIT_VERSION) < 0:
+            self._toolchain_failure(
+                f"the builder {PUBLISH_BUILDER} runs BuildKit {buildkit}, and "
+                f"BuildKit >= {MIN_BUILDKIT_VERSION} is required; remove it with "
+                f"`docker buildx rm {PUBLISH_BUILDER}` and publish again (set "
+                "BUILDKIT_IMAGE to a newer image if you use a mirror)"
+            )
+
+        node = self._run_tool(["node", "--version"])
+        node_version = leading_version(node.stdout) if node else None
+        if node_version is None:
+            self._toolchain_failure("could not determine the Node version")
+        if self.version_compare(node_version, MIN_NODE_VERSION) < 0:
+            self._toolchain_failure(
+                f"Node >= {MIN_NODE_VERSION} is required. (Installed version is "
+                f"{node_version})"
+            )
+
+        self.console.print(
+            f"[dim]Build toolchain: builder {PUBLISH_BUILDER} (BuildKit {buildkit}), "
+            f"Node {node_version}[/dim]"
+        )
 
     def _export_build_python(self):
         """Hand the SAM makefile builds this interpreter, as ``PYTHON``.
