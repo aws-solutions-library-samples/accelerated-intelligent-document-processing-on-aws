@@ -566,3 +566,204 @@ def test_the_tokenized_image_blacks_out_figures_and_fits_a_long_token():
         assert isinstance(figure_px, int) and isinstance(box_px, int)
         assert figure_px < 30, "the figure is black"
         assert box_px > 200, "an empty label still whites the box out"
+
+
+def test_a_zip_and_state_on_lines_of_their_own_are_labelled_as_such():
+    lines = ["2006 Uphon Drive", "Las vegas", "NV", "89123"]
+    page = make_page(lines)
+    detector, _ = _comprehend([("\n".join(lines), "ADDRESS")])
+    _, vault = _run({"1": page}, [detector])
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings == {
+        "ADDRESS": "2006 Uphon Drive",
+        "CITY": "Las vegas",
+        "STATE": "NV",
+        "ZIP": "89123",
+    }
+
+
+def test_a_zip_on_its_own_line_after_a_city_and_state_part():
+    value = "1007 Western View, Pasadena, CA, 10007"
+    page = make_page([value])
+    detector, _ = _comprehend([(value, "ADDRESS")])
+    _, vault = _run({"1": page}, [detector])
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings["CITY"] == "Pasadena"
+    assert spellings["STATE"] == "CA" and spellings["ZIP"] == "10007"
+
+
+def test_address_lines_a_detector_reports_one_by_one_are_split_as_one_address():
+    page = make_page(["Hi", "2006 Uphon Drive", "Las vegas", "NV, 89123"])
+    detector, _ = _comprehend(
+        [
+            ("2006 Uphon Drive", "ADDRESS"),
+            ("Las vegas", "ADDRESS"),
+            ("NV, 89123", "ADDRESS"),
+        ]
+    )
+    _, vault = _run({"1": page}, [detector])
+    spellings = {r.entity_type: r.first_spelling for r in vault.by_token.values()}
+    assert spellings == {
+        "ADDRESS": "2006 Uphon Drive",
+        "CITY": "Las vegas",
+        "STATE": "NV",
+        "ZIP": "89123",
+    }
+
+
+def test_two_addresses_on_adjacent_lines_are_not_run_together():
+    lines = ["1 Oak Street", "Austin", "TX 73301", "2 Elm Road", "Denver", "CO 80201"]
+    page = make_page(lines)
+    detector, _ = _comprehend([(line, "ADDRESS") for line in lines])
+    _, vault = _run({"1": page}, [detector])
+    kinds = sorted(r.entity_type for r in vault.by_token.values())
+    assert kinds.count("ZIP") == 2 and kinds.count("CITY") == 2
+    assert kinds.count("STATE") == 2
+
+
+def test_a_one_letter_detection_is_never_tokenized():
+    page = make_page(["Born in the U.S. and the customer's letter"])
+    detector, _ = _comprehend([("U", "ADDRESS"), ("S", "ADDRESS")])
+    results, vault = _run({"1": page}, [detector])
+    assert not vault.by_token
+    assert "customer's" in _all_text(results["1"])
+
+
+def test_one_letter_values_left_in_an_old_vault_are_not_applied():
+    from pii_tokenize.ocr_artifacts import vault_surfaces
+    from pii_tokenize.vault import TokenRecord, TokenVault
+
+    vault = TokenVault("doc")
+    vault.by_token["[PII_ADDRESS_0010]"] = TokenRecord(
+        "[PII_ADDRESS_0010]", "ADDRESS", "S", "k", [{"page": "1", "text": "S"}]
+    )
+    assert (
+        vault_surfaces(vault).apply("the customer's letter") == "the customer's letter"
+    )
+
+
+def test_the_placeholder_note_is_not_scanned_for_residual_values():
+    from pii_tokenize.ocr_artifacts import (
+        PLACEHOLDER_NOTE,
+        PageResult,
+        SurfaceMap,
+        assert_no_residual,
+    )
+
+    surfaces = SurfaceMap()
+    surfaces.add("placeholder", "[PII_NAME_0001]")  # a word the note itself contains
+    result = PageResult(
+        raw_text={"Blocks": []},
+        text_confidence={"text": ""},
+        page_data=None,
+        parsed_text={"text": f"{PLACEHOLDER_NOTE}\n\nDear [PII_NAME_0001]"},
+    )
+    assert_no_residual(result, surfaces)
+
+
+def _labels(lines):
+    page = make_page(lines)
+    detector, _ = _comprehend([(line, "ADDRESS") for line in lines])
+    _, vault = _run({"1": page}, [detector])
+    return sorted((r.entity_type, r.first_spelling) for r in vault.by_token.values())
+
+
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        (
+            ["123 Main Street", "456 Oak Avenue"],
+            [("ADDRESS", "123 Main Street"), ("ADDRESS", "456 Oak Avenue")],
+        ),
+        (
+            ["10 Elm Road, Springfield", "22 Pine Lane, Shelbyville"],
+            [
+                ("ADDRESS", "10 Elm Road"),
+                ("ADDRESS", "22 Pine Lane"),
+                ("CITY", "Shelbyville"),
+                ("CITY", "Springfield"),
+            ],
+        ),
+    ],
+)
+def test_two_unrelated_addresses_on_adjacent_lines_are_not_joined(lines, expected):
+    assert _labels(lines) == expected
+
+
+def test_address_lines_that_end_in_neither_a_zip_nor_a_state_are_not_joined():
+    assert _labels(["Flat 2, Rose Court", "Old Mill Lane"]) == [
+        ("ADDRESS", "Flat 2"),
+        ("ADDRESS", "Old Mill Lane"),
+        ("CITY", "Rose Court"),
+    ]
+
+
+def test_handwritten_lines_ending_in_a_state_code_are_joined():
+    assert _labels(["2006 Uphon Drive", "Las vegas", "NV"]) == [
+        ("ADDRESS", "2006 Uphon Drive"),
+        ("CITY", "Las vegas"),
+        ("STATE", "NV"),
+    ]
+
+
+def test_a_line_opening_with_a_house_number_starts_a_new_address():
+    assert _labels(
+        ["123 Main Street, Springfield", "456 Oak Avenue, Reno, NV 89501"]
+    ) == [
+        ("ADDRESS", "123 Main Street"),
+        ("ADDRESS", "456 Oak Avenue"),
+        ("CITY", "Reno"),
+        ("CITY", "Springfield"),
+        ("STATE", "NV"),
+        ("ZIP", "89501"),
+    ]
+
+
+def test_a_line_ending_in_a_zip_closes_its_address():
+    labels = _labels(["Austin, TX 73301", "Denver, CO 80201"])
+    for kind_value in (
+        ("STATE", "TX"),
+        ("ZIP", "73301"),
+        ("STATE", "CO"),
+        ("ZIP", "80201"),
+    ):
+        assert kind_value in labels
+
+
+@pytest.mark.parametrize(
+    "lines", [["Rose Court", "Main Street NE"], ["Unit 4", "Harbour View SW"]]
+)
+def test_a_street_ending_in_a_direction_is_not_taken_for_a_state(lines):
+    assert _labels(lines) == sorted(("ADDRESS", line) for line in lines)
+
+
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        (
+            ["2006 Uphon Drive", "Las vegas", "NV", "89123"],
+            [
+                ("ADDRESS", "2006 Uphon Drive"),
+                ("CITY", "Las vegas"),
+                ("STATE", "NV"),
+                ("ZIP", "89123"),
+            ],
+        ),
+        (
+            ["Las vegas", "NV", "89123"],
+            [("ADDRESS", "Las vegas"), ("STATE", "NV"), ("ZIP", "89123")],
+        ),
+    ],
+)
+def test_a_zip_on_a_line_of_its_own_continues_the_address(lines, expected):
+    assert _labels(lines) == expected
+
+
+def test_an_address_that_ends_in_a_state_closes_its_run():
+    labels = _labels(["Reno, NV", "Austin, TX"])
+    assert ("STATE", "NV") in labels and ("STATE", "TX") in labels
+
+
+def test_a_bare_zip_after_a_complete_address_is_not_added_to_it():
+    labels = _labels(["Reno, NV 89501", "10001"])
+    assert ("STATE", "NV") in labels and ("ZIP", "89501") in labels
