@@ -3718,6 +3718,20 @@
       "crossReferences": [
         "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY"
       ]
+    },
+    "scripts/tests/test_image_inventory.py::IMAGE_BOOTSTRAP_EXEMPT": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a stack's image bootstrap function",
+      "turnsOff": "test_every_function_is_an_image's requirement that the function is a container image, and its place in PENDING_IMAGE_CONVERSION, for that one function per image-owning stack",
+      "premise": [
+        "is_image_bootstrap"
+      ],
+      "reason": "The image bootstrap fills the repository every other function's image comes from, so it cannot be one of those images; it is inline code built from idp_sdk/_core/oci_ecr.py and image_bootstrap_handler.py, which import only the standard library and boto3. The premise is computed per member by test_each_image_bootstrap_exemption_is_a_bootstrap, and the count is pinned at one per template declaring a Custom::IdpImageBootstrap by test_one_image_bootstrap_is_exempt_per_image_owning_stack.",
+      "ratchet": "count-pinned",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
     }
   }
 }
