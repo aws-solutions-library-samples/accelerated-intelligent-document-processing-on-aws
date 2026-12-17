@@ -41,7 +41,7 @@ import { reviewManagementHref } from '../../routes/constants';
 import { TableEmptyState } from '../common/table';
 import { stepMessage } from '../run-plan/StartStepPicker';
 import ReasonField from './ReasonField';
-import { aggregateMessage, inputMessage } from './RoutingConditionsEditor';
+import { conditionText } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
 import RoutingOutcomeEditor, { OutcomeIcon, outcomeKindMessage, type QueueChoice } from './RoutingOutcomeEditor';
 import RoutingRuleModal from './RoutingRuleModal';
@@ -62,7 +62,6 @@ import {
 } from './routing-tables';
 import {
   BUILT_IN_PREFIX,
-  DEFAULT_AGGREGATE,
   DEFAULT_QUEUE_ID,
   MAX_PLACEMENTS,
   MAX_REASON_BYTES,
@@ -75,7 +74,6 @@ import {
   readsPolicyResult,
   refusedRuleId,
   withRules,
-  type RoutingCondition,
   type RoutingConfig,
   type RoutingRule,
   type RoutingTable,
@@ -661,6 +659,10 @@ interface RoutingTableEditorProps {
   showPlacements: boolean;
   /** False for the only table of the profile. */
   canDelete: boolean;
+  /** A routing rule of this table to open in its dialog: the Workflow tab asks for one. */
+  openRule?: { tableId: string; ruleId: string } | null;
+  /** Called once `openRule` has been handled, so the same rule can be asked for again. */
+  onRuleOpened?: () => void;
 }
 
 interface Row {
@@ -690,6 +692,8 @@ const RoutingTableEditor = ({
   blueprintMode = false,
   showPlacements,
   canDelete,
+  openRule = null,
+  onRuleOpened,
 }: RoutingTableEditorProps): React.JSX.Element => {
   const intl = useIntl();
   const table = routing.tables[tableIndex];
@@ -698,6 +702,13 @@ const RoutingTableEditor = ({
   const label = tableLabel(table);
 
   const [editing, setEditing] = useState<{ index: number | null; serverError: string | null } | null>(null);
+  // Open the routing rule the Workflow tab asked for.
+  useEffect(() => {
+    if (!openRule) return;
+    const index = rules.findIndex((rule) => rule.id === openRule.ruleId);
+    if (index >= 0) setEditing({ index, serverError: null });
+    onRuleOpened?.();
+  }, [openRule]);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [deletingTable, setDeletingTable] = useState(false);
   // The label being edited; null while it is shown.
@@ -776,19 +787,6 @@ const RoutingTableEditor = ({
 
   const queueName = (queueId: string): string => queues?.find((queue) => queue.id === queueId)?.name || queueId;
   const queueKnown = (queueId: string): boolean => queueId === DEFAULT_QUEUE_ID || !queues || queues.some((queue) => queue.id === queueId);
-
-  const conditionText = (condition: RoutingCondition): string => {
-    const input = inputMessage(condition.input);
-    const aggregate = condition.aggregate && condition.aggregate !== DEFAULT_AGGREGATE ? aggregateMessage(condition.aggregate) : undefined;
-    return [
-      input ? intl.formatMessage(input) : condition.input,
-      condition.path,
-      aggregate ? `(${intl.formatMessage(aggregate)})` : '',
-      condition.test,
-    ]
-      .filter(Boolean)
-      .join(' ');
-  };
 
   const stepLabel = (step: string): string => {
     const message = stepMessage(step);
@@ -897,7 +895,12 @@ const RoutingTableEditor = ({
           {row.rule.conditions.length === 0 ? (
             <Box color="text-body-secondary">{intl.formatMessage(messages.noConditions)}</Box>
           ) : (
-            <span>{intl.formatList(row.rule.conditions.map(conditionText), { type: 'conjunction' })}</span>
+            <span>
+              {intl.formatList(
+                row.rule.conditions.map((condition) => conditionText(condition, intl)),
+                { type: 'conjunction' },
+              )}
+            </span>
           )}
           {!policyRuleValidationEnabled && readsPolicyResult(row.rule) && (
             <StatusIndicator type="warning">{intl.formatMessage(warningMessages.policyOff)}</StatusIndicator>

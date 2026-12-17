@@ -30,6 +30,8 @@ import RoutingLayout from '../config-routing/RoutingLayout';
 import { AddHookMenu, AddRoutingTableModal, HookRunOrder, RoutingTableHookRow } from '../config-routing/RoutingTableHooks';
 import { hookStageOfPath } from '../config-routing/routing-stages';
 import { hookListOrder, placeTable, unplaceTable } from '../config-routing/routing-tables';
+import WorkflowTab from '../config-workflow/WorkflowTab';
+import type { WorkflowTarget } from '../config-workflow/workflow-graph';
 import { readRouting, type RoutingConfig } from '../config-routing/routing-types';
 import useSyntheticDataGenerator from '../../hooks/use-synthetic-data-generator';
 import useUserRole from '../../hooks/use-user-role';
@@ -38,6 +40,7 @@ import { blueprintService, blueprintServiceName, isBlueprintModeFlagPath, usesAw
 
 const messages = defineMessages<{
   routingTab: NoMessageValues;
+  workflowTab: NoMessageValues;
   generateWritersOnly: NoMessageValues;
   blueprintModeOn: { readonly service: string };
   blueprintModeOff: NoMessageValues;
@@ -59,6 +62,11 @@ const messages = defineMessages<{
     id: 'configuration.builder.routingTab',
     defaultMessage: 'Routing Rules',
     description: 'Label of the configuration tab that holds the routing rules of a profile.',
+  },
+  workflowTab: {
+    id: 'configuration.builder.workflowTab',
+    defaultMessage: 'Workflow',
+    description: 'Label of the configuration tab that draws what happens to a document under the profile.',
   },
   generateWritersOnly: {
     id: 'configuration.builder.generateWritersOnly',
@@ -674,7 +682,10 @@ interface ConfigBuilderProps {
   onSchemaChange?: ((schema: unknown, isDirty: boolean) => void) | null;
   onSchemaValidate?: ((isValid: boolean, errors: unknown[]) => void) | null;
   activeTabId?: string;
-  onTabChange?: ((tabId: string) => void) | null;
+  /** Called with a tab to show, and for Processing Settings a section to open; without it the editor holds its own tab. */
+  onTabChange?: ((tabId: string, options?: { section?: string | null }) => void) | null;
+  /** The section of Processing Settings to open, expanded and scrolled to, while that tab is shown. */
+  activeSectionId?: string | null;
   showRuleSchema?: boolean;
   ruleSchema?: Record<string, unknown> | unknown[] | null;
   onRuleSchemaChange?: ((schema: unknown, isDirty: boolean) => void) | null;
@@ -698,6 +709,8 @@ interface ConfigBuilderProps {
   routingServerError?: string | null;
   /** The configuration profiles, by name: a routing rule can run a document again under one. */
   profiles?: readonly string[];
+  /** Show the Workflow tab (a drawing of what happens to a document), after Routing Rules. */
+  showWorkflowTab?: boolean;
 }
 
 const ConfigBuilder = ({
@@ -713,6 +726,7 @@ const ConfigBuilder = ({
   onSchemaChange = null,
   onSchemaValidate = null,
   activeTabId: controlledActiveTabId = 'configuration',
+  activeSectionId = null,
   onTabChange = null,
   showRuleSchema = false,
   ruleSchema = null,
@@ -730,6 +744,7 @@ const ConfigBuilder = ({
   policyClasses = null,
   routingServerError = null,
   profiles = [],
+  showWorkflowTab = false,
 }: ConfigBuilderProps): React.JSX.Element => {
   const navigate = useNavigate();
   const { available: generatorAvailable } = useSyntheticDataGenerator();
@@ -764,16 +779,54 @@ const ConfigBuilder = ({
   const [addingTableStage, setAddingTableStage] = useState<string | null>(null);
   const [routingFocus, setRoutingFocus] = useState<{ tableId: string; request: number } | null>(null);
 
-  // State for tab selection - use controlled props if provided, otherwise local state
-  const [localActiveTabId, setLocalActiveTabId] = useState('configuration');
-  const activeTabId = onTabChange ? controlledActiveTabId : localActiveTabId;
-  const setActiveTabId = onTabChange || setLocalActiveTabId;
+  // The tab shown, and the section of Processing Settings to open: the page's (its URL)
+  // when it passes onTabChange, else the editor's own. The Workflow tab, when there is
+  // one, is first and is where the editor opens.
+  const [localTab, setLocalTab] = useState<{ tabId: string; section: string | null }>({
+    tabId: showWorkflowTab ? 'workflow' : 'configuration',
+    section: null,
+  });
+  const activeTabId = onTabChange ? controlledActiveTabId : localTab.tabId;
+  const sectionToOpen = onTabChange ? activeSectionId : localTab.section;
+  const setActiveTabId = (tabId: string, options?: { section?: string | null }): void => {
+    if (onTabChange) {
+      if (options) onTabChange(tabId, options);
+      else onTabChange(tabId);
+    } else {
+      setLocalTab({ tabId, section: options?.section ?? null });
+    }
+  };
+
+  // A routing rule the Workflow tab asked the Routing Rules tab to open.
+  const [routingOpenRule, setRoutingOpenRule] = useState<{ tableId: string; ruleId: string } | null>(null);
+  // Open the section to open, expanded and scrolled to, whenever Processing Settings is
+  // shown with one, also on browser Back or Forward to it. The tab scrolls in its own
+  // box, marked data-config-settings.
+  useEffect(() => {
+    if (!sectionToOpen || activeTabId !== 'configuration') return;
+    setExpandedSections((prev) => (prev[sectionToOpen] ? prev : { ...prev, [sectionToOpen]: true }));
+    const element = document.querySelector('[data-config-settings]')?.querySelector(`[data-config-section="${CSS.escape(sectionToOpen)}"]`);
+    if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'start' });
+  }, [sectionToOpen, activeTabId]);
 
   // Routing tables are an Admin's to change, in the hook lists as in the Routing Rules tab.
   const routingEditable = !routingReadOnly && !!onRoutingChange;
   const openRoutingTable = (tableId: string): void => {
     setRoutingFocus((current) => ({ tableId, request: (current?.request ?? 0) + 1 }));
     setActiveTabId('routing');
+  };
+
+  // Opens what a node of the Workflow tab names: its section of Processing Settings,
+  // expanded and scrolled to, or its routing table on the Routing Rules tab, with the
+  // routing rule open when the node is one.
+  const openFromWorkflow = (target: WorkflowTarget): void => {
+    if (target.kind === 'routing') {
+      if (!showRoutingTab) return;
+      setRoutingOpenRule(target.ruleId ? { tableId: target.tableId, ruleId: target.ruleId } : null);
+      openRoutingTable(target.tableId);
+      return;
+    }
+    setActiveTabId('configuration', { section: target.section });
   };
 
   // Component-level function to add a new item with a name
@@ -2154,35 +2207,37 @@ const ConfigBuilder = ({
         const isExpanded = expandedSections[key] !== undefined ? expandedSections[key] : defaultExpanded;
 
         return (
-          <ExpandableSection
-            key={key}
-            variant="container"
-            headerText={sectionTitle}
-            headerDescription={sectionDescription ? stripInlineMarkdown(sectionDescription) : undefined}
-            expanded={isExpanded}
-            onChange={({ detail }) => {
-              setExpandedSections((prev) => ({ ...prev, [key]: detail.expanded }));
-            }}
-          >
-            <ExtBox padding="s">{renderField(key, property)}</ExtBox>
-          </ExpandableSection>
+          <div key={key} data-config-section={key}>
+            <ExpandableSection
+              variant="container"
+              headerText={sectionTitle}
+              headerDescription={sectionDescription ? stripInlineMarkdown(sectionDescription) : undefined}
+              expanded={isExpanded}
+              onChange={({ detail }) => {
+                setExpandedSections((prev) => ({ ...prev, [key]: detail.expanded }));
+              }}
+            >
+              <ExtBox padding="s">{renderField(key, property)}</ExtBox>
+            </ExpandableSection>
+          </div>
         );
       }
 
       return (
-        <Container
-          key={key}
-          header={
-            <Header
-              variant="h3"
-              description={sectionDescription?.trim() ? <FieldDescription>{sectionDescription}</FieldDescription> : undefined}
-            >
-              {sectionTitle}
-            </Header>
-          }
-        >
-          <ExtBox padding="s">{renderField(key, property)}</ExtBox>
-        </Container>
+        <div key={key} data-config-section={key}>
+          <Container
+            header={
+              <Header
+                variant="h3"
+                description={sectionDescription?.trim() ? <FieldDescription>{sectionDescription}</FieldDescription> : undefined}
+              >
+                {sectionTitle}
+              </Header>
+            }
+          >
+            <ExtBox padding="s">{renderField(key, property)}</ExtBox>
+          </Container>
+        </div>
       );
     }
 
@@ -2202,11 +2257,25 @@ const ConfigBuilder = ({
         activeTabId={activeTabId}
         onChange={({ detail }) => setActiveTabId(detail.activeTabId)}
         tabs={[
+          // The Workflow tab comes first, and is where the page opens.
+          ...(showWorkflowTab
+            ? [
+                {
+                  id: 'workflow',
+                  label: <FormattedMessage {...messages.workflowTab} />,
+                  content: (
+                    <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
+                      <WorkflowTab formValues={formValues} onOpen={openFromWorkflow} />
+                    </ExtBox>
+                  ),
+                },
+              ]
+            : []),
           {
             id: 'configuration',
             label: 'Processing Settings',
             content: (
-              <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s">
+              <ExtBox style={{ height: 'calc(70vh - 60px)', overflow: 'auto' }} padding="s" data-config-settings="">
                 <SpaceBetween size="l">
                   {/* Version Description Field */}
                   <FormField
@@ -2301,6 +2370,8 @@ const ConfigBuilder = ({
                         serverError={routingServerError}
                         focusTableId={routingFocus?.tableId ?? null}
                         focusRequest={routingFocus?.request ?? 0}
+                        openRule={routingOpenRule}
+                        onRuleOpened={() => setRoutingOpenRule(null)}
                       />
                     </ExtBox>
                   ),
