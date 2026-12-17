@@ -7840,11 +7840,15 @@ Resources:
               # in the same compressed-wrapper shape the step Lambdas use, so
               # the next step's Document.load_document() resolves it normally.
               # Scoped to the compressed_documents/ prefix the wrapper points
-              # at. PutObject only — the dispatcher never reads documents back
-              # (it passes references through opaquely), so a hook that needs
-              # to READ the document uses its own role.
+              # at. GetObject is for the identity check only: when a hook
+              # returns a compressed reference the dispatcher reads the body it
+              # points at, and refuses one naming another document (and reads
+              # an inbound body whose wrapper predates carrying the identity).
+              # A hook that needs to READ the document uses its own role.
               - Effect: Allow
-                Action: s3:PutObject
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::${WorkingBucket}/compressed_documents/*'
               # Review results (#1980): a run after a questionnaire review carries
               # references to its results, which the dispatcher reads from the

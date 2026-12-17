@@ -218,6 +218,18 @@ rather than failing a request Bedrock might accept, and one aggregate `WARNING` 
 request replaces the per-image line. To avoid the re-encode entirely, set the
 stage's `image.target_width` / `target_height` to 2,000 or less.
 
+The same call then holds the request's images under Bedrock's **total request
+size** (#2567, `_fit_request_payload` and `idp_common.image.fit_request_image_payload`):
+Bedrock refuses an over-sized request as *Input is too long for requested model*,
+whatever its token count. A request whose image and document bytes are within
+`BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` (25,000,000 base64 bytes) is not copied;
+one over it is copied and its images re-encoded in bounded steps until they fit.
+Unlike the many-image sweep this one can raise: a request the last step still cannot
+fit is refused before `converse` with `RequestImagePayloadTooLarge`, which names the
+byte budget, and `converse` is not called. Any other failure inside the fit is logged
+and the request is sent as it is. See the image README for where the figure comes
+from, which is one measurement on one model in one Region.
+
 Three properties worth knowing about the call site:
 
 - **It does not mutate what the caller passed.** When the content carries no
@@ -825,9 +837,20 @@ factory must attach the guardrail with one of these helpers.
 `scripts/tests/test_model_call_guardrail.py` enforces that. It finds every
 `BedrockModel(`, `converse(`, `converse_stream(`, `invoke_model(` and
 `invoke_model_with_response_stream(` in `lib/`, `src/lambda/`, `nested/*/src/` and
-`patterns/*/src/` by AST. Each call
-must go through one of the paths above, attach the guardrail itself, or be listed
-with its own reason.
+`patterns/*/src/` by AST. A `getattr` counts when its method name is a literal,
+a loop variable over a literal sequence of names or a module-level tuple of them,
+or a module-level string. Each call must go through one of the paths above,
+attach the guardrail itself, or be listed with its own reason.
+
+A wrapper that replaces a client's `converse_stream` or `converse`, as the agent
+deadline and request-size guards do, passes in one shape only. The wrapper is a
+class holding just an `__init__` that stores the wrapped method and a
+`__call__(self, **request)` that calls it with `**request`, and `request` is
+changed only by adding keys other than `guardrailConfig`. The model call is then
+made by the code that calls the client, and that code is checked where it builds
+the request. A wrapper of any other shape, or one around `invoke_model`, is
+reported like a direct call. The gate's docstring lists what the check does not
+see, such as what a wrapper does to the response.
 
 Two paths do not send the guardrail:
 

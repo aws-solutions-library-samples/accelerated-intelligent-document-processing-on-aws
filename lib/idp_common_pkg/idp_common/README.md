@@ -279,9 +279,14 @@ The Document class includes automatic compression support to handle large docume
 ```python
 # Automatic compression when document exceeds threshold
 compressed_data = document.compress(working_bucket, "processing_step")
-# Returns: {"document_id": "...", "s3_uri": "...", "section_ids": [...], "compressed": True}
+# Returns: {"document_id": "...", "input_key": "...", "s3_uri": "...",
+#           "sections": [...], "compressed": True, ...}
+# The wrapper carries the document's identity (DOCUMENT_IDENTITY_FIELDS
+# plus document_id).
 
-# Restore full document from compressed data
+# Restore full document from compressed data. Raises ValueError when the stored
+# body names another document than the identity fields the wrapper carries; a
+# wrapper written before it carried them is checked on the fields it has.
 restored_document = Document.decompress(working_bucket, compressed_data)
 
 # Handle either compressed or regular document data

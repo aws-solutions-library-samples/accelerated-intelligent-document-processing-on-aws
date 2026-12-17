@@ -644,11 +644,12 @@ comes from `AWS::StackName` **inside the nested pattern template**, which is the
 nested stack's CloudFormation-generated name, not the root stack's — so list on the
 `/<StackName>-PATTERNSTACK` prefix rather than typing the path. A failure logs
 "Deterministic (non-retryable) assessment failure"; a skip logs what the section
-was missing. The six causes worth checking first:
+was missing. The causes worth checking first:
 
 | Symptom in the recorded issue | Likely cause | Fix |
 |---|---|---|
 | `ValidationException: Input is too long for requested model.` | The confidence model's input limit is smaller than the sections being assessed | Lower `extraction.confidence.list_batch_size`, or configure a confidence model with a larger context window |
+| `RequestImagePayloadTooLarge`, naming a byte budget | A confidence request's page images were over the size Amazon Bedrock accepts for one request, even after being re-encoded smaller. The limit is on bytes, not tokens | Lower `extraction.confidence.image.target_width` / `target_height`, or process smaller sections. A model with a larger context window does not help |
 | `AccessDeniedException` on `bedrock:InvokeModel` | The configured confidence model is not granted, or model access was revoked | Grant the model in Bedrock console → Model access, and check the Lambda role |
 | `ValidationException` naming the model id | The model id is not available in this region | Choose a model enabled in the deployment region |
 | No exception at all, and the code is `assessment_skipped_confidence_unavailable` | The section reached assessment with nothing to assess: no extraction result, no pages, or an empty `inference_result` | Look at the stage that produced the section — Extraction for a missing or empty result, Classification for a section with no pages — not at the confidence model |

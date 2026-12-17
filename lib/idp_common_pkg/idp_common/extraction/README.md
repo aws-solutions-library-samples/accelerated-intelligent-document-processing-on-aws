@@ -795,7 +795,12 @@ enforced while the grammar compiles, up to ~90 s — is retried once without the
 format, and remembered for the container, per model, once that retry succeeds. A content-filter
 block is the exception: whether it arrives as a `ValidationException` or as a
 `content_filtered` stop, it is not retried or remembered, and fails the section as
-any content-filter block does. A `max_tokens` stop or a refusal is never trusted as
+any content-filter block does. So is a request Bedrock refuses as too long, in
+tokens or in bytes (`bedrock_utils.is_input_token_overflow`), or over its images
+(`is_image_request_rejection`): without the output format the request carries the
+same pages and text and is refused the same way, so it is raised at once, not
+remembered, and explained by the section's handler as `ExtractionInputTooLarge` or
+`ExtractionImageRejected`. A `max_tokens` stop or a refusal is never trusted as
 complete, even if the text parses, and goes down the ordinary parse-and-repair path.
 
 **`metadata.structured_output`** records `requested`, `applied`, `parsed`,
@@ -824,6 +829,21 @@ in the section's `metadata.image_downscale` as a list of per-page entries
 leave no entry. The attach-time choke point (`prepare_bedrock_image_attachment`)
 fits as well, so the shard runtime and every other caller are covered even when
 they bypass this loader; only the loader records metadata.
+
+The loader then holds the pages **one request** attaches under Bedrock's **total
+request size** (#2567, `_fit_page_image_payload`): Bedrock refuses a request whose
+payload is too large as *Input is too long for requested model* whatever its token
+count, so a 49-page scanned section fails on a 1M-token model. Pages over
+`image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` (25,000,000 base64 bytes, from one
+measurement on one model; see `image/README.md`) are re-encoded in bounded steps —
+JPEG quality first, at full pixel size, then downscales — and each re-encoded page
+gets a **second** `metadata.image_downscale` entry whose `reason` names the request
+budget, after any entry the per-image fit wrote for it. The budget is measured on the
+whole section in Simple mode, and on the shard planner's per-request bound in
+Advanced mode (not doubled, unlike the many-image cap below). `BedrockClient` applies
+the same budget to the request it sends, and refuses one it cannot fit with
+`RequestImagePayloadTooLarge`, which extraction raises as `ExtractionInputTooLarge`
+naming the bytes (below).
 
 The same loader also applies Bedrock's **many-image dimension cap** (#994): a
 request carrying more than 20 image blocks caps every image in it at 2,000 px per
@@ -1254,10 +1274,126 @@ caught, never from its `__cause__`:
   the in-memory document and goes no further.
 
 In the in-process sharded path the failing shard's exception carries that shard's
-usage only. Shards that finished are not added to it. On the Step Functions
-Distributed Map route each shard runs in its own Lambda, and nothing there reads
-the attached usage: a shard that fails fails its iteration, and its usage goes
-nowhere.
+usage only. Shards that finished are not added to it.
+
+A sharded run with shard persistence (the Step Functions Distributed Map route,
+and the in-process route whenever the extraction Lambda enables
+`S3ShardPersistence`; after a transient failure, including a deadline stop,
+`InProcessRuntime` lets the other shards finish before raising it, so a shard
+running beside the failed one is not cancelled before it records its own, while a
+failure a retry cannot fix still cancels them and is raised at once) also keeps a failed shard attempt's usage for the attempt
+that later completes the shard
+([#2544](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2544)).
+`extract_one_shard` writes the usage the exception carries to a ledger beside the
+shard's result, `failed_attempts_<start>_<end>.json` under the same
+`shard_results_prefix`, and the attempt that runs the agent to completion adds every
+recorded attempt to the metering it persists, which is what the merge sums. It is
+added once, by that attempt: a shard skipped as complete, or resumed for its
+assessment only, reuses persisted metering that already holds it. Without
+persistence (a notebook or CLI run) nothing is recorded. When the existing ledger
+cannot be read (any error other than `NoSuchKey`), the new attempt is not written,
+so the attempts already recorded are not overwritten; that attempt's usage is lost
+and a warning is logged. Usage of a failed attempt
+of a section that ends up failing is still on no report, because a failed workflow
+saves no metering, and on the single-pass (unsharded) path a failed attempt's usage
+stays on the exception only.
+
+### The agent loop is bounded by the Lambda deadline — `idp_common.extraction.agent_deadline`
+
+The retry ladders consult the Lambda deadline between attempts, but nothing bounded
+the agent loop itself: a streamed model call that keeps generating emits events
+continuously, so the streamed read timeout, which bounds the gap between events,
+never fires, and a run of such calls took the shard Lambda to its timeout. A Lambda
+killed by its timeout returns nothing, so the usage of every call it had completed
+was lost, and Step Functions does not retry `Sandbox.Timedout`.
+
+`structured_output_async` therefore installs `install_agent_deadline_guard` on the
+agent's Bedrock client. It reads the deadline the handler published with
+`set_lambda_deadline_epoch` on every event of a streamed call, and at the first
+event that arrives with less than `lambda_deadline.DEADLINE_RESERVE_SECONDS` left it
+closes the stream and raises `AgentDeadlineExceeded`. A call that would begin
+inside the reserve raises the same error before its request is sent.
+
+The exception is raised from inside the model call, so no assistant message is
+appended for the stopped call. It carries `retry_later = True`, so the handlers
+re-raise it as `TransientError` and Step Functions retries the step, and the
+in-process retry ladder does not retry it. The usage of the calls the agent
+completed is attached to it as above. ⚠️ The call that was cut mid-stream had not
+yet received Bedrock's usage event, so its tokens are not metered and nothing is
+estimated for them. A stream that has stalled and delivers no events is not cut by
+this guard; the read timeout bounds it, as described in `idp_common.timeout_budget`.
+Outside Lambda no deadline is published and the guard does nothing.
+
+Tests: `tests/unit/extraction/test_agent_deadline.py` (the guard alone, and the real
+agent with only `converse_stream` scripted) and
+`tests/unit/extraction/test_shard_failed_attempt_usage.py` (the ledger).
+
+### Every agent model call is held to the request size — `idp_common.utils.agent_request_size`
+
+Extraction sizes the agent's page images once, in `_fit_page_image_payload`, for
+the pages one request attaches. The Strands loop then re-sends every image in the
+conversation on every turn and adds a copy per `view_image` call, so a long
+conversation's request grew past Bedrock's total request size after it was sized,
+Bedrock refused it with *Input is too long for requested model*, Strands raised
+`ContextWindowOverflowException`, and the section failed with context-window
+remedies that cannot help
+([#2601](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2601)).
+
+`structured_output_async` therefore installs `install_agent_request_size_guard`
+after the deadline guard, so it wraps it and the deadline check stays the last thing
+before a request is sent. It wraps the agent client's `converse_stream` and
+`converse`, which covers every call the agent makes: each extraction turn, each turn
+after a tool call, and the conversation manager's summarization call. For each one,
+`fit_agent_request_messages` applies what `BedrockClient` applies to its own
+requests, in the same order: the many-image dimension cap
+(`image.fit_images_in_request`, once the request carries more than 20 image blocks),
+then the total size (`image.fit_request_image_payload`, the bounded re-encode
+ladder). A request within both is sent exactly as Strands built it, without a copy;
+otherwise a copy of its message list is fitted and sent, and `agent.messages` keeps
+the bytes it holds, so one turn's re-encode never compounds into the next.
+
+A request the last rung cannot fit raises `RequestImagePayloadTooLarge` from inside
+the model call, before anything is sent. It is deterministic and matched by type, so
+no retry ladder retries it, and the service raises it as `ExtractionInputTooLarge`
+naming the byte budget, with the usage of the calls the agent completed attached.
+
+The design choices, and what they leave:
+
+- **Re-encode, do not drop older image copies.** Removing an image from a
+  `toolResult` the model has seen changes the conversation without telling the
+  model, and an agent that finds a page gone can view it again, which is a loop with
+  no bound but the model's judgement. Re-encoding keeps every page and is bounded by
+  the ladder's fixed rungs.
+- **Fit at the call, not by sizing for more images up front.** Sizing the load-time
+  pool for twice the attached pages would re-encode every page of every long
+  agentic section at lower quality, including sections whose conversations never
+  grow, and no accuracy comparison exists for that.
+- ⚠️ A page re-encoded at the call is **logged, not recorded** in
+  `metadata.image_downscale`, because the request carries image bytes, not page ids.
+  The budget counts image and document bytes only, so a request whose text takes it
+  over Bedrock's limit is still refused by Bedrock.
+- ⚠️ **Once a conversation is over budget, every image in it is re-encoded**, the
+  pages attached in the first message included, and the ladder moves down a rung as
+  the conversation keeps growing. Each rung change alters the bytes in front of the
+  prompt's cache point, so it is expected to cost a prompt-cache miss and a new cache
+  write on that call (inferred from Bedrock's prefix caching, not measured), and the
+  model then sees a page at a lower JPEG quality than on earlier turns. Within one
+  rung the re-encode is deterministic, so calls between rung changes send identical
+  bytes.
+- **The fit costs time on each over-budget call**, because it starts from the
+  conversation's bytes every time. Each distinct image object is re-encoded once per
+  rung however many copies the request holds. Measured offline on one development
+  host, with synthetic 1,544 x 2,000 px scanned-page images of about 1.96 MB base64
+  each, 12 distinct pages repeated: 0.5 s for 20 images, 1.4 s for 30 and 1.8 s for
+  40. No deployed Lambda has been timed.
+
+The guard lives in `idp_common.utils` because multi-document discovery's agent
+installs it too (see the discovery README); `idp_common.extraction.agent_request_size`
+re-exports it.
+
+Tests: `tests/unit/extraction/test_agent_request_size.py` (the guard alone, and the
+real agent with only `converse_stream` scripted through a conversation of
+`view_image` calls).
 
 Tests: `tests/unit/extraction/test_agentic_failure_metering.py`, which runs the real
 agent with only `converse_stream` scripted.
@@ -2189,7 +2325,10 @@ Assessment Lambda detects it and **skips its own inference** (a cheap
 pass-through) — so no duplicate assessment cost and no state-machine change. When
 `extraction.confidence.enabled: false`, confidence scoring is skipped everywhere. The document status
 remains `EXTRACTING` while in-shard assessment runs (it *is* part of the extraction
-step).
+step). On the Distributed Map runtime the status is written by the `plan` mode of
+`sfn_runtime_handler`, once per section and only when it returns `shard_mode: true`,
+because a sharded section never reaches the extraction handler that sets it on the
+single-request path; a single-pass plan leaves the status to that handler.
 
 **List alignment guarantee.** Downstream consumers index
 `explainability_info[0][field][i]` against `inference_result[field][i]`, but an
@@ -3070,6 +3209,23 @@ signals make both loud without changing what is extracted:
   remedies are kept and no second paragraph is added. The pre-flight is **not** a processing
   issue: a
   successful call proves the estimate wrong, and a failed section never reaches the record.
+  It is raised for a request too large in **bytes** too (#2567). When the client's
+  request-size guard refuses the images before sending
+  (`bedrock_utils.RequestImagePayloadTooLarge`, found on the chain by type at both raise
+  sites, ahead of the image-rejection branch that also claims it), the message
+  (`_explain_image_payload`) names the bytes, the budget and the re-encode tried, plus the
+  mode's remedy, and no token figures. When Bedrock itself answers *Input is too long*, the
+  pre-flight's token estimate is **within** the window, and the pre-flight's
+  `image_encoded_bytes` is at least `_PAYLOAD_BOUND_FRACTION` (0.8) of the budget, the bytes
+  are named after the token figures and the advice is fewer pages per request or smaller
+  page images, since a larger window does not help. A request with fewer image bytes keeps
+  the window wording, because the likelier cause there is a token under-estimate.
+  In Advanced (agentic) mode every model call the agent makes is held to the same
+  budget just before it is sent (`agent_request_size`, below), so a conversation that
+  outgrows it is re-encoded or refused with the same `RequestImagePayloadTooLarge`;
+  `agentic_idp._is_context_overflow_error` never claims that error, and
+  `_invoke_agent_for_extraction` re-raises it under its own name when Strands has
+  wrapped it.
 - `ExtractionImageRejected` — Bedrock rejected the request over its **images**, not its
   token count: an image over 8,000 px per side, over 2,000 px in a request carrying more
   than 20 images, or over 5 MB base64. Matched by

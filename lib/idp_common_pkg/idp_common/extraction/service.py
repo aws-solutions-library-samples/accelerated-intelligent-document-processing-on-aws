@@ -107,12 +107,16 @@ logger = logging.getLogger(__name__)
 
 
 class ExtractionInputTooLarge(Exception):
-    """A section's single extraction request exceeded the model's input window.
+    """A section's extraction request was too large to send in one request.
 
-    Raised ``from`` Bedrock's ``ValidationException`` so the Step Functions cause
-    and the document's errors carry an explanation and a remedy instead of the
-    bare "Input is too long for requested model". Deterministic — the class name
-    is deliberately NOT in any retry list (#787).
+    Too large in tokens (the model's input window) or in bytes (Bedrock's total
+    request size, which it reports with the same "Input is too long for
+    requested model" wording, #2567). Raised ``from`` Bedrock's
+    ``ValidationException``, or from the ``RequestImagePayloadTooLarge`` the
+    request-size guard raises before sending, so the Step Functions cause and the
+    document's errors carry an explanation and a remedy, naming whichever limit
+    binds. Deterministic — the class name is deliberately NOT in any retry list
+    (#787).
     """
 
 
@@ -150,6 +154,14 @@ class ExtractionOutputIncomplete(Exception):
     again to stop early again.
     """
 
+
+# The fraction of ``image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES`` at which a
+# Bedrock "Input is too long" on a request whose token estimate fits the window
+# is explained as the request's SIZE rather than its tokens (#2567). The budget
+# keeps Simple-mode images under 25,000,000 bytes and the one measured rejection
+# was at 32.0 MB, so only a request near the budget is plausibly size-bound;
+# below this the more likely cause is a token under-estimate.
+_PAYLOAD_BOUND_FRACTION = 0.8
 
 # The shipped default of ``extraction.confidence.list_batch_size``. The field is
 # ``gt=0`` so it cannot express "unset", and its default is persisted into
@@ -1909,10 +1921,12 @@ class ExtractionService:
         # produces per mode.
         pages_to_attach = sum(1 for pid in sorted_page_ids if pid in document.pages)
         if self.config.extraction.agentic.enabled:
-            effective_image_count = (
-                self._agentic_images_per_request(pages_to_attach, page_texts) * 2
+            attached_per_request = self._agentic_images_per_request(
+                pages_to_attach, page_texts
             )
+            effective_image_count = attached_per_request * 2
         else:
+            attached_per_request = pages_to_attach
             effective_image_count = pages_to_attach
         max_dimension = image.max_dimension_for_image_count(effective_image_count)
 
@@ -1947,11 +1961,76 @@ class ExtractionService:
             page_images.append(image_content)
             loaded_page_ids.append(page_id)
 
+        page_images = self._fit_page_image_payload(
+            page_images, loaded_page_ids, attached_per_request
+        )
+
         t1 = time.time()
         logger.info(f"Time taken to read images: {t1 - t0:.2f} seconds")
 
         self._image_page_ids = loaded_page_ids
         return page_images
+
+    def _fit_page_image_payload(
+        self,
+        page_images: list[Any],
+        page_ids: list[str],
+        attached_per_request: int,
+    ) -> list[Any]:
+        """Hold the pages one request attaches under Bedrock's total request size.
+
+        Bedrock refuses a request whose payload is too large as "Input is too
+        long for requested model" whatever its token count (#2567), and the
+        per-image fit above bounds each page, not the sum. Done here as well as
+        in ``BedrockClient`` because this is where each re-encoded page can be
+        recorded in ``metadata.image_downscale`` — a second entry for a page the
+        per-image fit already changed — and because the agentic (Strands) path
+        sends this pool without going through the client.
+
+        The budget is applied to the ``attached_per_request`` largest pages:
+        the whole section in Simple mode, the shard planner's bound (NOT doubled
+        for re-sent images, unlike the many-image cap) in Advanced mode, so a
+        long section sharded into small requests is not degraded for a request
+        no shard sends. A pool that still does not fit is logged, not refused:
+        the images may not be attached at all (a text-only prompt), and in
+        Simple mode the client's guard refuses the request that would carry them
+        with an error naming the byte limit.
+        """
+        reduced, fit = image.reduce_image_payload(
+            page_images,
+            max_encoded_bytes=image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES,
+            images_per_request=attached_per_request,
+        )
+        if fit is None:
+            return page_images
+        for page_id, image_fit in zip(page_ids, fit.image_fits):
+            if image_fit is None:
+                continue
+            if self._pending_image_fit_metadata is None:
+                self._pending_image_fit_metadata = []
+            self._pending_image_fit_metadata.append(
+                {"page_id": page_id, **image_fit.to_dict()}
+            )
+        if fit.fits:
+            logger.warning(
+                "The page images one extraction request attaches (%s of them) "
+                "were over Bedrock's total request size; %s. Lower "
+                "extraction.image.target_width/target_height to avoid the "
+                "re-encode.",
+                attached_per_request,
+                fit.describe(),
+            )
+        else:
+            logger.warning(
+                "The page images one extraction request attaches (%s of them) "
+                "are over Bedrock's total request size even after the bounded "
+                "re-encode (%s); a request carrying them will be refused. Send "
+                "fewer pages per request or lower extraction.image.target_width/"
+                "target_height.",
+                attached_per_request,
+                fit.describe(),
+            )
+        return reduced
 
     def _initialize_extraction_context(
         self,
@@ -2976,6 +3055,9 @@ class ExtractionService:
         images = 0
         image_tokens = 0
         max_image_dimension = 0
+        image_encoded_bytes = image.request_image_encoded_bytes(
+            [{"content": content or []}]
+        )
         for block in content or []:
             if not isinstance(block, dict):
                 continue
@@ -3002,6 +3084,7 @@ class ExtractionService:
             "pages": pages,
             "images": images,
             "max_image_dimension": max_image_dimension,
+            "image_encoded_bytes": image_encoded_bytes,
         }
         if max_input and estimate > max_input:
             logger.warning(
@@ -3063,6 +3146,7 @@ class ExtractionService:
         path. ``fn`` is ``async`` (``extract_one_shard``): the try must wrap the
         await, not the call that merely creates the coroutine."""
         from idp_common.utils.bedrock_utils import (
+            find_request_image_payload_too_large,
             is_image_request_rejection,
             is_input_token_overflow,
         )
@@ -3070,6 +3154,13 @@ class ExtractionService:
         try:
             return await fn(**kwargs)
         except Exception as e:
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None:
+                msg = self._explain_image_payload(
+                    payload, str(kwargs.get("section_id") or "?"), is_agentic=True
+                )
+                logger.error(msg)
+                raise ExtractionInputTooLarge(msg) from e
             if is_image_request_rejection(e):
                 msg = self._explain_image_rejection(
                     e, str(kwargs.get("section_id") or "?")
@@ -3102,7 +3193,36 @@ class ExtractionService:
             if est.get("estimated_input_tokens") and est.get("max_input_tokens")
             else (f" ({pages} page(s))" if pages else "")
         )
-        if (
+        image_bytes = est.get("image_encoded_bytes") or 0
+        within_window = bool(
+            est.get("estimated_input_tokens")
+            and est.get("max_input_tokens")
+            and est["estimated_input_tokens"] <= est["max_input_tokens"]
+        )
+        # Only a request whose images come near the request-size budget is
+        # plausibly size-bound. A small-image request that fits on estimate is
+        # more likely an UNDER-estimate of its tokens (chars/4 is approximate),
+        # which a larger window does fix, so it keeps the window wording.
+        payload_bound = (
+            within_window
+            and image_bytes
+            >= image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES * _PAYLOAD_BOUND_FRACTION
+        )
+        if payload_bound:
+            # Bedrock words a request whose total SIZE is too large exactly as it
+            # words a context overflow (#2567). When the token estimate fits the
+            # window and the request's images come near the size budget, the size
+            # is the likelier limit, so name it alongside the token figures.
+            size += (
+                " — the estimate is within the model's window, so the limit "
+                "Bedrock applied is most likely the request's total size rather "
+                f"than its tokens: its images came to {image_bytes:,} bytes "
+                "base64-encoded, against the "
+                f"{image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES:,}-byte budget "
+                "the accelerator holds one request's images to, and the request's "
+                "text counts toward Bedrock's limit too."
+            )
+        elif (
             est.get("images", 0) > image.BEDROCK_MANY_IMAGE_COUNT_THRESHOLD
             or est.get("max_image_dimension", 0)
             > image.BEDROCK_MANY_IMAGE_MAX_DIMENSION
@@ -3122,6 +3242,12 @@ class ExtractionService:
             )
         if is_agentic and "remedies:" in str(exc).lower():
             advice = ""  # agentic_idp already translated it with its own remedies
+        elif payload_bound:
+            advice = (
+                " Send fewer pages per request (Advanced extraction shards a "
+                "section across requests) or lower extraction.image.target_width "
+                "/ target_height; a model with a larger window does not help."
+            )
         elif is_agentic:
             advice = (
                 " The request exceeded the model's input window even in Advanced "
@@ -3135,6 +3261,32 @@ class ExtractionService:
                 "which shards a section across requests, or split the document."
             )
         return f"Error processing section {section_id}: {exc}{size}{advice}"
+
+    def _explain_image_payload(
+        self, exc: BaseException, section_id: str, *, is_agentic: bool
+    ) -> str:
+        """The message for a request the image-size guard refused (#2567).
+
+        ``exc`` is the ``RequestImagePayloadTooLarge``, whose own text already
+        names the bytes, the budget and the re-encode that was tried. This adds
+        only the mode-specific remedy, and no token figures: the limit that
+        binds is the request's size, which a larger window does not change.
+        """
+        if is_agentic:
+            advice = (
+                " Lower extraction.agentic.max_pages_per_shard or "
+                "extraction.agentic.max_images_per_agent so each request attaches "
+                "fewer pages, or lower extraction.image.target_width / "
+                "target_height."
+            )
+        else:
+            advice = (
+                " Simple extraction sends the whole section as ONE request. Use "
+                "Advanced (agentic) extraction, which shards a section across "
+                "requests, split the document, or lower "
+                "extraction.image.target_width / target_height."
+            )
+        return f"Error processing section {section_id}: {exc}{advice}"
 
     def _explain_image_rejection(self, exc: BaseException, section_id: str) -> str:
         """The message for a Bedrock IMAGE rejection on a section (#994).
@@ -7326,9 +7478,19 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # and must not be remembered as a schema rejection.
                 from idp_common.utils.bedrock_utils import (
                     is_content_filter_block,
+                    is_image_request_rejection,
+                    is_input_token_overflow,
                 )
 
                 if is_content_filter_block(exc):
+                    raise
+                # Nor is a request Bedrock refused as too long (in tokens or in
+                # bytes, which it words the same way) or over its images: removing
+                # the output format leaves the same pages and text, so the retry
+                # is refused identically, at the cost of a second request, and it
+                # would be remembered as a schema rejection that never happened
+                # (#2601). Raised as it is, so the section's handler explains it.
+                if is_input_token_overflow(exc) or is_image_request_rejection(exc):
                     raise
                 message = str(exc.response.get("Error", {}).get("Message", ""))[:500]
                 logger.warning(
@@ -8864,6 +9026,7 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                     document.metering, failed_run_metering
                 )
             from idp_common.utils.bedrock_utils import (
+                find_request_image_payload_too_large,
                 is_content_filter_block,
                 is_image_request_rejection,
                 is_input_token_overflow,
@@ -8876,6 +9039,20 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 return self._handle_content_filtered(
                     document, section, section_info, section_id, t0, e
                 )
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None:
+                # The request-size guard refused the images before Bedrock could
+                # (#2567). Ahead of the image-rejection branch, which also claims
+                # it but would explain pixels, and raised as an input that is too
+                # large — which it is — with the byte budget named, not tokens.
+                error_msg = self._explain_image_payload(
+                    payload,
+                    section_id,
+                    is_agentic=bool(self.config.extraction.agentic.enabled),
+                )
+                logger.error(error_msg)
+                document.errors.append(error_msg)
+                raise ExtractionInputTooLarge(error_msg) from e
             if is_image_request_rejection(e):
                 # Checked FIRST so the image case can never be absorbed by the
                 # overflow branch as Bedrock's wording evolves: the two families

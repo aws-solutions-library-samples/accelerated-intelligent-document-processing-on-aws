@@ -18,6 +18,7 @@ The Utils module provides common utility functions used across the IDP pipeline.
 | `extract_structured_data_from_text(text)` | Extract JSON or YAML structured data from LLM response text |
 | `sanitize_event_for_logging(event)` | Deep-copy an event with denylisted keys redacted and long content-field strings truncated, for safe `logger` output. ⚠️ **Has vendored copies — see below** |
 | `scrub_jwts_in_string(text)` | Replace anything JWT-shaped in free-form text with `***REDACTED***` (not applied by `sanitize_event_for_logging`) |
+| `agent_request_size.install_agent_request_size_guard(agent)` | Hold every request a Strands agent's Bedrock model sends under `image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES`, re-encoding an over-budget request's outgoing copy and refusing one it cannot fit with `RequestImagePayloadTooLarge`. Installed by agentic extraction and multi-document discovery; see the [extraction README](../extraction/README.md#every-agent-model-call-is-held-to-the-request-size--idp_commonutilsagent_request_size) |
 
 ## Usage
 
@@ -286,6 +287,14 @@ own text is judged. Before this, the image and overflow matchers compared
 `validationException` image rejection was not recognised, and a Strands
 `ModelThrottledException` (no code of its own) whose text mentioned an image limit
 was taken for a deterministic rejection.
+
+The one exception the matchers recognise by **type** rather than by code and text is
+`RequestImagePayloadTooLarge`, which the image module raises before a request is sent
+when its images cannot be brought under the total request size (#2567).
+`find_request_image_payload_too_large` finds it on the `__cause__` chain;
+`is_image_request_rejection` and `is_image_count_rejection` return `True` for it (it is
+deterministic, and fewer images per request fixes it), and `is_input_token_overflow`
+returns `False`, because a larger window does not help.
 
 In the async decorator's generic branch, `"ValidationException"` is no longer
 matched as a message substring: every wrapper Strands 1.48 raises around a Bedrock

@@ -52,7 +52,9 @@ A per-class model override is checked the same way.
 
 - **It never fails a document.** A model it doesn't support, a schema too large for
   it, or a schema Bedrock rejects falls back, and the reason is recorded in the
-  section's metadata.
+  section's metadata. A request Bedrock refuses as too long, or over its images,
+  is not a schema rejection: it is not sent again, and the section fails as it
+  would with structured outputs off.
 - **Large schemas fall back.** It allows up to 28 optional fields: the first 16 are
   sent as required but nullable, so a missing field comes back as `null`, and up
   to 12 more stay optional. Any union allowance left over makes required fields

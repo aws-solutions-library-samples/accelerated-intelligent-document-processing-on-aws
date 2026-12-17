@@ -19,6 +19,31 @@ from idp_common.aws_retry import S3_RETRY_CONFIG
 
 logger = logging.getLogger(__name__)
 
+#: The fields that say WHICH document a run is processing, beside ``id`` (which
+#: the compressed wrapper carries as ``document_id``): where its input is read
+#: from, where its outputs go, the execution its tracking row names, and the test
+#: set and submission source that decide which document list the row appears in.
+#: A step may change a document's content but never these, so
+#: :meth:`Document.compress` puts them on the wrapper and
+#: :meth:`Document.decompress` refuses a stored body that disagrees with it. The
+#: pipeline-hooks dispatcher, which deliberately does not import this package,
+#: holds the same tuple, and a test asserts the two stay equal.
+DOCUMENT_IDENTITY_FIELDS: Tuple[str, ...] = (
+    "input_bucket",
+    "input_key",
+    "output_bucket",
+    "workflow_execution_arn",
+    "test_set_id",
+    "submission_source",
+)
+
+
+def _identity_value(value: Any) -> Optional[str]:
+    """An identity value for comparison: unset (None or empty) is one value."""
+    if value is None or value == "":
+        return None
+    return str(value)
+
 
 def coerce_revision(value: Any) -> Optional[int]:
     """
@@ -1887,6 +1912,9 @@ class Document:
 
             return {
                 "document_id": self.id,
+                # The rest of the identity rides along so decompress() can
+                # refuse a stored body that names another document.
+                **{f: getattr(self, f) for f in DOCUMENT_IDENTITY_FIELDS},
                 "s3_uri": s3_uri,
                 "timestamp": timestamp,
                 "status": self.status.value,
@@ -1953,6 +1981,24 @@ class Document:
 
             # Restore full document
             document = cls.from_json(document_json)
+            # The body must be the document the wrapper names. Whoever wrote the
+            # reference (a step, or a pipeline hook that stored a body itself),
+            # every later step keys the tracking row, the input it reads and the
+            # outputs it writes off this identity. A wrapper written before
+            # compress() carried a field is checked on the fields it has.
+            identity = {"document_id": "id"}
+            identity.update({f: f for f in DOCUMENT_IDENTITY_FIELDS})
+            for wrapper_key, attr in identity.items():
+                if wrapper_key not in compressed_data:
+                    continue
+                expected = _identity_value(compressed_data[wrapper_key])
+                stored = _identity_value(getattr(document, attr))
+                if expected != stored:
+                    raise ValueError(
+                        f"Compressed document {s3_uri} does not match its "
+                        f"reference: {wrapper_key} is {stored!r} in the stored "
+                        f"document and {expected!r} in the reference"
+                    )
             # The review result references a run carries are the wrapper's: the
             # pipeline-hooks dispatcher holds them to the run's own whatever a
             # hook wrote into the body, so the body is never the authority. A

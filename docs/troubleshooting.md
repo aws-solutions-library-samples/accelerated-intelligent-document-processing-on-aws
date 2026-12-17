@@ -76,7 +76,11 @@ two further steps identify the shard and the reason:
 2. If that shard reports `Sandbox.Timedout`, the invocation was killed at its
    900-second ceiling. Check its log for a `ReadTimeoutError` /
    `EventLoopException` followed by silence up to the timeout: that pattern is a
-   stalled Bedrock request that consumed the rest of the invocation.
+   stalled Bedrock request that consumed the rest of the invocation. A shard whose
+   agent was still generating near the ceiling instead stops itself with
+   `AgentDeadlineExceeded`, which Step Functions retries as `TransientError`; many of
+   those on one shard mean its agent runs too long for one invocation, and fewer
+   pages per shard (`extraction.agentic.max_pages_per_shard`) is the remedy.
 
 Shards persist their results to S3 as they finish and the Map is retried once, so a
 single transient shard failure re-runs only the incomplete shards and keeps the
@@ -185,6 +189,18 @@ a lower `extraction.confidence.list_batch_size`, or Advanced (agentic) extractio
 which shards the confidence pass. Automatically re-batching an oversized confidence
 input so the pass succeeds rather than degrades remains open as part of
 [#901](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/901).
+
+**The Assessment step runs out of time on a large section.** The confidence pass for
+a section with a very long list can take longer than the Assessment function's
+900 s. The document still succeeds with its extraction. When the pass stopped
+dispatching in time, the scores it made are kept and the unscored rows are reported
+as `assessment_incomplete`. When it could not finish at all, the section gets
+`assessment_failed_confidence_unavailable` with a root cause of `AssessmentTimedOut`
+and no confidence scores, and the step is not retried, because a retry would take
+as long. To get confidence back, use a faster confidence model, raise
+`extraction.agentic.max_concurrent_batches` so more confidence batches run at once,
+or split the section. The confidence-model usage of a pass that did not finish is not
+included in the document's cost figures.
 
 **The same issue with a decision model.** With `extraction.confidence.method:
 decision_model`, `assessment_failed_confidence_unavailable` records a call the

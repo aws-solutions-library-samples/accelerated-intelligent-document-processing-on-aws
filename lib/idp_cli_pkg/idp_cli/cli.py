@@ -6076,11 +6076,22 @@ def config_create(
         "path. Useful for pre-migrating a saved older config file before import."
     ),
 )
+@click.option(
+    "--region",
+    default=None,
+    help=(
+        "Region of the stack the config is for. When given, a model ID whose "
+        "cross-Region inference-profile prefix that Region cannot call (an eu. "
+        "profile for us-east-1) fails validation. config-upload checks this "
+        "against the stack's Region on its own."
+    ),
+)
 def config_validate(
     config_file: str,
     show_merged: bool,
     strict: bool,
     emit_migrated: Optional[str],
+    region: Optional[str],
 ):
     """
     Validate a configuration file against system defaults
@@ -6101,6 +6112,9 @@ def config_validate(
 
       # Strict mode - fail if unknown/deprecated fields are present
       idp-cli config-validate --config-file ./config.yaml --strict
+
+      # Also refuse model IDs a us-east-1 stack cannot call
+      idp-cli config-validate --config-file ./config.yaml --region us-east-1
     """
     try:
         import yaml
@@ -6115,7 +6129,10 @@ def config_validate(
         console.print()
 
         result = client.config.validate(
-            config_file=config_file, pattern="pattern-2", show_merged=show_merged
+            config_file=config_file,
+            pattern="pattern-2",
+            show_merged=show_merged,
+            region=region,
         )
         if not result.document_loaded:
             # A file that is not YAML, or cannot be read, or an installation that

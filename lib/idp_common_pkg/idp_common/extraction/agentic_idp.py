@@ -61,6 +61,10 @@ from idp_common.bedrock.model_utils import (
 )
 from idp_common.bedrock.openai_responses import is_openai_responses_model
 from idp_common.config.models import IDPConfig
+from idp_common.extraction.agent_deadline import (
+    deadline_stop_in,
+    install_agent_deadline_guard,
+)
 from idp_common.extraction.topk_resolver import resolve_candidates
 from idp_common.timeout_budget import (
     AGENT_MAX_BACKOFF_SECONDS,
@@ -68,9 +72,13 @@ from idp_common.timeout_budget import (
     AGENT_READ_TIMEOUT_SECONDS,
     BOTOCORE_TOTAL_MAX_ATTEMPTS,
 )
+from idp_common.utils.agent_request_size import (
+    install_agent_request_size_guard,
+)
 from idp_common.utils.bedrock_utils import (
     ModelOutputWithheld,
     async_exponential_backoff_retry,
+    find_request_image_payload_too_large,
     is_max_tokens_agent_error,
     withheld_stop_reason,
 )
@@ -1265,6 +1273,11 @@ def _is_context_overflow_error(exc: Exception) -> bool:
     input/context length. Match on type name and message text rather than
     importing Strands' exception type (keeps this module import-light).
     """
+    # #2601: the request-size guard refusing a request's images is a limit on
+    # BYTES, which a larger window or a summarized conversation does not change;
+    # judged by type, so no wording added to its message can make it an overflow.
+    if find_request_image_payload_too_large(exc) is not None:
+        return False
     name = type(exc).__name__
     msg = str(exc).lower()
     if "contextwindowoverflow" in name.lower():
@@ -1960,6 +1973,20 @@ async def _invoke_agent_for_extraction(
         try:
             response = await invoke_agent_with_retry(agent=agent, input=prompt_content)
         except Exception as e:  # noqa: BLE001 - translate two specific failure modes
+            # #2544: the deadline guard stopped the agent inside a model call. The
+            # pinned Strands lets that propagate as it is; should it arrive
+            # wrapped, it is raised under its own name so the Step Functions cause
+            # says what happened.
+            deadline_stop = deadline_stop_in(e)
+            if deadline_stop is not None and deadline_stop is not e:
+                raise deadline_stop from None
+            # #2601: the request-size guard refused a request mid-conversation.
+            # After a tool call Strands wraps a model-call failure in
+            # EventLoopException; raise the refusal under its own name, so the
+            # service explains the byte budget and not a context window.
+            payload = find_request_image_payload_too_large(e)
+            if payload is not None and payload is not e:
+                raise payload from None
             if is_model_tool_use_sequence_error(e):
                 # #895: Bedrock reports this as modelStreamErrorException, a code
                 # that is otherwise transient, so it used to be retried by Step
@@ -2672,6 +2699,16 @@ async def structured_output_async(
         # throttle tolerance it has beyond this ladder's 90 s.
         **({} if strands_throttle_retries else {"retry_strategy": None}),
     )
+    # #2544: bound every streamed model call by the Lambda deadline the handler
+    # published, so a runaway generation ends with a retryable error and the usage
+    # of the calls before it, instead of a Lambda killed on the wall clock.
+    install_agent_deadline_guard(agent)
+    # #2601: hold every request the agent sends under Bedrock's request size. The
+    # page images were sized once, at load time, for the pages one request
+    # attaches; the loop re-sends them every turn and adds a copy per view_image
+    # call, so a long conversation outgrows that. Installed after the deadline
+    # guard so it wraps it, and the deadline check stays last before sending.
+    install_agent_request_size_guard(agent)
     if existing_data:
         agent.state.set("current_extraction", existing_data.model_dump(mode="json"))
 
