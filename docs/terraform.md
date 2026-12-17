@@ -381,6 +381,51 @@ Whichever registry you use, keep a copy of the `.zip.sha256` beside each version
 upload. The registry stores the bytes you gave it, and the checksum is what ties them to
 the published release.
 
+### Generating the module with your own approved modules
+
+If your organisation allows Terraform only through its own approved modules, for
+example an approved S3 bucket module rather than raw `aws_s3_bucket` resources, you can
+generate the module yourself with a translator **plug-in** instead of rewriting the
+published one after every release. A plug-in is a small Python file you write. It
+names the CloudFormation types it handles, and for each resource of those types it
+returns the `module` block to write (the module's source and arguments) and which of
+the module's outputs stand for the resource's attributes. The translator writes every
+other type exactly as the published module has it, adds the `count` for a resource
+that has a CloudFormation condition, and makes every reference to the resource, IAM
+policy documents and `depends_on` included, read your module's outputs.
+
+⚠️ **A plug-in is code, and the translator runs it.** Loading one executes it with the
+permissions of whoever runs the translator. Use only a plug-in you have reviewed as you
+would any script you run.
+
+Translate the published main template of the release you want, with its nested
+templates fetched from S3 by the AWS credentials of your shell, from a clone of this
+repository at that release's tag (a release whose translator has the `--plugin`
+option):
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli <published idp-main.yaml> \
+    --nested-cache ./nested-templates \
+    --label-template <published idp-main.yaml> --version <version> \
+    --plugin /path/to/your_plugin.py \
+    --out ./idp-module
+```
+
+Then deploy `./idp-module` like the published module: point your root configuration's
+`source` at it, or package it as in
+[Publishing the module to a private registry](#publishing-the-module-to-a-private-registry).
+The interface, a worked example for `AWS::S3::Bucket` with a minimal local module, and
+what is checked are described in
+[the translator's documentation](../terraform/README.md#plug-ins-a-deployers-module-for-a-resource-type).
+
+Two limits apply. The module's own custom-resource bridge, including its S3 bucket, is
+written by the translator rather than translated from a template, so a plug-in does
+not replace it. And switching an existing deployment to a plug-in changes the
+Terraform address of every resource the plug-in handles, so `idp-cli deploy
+--terraform` refuses the plan for every one that holds data; use a plug-in from the
+first deployment, or write `moved` blocks for those resources yourself.
+
 ## Deploying
 
 There are two ways to deploy. Writing your own root configuration gives you full
