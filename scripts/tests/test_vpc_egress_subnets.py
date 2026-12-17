@@ -49,6 +49,19 @@ import vpc_endpoint_inventory as inventory  # noqa: E402
 
 NO_VALUE = "<NoValue>"
 EGRESS_REF = {"Ref": vpc_egress.PARAMETER}
+EGRESS_SG_REF = {"Ref": vpc_egress.SG_PARAMETER}
+SG_CONDITION = {
+    "Fn::And": [
+        {"Condition": vpc_egress.CONDITION},
+        {"Fn::Not": [{"Fn::Equals": [EGRESS_SG_REF, ""]}]},
+    ]
+}
+OPTION_NAMES = (
+    vpc_egress.PARAMETER,
+    vpc_egress.CONDITION,
+    vpc_egress.SG_PARAMETER,
+    vpc_egress.SG_CONDITION,
+)
 OPTION_CONDITION = {
     "Fn::And": [
         {"Condition": "DeployInVPC"},
@@ -87,15 +100,28 @@ def _subnet_values(res: vpc_egress.Resource, assignment: dict[str, bool]) -> lis
     return values
 
 
+def _group_values(res: vpc_egress.Resource, assignment: dict[str, bool]) -> list[Any]:
+    """Every security group the resource's ``VpcConfig`` can name under ``assignment``."""
+    values = []
+    for config in _branches(res.properties.get("VpcConfig", NO_VALUE), assignment):
+        if isinstance(config, dict):
+            for group in config.get("SecurityGroupIds") or []:
+                values += _branches(group, assignment)
+    return values
+
+
 def _mentions_option(node: Any) -> bool:
     text = json.dumps(node, default=str)
-    return vpc_egress.PARAMETER in text or vpc_egress.CONDITION in text
+    return any(name in text for name in OPTION_NAMES)
 
 
 def _resolve_option_off(node: Any) -> Any:
     """``node`` with every ``Fn::If`` on the option taken as false, NoValue dropped."""
     if isinstance(node, dict):
-        if set(node) == {"Fn::If"} and node["Fn::If"][0] == vpc_egress.CONDITION:
+        if set(node) == {"Fn::If"} and node["Fn::If"][0] in (
+            vpc_egress.CONDITION,
+            vpc_egress.SG_CONDITION,
+        ):
             return _resolve_option_off(node["Fn::If"][2])
         out = {}
         for k, v in node.items():
@@ -159,14 +185,19 @@ def test_resources_that_need_egress_use_the_egress_subnets(
         ]
         if not in_vpc:
             continue  # outside the VPC, so it reaches public endpoints directly
-        if conditions.get(vpc_egress.CONDITION) != OPTION_CONDITION or (
-            vpc_egress.PARAMETER not in (doc.get("Parameters") or {})
+        params = doc.get("Parameters") or {}
+        if (
+            conditions.get(vpc_egress.CONDITION) != OPTION_CONDITION
+            or conditions.get(vpc_egress.SG_CONDITION) != SG_CONDITION
+            or vpc_egress.PARAMETER not in params
+            or vpc_egress.SG_PARAMETER not in params
         ):
             problems.append(
                 f"{res.ref}: placed in the VPC and needs "
                 f"{', '.join(attached[res.ref].services)}, but {res.template} does not "
-                f"declare the {vpc_egress.PARAMETER} parameter and the "
-                f"{vpc_egress.CONDITION} condition (thread them from the parent)"
+                f"declare the {vpc_egress.PARAMETER} and {vpc_egress.SG_PARAMETER} "
+                f"parameters and the {vpc_egress.CONDITION} and "
+                f"{vpc_egress.SG_CONDITION} conditions (thread them from the parent)"
             )
             continue
         on = _subnet_values(res, {"DeployInVPC": True, vpc_egress.CONDITION: True})
@@ -176,6 +207,20 @@ def test_resources_that_need_egress_use_the_egress_subnets(
                 f"{res.ref}: needs {', '.join(attached[res.ref].services)}, but with "
                 f"{vpc_egress.CONDITION} its VpcConfig subnets can be {wrong}; "
                 f"use !If [{vpc_egress.CONDITION}, !Ref {vpc_egress.PARAMETER}, <current>]"
+            )
+        groups = _group_values(
+            res,
+            {
+                "DeployInVPC": True,
+                vpc_egress.CONDITION: True,
+                vpc_egress.SG_CONDITION: True,
+            },
+        )
+        if not groups or any(g != EGRESS_SG_REF for g in groups):
+            problems.append(
+                f"{res.ref}: with {vpc_egress.SG_CONDITION} its VpcConfig security "
+                f"groups can be {groups}; use !If [{vpc_egress.SG_CONDITION}, "
+                f"!Ref {vpc_egress.SG_PARAMETER}, <current>]"
             )
     assert not problems, "\n".join(problems)
 
@@ -208,6 +253,14 @@ def test_the_option_unset_changes_no_resource() -> None:
             assert (doc.get("Conditions") or {}).get(
                 vpc_egress.CONDITION
             ) == OPTION_CONDITION, template
+            sg_param = (doc.get("Parameters") or {}).get(vpc_egress.SG_PARAMETER) or {}
+            assert sg_param.get("Type") == "String", template
+            assert sg_param.get("Default") == "", template
+            # The group condition implies the subnet condition, so an empty
+            # EgressSubnetIds turns both off whatever the group parameter holds.
+            assert (doc.get("Conditions") or {}).get(
+                vpc_egress.SG_CONDITION
+            ) == SG_CONDITION, template
         for section in ("Resources", "Outputs"):
             off = _resolve_option_off(doc.get(section) or {})
             assert not _mentions_option(off), (
@@ -229,18 +282,23 @@ def test_nested_stacks_holding_egress_resources_receive_the_option(attached) -> 
             {"Ref": "AWS::NoValue"},
         ]
     }
+    expected_sg = {
+        "Fn::If": [vpc_egress.SG_CONDITION, EGRESS_SG_REF, {"Ref": "AWS::NoValue"}]
+    }
     for logical_id, template in vpc_egress.nested_templates().items():
-        declared = vpc_egress.PARAMETER in (
-            vpc_egress.load_template(template).get("Parameters") or {}
-        )
+        params = vpc_egress.load_template(template).get("Parameters") or {}
         passed = (parent[logical_id].get("Properties") or {}).get("Parameters") or {}
-        if declared:
-            assert passed.get(vpc_egress.PARAMETER) == expected, (
-                f"{logical_id} ({template}) declares {vpc_egress.PARAMETER}; the "
-                f"parent must pass it as {expected}"
-            )
-        else:
-            assert vpc_egress.PARAMETER not in passed, logical_id
+        for name, value in (
+            (vpc_egress.PARAMETER, expected),
+            (vpc_egress.SG_PARAMETER, expected_sg),
+        ):
+            if name in params:
+                assert passed.get(name) == value, (
+                    f"{logical_id} ({template}) declares {name}; the parent must "
+                    f"pass it as {value}"
+                )
+            else:
+                assert name not in passed, (logical_id, name)
 
 
 def _actions(node: Any, out: set[str]) -> None:

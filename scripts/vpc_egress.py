@@ -49,6 +49,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PARENT_TEMPLATE = "template.yaml"
 PARAMETER = "EgressSubnetIds"
 CONDITION = "UseEgressSubnets"
+#: The optional security group for the same resources, and its condition.
+SG_PARAMETER = "EgressSecurityGroupId"
+SG_CONDITION = "UseEgressSecurityGroup"
 
 #: Resource types the option can attach, and the VpcConfig key holding the subnets.
 SUBNET_KEYS = {

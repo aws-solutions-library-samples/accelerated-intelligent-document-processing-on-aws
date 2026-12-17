@@ -30,7 +30,7 @@ You need an existing VPC with:
 
 > **Why a NAT Gateway?** When configured in `VPC Secured Mode`, AWS CodeBuild runs in the configured private subnets of your VPC to build Docker images and needs internet access to pull base images and Python dependencies. The NAT Gateway provides outbound internet access from private subnets without exposing inbound access.
 >
-> **NAT only on separate subnets.** If the Lambda subnets must have no `0.0.0.0/0` route, put the NAT route on separate subnets and pass them as the optional `EgressSubnetIds` parameter. Only the functions and builds that must reach a public endpoint (Cognito user pool calls such as review notifications, the Hugging Face test-set downloads, and the Web UI and container image builds) then attach to those subnets; every other function stays on `PrivateSubnetIds`. The list is generated from the endpoint inventory below; see [Egress subnets](./deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint).
+> **NAT only on separate subnets.** If the Lambda subnets must have no `0.0.0.0/0` route, put the NAT route on separate subnets and pass them as the optional `EgressSubnetIds` parameter. Only the functions and builds that must reach a public endpoint (Cognito user pool calls such as review notifications, the Hugging Face test-set downloads, and the Web UI and container image builds) then attach to those subnets; every other function stays on `PrivateSubnetIds`. The optional `EgressSecurityGroupId` gives them their own security group. The list is generated from the endpoint inventory below; see [Egress subnets](./deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint).
 
 #### Environments Without Internet Access
 

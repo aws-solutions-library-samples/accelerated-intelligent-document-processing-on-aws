@@ -155,6 +155,7 @@ https://<region>.console.aws.amazon.com/cloudformation/home?region=<region>#/sta
 | `WAFAllowedIPv4Ranges` | Restrict the API stage (UI + API) to specific CIDRs via the built-in WAFv2 IP allow-list. Needs at least one CIDR; the default, `0.0.0.0/0`, turns the WAF off and allows every IP. |
 | `S3PresignedUrlViaVpcEndpoint` | Set to `true` to route browser S3 uploads through a BYO S3 VPCE instead of global S3. Default `false` (uses NAT). |
 | `EgressSubnetIds` | Subnets with a NAT or proxy route, when the Lambda subnets have none. Only the functions and builds that need a public endpoint attach to them; see [Egress subnets](#egress-subnets-for-the-functions-that-need-a-public-endpoint). |
+| `EgressSecurityGroupId` | A separate security group for those functions and builds, so `LambdaSecurityGroupId` can stay limited to the VPC endpoints. |
 | `ArtifactsBucketKmsKeyArn` | Required if artifact bucket is KMS-encrypted. |
 
 #### Mode B only (BYO S3 VPC Endpoint)
@@ -271,6 +272,7 @@ S3VpcEndpointDnsNameOverride=$DNS_NAME"
 | `PrivateSubnetIds` | subnet ids | Private subnets (2+ AZs) |
 | `LambdaSubnetIds` | subnet ids | Subnets where Lambdas run (can match `PrivateSubnetIds`) |
 | `EgressSubnetIds` | (optional) subnet ids | Subnets with a NAT or proxy route for the few functions and builds that need a public endpoint; empty (default) changes nothing |
+| `EgressSecurityGroupId` | (optional) sg-id | Security group for the resources on `EgressSubnetIds` (outbound HTTPS to the NAT or proxy); empty (default) keeps `LambdaSecurityGroupId` |
 | `ApiGatewayVpcEndpointId` | `vpce-...` | execute-api Interface VPCE (`PrivateDnsEnabled: true`); fronts UI + API |
 | `LambdaSecurityGroupId` | sg-id | Lambda SG allowing outbound HTTPS; required when `DeployInVPC=true` |
 | `WAFAllowedIPv4Ranges` | (optional) CIDRs | Stage-level WAFv2 IP allow-list (UI + API). Default `0.0.0.0/0` = WAF off, no IP restriction |
@@ -565,6 +567,16 @@ them. With `EgressSubnetIds` empty, which is the default, the stack deploys the 
 resources with the same properties as without the option. It has no effect when
 `DeployInVPC=false`.
 
+Set **`EgressSecurityGroupId`** as well to give those resources their own security
+group, so that `LambdaSecurityGroupId` can stay limited to the VPC endpoints. The
+egress group must allow outbound HTTPS to the NAT or proxy destination, which with a
+NAT gateway means `0.0.0.0/0` on port 443, and that rule also reaches the VPC
+endpoints. The endpoint security group `scripts/vpc-endpoints.yaml` creates admits
+HTTPS from the whole `VpcCidr`, so it admits the egress group without a change as long
+as the egress subnets are inside that range. When `EgressSecurityGroupId` is empty the
+resources on the egress subnets keep `LambdaSecurityGroupId`. The group has no effect
+without `EgressSubnetIds`, and the stack refuses it when `DeployInVPC` is not `true`.
+
 ```bash
 idp-cli deploy \
   --stack-name IDP-PRIVATE \
@@ -576,7 +588,8 @@ idp-cli deploy \
 VpcId=<vpc-id>,\
 PrivateSubnetIds=<no-egress-subnet-1>,<no-egress-subnet-2>,\
 EgressSubnetIds=<egress-subnet-1>,<egress-subnet-2>,\
-LambdaSecurityGroupId=<lambda-sg-id>"
+LambdaSecurityGroupId=<lambda-sg-id>,\
+EgressSecurityGroupId=<egress-sg-id>"
 ```
 
 Things to know before relying on it:
@@ -585,10 +598,22 @@ Things to know before relying on it:
   Interface endpoints with private DNS answer from any subnet in the VPC, but the S3
   and DynamoDB Gateway endpoints are attached to route tables, so associate the egress
   subnets' route table with them too (or let that traffic leave through the NAT).
-- **The same security group is used.** The functions on the egress subnets run with
-  `LambdaSecurityGroupId`, so that group must allow outbound HTTPS to the NAT or proxy
-  destination. The route table, not the security group, is what keeps the other
-  functions from reaching the internet.
+- **Without `EgressSecurityGroupId`, one group serves both sets of subnets.** It must
+  then allow outbound HTTPS to the NAT or proxy destination, and the route table, not
+  the security group, is what keeps the other functions from reaching the internet.
+- ⚠️ **Deploying `scripts/vpc-endpoints.yaml` narrows `LambdaSecurityGroupId`.** The
+  template adds an outbound rule to that group (`LambdaToVpcEndpointsEgress`, a
+  standalone `AWS::EC2::SecurityGroupEgress` resource), and CloudFormation removes
+  the group's default allow-all outbound rule when it creates that resource: in a
+  live test, the stack's own requests revoked the IPv4 and IPv6 allow-all rules one
+  second before adding the rule to the endpoints group, and a minimal stack holding
+  only one such resource did the same to a new group. Afterwards the group's only
+  outbound rule is HTTPS to the endpoints security group, and deleting the endpoints
+  stack leaves it with no outbound rule at all. This is why a separate
+  `EgressSecurityGroupId` is the configuration to prefer. If you keep one group, add
+  an outbound rule for HTTPS to the NAT or proxy destination after deploying the
+  endpoints, for example
+  `aws ec2 authorize-security-group-egress --group-id <lambda-sg-id> --ip-permissions 'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}]'`.
 - **The functions placed outside the VPC today are unaffected.** `DeployInVPC=true`
   attaches only part of the functions; the ones it leaves outside, such as user
   management, reach Cognito directly, and the generated table marks them *outside the

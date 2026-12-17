@@ -1111,6 +1111,15 @@ Parameters:
       every other function stays on PrivateSubnetIds; when empty, placement is
       unchanged. See docs/deployment-private-network.md.
 
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional, with EgressSubnetIds) Security group for the functions and builds
+      that EgressSubnetIds attaches. It must allow outbound HTTPS to the NAT or proxy
+      destination and to the VPC endpoints. When empty they use
+      LambdaSecurityGroupId; it has no effect while EgressSubnetIds is empty.
+
   LambdaSecurityGroupId:
     Type: String
     Default: ""
@@ -1433,6 +1442,16 @@ Rules:
 
   # DeployInVPC=true places Lambdas and CodeBuild in the VPC. Without the
   # required VPC params, creation fails deep in nested stacks with opaque errors.
+  # EgressSecurityGroupId applies only to resources in the VPC. Whether
+  # EgressSubnetIds is set cannot be asserted here (a CommaDelimitedList has no
+  # portable emptiness test in Rules, see above), so the parameter description says
+  # it has no effect without EgressSubnetIds.
+  EgressSecurityGroupRequiresVPC:
+    RuleCondition: !Not [ !Equals [ !Ref EgressSecurityGroupId, "" ] ]
+    Assertions:
+      - Assert: !Equals [ !Ref DeployInVPC, "true" ]
+        AssertDescription: "EgressSecurityGroupId requires DeployInVPC=true (and EgressSubnetIds)"
+
   DeployInVPCRequiresParams:
     RuleCondition: !Equals [ !Ref DeployInVPC, "true" ]
     Assertions:
@@ -1527,6 +1546,11 @@ Conditions:
   UseEgressSubnets: !And
     - !Condition DeployInVPC
     - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  # The egress resources take EgressSecurityGroupId instead of
+  # LambdaSecurityGroupId when this holds.
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   DeployApiGateway: !Equals [!Ref EnableJobsApi, 'true']
   ShouldDeployBastionHost: !Equals [!Ref DeployBastionHost, 'true']
   # CI/automation sentinel: this exact AdminEmail suppresses the Cognito invite
@@ -1865,6 +1889,7 @@ Metadata:
           - LambdaSubnetIds
           - EgressSubnetIds
           - LambdaSecurityGroupId
+          - EgressSecurityGroupId
           - ApiGatewayVpcEndpointId
       - Label:
           default: "Jobs API Deployment (required for GovCloud)"
@@ -2044,6 +2069,8 @@ Metadata:
         default: "Lambda Subnet IDs (required when ApiGatewayVisibility=PRIVATE)"
       EgressSubnetIds:
         default: "Egress Subnet IDs (optional; for the functions that must reach a public endpoint)"
+      EgressSecurityGroupId:
+        default: "Egress Security Group ID (optional; for the functions on the egress subnets)"
       S3VpcEndpointIdOverride:
         default: "S3 Interface VPC Endpoint ID (BYO endpoint, optional)"
       S3VpcEndpointDnsNameOverride:
@@ -3876,6 +3903,10 @@ Resources:
           - UseEgressSubnets
           - !Join [",", !Ref EgressSubnetIds]
           - !Ref AWS::NoValue
+        EgressSecurityGroupId: !If
+          - UseEgressSecurityGroup
+          - !Ref EgressSecurityGroupId
+          - !Ref AWS::NoValue
 
         # MLflow Integration
         EnableMLflow: !Ref EnableMLflow
@@ -5177,7 +5208,7 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
             SubnetIds: !If
               - UseEgressSubnets
               - !Ref EgressSubnetIds
@@ -5279,7 +5310,7 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
             SubnetIds: !If
               - UseEgressSubnets
               - !Ref EgressSubnetIds
@@ -5372,7 +5403,7 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
             SubnetIds: !If
               - UseEgressSubnets
               - !Ref EgressSubnetIds
@@ -5549,7 +5580,7 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
             SubnetIds: !If
               - UseEgressSubnets
               - !Ref EgressSubnetIds
@@ -10410,7 +10441,7 @@ Resources:
             - !Ref EgressSubnetIds
             - !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
         - !If
           - UsePrivateApi
           - SubnetIds: !Ref LambdaSubnetIds
@@ -13445,7 +13476,7 @@ Resources:
             - !Ref EgressSubnetIds
             - !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
         - !If
           - UsePrivateApi
           - SubnetIds: !Ref LambdaSubnetIds
@@ -14740,7 +14771,7 @@ Resources:
             - !Ref EgressSubnetIds
             - !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
         - !If
           - UsePrivateApi
           - SubnetIds: !Ref LambdaSubnetIds
@@ -17128,6 +17159,10 @@ Resources:
           - UseEgressSubnets
           - !Join [",", !Ref EgressSubnetIds]
           - !Ref AWS::NoValue
+        EgressSecurityGroupId: !If
+          - UseEgressSecurityGroup
+          - !Ref EgressSecurityGroupId
+          - !Ref AWS::NoValue
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
   # Where the workflows stack's engine build keeps its jars, one per source hash.
@@ -17816,7 +17851,7 @@ Resources:
               - !Ref EgressSubnetIds
               - !Ref PrivateSubnetIds
             SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
           - !Ref AWS::NoValue
       Artifacts:
         Type: NO_ARTIFACTS
