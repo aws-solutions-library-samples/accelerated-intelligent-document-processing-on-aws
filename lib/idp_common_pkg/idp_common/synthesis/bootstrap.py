@@ -42,11 +42,24 @@ class BootstrapRequest:
     model_lambda_hook_arn: Optional[str] = None
 
     def __post_init__(self) -> None:
-        from idp_common.bedrock.client import LAMBDA_HOOK_MODEL_ID
+        from idp_common.bedrock.client import (
+            LAMBDA_HOOK_MODEL_ID,
+            lambda_hook_metering_name,
+        )
 
         if not self.model_lambda_hook_arn:
             self.model_lambda_hook_arn = None
             return
+        # The client refuses a hook whose function name lacks the prefix the
+        # stack's invoke grant matches, but only per call, and schema authoring
+        # retries, so the refusal surfaced as "Failed to author a valid schema".
+        if ":function:" in self.model_lambda_hook_arn:
+            name = lambda_hook_metering_name(self.model_lambda_hook_arn)
+            if not name.startswith("GENAIIDP-"):
+                raise ValueError(
+                    f"model_lambda_hook_arn must name a function whose name starts "
+                    f"with 'GENAIIDP-'; got '{name}'"
+                )
         if self.model_id in (None, ""):
             self.model_id = LAMBDA_HOOK_MODEL_ID
         elif self.model_id != LAMBDA_HOOK_MODEL_ID:

@@ -451,3 +451,22 @@ class TestRunBootstrap:
         assert result.test_set_id == "bootstrap-paystub"
         assert result.docs_generated == 1
         s3.upload_file.assert_called_once()
+
+
+class TestHookArn:
+    """A hook the client would refuse is refused when the request is built, not
+    after three retried authoring calls."""
+
+    def test_a_function_without_the_prefix_is_refused(self):
+        with pytest.raises(ValueError, match="GENAIIDP-"):
+            bootstrap.BootstrapRequest(
+                prompt="a paystub",
+                model_lambda_hook_arn="arn:aws:lambda:us-east-1:123456789012:function:my-hook",
+            )
+
+    def test_a_prefixed_function_is_accepted(self):
+        req = bootstrap.BootstrapRequest(
+            prompt="a paystub",
+            model_lambda_hook_arn="arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-hook:PROD",
+        )
+        assert req.model_id == "LambdaHook"
