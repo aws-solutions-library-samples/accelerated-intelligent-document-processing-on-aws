@@ -863,3 +863,47 @@ def test_detect_on_confidence_text_must_be_true_or_false():
     assert parse_settings(
         {"detect_on_confidence_text": "true"}
     ).detect_on_confidence_text
+
+
+def test_a_value_detected_across_a_handwriting_marker_is_tokenized_everywhere(aws):
+    s3, vault, _ = aws
+    lines = ["Dear bank", "Jane Smith", "please update my name"]
+    markdown = "Dear bank\n\nJane Smith (HANDWRITING) please update my name"
+    ref = _seed_document(s3, {"1": lines}, {"1": markdown})
+    seen = []
+    marker = " (HANDWRITING)"
+
+    class OverReachingComprehend(FakeComprehend):
+        """Reports "Jane Smith" and runs the span on over a marker right after it,
+        or over the blanks it left: the shape that minted a value no line holds."""
+
+        def detect_pii_entities(self, Text, LanguageCode):
+            seen.append(Text)
+            start = Text.find("Jane Smith")
+            if start < 0:
+                return {"Entities": []}
+            end = start + len("Jane Smith")
+            if Text[end : end + len(marker)] in (marker, " " * len(marker)):
+                end += len(marker)
+            return {
+                "Entities": [
+                    {
+                        "Type": "NAME",
+                        "BeginOffset": start,
+                        "EndOffset": end,
+                        "Score": 0.9,
+                    }
+                ]
+            }
+
+    clients = Clients(
+        s3=s3,
+        vault_table=vault,
+        comprehend=OverReachingComprehend([]),
+        config_table=None,
+    )
+    args = {"detect_on_parsed_text": "true", "detect_on_confidence_text": "true"}
+    run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    # The parsed and confidence passes never show the detector a marker.
+    assert not any("(HANDWRITING)" in text for text in seen[1:])
+    assert "Jane Smith" not in _page_texts(s3)

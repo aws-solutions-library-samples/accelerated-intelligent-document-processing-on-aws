@@ -177,37 +177,91 @@ _ENDS_WITH_ZIP = regex.compile(r"(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\W*
 _MAX_ADDRESS_PARTS = 6
 
 
+#: A run of address lines ends an address only when its last part (after its last
+#: comma or line break) is a ZIP, a state followed by a ZIP, or a state code written in
+#: capitals on its own ("NV"). A capitalised word at the end of a street ("Main Street
+#: NE") is not a part of its own, so it does not end an address.
+_STATE_CODE_PART = regex.compile(r"^[A-Z]{2}\.?$")
+
+
+def _ends_an_address(body: str) -> bool:
+    last = regex.split(r"[,\n]", body)[-1].strip().rstrip(".,;:")
+    return bool(
+        _ZIP_ONLY.match(last) or _STATE_ZIP.match(last) or _STATE_CODE_PART.match(last)
+    )
+
+
+#: A line that opens with a house number starts a street, so it starts a new address.
+_STARTS_A_STREET = regex.compile(r"^\W*\d")
+
+
+def _continues_address(previous: str, line: str) -> bool:
+    """Whether ``line`` can be the next line of the address ``previous`` began.
+
+    A line that is only a ZIP continues an address that has no ZIP yet ("NV", then
+    "89123"). Otherwise an address that already ends in a ZIP or a state is complete,
+    and a line that opens with a house number starts a new street.
+    """
+    if _ENDS_WITH_ZIP.search(previous):
+        return False
+    if _ZIP_ONLY.match(line.strip().rstrip(".,;:")):
+        return True
+    return not _ends_an_address(previous) and not _STARTS_A_STREET.match(line)
+
+
 def _join_address_lines(text: str, spans: Iterable[Span]) -> List[Span]:
-    """Join ``ADDRESS`` spans that sit on consecutive lines into one address.
+    """Join ``ADDRESS`` spans that are the lines of one address into one span.
 
     Handwriting is read line by line, and a detector can report each line of an address
     as an address of its own ("2006 Uphon Drive", "Las vegas", "NV, 89123"). Split on
     their own, none of them is a city or a state, so the model fills the street, city
     and state fields from the wrong tokens. Spans joined here are split as one address.
-    Only spans on adjacent lines are joined, a span that already ends in a ZIP closes
-    its address, and an address never grows past six parts.
+
+    Two different addresses can also sit on adjacent lines (a sender and a recipient,
+    or a list of properties), and joining them would label the second street a city. So
+    a run of spans on consecutive lines is joined only when it reads as one address:
+    every line after the first continues the address (see ``_continues_address``),
+    the run's last part is a ZIP, a state and ZIP, or a capitalised state
+    code on its own, and it has at most six parts. A span that ends in a ZIP closes its run. Otherwise every span is kept
+    as it was detected.
     """
-    joined: List[Span] = []
-    for span in sorted(spans, key=lambda s: (s.start, -s.end)):
-        previous = joined[-1] if joined else None
+    ordered = sorted(spans, key=lambda s: (s.start, -s.end))
+    runs: List[List[Span]] = []
+    for span in ordered:
+        run = runs[-1] if runs else None
+        previous = run[-1] if run else None
         if (
             previous is not None
             and previous.entity_type == "ADDRESS"
             and span.entity_type == "ADDRESS"
             and regex.fullmatch(r"[ \t]*\n[ \t]*", text[previous.end : span.start])
-            and not _ENDS_WITH_ZIP.search(text[previous.start : previous.end])
-            and len(regex.findall(r"[^,\n]+", text[previous.start : span.end]))
-            <= _MAX_ADDRESS_PARTS
+            and _continues_address(
+                text[previous.start : previous.end], text[span.start : span.end]
+            )
         ):
-            joined[-1] = Span(
-                previous.start,
-                span.end,
-                "ADDRESS",
-                set(previous.sources) | set(span.sources),
-                previous.score,
+            run.append(span)
+        else:
+            runs.append([span])
+    joined: List[Span] = []
+    for run in runs:
+        first, last = run[0], run[-1]
+        body = text[first.start : last.end]
+        if (
+            len(run) > 1
+            and _ends_an_address(body)
+            and len(regex.findall(r"[^,\n]+", body)) <= _MAX_ADDRESS_PARTS
+        ):
+            joined.append(
+                Span(
+                    first.start,
+                    last.end,
+                    "ADDRESS",
+                    set().union(*(s.sources for s in run)),
+                    first.score,
+                )
             )
         else:
-            joined.append(span)
+            joined.extend(run)
     return joined
 
 
@@ -261,6 +315,9 @@ def split_address_spans(text: str, spans: Iterable[Span]) -> List[Span]:
             if middle and _STATE_ONLY.match(middle[-1][2]):
                 state_start, state_end, _state = middle.pop()
                 typed.append((state_start, state_end, "STATE"))
+        elif _STATE_ONLY.match(last_body):
+            # The address ends in a state code with no ZIP after it.
+            typed.append((last_start, last_end, "STATE"))
         else:
             middle = parts[1:]
         for index, (start, end, _body) in enumerate(middle):

@@ -659,3 +659,111 @@ def test_the_placeholder_note_is_not_scanned_for_residual_values():
         parsed_text={"text": f"{PLACEHOLDER_NOTE}\n\nDear [PII_NAME_0001]"},
     )
     assert_no_residual(result, surfaces)
+
+
+def _labels(lines):
+    page = make_page(lines)
+    detector, _ = _comprehend([(line, "ADDRESS") for line in lines])
+    _, vault = _run({"1": page}, [detector])
+    return sorted((r.entity_type, r.first_spelling) for r in vault.by_token.values())
+
+
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        (
+            ["123 Main Street", "456 Oak Avenue"],
+            [("ADDRESS", "123 Main Street"), ("ADDRESS", "456 Oak Avenue")],
+        ),
+        (
+            ["10 Elm Road, Springfield", "22 Pine Lane, Shelbyville"],
+            [
+                ("ADDRESS", "10 Elm Road"),
+                ("ADDRESS", "22 Pine Lane"),
+                ("CITY", "Shelbyville"),
+                ("CITY", "Springfield"),
+            ],
+        ),
+    ],
+)
+def test_two_unrelated_addresses_on_adjacent_lines_are_not_joined(lines, expected):
+    assert _labels(lines) == expected
+
+
+def test_address_lines_that_end_in_neither_a_zip_nor_a_state_are_not_joined():
+    assert _labels(["Flat 2, Rose Court", "Old Mill Lane"]) == [
+        ("ADDRESS", "Flat 2"),
+        ("ADDRESS", "Old Mill Lane"),
+        ("CITY", "Rose Court"),
+    ]
+
+
+def test_handwritten_lines_ending_in_a_state_code_are_joined():
+    assert _labels(["2006 Uphon Drive", "Las vegas", "NV"]) == [
+        ("ADDRESS", "2006 Uphon Drive"),
+        ("CITY", "Las vegas"),
+        ("STATE", "NV"),
+    ]
+
+
+def test_a_line_opening_with_a_house_number_starts_a_new_address():
+    assert _labels(
+        ["123 Main Street, Springfield", "456 Oak Avenue, Reno, NV 89501"]
+    ) == [
+        ("ADDRESS", "123 Main Street"),
+        ("ADDRESS", "456 Oak Avenue"),
+        ("CITY", "Reno"),
+        ("CITY", "Springfield"),
+        ("STATE", "NV"),
+        ("ZIP", "89501"),
+    ]
+
+
+def test_a_line_ending_in_a_zip_closes_its_address():
+    labels = _labels(["Austin, TX 73301", "Denver, CO 80201"])
+    for kind_value in (
+        ("STATE", "TX"),
+        ("ZIP", "73301"),
+        ("STATE", "CO"),
+        ("ZIP", "80201"),
+    ):
+        assert kind_value in labels
+
+
+@pytest.mark.parametrize(
+    "lines", [["Rose Court", "Main Street NE"], ["Unit 4", "Harbour View SW"]]
+)
+def test_a_street_ending_in_a_direction_is_not_taken_for_a_state(lines):
+    assert _labels(lines) == sorted(("ADDRESS", line) for line in lines)
+
+
+@pytest.mark.parametrize(
+    "lines, expected",
+    [
+        (
+            ["2006 Uphon Drive", "Las vegas", "NV", "89123"],
+            [
+                ("ADDRESS", "2006 Uphon Drive"),
+                ("CITY", "Las vegas"),
+                ("STATE", "NV"),
+                ("ZIP", "89123"),
+            ],
+        ),
+        (
+            ["Las vegas", "NV", "89123"],
+            [("ADDRESS", "Las vegas"), ("STATE", "NV"), ("ZIP", "89123")],
+        ),
+    ],
+)
+def test_a_zip_on_a_line_of_its_own_continues_the_address(lines, expected):
+    assert _labels(lines) == expected
+
+
+def test_an_address_that_ends_in_a_state_closes_its_run():
+    labels = _labels(["Reno, NV", "Austin, TX"])
+    assert ("STATE", "NV") in labels and ("STATE", "TX") in labels
+
+
+def test_a_bare_zip_after_a_complete_address_is_not_added_to_it():
+    labels = _labels(["Reno, NV 89501", "10001"])
+    assert ("STATE", "NV") in labels and ("ZIP", "89501") in labels

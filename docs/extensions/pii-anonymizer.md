@@ -157,10 +157,16 @@ fails at one of these points, the document fails as well (see
   city, state and ZIP tokens (`[PII_ADDRESS_0001], [PII_CITY_0001], [PII_STATE_0001]
   [PII_ZIP_0001]`), so a schema that extracts those as separate fields can still
   fill and restore each one. A ZIP on a part of its own, and a two-letter state code
-  just before it, are recognised as such. Address lines a detector reports one by
-  one, as it does for a handwritten address read line by line, are joined first when
-  they sit on consecutive lines, so they split as one address. A part that ends in a
-  ZIP closes its address, and an address never grows past six parts.
+  just before it, are recognised as such. A detector can report each line of an
+  address as an address of its own, as it does for a handwritten address read line
+  by line. Such lines are joined into one address when they read as one: they sit on
+  consecutive lines, and the last part (after the last comma or line break) is a ZIP,
+  a state and ZIP, or a capitalised state code on its own. An address is complete
+  once it ends in a ZIP or a state, and a line opening with a house number starts a
+  new one, so two separate addresses on adjacent lines are kept apart. A line that is
+  only a ZIP still continues an address that has none yet. A capitalised word at the
+  end of a street, such as `NE` in `Main Street NE`, is not taken for a state, and an
+  address never grows past six parts.
 - **Models are told what a token is.** Each tokenized page's text opens with a
   one-line note saying a token stands for one real value and should be copied
   exactly. Without it, a model treats a token as redacted data and leaves the
@@ -277,10 +283,11 @@ either finds:
 - `detect_on_confidence_text` reads the page's `textConfidence.json`, one table row
   per Textract line.
 
-A multi-word name found this way is also tokenized line by line where whole lines
-hold its words in order, so the line-based artifacts lose it too. A line that holds
-anything besides those words is left alone. Each setting adds one detector call per
-page.
+Handwriting markers (`(HANDWRITING)`) are removed from that text before detection,
+so a detected value never carries one. A multi-word name found this way is also
+tokenized line by line where whole lines hold its words in order, so the line-based
+artifacts lose it too. A line that holds anything besides those words is left alone.
+Each setting adds one detector call per page.
 
 **Handwriting misreads.** OCR misreads handwriting ("Vacentine" for "Valentine"),
 and a detector does not flag the misspelling as a name even when it found the right
