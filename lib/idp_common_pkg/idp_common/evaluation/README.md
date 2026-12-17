@@ -661,6 +661,12 @@ hook that runs and returns an error, or a reply that cannot be used scores 0.0
 or falls back. A denied Lambda `Invoke` of the hook itself counts as a denial, and
 its reason says the hook function could not be invoked. Inside the
 switch a SEMANTIC comparison makes no more embedding requests than outside it.
+A SEMANTIC request on the hook route whose reply breaks protocol version 2
+(`LambdaHookProtocolError`) or whose hook is not configured
+(`LambdaHookConfigurationError`: no ARN, or not a `GENAIIDP-` function) is
+converted to `ModelCallFailed` inside the switch as well
+(`_as_hook_reply_failure`), since its string-equality fallback would read as a
+valid score; a hook that runs and raises keeps the fallback.
 With no hookable setting on `LambdaHook`, the switch is off and both comparators
 behave exactly as described below.
 

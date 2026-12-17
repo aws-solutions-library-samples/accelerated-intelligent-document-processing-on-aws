@@ -155,3 +155,58 @@ def test_two_hooks_do_not_share_cached_vectors(hook):
         comparators.embed_for_evaluation("Acme", "LambdaHook", other)
         comparators.embed_for_evaluation("Acme", "LambdaHook", HOOK)
     assert len(hook.payloads) == 2
+
+
+class _V1Hook(_Hook):
+    """A hook written for protocol version 1: answers an embed request as Converse."""
+
+    def invoke(self, FunctionName: str, Payload: bytes, **_kw: Any) -> dict:
+        self.payloads.append(json.loads(Payload))
+        reply = {
+            "output": {"message": {"role": "assistant", "content": [{"text": "{}"}]}},
+            "usage": {},
+        }
+        return {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(reply).encode())}
+
+
+@pytest.mark.parametrize(
+    "arn, hook_cls, match",
+    [
+        (HOOK, _V1Hook, "reply was refused"),
+        (None, _Hook, "is not configured"),
+    ],
+)
+def test_a_refused_reply_or_missing_hook_fails_the_evaluation(
+    arn, hook_cls, match, monkeypatch
+):
+    """In a profile that uses a hook, a SEMANTIC comparison whose hook broke the
+    protocol, or has no ARN, raises ModelCallFailed instead of being scored as
+    string equality, which would read as a valid evaluation."""
+    client = comparators._get_embedding_client()
+    fake = hook_cls()
+    monkeypatch.setattr(client, "_lambda_client", fake)
+    monkeypatch.setattr(client, "_client", MagicMock(name="bedrock-runtime"))
+    comparator = comparators.IDPSemanticComparator(
+        model_id="LambdaHook", model_lambda_hook_arn=arn
+    )
+    with (
+        comparators.surface_model_call_errors(True),
+        comparators.cache_evaluation_embeddings(),
+    ):
+        with pytest.raises(comparators.ModelCallFailed, match=match):
+            comparator.compare("Acme", "Acme")
+        # Asked again, the remembered failure raises again rather than scoring.
+        with pytest.raises(comparators.ModelCallFailed):
+            comparator.compare("Acme", "Acme")
+    assert len(fake.payloads) == (1 if arn else 0), "not retried, not re-asked"
+
+
+def test_outside_the_switch_a_refused_reply_keeps_the_fallback(monkeypatch):
+    client = comparators._get_embedding_client()
+    monkeypatch.setattr(client, "_lambda_client", _V1Hook())
+    monkeypatch.setattr(client, "_client", MagicMock(name="bedrock-runtime"))
+    comparator = comparators.IDPSemanticComparator(
+        model_id="LambdaHook", model_lambda_hook_arn=HOOK
+    )
+    assert comparator.compare("Acme", "Acme") == 1.0
+    assert comparator.compare("Acme", "Other") == 0.0

@@ -286,3 +286,23 @@ def test_section_embeddings_cache_reference_vectors_per_hook(monkeypatch):
     }
     assert meterings[2] == {}, "the third call is served from the cache"
     assert not runtime.mock_calls
+
+
+def test_whitespace_only_text_sends_no_request(monkeypatch):
+    client, hook, runtime, _ = _client(_ok, monkeypatch)
+    assert (
+        client.generate_embedding(
+            text="   \n ", model_id="LambdaHook", model_lambda_hook_arn=HOOK
+        )
+        == []
+    )
+    assert not hook.payloads and not runtime.mock_calls
+
+
+def test_a_configuration_error_is_a_value_error_naming_the_cause():
+    from idp_common.bedrock.client import validate_lambda_hook_arn
+    from idp_common.bedrock.lambda_hook_protocol import LambdaHookConfigurationError
+
+    with pytest.raises(LambdaHookConfigurationError) as raised:
+        validate_lambda_hook_arn(None)
+    assert isinstance(raised.value, ValueError)

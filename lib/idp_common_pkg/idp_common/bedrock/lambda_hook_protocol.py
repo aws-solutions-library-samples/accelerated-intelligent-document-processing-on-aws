@@ -37,6 +37,14 @@ OPERATION_CONVERSE = "converse"
 OPERATION_EMBED = "embed"
 
 
+class LambdaHookConfigurationError(ValueError):
+    """A hook call cannot be made as configured: no ARN, or not a ``GENAIIDP-`` one.
+
+    A ``ValueError``, as it always was; the subclass lets a caller tell a hook that
+    was never reachable from a request that failed.
+    """
+
+
 class LambdaHookProtocolError(ValueError):
     """A hook's reply does not follow the protocol version its request named.
 

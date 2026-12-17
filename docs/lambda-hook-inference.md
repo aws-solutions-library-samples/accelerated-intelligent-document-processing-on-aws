@@ -161,6 +161,9 @@ invoked. Every other failure keeps its previous handling: a throttle or timeout 
 retried, and a validation error, a hook that runs and returns an error, or a reply
 that cannot be used scores 0 (judge) or falls back to string equality (SEMANTIC). With no hookable setting on
 `LambdaHook`, a denial is handled the same way as before too.
+A SEMANTIC field compared through a hook is also marked failed when the hook's
+reply does not follow [protocol version 2](#embedding-requests) or the hook has no
+valid `model_lambda_hook_arn`.
 
 ## Configuration
 
@@ -357,12 +360,15 @@ top-level fields:
 | `protocolVersion` | `2` | Absent means version 1. Set per call, not per hook, so one hook can receive both |
 | `operation` | `converse` (default) or `embed` | What the request asks for |
 
-A hook written for version 1 ignores fields it does not know, so it would answer a
+A hook written for version 1 ignores fields it does not know, so it may answer a
 version 2 request as if it were a version 1 one. The accelerator therefore
 requires every version 2 reply to **echo `protocolVersion: 2`**; a reply without
-it fails the call with an error naming the hook, and is not retried. To serve
-both versions from one function, branch on `event.get("protocolVersion")` and
-`event.get("operation")`.
+it fails the call with an error naming the hook, and is not retried. A version 1
+hook that instead raises on a request it does not recognise (as
+`GENAIIDP-bedrock-proxy` does on an `embed` request, which has no `messages`) is
+a function error, which is retried with backoff like any other before the call
+fails. To serve both versions from one function, branch on
+`event.get("protocolVersion")` and `event.get("operation")`.
 
 ## Embedding requests
 
@@ -410,9 +416,17 @@ The reply must echo the version and return one vector per input, in order:
 
 A reply without `protocolVersion: 2`, without an `embeddings` list, with a
 different number of vectors than inputs, or with a vector that is not a non-empty
-list of finite numbers fails the request with an error naming the hook. `usage` is
-optional and metered as for a Converse call, under `<context>/lambda_hook/<function
-name>`.
+list of finite numbers fails the request with an error naming the hook. In
+SEMANTIC evaluation, with a hook in the profile, such a reply — or a hook model
+with no valid `model_lambda_hook_arn` — marks the section's evaluation failed
+(`failure_type: model_call_failed`) rather than comparing the values as strings.
+A hook that runs and raises keeps the fallback to string equality, as described
+under [A denied direct call is an error, not a score](#a-denied-direct-call-is-an-error-not-a-score).
+
+`usage` is optional. Section classification and SEMANTIC evaluation meter each
+request under `<context>/lambda_hook/<function name>` from its `inputTokens`;
+multi-document discovery records no metering for its embeddings, on the hook or
+on Bedrock.
 
 Every vector one feature compares must come from the same model, because cosine
 similarity between two models' vectors means nothing: section classification
@@ -456,7 +470,7 @@ Ready-to-deploy sample Lambda hook functions are provided in [`samples/lambda-ho
 | **GENAIIDP-chandra-ocr-hook** | Calls the [Datalab Chandra OCR 2](https://github.com/datalab-to/chandra) hosted API for high-quality OCR — converts page images to structured Markdown, JSON, or HTML |
 | **GENAIIDP-mistral-ocr-hook** | Calls the hosted [Mistral OCR](https://mistral.ai/news/ocr-4/) API for high-quality OCR — returns Markdown **plus per-word confidence and bounding-box geometry** (Textract format) for explainability, with per-page cost metering. Fully serverless |
 | **GENAIIDP-cohere-parse-hook** | Calls the hosted [Cohere Parse](https://cohere.com/blog/parse) API for low-cost OCR ($1.50 / 1,000 pages) — converts Cohere's HTML tables to Markdown pipe tables and returns **table/figure bounding boxes**, but **no confidence scores** (Parse provides none). Fully serverless |
-| **GENAIIDP-bedrock-embeddings-proxy** | Answers protocol version 2 `embed` requests with a Bedrock embeddings model (Cohere Embed v4 by default); see [Embedding requests](#embedding-requests) |
+| **GENAIIDP-bedrock-embeddings-proxy** | Answers protocol version 2 `embed` requests with a Bedrock embeddings model (Cohere Embed v4, US profile, by default; set `TargetModelId` elsewhere); see [Embedding requests](#embedding-requests) |
 | **GENAIIDP-w2-copy-consistency** | **Assessment** hook (not OCR): deterministically flags Form-W2 fields that disagree across duplicate copies of the same employee on one page (hand-filled Copy B vs Copy C). Pure Python comparison — no LLM call, no added inference cost. No-op passthrough for every other document class |
 
 Each sample includes:

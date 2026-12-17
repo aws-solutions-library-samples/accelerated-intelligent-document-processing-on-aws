@@ -508,8 +508,10 @@ def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
             start with ``GENAIIDP-`` (the prefix the stack's invoke grants are
             scoped to). A bare function name is not checked, as before.
     """
+    from .lambda_hook_protocol import LambdaHookConfigurationError
+
     if not lambda_arn:
-        raise ValueError(
+        raise LambdaHookConfigurationError(
             "model_lambda_hook_arn is required when model is 'LambdaHook'. "
             "Configure the Lambda function ARN in the configuration."
         )
@@ -521,7 +523,7 @@ def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
     if ":function:" in lambda_arn:
         func_name = lambda_hook_metering_name(lambda_arn)
         if not func_name.startswith("GENAIIDP-"):
-            raise ValueError(
+            raise LambdaHookConfigurationError(
                 f"Lambda function name must start with 'GENAIIDP-'. "
                 f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
             )
@@ -2775,9 +2777,14 @@ class BedrockClient:
         )
 
         if model_id == LAMBDA_HOOK_MODEL_ID:
+            hook_text = " ".join(text.split()) if text else None
+            if not hook_text and image_bytes is None:
+                # Whitespace only: an input with neither text nor image is not a
+                # request the protocol allows, and an empty input embeds to [].
+                return []
             return self._generate_embedding_via_lambda_hook(
                 lambda_arn=model_lambda_hook_arn,
-                text=" ".join(text.split()) if text else None,
+                text=hook_text,
                 image_bytes=image_bytes,
                 input_type=input_type,
                 context=context,

@@ -26,6 +26,14 @@ Parameters:
     Default: "us.amazon.nova-pro-v1:0"
     Description: Bedrock model ID for the bedrock-proxy sample function.
 
+  IDPDiscoveryBucket:
+    Type: String
+    Default: ""
+    Description: >
+      (Optional) Name of the IDP stack's discovery S3 bucket, where multi-document
+      discovery stages its document images. Set it when
+      discovery.multi_document.embedding_model_id is LambdaHook.
+
   EmbeddingsTargetModelId:
     Type: String
     Default: ""
@@ -151,6 +159,9 @@ Parameters:
       Convert Cohere's HTML tables into Markdown pipe tables so the
       deterministic table parser (agentic extraction) can read them.
 
+Conditions:
+  HasDiscoveryBucket: !Not [!Equals [!Ref IDPDiscoveryBucket, ""]]
+
 Resources:
   # =========================================================================
   # GENAIIDP-bedrock-proxy
@@ -227,12 +238,17 @@ Resources:
           LOG_LEVEL: INFO
       Policies:
         - Statement:
-            # Read images from IDP working bucket
+            # Read images from the IDP working bucket, and from the discovery
+            # bucket when one is given
             - Effect: Allow
               Action:
                 - s3:GetObject
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+                - !If
+                  - HasDiscoveryBucket
+                  - !Sub "arn:${AWS::Partition}:s3:::${IDPDiscoveryBucket}/temp/lambdahook/*"
+                  - !Ref AWS::NoValue
             - Effect: Allow
               Action:
                 - bedrock:InvokeModel

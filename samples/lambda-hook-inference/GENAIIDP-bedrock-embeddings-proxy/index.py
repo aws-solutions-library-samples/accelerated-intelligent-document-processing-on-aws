@@ -47,6 +47,8 @@ bedrock_client = boto3.client("bedrock-runtime")
 s3_client = boto3.client("s3")
 
 # A multimodal model embeds both the section images and the SEMANTIC text values.
+# The default is the US cross-Region profile; set TARGET_MODEL_ID to
+# eu.cohere.embed-v4:0 (or global.cohere.embed-v4:0) outside the US.
 TARGET_MODEL_ID = os.environ.get("TARGET_MODEL_ID") or "us.cohere.embed-v4:0"
 
 
@@ -73,6 +75,10 @@ def embed_one(embed_input: dict, input_type: str):
     # === CUSTOMIZATION POINT ===
     # Replace this request with a call to your own embedding endpoint.
     if "cohere" in model:
+        if text and image is not None:
+            # Cohere embeds a text or an image per request, never both; refuse
+            # rather than drop one silently.
+            raise ValueError("Cohere Embed takes a text or an image, not both")
         body = {"input_type": input_type or "search_document"}
         if "embed-v4" in model:
             body["embedding_types"] = ["float"]

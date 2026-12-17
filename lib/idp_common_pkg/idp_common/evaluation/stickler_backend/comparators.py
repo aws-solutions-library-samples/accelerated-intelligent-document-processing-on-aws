@@ -1128,6 +1128,34 @@ def _record_embedding_metering(
     )
 
 
+def _as_hook_reply_failure(exc: BaseException) -> Optional[BaseException]:
+    """A ``ModelCallFailed`` for a hook that was misconfigured or broke the protocol.
+
+    Inside ``surface_model_call_errors``, a SEMANTIC embedding request to a
+    LambdaHook that is not configured (no ARN, not a ``GENAIIDP-`` function) or
+    whose reply does not follow protocol version 2 (a version 1 hook, a missing
+    or wrong ``embeddings`` list) is an error, not a comparison: falling back to
+    string equality would record exact-match scores that read as a valid
+    evaluation. None for any other failure, which keeps its handling.
+    """
+    from idp_common.bedrock.lambda_hook_protocol import (
+        LambdaHookConfigurationError,
+        LambdaHookProtocolError,
+    )
+
+    if not _MODEL_CALL_ERRORS_SURFACE.get() or isinstance(exc, ModelCallFailed):
+        return None
+    if isinstance(exc, LambdaHookProtocolError):
+        return ModelCallFailed(
+            f"The SEMANTIC comparator's LambdaHook reply was refused: {exc}"
+        )
+    if isinstance(exc, LambdaHookConfigurationError):
+        return ModelCallFailed(
+            f"The SEMANTIC comparator's LambdaHook is not configured: {exc}"
+        )
+    return None
+
+
 def _scorable(vector: Any, model_id: str) -> List[float]:
     """``vector`` as a list, or ValueError when cosine similarity cannot use it."""
     values = [float(v) for v in (vector or [])]
@@ -1157,7 +1185,7 @@ def _call_embedding_model(
             context=EVALUATION_METERING_CONTEXT,
         )
     except Exception as e:
-        failure = _as_model_call_failure(
+        failure = _as_hook_reply_failure(e) or _as_model_call_failure(
             e, f"The SEMANTIC comparator's embedding call ({model_id})"
         )
         if failure is e:
