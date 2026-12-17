@@ -8344,6 +8344,17 @@ def multi_discover(
         "upload it beside the templates"
     ),
 )
+@click.option(
+    "--ecr-repository",
+    default=None,
+    metavar="URI",
+    help=(
+        "Also push every container image the publish built to this ECR repository "
+        "(<account>.dkr.ecr.<region>.amazonaws.com/<name>, in --region), for a stack "
+        "deployed with an external image repository. Byte-preserving; blobs already "
+        "there are skipped"
+    ),
+)
 def publish(
     source_dir: str,
     bucket_basename: Optional[str],
@@ -8358,6 +8369,7 @@ def publish(
     verbose: bool,
     lint: bool,
     terraform: bool,
+    ecr_repository: Optional[str],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
@@ -8388,6 +8400,10 @@ def publish(
 
       # Also publish the Terraform module
       idp-cli publish --source-dir . --region us-east-1 --terraform
+
+      # Also push the images to your own ECR repository
+      idp-cli publish --source-dir . --region us-east-1 \\
+        --ecr-repository 123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images
     """
     try:
         client = IDPClient(region=region)
@@ -8405,11 +8421,22 @@ def publish(
             verbose=verbose,
             lint=lint,
             terraform=terraform,
+            ecr_repository=ecr_repository,
         )
 
         if not result.success:
             console.print(f"[red]✗ Publish failed: {result.error}[/red]")
             sys.exit(1)
+
+        if result.image_push:
+            push = result.image_push
+            console.print(
+                f"[green]✓ {push.verified} images verified in "
+                f"{push.repository_uri}[/green] ({push.images_put} new, "
+                f"{push.images_present + push.images_tagged} already present; "
+                f"{push.blobs_uploaded} of {push.blobs_total} blobs uploaded, "
+                f"{push.bytes_uploaded / 1e6:.1f} MB, {push.seconds:.0f} s)"
+            )
 
         # Print deployment URLs
         console.print()

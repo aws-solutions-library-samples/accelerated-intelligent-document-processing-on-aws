@@ -12,7 +12,7 @@ tests check, and they never let the expensive thing run.
 
 What shaped them:
 
-- **`publish` has twelve options and passes eleven of them through to one call.**
+- **`publish` passes every one of its options through to one call.**
   An option that silently fails to reach `publish.build` produces the wrong
   artifact, uploaded to the wrong place, with a green terminal — so each flag is
   asserted at the call boundary by keyword, and the defaults are asserted too.
@@ -104,6 +104,7 @@ class TestPublishOptionTranslation:
             "verbose": False,
             "lint": True,
             "terraform": False,
+            "ecr_repository": None,
         }
 
     def test_every_flag_reaches_the_build_call(self, runner, tmp_path):
@@ -132,6 +133,8 @@ class TestPublishOptionTranslation:
                     "--verbose",
                     "--no-lint",
                     "--terraform",
+                    "--ecr-repository",
+                    "123456789012.dkr.ecr.eu-central-1.amazonaws.com/idp-images",
                 ],
             )
 
@@ -151,7 +154,58 @@ class TestPublishOptionTranslation:
             "verbose": True,
             "lint": False,
             "terraform": True,
+            "ecr_repository": "123456789012.dkr.ecr.eu-central-1.amazonaws.com/idp-images",
         }
+
+    def test_an_image_push_is_reported(self, runner, tmp_path):
+        """The push summary names the repository and the verified count."""
+        from idp_sdk.models.publish import ImagePushResult
+
+        push = ImagePushResult(
+            repository_uri="123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+            images={"fn-a": "uri@sha256:" + "a" * 64},
+            images_put=1,
+            blobs_total=3,
+            blobs_uploaded=3,
+            bytes_uploaded=2_500_000,
+            verified=1,
+            seconds=4.0,
+        )
+        client = MagicMock()
+        client.publish.build.return_value = _publish_result(image_push=push)
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                ["publish", "--source-dir", str(tmp_path), "--region", "us-east-1"],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert "1 images verified in" in result.output
+        assert "idp-images" in result.output and "3 of 3 blobs" in result.output
+
+    def test_the_not_yet_available_refusal_exits_non_zero(self, runner, tmp_path):
+        from idp_sdk.exceptions import IDPConfigurationError
+
+        client = MagicMock()
+        client.publish.build.side_effect = IDPConfigurationError(
+            "--ecr-repository is not available yet"
+        )
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "publish",
+                    "--source-dir",
+                    str(tmp_path),
+                    "--region",
+                    "us-east-1",
+                    "--ecr-repository",
+                    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "not available yet" in result.output
 
     def test_headless_and_govcloud_together_are_accepted(self, runner, tmp_path):
         """

@@ -17,8 +17,29 @@ from urllib.parse import quote
 
 import boto3
 
-from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
-from idp_sdk.models.publish import PublishResult, TemplateTransformResult
+from idp_sdk.exceptions import (
+    IDPConfigurationError,
+    IDPError,
+    IDPProcessingError,
+    IDPStackError,
+    IDPValidationError,
+)
+from idp_sdk.models.publish import (
+    ImagePushResult,
+    PublishResult,
+    TemplateTransformResult,
+)
+
+# Where the publisher's local OCI image layout lives, relative to the source
+# directory: `oci-layout`, `blobs/sha256/` and `images.json` (see the layout
+# contract in `idp_sdk/_core/oci_ecr.py`).
+LOCAL_IMAGE_LAYOUT_DIR = os.path.join(".aws-sam", "images", "oci")
+
+# Whether `IDPPublisher.run` writes that layout. It does not yet: the image build
+# is a separate change, and until it lands `build(ecr_repository=...)` refuses
+# before starting rather than running a full publish and then finding no images.
+# The change that adds the image build sets this to True.
+PUBLISH_BUILDS_IMAGE_LAYOUT = False
 
 # Default GovCloud region to lint the transformed template against when the
 # publish/deploy is being run from a commercial region (the common case: build
@@ -74,6 +95,32 @@ def _artifacts_s3_client(region: str, bucket: str, expected_owner: Optional[str]
     return s3_client
 
 
+def _parse_repository(ecr_repository: str, region: str):
+    """The parsed repository, or IDPConfigurationError naming what is wrong."""
+    from idp_sdk._core import oci_ecr
+
+    try:
+        return oci_ecr.parse_repository_uri(ecr_repository, expected_region=region)
+    except oci_ecr.RepositoryUriError as e:
+        raise IDPConfigurationError(str(e)) from None
+
+
+def _image_copy_error(error: Exception) -> IDPError:
+    """Map an `oci_ecr` failure onto the SDK's exception hierarchy.
+
+    The copier cannot raise SDK exceptions itself, because it also runs as inline
+    Lambda code that has no `idp_sdk`. The message is kept whole: it already names
+    the call, the resource and the remedy.
+    """
+    from idp_sdk._core import oci_ecr
+
+    if isinstance(error, (oci_ecr.DigestMismatchError, oci_ecr.LayoutError)):
+        return IDPValidationError(str(error))
+    if isinstance(error, (oci_ecr.RepositoryNotFoundError, oci_ecr.RepositoryUriError)):
+        return IDPConfigurationError(str(error))
+    return IDPProcessingError(str(error))
+
+
 class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
@@ -108,6 +155,7 @@ class PublishOperation:
         verbose: bool = False,
         lint: bool = True,
         terraform: bool = False,
+        ecr_repository: Optional[str] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -133,12 +181,19 @@ class PublishOperation:
             lint: If True, enable ruff linting and cfn-lint. Default: True.
             terraform: If True, also translate the published main template to a
                 Terraform module and upload it (see :meth:`publish_terraform`).
+            ecr_repository: URI of an ECR repository you own, in ``region``. After
+                the publish, every image it built is pushed there with
+                :meth:`push_images`, for a stack deployed with an external image
+                repository. Refused before anything is built while the publish
+                does not build images.
 
         Returns:
             PublishResult with template paths, URLs, and status.
 
         Raises:
-            IDPConfigurationError: If source_dir doesn't contain publish.py.
+            IDPConfigurationError: If source_dir doesn't contain publish.py, or
+                ``ecr_repository`` is invalid, in another Region, or not yet
+                supported.
             IDPStackError: If build fails.
         """
         from idp_sdk._core.region import resolve_region
@@ -151,6 +206,17 @@ class PublishOperation:
             )
 
         source_dir = os.path.abspath(source_dir)
+
+        if ecr_repository:
+            # Both checks run before the build, so neither costs a full publish.
+            _parse_repository(ecr_repository, region)
+            if not PUBLISH_BUILDS_IMAGE_LAYOUT:
+                raise IDPConfigurationError(
+                    "--ecr-repository is not available yet: this version of publish "
+                    "does not build container images, so there is nothing to push. "
+                    "It becomes available with the release whose publish builds the "
+                    f"image layout ({LOCAL_IMAGE_LAYOUT_DIR})."
+                )
 
         # Auto-generate bucket name if not provided
         if not bucket:
@@ -220,6 +286,23 @@ class PublishOperation:
             headless_template_url = None
             govcloud_template_path = None
             govcloud_template_url = None
+
+            image_push = None
+            if ecr_repository:
+                try:
+                    image_push = self.push_images(
+                        ecr_repository, source_dir=source_dir, region=region
+                    )
+                except IDPError as e:
+                    return PublishResult(
+                        success=False,
+                        template_path=template_path,
+                        template_url=template_url,
+                        bucket=bucket_full,
+                        prefix=prefix,
+                        version=version,
+                        error=f"Pushing images to {ecr_repository} failed: {e}",
+                    )
 
             # Generate GovCloud (CloudFront-free) template if requested. Keeps
             # the full Web UI but removes AWS::CloudFront::* resources and forces
@@ -383,6 +466,7 @@ class PublishOperation:
 
             return PublishResult(
                 success=True,
+                image_push=image_push,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
                 terraform_pointer_url=terraform_info.get("pointerUrl"),
@@ -401,6 +485,88 @@ class PublishOperation:
 
         except Exception as e:
             raise IDPStackError(f"Publish failed: {e}") from e
+
+    def push_images(
+        self,
+        ecr_repository: str,
+        *,
+        layout_dir: Optional[str] = None,
+        source_dir: str = ".",
+        region: Optional[str] = None,
+        workers: Optional[int] = None,
+    ) -> ImagePushResult:
+        """Push every image of a local OCI image layout to an ECR repository.
+
+        The copy is byte-preserving (ECR's layer-upload API and ``PutImage`` with
+        the manifest verbatim, no Docker), so each image keeps the digest the
+        published templates pin. Blobs already in the repository are skipped, so a
+        second push of the same layout uploads nothing. Each image is tagged
+        ``sha256-<hex of its digest>``, a tag that never moves, which suits a
+        repository with ``IMMUTABLE`` tags. Nothing is ever deleted from the
+        repository.
+
+        Args:
+            ecr_repository: ``<account>.dkr.ecr.<region>.amazonaws.com/<name>``,
+                in ``region``. The caller needs ``ecr:BatchCheckLayerAvailability``,
+                ``ecr:InitiateLayerUpload``, ``ecr:UploadLayerPart``,
+                ``ecr:CompleteLayerUpload``, ``ecr:PutImage``, ``ecr:ListImages``
+                and ``ecr:DescribeImages`` on it.
+            layout_dir: The layout directory. Default: the publisher's store,
+                ``<source_dir>/.aws-sam/images/oci``.
+            source_dir: The project root, used only to find the default layout.
+            region: AWS region; falls back to the client's.
+            workers: Concurrent blob uploads (default 16, the measured knee).
+
+        Returns:
+            ImagePushResult with the digest-pinned URI of every image.
+
+        Raises:
+            IDPConfigurationError: The URI is invalid, in another Region, or the
+                repository does not exist.
+            IDPValidationError: The layout is missing, malformed, or a digest does
+                not match its bytes.
+            IDPProcessingError: An AWS call failed (the message names it, and says
+                when a KMS key or a permission is the cause).
+        """
+        from idp_sdk._core import oci_ecr
+        from idp_sdk._core.region import resolve_region
+
+        region = resolve_region(region or self._client._region)
+        if not region:
+            raise IDPConfigurationError(
+                "Region is required to push images. Specify via --region or the "
+                "client region."
+            )
+        _parse_repository(ecr_repository, region)
+        path = layout_dir or os.path.join(
+            os.path.abspath(source_dir), LOCAL_IMAGE_LAYOUT_DIR
+        )
+        options = {"workers": workers} if workers else {}
+        try:
+            source = oci_ecr.DirSource(path)
+            result = oci_ecr.copy_layout(
+                source,
+                ecr_repository,
+                expected_region=region,
+                ecr_client=oci_ecr.default_ecr_client(
+                    region, workers or oci_ecr.DEFAULT_WORKERS
+                ),
+                **options,
+            )
+        except oci_ecr.OciEcrError as e:
+            raise _image_copy_error(e) from None
+        return ImagePushResult(
+            repository_uri=result.repository_uri,
+            images=result.image_uris(),
+            images_put=result.images_put,
+            images_tagged=result.images_tagged,
+            images_present=result.images_present,
+            blobs_total=result.blobs_total,
+            blobs_uploaded=result.blobs_uploaded,
+            bytes_uploaded=result.bytes_uploaded,
+            verified=result.verify.found if result.verify else 0,
+            seconds=round(result.seconds, 2),
+        )
 
     def publish_terraform(
         self,
