@@ -102,6 +102,7 @@ class FakeCloudFormation:
 
     def delete_stack(self, **kwargs):
         self.world["writes"].append(("delete_stack", kwargs))
+        self.world["endpoints_stack"] = None
         return {}
 
 
@@ -336,3 +337,28 @@ def test_subnet_ids_given_again_on_an_update_are_sent(monkeypatch):
         "ParameterKey": "SubnetIds",
         "ParameterValue": "subnet-NEW1,subnet-NEW2",
     }
+
+
+def test_a_rolled_back_stack_is_replaced_without_a_failure_message(monkeypatch, capsys):
+    params = _stack_params_0618(SUPPLIED_SG)
+    present = [
+        svc for flag, svc in REQUIRED.items() if flag != "CreateTextractEndpoint"
+    ]
+    world = _world(REQUIRED.values(), endpoints_stack_params=params, present=present)
+    world["endpoints_stack"]["status"] = "ROLLBACK_COMPLETE"
+    _, code = _run(monkeypatch, world)
+
+    assert code in (0, None)
+    assert [w[0] for w in world["writes"]] == ["delete_stack", "create_stack"]
+    assert "❌" not in capsys.readouterr().out
+
+
+def test_a_rolled_back_stack_with_nothing_missing_gets_the_hint(monkeypatch, capsys):
+    world = _world(REQUIRED.values(), endpoints_stack_params=_stack_params_0618(OLD_SG))
+    world["endpoints_stack"]["status"] = "ROLLBACK_COMPLETE"
+    _, code = _run(monkeypatch, world)
+
+    assert code == 0
+    assert world["writes"] == []
+    out = capsys.readouterr().out
+    assert "created elsewhere" in out and SUPPLIED_SG in out

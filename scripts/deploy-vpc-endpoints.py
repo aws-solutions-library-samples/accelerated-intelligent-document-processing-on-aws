@@ -187,6 +187,10 @@ def wait_for_stack(cf_client, stack_name, target_status="CREATE_COMPLETE"):
             status = resp["Stacks"][0]["StackStatus"]
         except ClientError as e:
             if "does not exist" in str(e):
+                if target_status == "DELETE_COMPLETE":
+                    # A deleted stack stops being describable: that is success.
+                    print()
+                    return True
                 print(f"\n❌ Stack '{stack_name}' does not exist.")
                 return False
             raise
@@ -306,10 +310,11 @@ def main():
                 f"Lambda security group is now {lambda_sg} — will update "
                 f"'{endpoints_stack_name}'."
             )
-    elif existing is None and not create_list:
+    elif (existing is None or existing[0] == "ROLLBACK_COMPLETE") and not create_list:
         print(
-            f"\nℹ️  No stack named '{endpoints_stack_name}' exists, so the endpoints were "
-            "created elsewhere. Make sure their security group admits "
+            f"\nℹ️  No usable stack named '{endpoints_stack_name}' exists (none, or one "
+            "in ROLLBACK_COMPLETE), so the endpoints were created elsewhere. Make sure "
+            "their security group admits "
             f"{lambda_sg} on port 443."
         )
 
