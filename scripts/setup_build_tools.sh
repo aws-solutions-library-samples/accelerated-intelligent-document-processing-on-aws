@@ -11,15 +11,22 @@
 #   check     report every tool and its version, install and create nothing, and exit
 #             1 if anything publishing needs is missing.
 #   auto      the step `make setup` and `make setup-venv` run. Installs the buildx
-#             plugin into the user's Docker config directory when it is missing or
-#             older than MIN_BUILDX, creates the builder, and reports the rest. A
-#             missing piece prints a warning with the install command and exits 0,
+#             plugin into the user's Docker config directory when it is missing,
+#             creates the builder without starting it (publish starts it and checks
+#             its BuildKit), and reports the rest. A missing piece prints a warning
+#             with the install command and exits 0,
 #             because those targets also install idp-cli for operators who only
 #             deploy a published template, which needs none of this. It does nothing
 #             in CI (CI or CODEBUILD_BUILD_ID set) or with NO_BUILD_TOOLS_SETUP=1:
 #             publish checks the same things itself and creates the builder.
-#   required  `make setup-build-tools`. The same steps as auto, and exits 1 if
-#             anything is still missing.
+#   required  `make setup-build-tools`. The same steps as auto, then starts the
+#             builder to read its BuildKit version, and exits 1 if anything is
+#             still missing.
+#
+# The buildx client version is not checked: the client passes exporter options to
+# BuildKit unchanged, so the floor that matters is the BuildKit inside the builder.
+# Publishing (check_prerequisites in lib/idp_sdk/idp_sdk/_core/publish.py) applies the
+# same floors, and scripts/tests/test_setup_build_tools.py keeps the two in step.
 #
 # Nothing here runs sudo. Docker itself is a system package, so the script prints the
 # command for this host instead of running it. The buildx plugin is a single user-level
@@ -40,7 +47,6 @@ check | auto | required) ;;
 	;;
 esac
 
-MIN_BUILDX=0.13.0
 MIN_BUILDKIT=0.13.0
 MIN_NODE=26.0.0
 BUILDER=idp-publish
@@ -85,7 +91,15 @@ version_at_least() {
 	_have=$(numeric_version "$1")
 	_need=$(numeric_version "$2")
 	[ -n "$_have" ] || return 1
-	printf '%s\n%s\n' "$_need" "$_have" | sort -t. -k1,1n -k2,2n -k3,3n -C
+	awk -v have="$_have" -v need="$_need" 'BEGIN {
+		n = split(have, h, "."); m = split(need, w, ".")
+		for (i = 1; i <= (n > m ? n : m); i++) {
+			a = (i <= n) ? h[i] + 0 : 0; b = (i <= m) ? w[i] + 0 : 0
+			if (a > b) exit 0
+			if (a < b) exit 1
+		}
+		exit 0
+	}'
 }
 
 # The client version from `docker buildx version`, whose second field is the version:
@@ -216,29 +230,22 @@ fi
 if command -v docker >/dev/null 2>&1; then
 	buildx_out=$(docker buildx version 2>/dev/null) || buildx_out=""
 	client=$(buildx_client_version "$buildx_out")
-	if [ -n "$client" ] && version_at_least "$client" "$MIN_BUILDX"; then
+	if [ -n "$client" ]; then
 		ok "buildx $client"
+	elif [ "$MODE" = check ]; then
+		problem "the docker buildx plugin is not installed. 'make setup-build-tools' installs buildx $BUILDX_RELEASE for this user."
 	else
-		if [ -n "$client" ]; then
-			why="buildx $client is older than $MIN_BUILDX"
-		else
-			why="the docker buildx plugin is not installed"
-		fi
-		if [ "$MODE" = check ]; then
-			problem "$why. 'make setup-build-tools' installs buildx $BUILDX_RELEASE for this user."
-		else
-			echo "  … $why; installing buildx $BUILDX_RELEASE for this user"
-			if install_buildx; then
-				buildx_out=$(docker buildx version 2>/dev/null) || buildx_out=""
-				client=$(buildx_client_version "$buildx_out")
-				if [ -n "$client" ] && version_at_least "$client" "$MIN_BUILDX"; then
-					ok "buildx $client"
-				else
-					problem "buildx was installed but docker still reports '${client:-nothing}'; check ${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins."
-				fi
+		echo "  … the docker buildx plugin is not installed; installing buildx $BUILDX_RELEASE for this user"
+		if install_buildx; then
+			buildx_out=$(docker buildx version 2>/dev/null) || buildx_out=""
+			client=$(buildx_client_version "$buildx_out")
+			if [ -n "$client" ]; then
+				ok "buildx $client"
 			else
-				problem "$why, and it could not be installed (see above)."
+				problem "buildx was installed but docker does not find it; check ${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins."
 			fi
+		else
+			problem "the docker buildx plugin is not installed, and it could not be installed (see above)."
 		fi
 	fi
 fi
@@ -261,22 +268,23 @@ if [ "$daemon" = yes ] && [ -n "${client:-}" ]; then
 		fi
 	fi
 	if docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
-		if [ "$MODE" = check ]; then
-			inspect_out=$(docker buildx inspect "$BUILDER" 2>/dev/null)
-		else
+		started=yes
+		if [ "$MODE" = required ]; then
 			# --bootstrap starts the BuildKit container, which is what reports its version.
-			inspect_out=$(docker buildx inspect --bootstrap "$BUILDER" 2>/dev/null)
+			inspect_out=$(docker buildx inspect --bootstrap "$BUILDER" 2>/dev/null) || started=no
+		else
+			inspect_out=$(docker buildx inspect "$BUILDER" 2>/dev/null)
 		fi
 		driver=$(builder_driver "$inspect_out")
 		buildkit=$(buildkit_version "$inspect_out")
-		if [ "$driver" != docker-container ]; then
+		if [ "$started" = no ]; then
+			problem "the builder '$BUILDER' did not start (docker buildx inspect --bootstrap failed); a pull of the BuildKit image may have been refused or rate limited. Set BUILDKIT_IMAGE to a mirror if so."
+		elif [ "$driver" != docker-container ]; then
 			problem "the builder '$BUILDER' uses the '${driver:-unknown}' driver, which cannot export an OCI layout; remove it (docker buildx rm $BUILDER) and rerun."
+		elif [ -z "$buildkit" ] && [ "$MODE" = auto ]; then
+			ok "builder '$BUILDER' (docker-container; not started, so publish starts it and checks its BuildKit)"
 		elif [ -z "$buildkit" ]; then
-			if [ "$MODE" = check ]; then
-				ok "builder '$BUILDER' (docker-container; not running, so its BuildKit version is unknown)"
-			else
-				problem "the builder '$BUILDER' did not report a BuildKit version after starting."
-			fi
+			problem "the builder '$BUILDER' is not running, so its BuildKit version cannot be read; 'make setup-build-tools' starts it and checks it."
 		elif version_at_least "$buildkit" "$MIN_BUILDKIT"; then
 			ok "builder '$BUILDER' (docker-container, BuildKit $buildkit)"
 		else

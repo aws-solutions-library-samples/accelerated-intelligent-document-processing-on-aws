@@ -44,7 +44,8 @@ The build process:
   the publish before any work starts. `make check-build-tools` reports the whole
   toolchain with the install command for the host; `make setup`, `make setup-venv` and
   the strict `make setup-build-tools` install the buildx plugin for the user when it is
-  missing or older than 0.13, and create the builder (`scripts/setup_build_tools.sh`)
+  missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
+  starts it
 - Builds CloudFormation templates and assets using SAM
 - All pattern functions are built within the unified pattern directory
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`

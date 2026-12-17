@@ -386,7 +386,7 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "tree, so its answer describes the runner rather than the change. The check "
         "that matters runs wherever a publish does: check_prerequisites in "
         "lib/idp_sdk/idp_sdk/_core/publish.py makes the same checks before any build "
-        "starts, including in the deploy pipeline."
+        "starts, and fails that job if the runner lacks them."
     ),
     "srt-fix": (
         "SRT's INTERACTIVE fix mode: it prompts, and edits files. Neither is "

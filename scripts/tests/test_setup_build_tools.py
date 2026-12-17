@@ -12,6 +12,7 @@ parsing is exercised against each output shape the real clients print.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -53,7 +54,11 @@ buildx)
 	create) : > "$dir/../builder_exists"; exit 0 ;;
 	inspect)
 		[ -f "$dir/../builder_exists" ] || exit 1
-		cat "$dir/../inspect"; exit 0 ;;
+		if [ "$3" = --bootstrap ]; then
+			[ -f "$dir/../bootstrap_fails" ] && exit 1
+			cat "$dir/../inspect"; exit 0
+		fi
+		cat "$dir/../inspect_idle" 2>/dev/null || cat "$dir/../inspect"; exit 0 ;;
 	esac ;;
 esac
 exit 0
@@ -212,9 +217,7 @@ def test_auto_creates_a_missing_builder_and_check_does_not(tmp_path):
         "buildx create --name idp-publish --driver docker-container "
         "--driver-opt image=mirror.example/buildkit:v1"
     )
-    assert any(
-        c.startswith("buildx inspect --bootstrap") for c in _docker_calls(tmp_path)
-    )
+    assert not any("--bootstrap" in c for c in _docker_calls(tmp_path))
 
 
 def test_no_docker_prints_the_install_command_and_fails_only_when_required(tmp_path):
@@ -261,12 +264,56 @@ def test_auto_does_nothing_in_ci_or_when_told_not_to(tmp_path, variable):
     assert _docker_calls(tmp_path) == []
 
 
-def test_check_reports_an_old_buildx_and_installs_nothing(tmp_path):
+def test_an_old_buildx_client_is_accepted_and_nothing_is_installed(tmp_path):
+    """The floor is on BuildKit, not on the client, as in the publisher."""
     bindir = _toolbox(tmp_path, buildx=OLD_BUILDX, curl_payload=b"x")
+    for mode in ("check", "auto", "required"):
+        result = _run(tmp_path, mode, bindir)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "buildx 0.12.2" in result.stdout
+    assert not (tmp_path / "curl.log").exists()
+
+
+def test_check_reports_a_missing_buildx_and_installs_nothing(tmp_path):
+    bindir = _toolbox(tmp_path, buildx=None, curl_payload=b"x")
     result = _run(tmp_path, "check", bindir)
     assert result.returncode == 1
-    assert "buildx 0.12.2 is older than 0.13.0" in result.stderr
+    assert "buildx plugin is not installed" in result.stderr
     assert not (tmp_path / "curl.log").exists()
+
+
+def test_auto_never_starts_the_builder_and_required_does(tmp_path):
+    bindir = _toolbox(tmp_path)
+    (tmp_path / "inspect_idle").write_text(
+        "Name: idp-publish\nDriver: docker-container\n"
+    )
+    auto = _run(tmp_path, "auto", bindir)
+    assert auto.returncode == 0, auto.stdout + auto.stderr
+    assert "publish starts it" in auto.stdout
+    assert not any("--bootstrap" in c for c in _docker_calls(tmp_path))
+    required = _run(tmp_path, "required", bindir)
+    assert required.returncode == 0, required.stdout + required.stderr
+    assert any("--bootstrap" in c for c in _docker_calls(tmp_path))
+
+
+def test_check_refuses_to_call_an_idle_builder_ready(tmp_path):
+    """An idle builder reports no BuildKit version, so check cannot vouch for it."""
+    bindir = _toolbox(tmp_path)
+    (tmp_path / "inspect_idle").write_text(
+        "Name: idp-publish\nDriver: docker-container\n"
+    )
+    result = _run(tmp_path, "check", bindir)
+    assert result.returncode == 1
+    assert "is not running, so its BuildKit version cannot be read" in result.stderr
+
+
+def test_a_builder_that_fails_to_start_is_named_as_such(tmp_path):
+    bindir = _toolbox(tmp_path)
+    (tmp_path / "bootstrap_fails").write_text("")
+    result = _run(tmp_path, "required", bindir)
+    assert result.returncode == 1
+    assert "did not start" in result.stderr
+    assert "driver" not in result.stderr
 
 
 def test_a_download_whose_checksum_differs_from_the_pin_is_not_installed(tmp_path):
@@ -298,7 +345,7 @@ def _script_pinned_to(tmp_path: Path, payload: bytes) -> Path:
 )
 def test_a_matching_download_is_installed_as_the_user_plugin(tmp_path):
     payload = b"#!/bin/sh\necho stand-in buildx\n"
-    bindir = _toolbox(tmp_path, buildx=OLD_BUILDX, curl_payload=payload)
+    bindir = _toolbox(tmp_path, buildx=None, curl_payload=payload)
     script = _script_pinned_to(tmp_path, payload)
     result = _run(
         tmp_path, "required", bindir, script, DOCKER_CONFIG=str(tmp_path / "dc")
@@ -318,3 +365,26 @@ def test_the_pinned_release_and_hashes_are_well_formed():
     hashes = re.findall(r"^BUILDX_SHA256_(AMD64|ARM64)=([0-9a-f]{64})$", text, re.M)
     assert sorted(h[0] for h in hashes) == ["AMD64", "ARM64"]
     assert hashes[0][1] != hashes[1][1]
+
+
+def _assignment(path: Path, pattern: str) -> str:
+    match = re.search(pattern, path.read_text(encoding="utf-8"), re.M)
+    assert match, f"{pattern!r} not found in {path}"
+    return match.group(1)
+
+
+def test_the_version_floors_agree_with_the_publisher_and_the_ui():
+    """One floor per tool, written in four places; drift between them fails here."""
+    publish = REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "publish.py"
+    node_floor = _assignment(SCRIPT, r"^MIN_NODE=(\S+)$")
+    assert node_floor == _assignment(publish, r'^MIN_NODE_VERSION = "([^"]+)"$')
+    assert node_floor == _assignment(
+        REPO_ROOT / "scripts" / "setup_node.sh", r"^MIN_NODE=(\S+)$"
+    )
+    engines = json.loads((REPO_ROOT / "src" / "ui" / "package.json").read_text())[
+        "engines"
+    ]
+    assert engines["node"] == f">={node_floor}", engines
+    assert _assignment(SCRIPT, r"^MIN_BUILDKIT=(\S+)$") == _assignment(
+        publish, r'^MIN_BUILDKIT_VERSION = "([^"]+)"$'
+    )

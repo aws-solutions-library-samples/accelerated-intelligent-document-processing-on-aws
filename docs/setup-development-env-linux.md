@@ -221,7 +221,7 @@ Publishing checks for Docker with a running daemon and the buildx plugin, a
 docker-container builder named `idp-publish` running BuildKit 0.13 or later (it
 creates the builder if there is none), and Node.js 26 or later, and stops naming the
 first one missing. `make setup-venv` installs the buildx plugin for your user when
-it is missing or older than 0.13 and creates the builder; to see the whole
+it is missing and creates the builder without starting it; to see the whole
 toolchain, run:
 
 ```bash

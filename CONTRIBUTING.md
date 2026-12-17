@@ -105,7 +105,7 @@ builds anything. It requires:
 | Node.js | **26.0.0** | `engines` in `package.json` and `src/ui/package.json` |
 | npm | **11.0.0** | `engines` in root `package.json` (the UI's own floor is lower, 10.0.0, so the root value is the one to meet) |
 | Docker | any, with a reachable daemon | `check_prerequisites()` runs `docker info` and exits if it fails |
-| docker buildx | any | `check_prerequisites()` runs `docker buildx version`; `make setup` installs buildx 0.13 or later for your user when it is missing or older |
+| docker buildx | any | `check_prerequisites()` runs `docker buildx version`; `make setup` installs it for your user when it is missing. The client version does not matter: the floor is on BuildKit, below |
 | BuildKit | **0.13.0**, in a docker-container builder named `idp-publish` | `check_prerequisites()` creates the builder if it is missing and reads its BuildKit version |
 
 Two things the table above does not make obvious:
