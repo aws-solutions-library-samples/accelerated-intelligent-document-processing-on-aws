@@ -642,18 +642,21 @@ in a warning notice on the job.
 ## Routing Rules Tab
 
 The **Routing Rules** tab on a profile's Configuration page, after **Policy Schema**, holds
-the profile's routing table: the routing rules that decide whether a processed
-document is reviewed and in which review queue. It lists the routing rules in the
-order they are tried, with each one's id, label, conditions, outcome and **Enabled**
-switch, then the **Default outcome** and **Maximum placements in a row**. A routing
-rule's label opens it.
+the profile's routing tables, in the order they run. The Review Routing step's table
+decides whether a processed document is reviewed and in which review queue. A table at
+a hook point can run a document again from a step. A table's header holds its label,
+**Runs after**, its **Order** and an on and off switch, and **Add routing table** adds
+one (see [Editing the table](./review-routing.md#editing-the-table)). A table lists its
+routing rules in the order they are tried, with each one's id, label, conditions,
+outcome and **Enabled** switch, then the **Default outcome**, and **Maximum placements
+in a row** at the Review Routing step. A routing rule's label opens it.
 
 - Admins **Add routing rule**, and edit, duplicate, move, disable and delete routing
   rules from each one's **Actions** menu (**Edit**, **Duplicate**, **Move up**, **Move
   down**, **Delete**, which asks first) or by dragging. **More actions** holds
   **Import DMN**, **Export DMN 1.5**, **Export DMN 1.3** and **Restore built-in
-  routing rules**. **Test on a document** runs the table as shown on a processed
-  document and changes nothing.
+  routing rules**. **Test on a document** runs the Review Routing step's table as
+  shown on a processed document and changes nothing.
 - The routing rule dialog has the groups **Routing rule** (id, label, enabled),
   **Conditions** and **Outcome and reason**. Each condition is in a box of its own,
   titled with its number, with its menu at the top right. A condition's value is entered with
