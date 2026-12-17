@@ -137,6 +137,7 @@ TEMPLATES = [
     "samples/lambda-hook-inference/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-bedrock-proxy/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-bedrock-embeddings-proxy/template.yaml",
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-converse-v2-proxy/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-sagemaker-hook/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-chandra-ocr-hook/template.yaml",
     "samples/lambda-hook-inference/GENAIIDP-mistral-ocr-hook/template.yaml",

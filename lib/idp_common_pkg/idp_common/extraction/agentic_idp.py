@@ -50,9 +50,11 @@ from idp_common.bedrock.client import (
     CACHEPOINT_SUPPORTED_MODELS,
     CLAUDE_EFFORT_LEVELS,
     GROK_EFFORT_LEVELS,
+    LAMBDA_HOOK_MODEL_ID,
     is_astra_model,
     is_claude_effort_model,
     is_grok_model,
+    lambda_hook_metering_name,
     strips_sampling_params,
 )
 from idp_common.bedrock.model_utils import (
@@ -1322,6 +1324,19 @@ def _accumulate_token_usage(response: Any, token_usage: dict[str, int]) -> None:
             token_usage[key] += response.metrics.accumulated_usage.get(key, 0)
 
 
+def _agent_metering_key(agent: Any, context: str, model_id: str) -> str:
+    """The metering key of ``agent``'s model calls.
+
+    ``{context}/lambda_hook/{function}`` when the agent's model is a
+    ``LambdaHookModel``, the key every hook call is metered under, and
+    ``{context}/bedrock/{model}`` otherwise.
+    """
+    lambda_arn = getattr(getattr(agent, "model", None), "lambda_arn", None)
+    if model_id == LAMBDA_HOOK_MODEL_ID and isinstance(lambda_arn, str):
+        return f"{context}/lambda_hook/{lambda_hook_metering_name(lambda_arn)}"
+    return f"{context}/bedrock/{metering_model_id(model_id)}"
+
+
 def _agent_run_metering(
     agent: Any, context: str, model_id: str
 ) -> dict[str, "BedrockUsage"]:
@@ -1351,9 +1366,7 @@ def _agent_run_metering(
         token_usage[key] += usage.get(key, 0) or 0
     if not any(token_usage.values()):
         return {}
-    return {
-        f"{context}/bedrock/{metering_model_id(model_id)}": BedrockUsage(**token_usage)
-    }
+    return {_agent_metering_key(agent, context, model_id): BedrockUsage(**token_usage)}
 
 
 def _build_system_prompt(
@@ -1661,6 +1674,36 @@ def _build_model_config(
         logger.debug("Caching not supported for model", extra={"model_id": model_id})
 
     return model_config
+
+
+def _lambda_hook_agent_model(
+    config: IDPConfig,
+    context: str,
+    max_tokens: int | None,
+    max_retries: int,
+) -> BedrockModel:
+    """The agent's model when the model id is ``LambdaHook`` (#2610).
+
+    Each turn goes to ``config.extraction.model_lambda_hook_arn`` as a protocol
+    version 2 ``converse`` request (``LambdaHookModel``). The hook chooses its
+    model, so no Bedrock limits apply: ``maxTokens`` is sent only when the caller
+    passes ``max_tokens``, and no cache point, reasoning field or guardrail is
+    added. A missing or non-``GENAIIDP-`` ARN is refused here, before
+    any turn.
+    """
+    from idp_common.agents.common.lambda_hook_model import LambdaHookModel
+
+    model_kwargs: dict[str, Any] = {}
+    if max_tokens:
+        model_kwargs["max_tokens"] = int(max_tokens)
+    return LambdaHookModel(
+        lambda_arn=config.extraction.model_lambda_hook_arn,
+        context=context,
+        # The hook ladder is the only retrier inside one turn, and it is
+        # deadline-aware (attempt_cannot_finish), so it keeps the caller's count.
+        max_retries=max_retries,
+        **model_kwargs,
+    )
 
 
 def _get_inference_params(
@@ -2603,16 +2646,34 @@ async def structured_output_async(
         },
     )
 
-    # Build model configuration with token limits and caching
-    model_config = _build_model_config(
-        model_id=model_id,
-        max_tokens=max_tokens,
-        max_retries=max_retries,
-        connect_timeout=connect_timeout,
-        read_timeout=read_timeout,
-        reasoning_effort=config.extraction.reasoning_effort,
-        prompt_cache=config.extraction.prompt_cache,
-    )
+    # Build the model. ``LambdaHook`` sends each turn to the hook in
+    # extraction.model_lambda_hook_arn (#2610); every other model id is Bedrock,
+    # with token limits and caching configured for that model.
+    if model_id == LAMBDA_HOOK_MODEL_ID:
+        agent_model: BedrockModel = _lambda_hook_agent_model(
+            config=config,
+            context=context,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+        )
+    else:
+        model_config = _build_model_config(
+            model_id=model_id,
+            max_tokens=max_tokens,
+            max_retries=max_retries,
+            connect_timeout=connect_timeout,
+            read_timeout=read_timeout,
+            reasoning_effort=config.extraction.reasoning_effort,
+            prompt_cache=config.extraction.prompt_cache,
+        )
+        agent_model = BedrockModel(
+            **model_config,
+            # The guardrail in GUARDRAIL_ID_AND_VERSION, when one is configured.
+            # This model is built here rather than by create_strands_bedrock_model
+            # because its boto config, session and request fields are its own;
+            # the guardrail must still reach it like every other model call.
+            **strands_guardrail_kwargs(),
+        )  # pyright: ignore[reportArgumentType]
 
     # Prepare prompt content
     prompt_content = _prepare_prompt_content(
@@ -2653,16 +2714,9 @@ async def structured_output_async(
     preserve_recent, summary_ratio = _summarization_params(
         model_id, config.extraction.context_buffer
     )
+    agent_model.update_config(**inference_params)  # pyright: ignore[reportArgumentType]
     agent = Agent(
-        model=BedrockModel(
-            **model_config,
-            **inference_params,
-            # The guardrail in GUARDRAIL_ID_AND_VERSION, when one is configured.
-            # This model is built here rather than by create_strands_bedrock_model
-            # because its boto config, session and request fields are its own;
-            # the guardrail must still reach it like every other model call.
-            **strands_guardrail_kwargs(),
-        ),  # pyright: ignore[reportArgumentType]
+        model=agent_model,
         tools=tools,
         system_prompt=_build_system_prompt_content(
             final_system_prompt, model_id, config.extraction.prompt_cache
@@ -2785,9 +2839,7 @@ async def structured_output_async(
         # context window it selects carries no price premium, so it names no
         # separate rate. See issue #899.
         metering_dict = {
-            f"{context}/bedrock/{metering_model_id(model_id)}": BedrockUsage(
-                **token_usage
-            )
+            _agent_metering_key(agent, context, model_id): BedrockUsage(**token_usage)
         }
 
         # The run was cut off at the model's output ceiling and this extraction was

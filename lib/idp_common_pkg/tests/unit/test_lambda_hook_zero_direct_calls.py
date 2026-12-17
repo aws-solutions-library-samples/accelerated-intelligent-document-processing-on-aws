@@ -41,6 +41,7 @@ from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
+from pydantic import BaseModel
 
 from idp_common.config import lambda_hook_coverage as coverage
 from idp_common.config.models import IDPConfig
@@ -113,6 +114,11 @@ class _Hook:
         payload = json.loads(Payload)
         context = payload.get("context", "")
         self.invocations.append((FunctionName, context))
+        if payload.get("protocolVersion") == 2 and payload.get("operation") in (
+            None,
+            "converse",
+        ):
+            return _agent_turn(payload)
         if payload.get("operation") == "embed":
             # A protocol version 2 embed reply: one vector per input.
             reply = {
@@ -134,6 +140,41 @@ class _Hook:
             "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
         }
         return {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(reply).encode())}
+
+
+def _agent_turn(payload: dict) -> dict:
+    """A protocol version 2 reply that drives an extraction agent to the end.
+
+    The first turn calls ``extraction_tool`` with an empty extraction (every field
+    of the probe classes is optional); once a ``toolResult`` is in the
+    conversation the agent is told it is done.
+    """
+    answered = any(
+        "toolResult" in block
+        for message in payload["messages"]
+        for block in message.get("content", [])
+    )
+    if answered:
+        content: list = [{"text": "done"}]
+        stop = "end_turn"
+    else:
+        content = [
+            {
+                "toolUse": {
+                    "toolUseId": "turn-1",
+                    "name": "extraction_tool",
+                    "input": {"extraction": {}},
+                }
+            }
+        ]
+        stop = "tool_use"
+    reply = {
+        "protocolVersion": 2,
+        "output": {"message": {"role": "assistant", "content": content}},
+        "stopReason": stop,
+        "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+    }
+    return {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(reply).encode())}
 
 
 @pytest.fixture
@@ -701,6 +742,72 @@ SCHEMA_DRIVERS["x-aws-idp-confidence-escalation-model"] = lambda c: _assess(
 )
 
 
+# ---------------------------------------------------------------------------
+# The agentic route: the same settings, with the Strands agent's turns (#2610)
+# ---------------------------------------------------------------------------
+
+AGENTIC_DRIVERS: dict[str, Callable[[IDPConfig], None]] = {}
+
+
+def _agentic_profile(config: IDPConfig) -> IDPConfig:
+    data = config.model_dump()
+    _set(data, "extraction.mode", "advanced")
+    _set(data, "discovery.rules.agentic.enabled", True)
+    return IDPConfig(**data)
+
+
+class _Probe(BaseModel):
+    """A probe extraction class with one optional field."""
+
+    InvoiceNumber: str | None = None
+
+
+def _run_agent(config: IDPConfig, model_id: str, context: str) -> None:
+    from idp_common.extraction.agentic_idp import structured_output_async
+
+    result, _ = asyncio.run(
+        structured_output_async(
+            model_id=model_id,
+            data_format=_Probe,
+            prompt="extract",
+            config=config,
+            page_images=[_png()],
+            context=context,
+            strands_throttle_retries=False,
+        )
+    )
+    assert isinstance(result, _Probe)
+
+
+@lambda fn: AGENTIC_DRIVERS.setdefault("extraction.model", fn)
+def _agentic_extraction(config: IDPConfig) -> None:
+    assert config.extraction.agentic.enabled
+    _run_agent(config, config.extraction.model, "Extraction")
+
+
+@lambda fn: AGENTIC_DRIVERS.setdefault("extraction.validation.escalation_model", fn)
+def _agentic_escalation(config: IDPConfig) -> None:
+    from idp_common.extraction.service import ESCALATION_METERING_CONTEXT
+
+    service, _info = _extraction_service(config)
+    escalation_model = service._resolve_escalation_model()
+    assert escalation_model == coverage.LAMBDA_HOOK_MODEL
+    _run_agent(config, escalation_model, ESCALATION_METERING_CONTEXT)
+
+
+@lambda fn: AGENTIC_DRIVERS.setdefault("discovery.rules.model", fn)
+def _agentic_rule_discovery(config: IDPConfig) -> None:
+    from idp_common.discovery.rules_discovery import RulesDiscovery
+
+    assert config.discovery.rules.agentic.enabled
+    discovery = RulesDiscovery(input_bucket="b", input_prefix="p.pdf", config=config)
+    # The probe hook's empty extraction is not a valid rule set; only the turns
+    # matter here.
+    _ignoring_the_reply(
+        lambda: discovery._extract_rules(b"%PDF-1.4", "pdf", max_retries=1)
+    )
+
+
 #: What each hookable feature's driver should reach: (ARN, contexts).
 FEATURE_EXPECTATIONS = {
     "bootstrap": (_hook_arn("bootstrap"), ("CatalogMatch", "SchemaAuthor")),
@@ -764,6 +871,35 @@ def test_a_class_schema_key_follows_its_settings_hook(key, runtime):
     reached = [c for function, c in hook.invocations if function == arn]
     assert reached, f"{key} never invoked {arn}; invocations: {hook.invocations}"
     assert set(reached) <= set(coverage.HOOKABLE_SETTINGS[entry.overrides].contexts)
+
+
+def test_no_hookable_setting_has_a_route_without_a_hook():
+    """Agentic extraction and agentic policy discovery were the routes without a
+    hook (#2610); each of their settings has an agentic driver below."""
+    assert {
+        path for path, s in coverage.HOOKABLE_SETTINGS.items() if s.not_hookable_when
+    } == set()
+    assert set(AGENTIC_DRIVERS) == {
+        "extraction.model",
+        "extraction.validation.escalation_model",
+        "discovery.rules.model",
+    }
+
+
+@pytest.mark.parametrize("key", sorted(AGENTIC_DRIVERS))
+def test_the_agentic_route_reaches_the_settings_hook(key, runtime):
+    calls, hook = runtime
+    config = _agentic_profile(hooked_profile())
+    AGENTIC_DRIVERS[key](config)
+
+    assert calls == [], f"{key} (agentic) called a model runtime directly: {calls}"
+    arn = _expected_arn(config, key)
+    reached = [c for function, c in hook.invocations if function == arn]
+    assert len(reached) >= 2 or key == "discovery.rules.model", (key, reached)
+    assert reached, f"{key} never invoked {arn}; invocations: {hook.invocations}"
+    assert set(reached) <= set(coverage.HOOKABLE_SETTINGS[key].contexts)
+    others = {f for f, _ in hook.invocations} - {arn}
+    assert not others, f"{key} invoked another setting's hook: {others}"
 
 
 def test_the_trap_fails_a_direct_call(runtime):

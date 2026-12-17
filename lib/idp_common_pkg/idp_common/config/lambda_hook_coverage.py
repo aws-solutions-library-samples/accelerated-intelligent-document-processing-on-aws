@@ -123,7 +123,7 @@ class ModelClientSite:
     path: str
     #: Dotted name of the enclosing function or class (``<module>`` at top level).
     qualname: str
-    #: What is built: ``BedrockClient``, ``BedrockModel``,
+    #: What is built: ``BedrockClient``, ``BedrockModel``, ``LambdaHookModel``,
     #: ``create_strands_bedrock_model``, or ``client:<boto3 service>``.
     builds: str
     #: How many times that is built there.
@@ -137,17 +137,6 @@ class ModelClientSite:
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
-
-_AGENTIC_REASON = (
-    "agentic extraction runs a Strands agent, and the hook protocol carries no "
-    "tool use or multi-turn requests"
-)
-#: ``extraction.mode`` is authoritative and sets ``extraction.agentic.enabled``
-#: when a configuration is validated; a raw dict may carry either, so both count.
-_AGENTIC_EXTRACTION = (
-    HookCondition("extraction.mode", "advanced", _AGENTIC_REASON, 2610),
-    HookCondition("extraction.agentic.enabled", True, _AGENTIC_REASON, 2610),
-)
 
 _SETTINGS: tuple[HookableSetting, ...] = (
     HookableSetting(
@@ -185,14 +174,18 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         "extraction.model_lambda_hook_arn",
         "Extraction",
         ("Extraction",),
-        not_hookable_when=_AGENTIC_EXTRACTION,
+        note=(
+            "Simple mode sends one protocolVersion 1 request per call; agentic "
+            "extraction (extraction.mode advanced) sends each turn of its Strands "
+            "agent as a protocolVersion 2 'converse' request with its tools "
+            "(LambdaHookModel)."
+        ),
     ),
     HookableSetting(
         "extraction.validation.escalation_model",
         "extraction.model_lambda_hook_arn",
         "Extraction (validation escalation)",
         ("ExtractionEscalation",),
-        not_hookable_when=_AGENTIC_EXTRACTION,
         note=(
             "Set it to LambdaHook, or leave it empty to escalate on "
             "extraction.model; either way the call reads "
@@ -276,13 +269,9 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         "discovery.rules.model_lambda_hook_arn",
         "Policy discovery",
         ("RulesDiscovery",),
-        not_hookable_when=(
-            HookCondition(
-                setting="discovery.rules.agentic.enabled",
-                value=True,
-                reason="agentic policy discovery runs the agentic extraction agent",
-                issue=2610,
-            ),
+        note=(
+            "With discovery.rules.agentic.enabled, each turn of the agent is a "
+            "protocolVersion 2 'converse' request to the same hook."
         ),
     ),
     HookableSetting(
@@ -373,8 +362,13 @@ SCHEMA_KEYS_NOT_A_MODEL_CALL: dict[str, str] = {
 }
 
 _AGENT_REASON = (
-    "a Strands agent with tools; the hook protocol carries one request with no "
-    "tool use, which #2610 designs for agentic extraction first"
+    "a Strands agent built with create_strands_bedrock_model, which calls Bedrock; "
+    "only agentic extraction and agentic policy discovery use the LambdaHook model "
+    "provider (LambdaHookModel) so far"
+)
+_REVIEW_AGENT_REASON = (
+    "deprecated and ignored: no review agent is run, so this setting names no "
+    "model call"
 )
 _EXTERNAL_MODEL_REASON = (
     "an external model behind its own endpoint (backend 'lambda' invokes a "
@@ -396,19 +390,19 @@ UNCOVERED_MODEL_SETTINGS: dict[str, UncoveredModelSetting] = {
         ),
         UncoveredModelSetting(
             "discovery.multi_document.analysis_model_id",
-            "the per-cluster analysis agent reads this setting and is a Strands agent "
-            "with tools; only the single-call reflection report honours "
+            "the per-cluster analysis agent reads this setting and is "
+            + _AGENT_REASON
+            + "; only the single-call reflection report honours "
             "discovery.multi_document.model_lambda_hook_arn",
-            2610,
         ),
         UncoveredModelSetting(
-            "extraction.agentic.review_agent_model", _AGENT_REASON, 2610
+            "extraction.agentic.review_agent_model", _REVIEW_AGENT_REASON
         ),
         UncoveredModelSetting(
-            "discovery.rules.agentic.review_agent_model", _AGENT_REASON, 2610
+            "discovery.rules.agentic.review_agent_model", _REVIEW_AGENT_REASON
         ),
-        UncoveredModelSetting("agents.chat_companion.model_id", _AGENT_REASON, 2610),
-        UncoveredModelSetting("agents.error_analyzer.model_id", _AGENT_REASON, 2610),
+        UncoveredModelSetting("agents.chat_companion.model_id", _AGENT_REASON),
+        UncoveredModelSetting("agents.error_analyzer.model_id", _AGENT_REASON),
         UncoveredModelSetting(
             "classification.split_then_classify.splitting.boundary_model",
             _EXTERNAL_MODEL_REASON,
@@ -454,22 +448,18 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "quick_start_agent",
             "Web UI Quick Start",
             "a Strands agent with tools and no model setting; " + _AGENT_REASON,
-            2610,
         ),
         ModelFeature(
             "sample_calculator_agent",
             "Agent companion chat's sample calculator agent",
             "a Strands agent on the fixed default agent model id, which no setting "
             "selects; " + _AGENT_REASON,
-            2610,
         ),
         ModelFeature(
             "workflow_agent_steps",
             "Workflow agent steps",
             "the model comes from the WORKFLOWS_AGENT_MODEL_ID stack setting, which "
-            "has no hook ARN beside it, and every request carries a toolConfig, which "
-            "the hook protocol does not carry",
-            2610,
+            "has no hook ARN beside it",
         ),
         ModelFeature(
             "sdk_local_discovery",
@@ -668,15 +658,39 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         ("evaluation.semantic_method.model_id",),
     ),
     ModelClientSite(
+        f"{_C}/agents/common/lambda_hook_model.py",
+        "LambdaHookConverseClient.__init__",
+        "BedrockClient",
+        1,
+        # Built only to reach its hook ladder (invoke_lambda_hook_converse); it
+        # calls no Bedrock model.
+        (
+            "extraction.model",
+            "extraction.validation.escalation_model",
+            "discovery.rules.model",
+        ),
+    ),
+    ModelClientSite(
+        f"{_C}/extraction/agentic_idp.py",
+        "_lambda_hook_agent_model",
+        "LambdaHookModel",
+        1,
+        (
+            "extraction.model",
+            "extraction.validation.escalation_model",
+            "discovery.rules.model",
+        ),
+    ),
+    ModelClientSite(
         f"{_C}/extraction/agentic_idp.py",
         "structured_output_async",
         "BedrockModel",
         1,
+        # The Bedrock route of the agentic agent: a Bedrock model id in these.
         (
             "extraction.model",
-            "extraction.agentic.review_agent_model",
+            "extraction.validation.escalation_model",
             "discovery.rules.model",
-            "discovery.rules.agentic.review_agent_model",
         ),
     ),
     ModelClientSite(

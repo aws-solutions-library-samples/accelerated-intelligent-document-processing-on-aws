@@ -1809,6 +1809,31 @@ input-side tokens are worth ~$0.007 because they are nearly all cache reads, whi
 +2,347 output tokens are worth ~$0.039. **So the payoff of this knob is shard headroom,
 not dollars** — which is what the bullet above describes.
 
+### `model: LambdaHook` on the agentic path (#2610)
+
+With the model id `LambdaHook`, `structured_output_async` builds the agent on
+`idp_common.agents.common.lambda_hook_model.LambdaHookModel` instead of Strands'
+`BedrockModel` (`_lambda_hook_agent_model`). It is `BedrockModel` with its runtime
+replaced: Strands formats each turn's Converse request as it would for Bedrock, and
+`LambdaHookConverseClient.converse` sends it through
+`BedrockClient.invoke_lambda_hook_converse` to `extraction.model_lambda_hook_arn` as
+a protocol version 2 `converse` request (`idp_common.bedrock.lambda_hook_protocol`):
+images and documents in every turn, `toolResult` content included, are staged once
+per conversation by content hash, `cachePoint` blocks are dropped, and the reply
+must echo `protocolVersion: 2` with a valid `stopReason` or the turn raises
+`LambdaHookProtocolError`, which is not retried. The checked reply goes through
+`BedrockModel.convert_non_streaming_to_streaming`, so the loop, `max_tokens`
+salvage and the conversation manager see what a non-streamed Bedrock answer gives
+them. No `bedrock-runtime` client is built. The request-size guard wraps the
+provider's `converse` as it wraps Bedrock's, so images are fitted before they are
+staged; the deadline guard wraps `converse_stream`, which is never called, so each
+turn is bounded by the hook ladder's own deadline check instead. No `maxTokens` is sent unless the caller
+passes one, and no guardrail, reasoning field or cache point is added. Usage is
+metered as `{context}/lambda_hook/{function}` (`_agent_metering_key`). Agentic
+policy discovery copies `discovery.rules.model_lambda_hook_arn` into the
+configuration it hands `structured_output`, and the provider stages in
+`WORKING_BUCKET`, else `DISCOVERY_BUCKET`.
+
 ### Sampling parameters on the agentic path: why there is no `top_k` (#956)
 
 `_get_inference_params` returns only `temperature` **or** `top_p`, and it must stay that
