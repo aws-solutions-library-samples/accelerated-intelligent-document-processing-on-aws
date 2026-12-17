@@ -1048,3 +1048,123 @@ class TestStackModeConfiguresTheRevisionBucket:
                 "test-stack", doc, doc.read_bytes(), None, None
             )
         assert seen["bucket"] == "b-cfg"
+
+
+@pytest.mark.unit
+class TestStackModeSetsTheHookStagingBucket:
+    """A LambdaHook discovery model reads the sample document from S3.
+
+    `BedrockClient` stages it under `temp/lambdahook/` in `WORKING_BUCKET`, else
+    `DISCOVERY_BUCKET`. The discovery Lambdas carry the second; stack-mode
+    discovery from the CLI or SDK set neither, so every hook call that carried a
+    document failed with no bucket to stage in.
+    """
+
+    STACK = {
+        "ConfigurationTable": "T-cfg",
+        "ConfigurationBucket": "b-cfg",
+        "DiscoveryBucket": "b-discovery",
+    }
+
+    @pytest.fixture
+    def client(self, monkeypatch):
+        # setenv then delenv, so teardown restores each to whatever it was even
+        # though the code under test writes os.environ directly.
+        for name in (
+            "CONFIGURATION_TABLE_NAME",
+            "CONFIGURATION_BUCKET",
+            "WORKING_BUCKET",
+            "DISCOVERY_BUCKET",
+        ):
+            monkeypatch.setenv(name, "placeholder")
+            monkeypatch.delenv(name)
+        client = IDPClient(stack_name="test-stack", region="us-east-1")
+        stack = dict(self.STACK)
+        monkeypatch.setattr(
+            client.config,
+            "_lookup_stack_resources",
+            lambda _stack, wanted: {k: v for k, v in stack.items() if k in wanted},
+        )
+        client._test_stack = stack
+        return client
+
+    def test_the_discovery_bucket_is_set_from_the_stack(self, client):
+        import os
+
+        client.discovery._configure_config_env("test-stack")
+        assert os.environ["DISCOVERY_BUCKET"] == "b-discovery"
+
+    @pytest.mark.parametrize("name", ["WORKING_BUCKET", "DISCOVERY_BUCKET"])
+    def test_a_bucket_the_caller_set_is_kept(self, client, monkeypatch, name):
+        import os
+
+        monkeypatch.setenv(name, "callers-bucket")
+        client.discovery._configure_config_env("test-stack")
+        assert os.environ[name] == "callers-bucket"
+        other = {
+            "WORKING_BUCKET": "DISCOVERY_BUCKET",
+            "DISCOVERY_BUCKET": "WORKING_BUCKET",
+        }
+        assert other[name] not in os.environ
+
+    def test_a_headless_stack_leaves_it_unset(self, client):
+        import os
+
+        del client._test_stack["DiscoveryBucket"]
+        client.discovery._configure_config_env("test-stack")
+        assert "DISCOVERY_BUCKET" not in os.environ
+
+    def test_stack_mode_discovery_builds_its_client_with_the_bucket(
+        self, client, tmp_path
+    ):
+        """End to end through `_run_with_stack`: the staging bucket the real
+        `ClassesDiscovery` hands its `BedrockClient` is the stack's."""
+        from idp_common.discovery.lambda_hook import (
+            discovery_lambda_hook_staging_bucket,
+        )
+
+        seen = {}
+
+        class FakeDiscovery:
+            def __init__(self, *args, **kwargs):
+                seen["bucket"] = discovery_lambda_hook_staging_bucket()
+                raise RuntimeError("stop after construction")
+
+        doc = tmp_path / "doc.pdf"
+        doc.write_bytes(b"%PDF-1.4")
+        with patch(
+            "idp_common.discovery.classes_discovery.ClassesDiscovery", FakeDiscovery
+        ):
+            client.discovery._run_with_stack(
+                "test-stack", doc, doc.read_bytes(), None, None
+            )
+        assert seen["bucket"] == "b-discovery"
+
+
+@pytest.mark.unit
+def test_the_unstaged_document_error_names_the_remedy(monkeypatch):
+    """With no bucket, the LambdaHook refusal names both variables and the stack
+    route, rather than only WORKING_BUCKET, which no discovery path has."""
+    from unittest.mock import MagicMock
+
+    from idp_common.bedrock.client import BedrockClient
+
+    monkeypatch.delenv("WORKING_BUCKET", raising=False)
+    monkeypatch.delenv("DISCOVERY_BUCKET", raising=False)
+    c = BedrockClient(region="us-east-1", metrics_enabled=False)
+    c._lambda_client = MagicMock()
+    content = [
+        {"document": {"format": "pdf", "name": "d", "source": {"bytes": b"%PDF-1.4"}}},
+        {"text": "hi"},
+    ]
+    with pytest.raises(ValueError) as exc:
+        c.invoke_model(
+            model_id="LambdaHook",
+            system_prompt="s",
+            content=content,
+            context="ClassesDiscovery",
+            model_lambda_hook_arn="arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-x",
+        )
+    message = str(exc.value)
+    assert "DISCOVERY_BUCKET" in message and "DiscoveryBucket" in message
+    c._lambda_client.invoke.assert_not_called()

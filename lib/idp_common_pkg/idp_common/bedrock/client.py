@@ -3618,8 +3618,12 @@ class BedrockClient:
             if not bucket:
                 raise ValueError(
                     "A LambdaHook call carries a document, and no staging bucket "
-                    "is set to pass it to the hook by S3 reference (set "
-                    "WORKING_BUCKET)."
+                    "is set to pass it to the hook by S3 reference. Set "
+                    "WORKING_BUCKET or DISCOVERY_BUCKET to a bucket the hook can "
+                    "read; the document is written under temp/lambdahook/. "
+                    "idp-cli and the SDK set DISCOVERY_BUCKET from the stack's "
+                    "DiscoveryBucket when run with a stack that has one, and a "
+                    "headless stack has none."
                 )
             doc_format = str(document.get("format") or "pdf")
             key = f"temp/lambdahook/{uuid.uuid4().hex}.{doc_format}"

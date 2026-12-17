@@ -470,8 +470,13 @@ it, and their calls then go to that Lambda function instead of Bedrock (see
 document is a Converse `document` block, which `BedrockClient` uploads under
 `temp/lambdahook/` and sends as `document.source.s3Location`; the discovery
 functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
-falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Rule discovery's agentic path
-(`rules.agentic.enabled`) does not take a hook.
+falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Run through `idp-cli discover` or
+the SDK against a stack, `DiscoveryOperation._configure_config_env` sets
+`DISCOVERY_BUCKET` from the stack's `DiscoveryBucket` unless either variable is
+already set; a headless stack has none, and a hook call that has to stage a
+document then fails naming both variables. Rule discovery's agentic path
+(`rules.agentic.enabled`) does not take a hook, and refuses a `LambdaHook` model
+with a configuration error.
 
 `multi_document.model_lambda_hook_arn` reaches the reflection report only, the one
 single-call step. The per-cluster analysis agent reads the same

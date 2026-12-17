@@ -1039,15 +1039,34 @@ class DiscoveryOperation:
 
     def _configure_config_env(self, stack_name: str) -> str:
         """
-        Point `idp_common` at the stack's configuration table and bucket.
+        Point `idp_common` at the stack's configuration table and bucket, and at
+        the bucket a LambdaHook reads a staged document from.
 
         Discovery saves the discovered schema into a configuration profile, and a
         save with no `CONFIGURATION_BUCKET` cannot record that profile's revision:
         for a profile that already has history it is refused, and for a new one it
         is saved with no history (#1778). Delegates to the config operations, which
         own the lookup of both and the region bridge.
+
+        A discovery model set to `LambdaHook` receives the sample document by S3
+        reference, staged under `temp/lambdahook/` in `WORKING_BUCKET` or else
+        `DISCOVERY_BUCKET` (`idp_common.discovery.lambda_hook`). The discovery
+        Lambdas carry `DISCOVERY_BUCKET`; here it is set from the stack's
+        `DiscoveryBucket`, unless the caller already set either variable, so a
+        hook call from the CLI or SDK stages where the deployed functions do. A
+        stack with no `DiscoveryBucket` (a headless one) leaves it unset, and a
+        hook call that has to stage a document then fails naming the variable.
         """
-        return self._client.config._configure_config_env(stack_name)
+        import os
+
+        table = self._client.config._configure_config_env(stack_name)
+        if not (os.environ.get("WORKING_BUCKET") or os.environ.get("DISCOVERY_BUCKET")):
+            bucket = self._client.config._lookup_stack_resources(
+                stack_name, {"DiscoveryBucket"}
+            ).get("DiscoveryBucket")
+            if bucket:
+                os.environ["DISCOVERY_BUCKET"] = bucket
+        return table
 
 
 # --- Helpers for local mode ---

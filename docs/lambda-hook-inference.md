@@ -172,7 +172,11 @@ Your Lambda function receives a **Converse API-compatible** payload:
    fails the call rather than being sent inline. Processing functions stage in
    the working bucket and the discovery functions in the discovery bucket, both
    under `temp/lambdahook/`, so your Lambda needs `s3:GetObject` there (and
-   `kms:Decrypt` on the stack's key).
+   `kms:Decrypt` on the stack's key). `idp-cli discover` and the SDK, run
+   against a stack, stage in that stack's discovery bucket too, with your own
+   credentials, so those need `s3:PutObject` on its `temp/lambdahook/` prefix
+   and `kms:GenerateDataKey` on the key. Run another way, set `WORKING_BUCKET` or
+   `DISCOVERY_BUCKET` to a bucket the hook can read.
 
    ```json
    {"document": {"format": "pdf", "name": "document_messages",
