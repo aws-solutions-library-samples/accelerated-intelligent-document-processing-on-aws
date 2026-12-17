@@ -17975,10 +17975,12 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
+              # PutObject only: the build copies files in and re-encrypts earlier
+              # assets in place, and deletes nothing. The CodeBuildRun custom
+              # resource that starts it runs under its own role.
               - Effect: Allow
                 Action:
                   - s3:PutObject
-                  - s3:DeleteObject
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
               # The post-build step lists assets/ and reads each asset's

@@ -247,3 +247,16 @@ def test_a_failed_copy_leaves_no_marker_and_the_next_build_retries(tmp_path):
     retried = [c[c.index("--key") + 1] for c in _calls(second, "copy-object")]
     assert retried == ["assets/fr-CA-OTHERKEY.js"]
     assert MARKER in second["objects"]
+
+
+def test_the_build_role_cannot_delete_from_the_web_ui_bucket():
+    """Nothing the build runs deletes an object (the re-encryption copies in
+    place), so the role is not granted s3:DeleteObject there."""
+    role = _resources()["UICodeBuildServiceRole"]["Properties"]
+    for policy in role["Policies"]:
+        for st in policy["PolicyDocument"]["Statement"]:
+            if not isinstance(st, dict) or "WebUIBucket" not in str(st.get("Resource")):
+                continue
+            actions = st.get("Action")
+            actions = actions if isinstance(actions, list) else [actions]
+            assert "s3:DeleteObject" not in actions, st
