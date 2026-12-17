@@ -677,7 +677,8 @@ each comparison. The shipped model, Nova 2 Lite, has no effort control.
 
 `semantic_method` sets the embedding model of every `SEMANTIC` field that does not
 name its own `model_id` in `x-aws-idp-evaluation-method-config`. It is not in the
-shipped file, and with nothing set each field keeps Stickler's default model.
+shipped file, and with nothing set each field keeps Stickler's default model. On the
+Configuration page it is the *SEMANTIC method* block of the Evaluation section.
 Set `model_id: LambdaHook` with a `model_lambda_hook_arn` to send the embedding
 requests to a hook instead of Bedrock (see
 [Embedding requests](lambda-hook-inference.md#embedding-requests)):
