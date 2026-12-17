@@ -1,0 +1,2 @@
+pypdf>=6.21.4
+# cfnresponse is vendored as cfnresponse.py beside index.py, not installed.

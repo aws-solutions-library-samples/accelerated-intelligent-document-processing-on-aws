@@ -299,9 +299,9 @@ const messages = defineMessages<{
   autoImportUnavailable: {
     id: 'documents.upload.autoImport.unavailable',
     defaultMessage:
-      'The “{configId}” configuration profile is not available to you, and the configuration library has no configuration of that name to import. Clear “Also import and use its configuration” and choose a configuration version you can use.',
+      'The “{configId}” configuration could not be loaded from the configuration library. If it is a stack-managed profile your access does not include, there is nothing to import: clear “Also import and use its configuration” and choose a configuration version you can use.',
     description:
-      'Error when the sample is tuned for a configuration profile the user cannot see (it is outside their configuration scope) and that is not in the configuration library. {configId} is the profile name; the quoted phrase is the checkbox label above it.',
+      "Error when the configuration a sample is tuned for could not be read from the configuration library. The commonest cause is a stack-managed profile outside the user's configuration scope, which has no library copy. {configId} is the profile name; the quoted phrase is the checkbox label above it.",
   },
   resultsTitle: {
     id: 'documents.upload.results.title',
@@ -556,7 +556,8 @@ const UploadDocumentPanel = (): React.JSX.Element => {
       isJson = true;
     }
     if (!file) {
-      // A stack-managed profile outside the user's scope: there is no library copy.
+      // Most often a stack-managed profile outside the user's scope, which has no
+      // library copy; getFile also returns null on a failed request.
       throw new Error(intl.formatMessage(messages.autoImportUnavailable, { configId }));
     }
     const parsed = isJson ? JSON.parse(file.content) : yaml.load(file.content);

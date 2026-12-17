@@ -115,7 +115,9 @@ describe('UploadDocumentPanel sample configuration', () => {
     act(() => submit!.click());
 
     expect(
-      await screen.findByText(/is not available to you, and the configuration library has no configuration of that name/),
+      await screen.findByText(
+        /could not be loaded from the configuration library\. If it is a stack-managed profile your access does not include/,
+      ),
     ).toBeTruthy();
     expect(state.saveAsNewVersion).not.toHaveBeenCalled();
     expect(state.uploadSample).not.toHaveBeenCalled();

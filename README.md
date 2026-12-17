@@ -172,8 +172,10 @@ IMPORTANT: If you have not previously done so, you must [request access](https:/
   context), Claude Opus 4.6 (1M context), Claude Sonnet 4.6 and Claude Haiku 4.5
 - Cohere: Embed v4 (multi-document discovery)
 
-These are the models the shipped configuration defaults call. Request access to any
-other model your own configuration names, in the Region you deploy to. The GovCloud,
+These are the models the shipped configuration defaults call. The stack-managed
+ExtractBench Pro profile also calls Claude Sonnet 5.5, so its test sets need access to
+that model too. Request access to any other model your own configuration names, in the
+Region you deploy to. The GovCloud,
 EU and Canada guides list the defaults and inference-profile mappings used there.
 
 ## Updating an Existing Deployment

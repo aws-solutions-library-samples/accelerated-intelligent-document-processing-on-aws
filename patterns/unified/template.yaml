@@ -189,6 +189,11 @@ Parameters:
     Default: 'true'
     AllowedValues: ['true', 'false']
     Description: "Load the managed 'fake-w2' profile for the Fake-W2-Tax-Forms test set"
+  EnableTestSetExtractBenchPro:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: "Load the managed 'extractbenchpro' profile for the two ExtractBench Pro test sets"
 
   ReportingBucket:
     Type: String
@@ -311,6 +316,7 @@ Conditions:
   DeployTestSetOcrBenchmark: !Equals [!Ref EnableTestSetOcrBenchmark, 'true']
   DeployTestSetDocSplit: !Equals [!Ref EnableTestSetDocSplit, 'true']
   DeployTestSetFakeW2: !Equals [!Ref EnableTestSetFakeW2, 'true']
+  DeployTestSetExtractBenchPro: !Equals [!Ref EnableTestSetExtractBenchPro, 'true']
   # Gates the state machine's Tracing.Enabled AND every Lambda's Tracing mode.
   # Each traced function writes `Tracing: !If [EnableXRayTracingCondition,
   # Active, PassThrough]` rather than a literal, so setting the parameter to
@@ -374,6 +380,12 @@ Conditions:
   ShouldCreateTextractInsightsOCRProject: !And
     - !Equals [!Ref "AWS::Partition", "aws"]
     - !Equals [!Ref EnableTextractInsightsOCRProject, 'true']
+  # The three lending-package mode-comparison profiles name commercial model ids,
+  # which managed profiles keep as written (the region model swap covers the EU and
+  # Canada, not GovCloud), and Textract Insights is not offered outside `aws`. So
+  # they are deployed in the commercial partition only, as the lending preset itself
+  # is replaced by lending-package-sample-govcloud there.
+  DeployLendingComparisonProfiles: !Equals [!Ref "AWS::Partition", "aws"]
 
 Resources:
 
@@ -5138,9 +5150,22 @@ Resources:
         - DeployTestSetRealKieFccVerified
         - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/realkie-fcc-verified/config.yaml"
         - !Ref AWS::NoValue
-      lending-package-pipeline: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-pipeline/config.yaml"
-      lending-package-bda: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-bda/config.yaml"
-      lending-package-textract-insights: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-textract-insights/config.yaml"
+      extractbenchpro: !If
+        - DeployTestSetExtractBenchPro
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/extractbenchpro/config.yaml"
+        - !Ref AWS::NoValue
+      lending-package-pipeline: !If
+        - DeployLendingComparisonProfiles
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-pipeline/config.yaml"
+        - !Ref AWS::NoValue
+      lending-package-bda: !If
+        - DeployLendingComparisonProfiles
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-bda/config.yaml"
+        - !Ref AWS::NoValue
+      lending-package-textract-insights: !If
+        - DeployLendingComparisonProfiles
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-textract-insights/config.yaml"
+        - !Ref AWS::NoValue
 
 
   ##########################################################################

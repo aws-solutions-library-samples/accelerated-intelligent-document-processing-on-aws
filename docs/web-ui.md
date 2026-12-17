@@ -172,10 +172,11 @@ Legacy Word (`.doc`) is not accepted: re-save such a file as `.docx` first. PDF 
 
 ### One-click config for samples
 
-Many bundled samples are tuned for a specific configuration preset in the [Configuration Library](configuration-profiles.md) (for example, the bank-statement sample pairs with the `bank-statement-sample` config). When you select such a sample:
+Many bundled samples are tuned for a specific configuration profile: either a preset in the [Configuration Library](configuration-profiles.md) (for example, the bank-statement sample pairs with the `bank-statement-sample` config) or a stack-managed profile every stack deploys (the lending package sample pairs with `lending-package-pipeline`). When you select such a sample:
 
-- If the associated configuration is **not yet imported**, a pre-checked **"Also import and use its configuration"** checkbox appears. Leaving it checked imports the preset from the library as a new (non-active) configuration profile and processes the sample with it. Uncheck it to process the sample under the currently selected profile instead.
-- If the associated configuration is **already imported**, that profile is preselected automatically.
+- If the associated profile **exists**, because the stack deployed it or you imported it earlier, it is preselected automatically.
+- If it is a library preset **not yet imported**, a pre-checked **"Also import and use its configuration"** checkbox appears. Leaving it checked imports the preset from the library as a new (non-active) configuration profile and processes the sample with it. Uncheck it to process the sample under the currently selected profile instead.
+- If it is a stack-managed profile your access does not include, it has no library copy to import, so the upload asks you to clear the checkbox and choose a profile you can use.
 - Samples with no associated configuration are simply uploaded under the selected profile.
 
 The bundled sample documents and their config associations are published to the deployment's ConfigurationBucket at deploy time (under `samples/`, described by `config_library/samples-manifest.json`).

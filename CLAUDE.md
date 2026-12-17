@@ -1663,7 +1663,8 @@ Request access to these models in Amazon Bedrock before deployment:
 
 These are what the shipped defaults in
 `lib/idp_common_pkg/idp_common/config/system_defaults/` call; grep that directory
-for the current set rather than trusting this list.
+for the current set rather than trusting this list. The stack-managed
+`extractbenchpro` profile also calls Claude Sonnet 5.5.
 
 ### Key AWS Services Used
 
