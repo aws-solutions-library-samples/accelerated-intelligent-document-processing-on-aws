@@ -591,15 +591,22 @@ is applied, run the steps from your own root configuration and apply the saved p
 file, so that what is applied is exactly what was reviewed:
 
 ```bash
-# Plan job
+# Plan job. Before init installs the new module, keep the manifest of the one
+# that is deployed (on a first deployment there is none; skip this line and pass
+# the new manifest for both below).
+cp .terraform/modules/idp/idp-terraform.json idp-terraform.previous.json
 terraform init
 terraform plan -out=idp.tfplan
 terraform show -json idp.tfplan > idp-plan.json
 
 # Every planned deletion or replacement of a resource that holds data or that
-# CloudFormation would retain, which is what idp-cli's own check refuses:
-jq -r --slurpfile m .terraform/modules/idp/idp-terraform.json '
-  ($m[0].statefulAddresses + $m[0].retainedAddresses) as $protected
+# CloudFormation would retain, in the deployed module or the new one, which is
+# what idp-cli's own check refuses:
+jq -r --slurpfile old idp-terraform.previous.json \
+      --slurpfile new .terraform/modules/idp/idp-terraform.json '
+  ([$old[0], $new[0]]
+     | map((.statefulAddresses // []) + (.retainedAddresses // [])) | add)
+    as $protected
   | .resource_changes[]
   | select(.change.actions | index("delete"))
   | select((.address | gsub("\\[[^]]*\\]"; "") | ltrimstr("module.idp."))
@@ -613,6 +620,14 @@ terraform apply idp.tfplan
 
 The `jq` command prints nothing when the plan deletes and replaces none of those
 resources; an action of `delete,create` or `create,delete` is a replacement. It
+reads both manifests because a resource whose address changes, such as a bucket a
+plug-in now writes as a module or one renamed with no `moved` block, is protected
+under its old address only in the deployed module's manifest: the new manifest
+names the new address, so checking it alone reports nothing while the plan
+deletes the bucket. `idp-cli` checks the same union. A plan job that starts from a
+clean checkout has no `.terraform/modules/idp/` to copy from; keep the
+`idp-terraform.json` of the module you last applied as an artifact of that apply
+and use it as `idp-terraform.previous.json`. The command
 assumes the module block is named `idp`, as in the example above. Review the rest of
 the plan as for any change (`terraform show idp.tfplan` prints it readably).
 
