@@ -316,7 +316,7 @@ to compare, so this gate says nothing about it.
 | `revisions.py` | `ConfigRevisionStore` — immutable numbered snapshots of a Configuration Profile's configuration. See [Configuration Profiles and revisions](#configuration-profiles-and-revisions). |
 | `routing_models.py` | The `routing` section: `RoutingConfig`, `RoutingTable`, `RoutingRule`, `RoutingCondition`, `RoutingAction`, `RoutingDefaultOutcome`, `builtin_rules()`, and the two helpers every reader of an outcome uses, `review_queue_of()` and `queue_actions()`. See [Review routing](#review-routing--the-routing-section). |
 | `routing_validation.py` | `validate_routing()` and the input catalogue (`ROUTING_INPUTS`): what a routing table may read and what is checked when one is saved. `check_routing_condition()` runs the same checks on one condition. Also `routing_warnings()` (what an accepted save will not do) and `refuse_single_outcome_shape()`. |
-| `run_overrides.py` | The settings a routing rule's `run_from` action can override for the run it asks for: `OVERRIDE_KEYS` (the allowlist, with the step a key belongs to), `override_problem()` (the save and run-time checks), `apply_overrides()` (what `get_config` applies) and `schema_model_choices()`. See [Run overrides](#run-overrides--run_overridespy). |
+| `run_overrides.py` | The settings a routing rule can override: for the run a `run_from` action asks for, or for the steps still to run after an `override` action. `OVERRIDE_KEYS` (the allowlist, with the step a key belongs to), `override_problem()` (the save and run-time checks), `apply_overrides()` (what `get_config` applies), `merged()`, `skips_summarization()` and `schema_model_choices()`. See [Run overrides](#run-overrides--run_overridespy). |
 | `routing_reason.py` | The reason of a routing rule: `parse_reason()` (its placeholders, checked at save) and `render_reason()` (the text a reviewer reads), `format_value()`, `cut_bytes()`. Standard library only. |
 | `feature_flags.py` | Whether an optional step does its work for a configuration, one answer per step for every caller: `policy_rule_validation_enabled()`, `review_routing_enabled()` (`hitl.enabled`), `confidence_enabled()`, and `step_enabled()`, which gives all of them by step id. |
 | `routing_references.py` | `find_queue_references()`: which profiles' routing rules send documents to a review queue, in the published configuration and in a newer revision. |
@@ -982,13 +982,13 @@ The default outcome has `actions` and `reason`.
   `classification`, `extraction`, `assessment`, `policy_rule_validation`), under the
   profile `profile`, with `overrides` (settings changed for that run, by dotted
   key; see [Run overrides](#run-overrides--run_overridespy)), or both.
-  `ACTION_OVERRIDE` (`"override"`), which would change settings in this run, is
-  refused by a save as not supported yet. An empty list means the document is not
-  reviewed. A dump
+  `ACTION_OVERRIDE` (`"override"`), at a hook stage only, changes settings of the
+  steps still to run in this run, by the same dotted keys in `overrides`. An empty
+  list means the document is not reviewed. A dump
   leaves out the fields an action's type does not use, so a `review_queue` action
   is stored as `{type, queue}`.
-- `run_from_of(actions)` is the first `run_from` action, `None` when there is
-  none.
+- `run_from_of(actions)` is the first `run_from` action, and `override_of(actions)`
+  the first `override` action; `None` when there is none.
 - `review_queue_of(actions)` is the one reader of "which queue": the queue of the
   first `review_queue` action, `""` when there is none. `queue_actions(queue)` is
   its inverse, `[RoutingAction(queue=queue)]` for a queue id and `[]` for `""`. The
@@ -1046,8 +1046,8 @@ in this order:
       registered in `decision_tables.ENGINES`; and that at most one enabled table
       is at the Review Routing step;
    3. the actions of the default outcome and of every routing rule: each action's
-      `type` is `review_queue` or `run_from`, and an outcome holds at most one
-      action. A `review_queue` action names a queue whose id has the queue-id form
+      `type` is `review_queue`, `run_from` or `override`, and an outcome holds at
+      most one action. A `review_queue` action names a queue whose id has the queue-id form
       and no `run_from` field. A `run_from` action names no queue; a profile,
       overrides or both; a `profile` in the configuration API's name form that is
       not the profile being saved (`profile=`); a `start_at` in `RUN_FROM_STARTS`
@@ -1057,7 +1057,14 @@ in this order:
       `model_choices` lookup when one is given. Its `start_at` must have its inputs
       by the table's stage (`run_from_starts(stage)`: `classification` after OCR,
       `extraction` too after classification). At a hook stage no action is
-      `review_queue`, and `override` is refused at any stage;
+      `review_queue`, and at the Review Routing step none is `override`. An
+      `override` action names no queue, start step or profile, and at least one
+      setting, which `run_overrides.override_problem` accepts from
+      `override_start(stage)`, the first step still to run after the stage
+      (`classification` after OCR, `extraction` after classification,
+      `policy_rule_validation` after the section map, `summarization` after
+      policy rule validation), with `stage=` so a setting of a step that has run
+      is refused as one;
    4. the reason of the default outcome and of every routing rule (below);
    5. each condition: the input is in the catalogue, its table's stage is one of
       the input's `stages` (the message names the input and the stage), it has a
@@ -1141,7 +1148,9 @@ a document it should contain.
 ### Run overrides — `run_overrides.py`
 
 A `run_from` action's `overrides` change settings for the run it asks for, and for
-no other run. `OVERRIDE_KEYS` is the allowlist, in pipeline order, as
+no other run. An `override` action's change them for the steps still to run in
+this run: the routing step merges them over the document's `config_overrides`.
+`OVERRIDE_KEYS` is the allowlist, in pipeline order, as
 `OverrideKey(key, step, kind)` entries:
 
 | Keys | Step | Kind |
@@ -1156,8 +1165,10 @@ The keys are the field paths of `models.py`, and a test walks them through the
 models. Extraction has no `max_tokens` field, as it asks for the model's maximum.
 Assessment has no `enabled` field: `extraction.confidence.mode` switches it off.
 
-- `override_problem(overrides, start_at, *, model_choices=None)` is why the
-  overrides cannot apply to a run from `start_at`, or `""`. In order: a mapping of
+- `override_problem(overrides, start_at, *, model_choices=None, stage=None)` is why
+  the overrides cannot apply to a run from `start_at`, or `""`. With `stage`, for
+  an `override` action, `start_at` is the first step still to run there, and a key
+  of an earlier step is refused as a step that has run by `stage`. In order: a mapping of
   at most `MAX_OVERRIDES` (20) keys; keys on the allowlist; a key's step at or
   after `start_at`; a value of the kind's JSON type (text for a model, a number,
   a whole number above 0, a boolean) that passes the configuration model's own
@@ -1176,6 +1187,11 @@ Assessment has no `enabled` field: `extraction.confidence.mode` switches it off.
   classification, extraction, assessment and summarization Lambdas pass
   `document.config_overrides`, which the queue processor sets from the run plan
   (see [The run a routing rule asks for](../run_plan/README.md#the-run-a-routing-rule-asks-for)).
+- `merged(earlier, later)` is `later` over `earlier`, key by key: how an
+  `override` action's settings join the run's.
+- `skips_summarization(overrides)` is whether they set `summarization.enabled` to
+  `false`. The routing step then answers `skip_summarization`, and the state
+  machine skips summarization as it does for a run plan's `skipSummarization`.
 - `schema_model_choices(schema, key)` is the `enum` the configuration schema lists
   for a model setting, or `None`.
 

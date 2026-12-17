@@ -46,8 +46,9 @@ table's **default outcome**.
 
 A configuration profile keeps its routing tables in its `routing` section. One of
 them is the Review Routing step's table, described on most of this page. Others can
-run earlier, at a hook point such as after OCR, to run a document again under
-another profile (see [Tables at hook points](#tables-at-hook-points)). The tables are
+run earlier, at a hook point such as after OCR. They can run a document again under
+another profile, or change the settings of later steps in this run (see
+[Tables at hook points](#tables-at-hook-points)). The tables are
 versioned with the profile, so a document is routed by the tables of the
 configuration revision it is processed with. A revision that holds no `routing`
 section, such as one saved before routing tables existed, routes with the table the
@@ -389,10 +390,8 @@ in which the field has no value contribute no value.
 ## Outcomes
 
 A routing rule's outcome is a list of **actions**: what happens to a document the
-routing rule matches. There is one action type, `review_queue`, which sends the
-document to a review queue, and an outcome holds at most one action. An empty list
-means the document is not reviewed. The Routing Rules tab shows the list as one
-choice:
+routing rule matches. An outcome holds at most one action. An empty list means the
+document is not reviewed. The Routing Rules tab shows the list as one choice:
 
 - **Send to a review queue** (`actions: [{type: review_queue, queue: <id>}]`). The
   document is placed in the queue the routing rule names and stops with status
@@ -408,6 +407,10 @@ choice:
   profile `profile`, with the settings in `overrides`, or both. See
   [Running a document again](#running-a-document-again).
   The routing rule dialog edits this action as **Run again from a step**.
+- **Override settings** (`actions: [{type: override, overrides: {<setting>:
+  <value>}}]`). At a [hook point](#tables-at-hook-points) only. The steps still to
+  run in this run use the settings in `overrides`, and nothing runs again. See
+  [Overriding settings in this run](#overriding-settings-in-this-run).
 
 The **default outcome** is what a document that matches no routing rule gets. It
 has the same two parts as a routing rule's, actions and a reason, and it is "No
@@ -522,8 +525,8 @@ How the run uses them:
 
 - The steps apply the overrides when they load the configuration, after the
   revision the document is pinned to. The stored profile doesn't change.
-- `summarization.enabled: false` makes the summarization step skip, as a profile
-  with summarization off does.
+- `summarization.enabled: false` skips the summarization step, as a reprocess that
+  skips it does. The summarization hook doesn't fire.
 - A later run uses the profile's settings. That includes a reprocess, and the run
   that finishes a review of the run that follows.
 - The document's row records the overrides of its current run (`ConfigOverrides`),
@@ -546,7 +549,9 @@ Some settings decide whether an override has an effect:
 A table can also run earlier in the pipeline, at a hook point, and run the document
 again from there, under another profile, with settings overridden, or both. A poor scan is the usual case: an OCR
 scoring hook grades the scan, and a table after OCR sends a poor one to a profile
-with a stronger model before classification starts.
+with a stronger model before classification starts. A table there can also change
+the settings of the steps still to run, without running anything again (see
+[Overriding settings in this run](#overriding-settings-in-this-run)).
 
 ```yaml
 routing:
@@ -589,8 +594,9 @@ How a table at a hook point runs:
   engines and routing record. The pipeline hooks dispatcher calls it among the
   hooks of its point. For `post_extraction` a state after the section map calls
   it.
-- An outcome runs the document again (`run_from`) or does nothing (`actions:
-  []`). Its `overrides` follow the rules of
+- An outcome runs the document again (`run_from`), overrides settings of the
+  steps still to run (`override`), or does nothing (`actions: []`). A `run_from`
+  outcome's `overrides` follow the rules of
   [Overriding settings for the run](#overriding-settings-for-the-run). It can't send the document to a review queue, as a person reviews it at
   the Review Routing step.
 - A `run_from` outcome ends the run with status `QUEUED`, as at the Review Routing
@@ -600,8 +606,9 @@ How a table at a hook point runs:
   so a document run again from `classification` after OCR keeps its OCR.
 - Tables at `post_extraction` run in the order the `tables` list holds them. The
   `extraction.postHook` hooks run once per section, before them.
-- A table fails closed. When it can't be evaluated, or the document can't run
-  again where its outcome says, the document ends as `FAILED` with the reason. A
+- A table fails closed. When it can't be evaluated, the document can't run again
+  where its outcome says, or its override doesn't apply, the document ends as
+  `FAILED` with the reason. A
   hook's `onError` setting doesn't apply to a table, and a hook that stops the
   hooks after it (`skip-remaining`) doesn't stop a table.
 - A table that is off (`enabled: false`) is kept and not evaluated. A hook point
@@ -627,9 +634,74 @@ stage:
 | `post_extraction`, `post_rule_validation` | `classification`, `extraction`, `assessment`, `policy_rule_validation` |
 
 The Routing Rules tab edits a table at a hook point as it edits the Review Routing
-step's table (see [Editing the table](#editing-the-table)). The `override` action
-is not supported yet: a save refuses it, and the tab shows **Override settings**
-unavailable.
+step's table (see [Editing the table](#editing-the-table)). At a hook point it
+offers **Override settings**, with the settings of the steps after the table's
+stage.
+
+### Overriding settings in this run
+
+An `override` outcome changes the settings of the steps still to run, in this run.
+Nothing runs again. Choosing a larger model before a step runs is the usual case.
+After classification, a table can send a long document to a larger extraction
+model:
+
+```yaml
+- id: long-documents
+  label: Long documents
+  stage: post_classification
+  rules:
+    - id: long
+      conditions:
+        - input: page_count
+          test: "> 20"
+      actions:
+        - type: override
+          overrides:
+            extraction.model: us.anthropic.claude-sonnet-4-6
+  default_outcome:
+    actions: []
+```
+
+The settings are the ones in
+[Overriding settings for the run](#overriding-settings-for-the-run), with the same
+checks. An override changes a step that runs after its table:
+
+| `stage` | Steps an override can change |
+|---|---|
+| `post_ocr` | Classification, extraction, assessment, summarization |
+| `post_classification` | Extraction, assessment, summarization |
+| `post_extraction` | Summarization |
+| `post_rule_validation` | Summarization |
+
+A save refuses `extraction.model` at `post_extraction`, since extraction has run.
+A `run_from` outcome runs it again instead.
+
+How the run uses an override:
+
+- The table puts the settings on the document (`config_overrides`). The next steps
+  load their configuration with them. The stored profile doesn't change.
+- A later override merges over an earlier one, key by key. The earlier one can be
+  a `run_from` outcome's, which started this run, or a table's at an earlier point.
+  At one point, tables run in their order.
+- `summarization.enabled: false` skips the summarization step, as a reprocess that
+  skips it does. The summarization hook doesn't fire.
+- A `run_from` outcome after an override starts its run with its own overrides
+  only. That run passes the hook points after its start again, so a table there
+  applies its override again.
+- A document held for review finishes in another run, which starts with the
+  profile's settings. A `post_rule_validation` table runs again on that run. Put a
+  summarization override there to reach a held document's summary.
+- The document's history gets **Settings changed by a routing rule**, with the
+  routing rule and the keys it changed. The document's row records the run's
+  overrides (`ConfigOverrides`).
+- An override that doesn't apply stops the document, as a table fails closed. A
+  revision saved before a check existed can hold one.
+- The logs and the Step Functions execution history name the keys of the
+  overrides, not their values.
+
+The Review Routing step takes no `override`. Only summarization runs after it, and
+a table at `post_rule_validation`, which runs just before it, can override
+summarization.
 
 ### Reading a hook's result
 
@@ -872,9 +944,11 @@ Review Routing step's.
   **Duplicate**, **Move up**, **Move down** and **Remove**.
 - **Outcome and reason**: at the Review Routing step, **Send to a review queue**,
   with the **Review queue**, **No review** or **Run again from a step**. At a hook
-  point, **No action** or **Run again from a step**. **Run again from a step**
-  takes the step to start at, from those the table's stage allows, the profile and
-  the settings to override. In Blueprint mode the step is policy rule validation.
+  point, **No action**, **Run again from a step** or **Override settings**. **Run
+  again from a step** takes the step to start at, from those the table's stage
+  allows, the profile and the settings to override. In Blueprint mode the step is
+  policy rule validation. **Override settings** takes the settings of the steps
+  after the table's stage.
   With a queue, **Reason for the reviewer (optional)** takes the
   [reason](#the-reason). **Insert value** puts a placeholder where the cursor is:
   what each of this routing rule's conditions reads and compares with, then every
@@ -1006,13 +1080,13 @@ input column is one input of this page written as a call (`reviewed`,
 `field_value("Invoice:GrossTotal","any")`, `class_present("Bank-checks")`), and
 each row is a routing rule. The table's stage and engine are attributes of the
 decision table, with its label, order and `enabled: false` when it has them. The
-outputs are `outcome` (`queue`, `no_review` or `run_from`), `queue` (the queue id)
-and `reason` (the reason as written, with its placeholders), and an export writes
-these three. A table with a `run_from` action
+outputs are `outcome` (`queue`, `no_review`, `run_from` or `override`), `queue`
+(the queue id) and `reason` (the reason as written, with its placeholders), and an
+export writes these three. A table with a `run_from` or an `override` action
 has two more outputs, `start_at` and `profile`, which are empty for the other
-outcomes. A table whose `run_from` action has overrides has a sixth output,
-`overrides`, with the overrides as a JSON object in a string. It's empty for the
-other outcomes. A disabled routing rule is kept
+outcomes. A table with an `override` action, or a `run_from` action that has
+overrides, has a sixth output, `overrides`, with the overrides as a JSON object in
+a string. It's empty for the other outcomes. A disabled routing rule is kept
 in the file and marked. Exporting a table and importing the file gives the same
 routing rules, in the same order. `max_consecutive_placements` is not part of the
 table and is not in the file.
@@ -1030,9 +1104,11 @@ refuses, naming the construct:
 - outputs other than `outcome`, `queue` and `reason` in that order, those three
   then `start_at` and `profile`, those five then `overrides`, or `outcome` and
   `queue` alone;
-- an `outcome` other than `"queue"`, `"no_review"` and `"run_from"`, a `"run_from"`
-  row with a queue or without the `start_at` and `profile` outputs, and a
-  `start_at`, `profile` or `overrides` on another outcome;
+- an `outcome` other than `"queue"`, `"no_review"`, `"run_from"` and `"override"`,
+  a `"run_from"` row with a queue or without the `start_at` and `profile` outputs,
+  an `"override"` row with a queue, a start or a profile, or without the
+  `overrides` output, and a `start_at`, `profile` or `overrides` on another
+  outcome;
 - an `overrides` entry that isn't a JSON object in a string;
 - a cell that is not one of the [tests](#tests) of this page;
 - a file with a DTD or an entity declaration, a file larger than 512 KB, or more
@@ -1102,8 +1178,8 @@ Checked when a profile is saved:
 | Label | 200 bytes |
 | Path | 128 bytes |
 | Test | 256 bytes |
-| Actions per outcome | 1, of type `review_queue` or `run_from` |
-| Overrides per `run_from` action | 20 |
+| Actions per outcome | 1, of type `review_queue`, `run_from` or `override` |
+| Overrides per `run_from` or `override` action | 20 |
 | A model id in an override | 256 bytes |
 | Reason, as written | 500 bytes |
 | Placeholders in a reason | 10 |
@@ -1119,7 +1195,7 @@ mode the stage is `post_rule_validation` or `after_policy_rule_validation`. A
 condition is refused on an input its table's stage doesn't have (see
 [Inputs by stage](#inputs-by-stage)). A reason on an outcome that names no review
 queue is refused, since nobody would read it. At a hook stage a `review_queue`
-action is refused. The `override` action is refused, as it isn't supported yet. A
+action is refused, and at the Review Routing step an `override` action. A
 disabled table is checked like one that is on.
 
 A `run_from` action is refused when:
@@ -1139,6 +1215,11 @@ Its `overrides` are refused when:
 - a value has the wrong type, or is out of range for its setting;
 - a model reached end of life, or isn't one the stack offers for that setting;
 - the action has more than 20 of them.
+
+An `override` action is refused when it names a queue, a start step or a profile,
+or no setting. Its `overrides` are refused as a `run_from` action's are, and when a
+key is a setting of a step that has run by the table's stage (see
+[Overriding settings in this run](#overriding-settings-in-this-run)).
 
 A save checks a model against the model list of the stack's configuration schema,
 the list the profile editor offers. On a stack whose schema has no list for the
@@ -1243,7 +1324,7 @@ routing:
               aggregate: any         # any | all | count, for inputs that are lists
               test: "> 1000"
           actions:                   # What happens to a matching document; [] = not reviewed
-            - type: review_queue     # review_queue | run_from
+            - type: review_queue     # review_queue | run_from (override at a hook point)
               queue: approvals       # A review queue id
           reason: "Invoice total {field_value:Invoice:GrossTotal} is over {condition_2.value}. Check the total against the line items."
         - id: packages-without-a-check
@@ -1320,11 +1401,25 @@ routing:
               path: ocr-scorer.ocr_quality   # featureId.key
               test: '"LOW"'
           actions:
-            - type: run_from         # The one action at a hook point
+            - type: run_from         # run_from or override at a hook point
               start_at: classification
               profile: careful
       default_outcome:
         actions: []                  # Nothing happens: the run goes on
+    - id: long-documents
+      stage: post_classification
+      rules:
+        - id: long
+          conditions:
+            - input: page_count
+              test: "> 20"
+          actions:
+            - type: override         # Change later steps in this run; up to 20 settings
+              overrides:
+                extraction.model: us.anthropic.claude-sonnet-4-6
+                summarization.enabled: false
+      default_outcome:
+        actions: []
 ```
 
 A test is YAML text, so quote it: `"false"`, `"> 0"`, `'"Bank-checks"'` (a text
@@ -1389,6 +1484,17 @@ stops. A table whose `run_from` the document can't follow logs
 execution history names the table and the reason. The pipeline hooks dispatcher
 records the table's decision in the point's `$.HookResults` entry, with no value the
 table read.
+
+An `override` outcome logs `decision=continue` with the keys it set:
+
+```
+event=routing_decision stage=post_classification table=long-documents decision=continue reason=rule rule=long overrides=extraction.model
+```
+
+The point's `$.HookResults` entry lists the same keys (`override_keys`) and says
+the document was updated. An override that doesn't apply logs
+`event=routing_table_override_refused`, with its keys, and the document ends as
+`FAILED`.
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
