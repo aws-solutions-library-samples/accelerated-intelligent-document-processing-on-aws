@@ -411,7 +411,6 @@ def test_check_script_reports_the_rule_when_nothing_needs_deploying(tmp_path) ->
 NOTHING_DEPLOYED = [
     pytest.param(HTTPS_ANYWHERE + ONLY_TO_ENDPOINTS, OLD_STACK, (), "none", id="old-stack-idp-created-group"),
     pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, ("--lambda-egress-rule", "none"), "none", id="flag-none"),
-    pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, (), "https-to-endpoints", id="old-stack-narrowed-group"),
 ]  # fmt: skip
 
 
@@ -431,6 +430,35 @@ def test_check_script_says_a_value_is_not_applied_when_nothing_deploys(
     _, err = _sh_choice(tmp_path, egress, stack_params, *args, all_exist=True)
     assert "NOT applied" in err, err
     assert f"--parameter-overrides {PARAM}={value}" in err, err
+
+
+def test_deploy_helper_prints_no_noop_command_for_a_kept_rule(capsys) -> None:
+    """Keeping an old stack's rule is an update CloudFormation reports as no change."""
+    _, out = _py_choice(capsys, ONLY_TO_ENDPOINTS, OLD_STACK, all_exist=True)
+    assert "Nothing needs applying" in out, out
+    assert (
+        f"{PARAM}=https-to-endpoints" not in out.split("Nothing needs applying")[1]
+    ), out
+
+
+def test_check_script_prints_no_noop_command_for_a_kept_rule(tmp_path) -> None:
+    _, err = _sh_choice(tmp_path, ONLY_TO_ENDPOINTS, OLD_STACK, all_exist=True)
+    assert "Nothing needs applying" in err, err
+    assert f"--parameter-overrides {PARAM}=https-to-endpoints" not in err, err
+
+
+def test_deploy_helper_warns_when_asked_to_narrow_an_open_group(capsys) -> None:
+    _, out = _py_choice(
+        capsys, ALLOW_ALL, NEW_STACK, "--lambda-egress-rule", "https-to-endpoints"
+    )
+    assert "already allows outbound HTTPS" in out, out
+
+
+def test_check_script_warns_when_asked_to_narrow_an_open_group(tmp_path) -> None:
+    _, err = _sh_choice(
+        tmp_path, ALLOW_ALL, NEW_STACK, "--lambda-egress-rule", "https-to-endpoints"
+    )
+    assert "already allows outbound HTTPS" in err, err
 
 
 def test_deploy_helper_gives_no_restore_advice_for_a_deliberate_choice(capsys) -> None:

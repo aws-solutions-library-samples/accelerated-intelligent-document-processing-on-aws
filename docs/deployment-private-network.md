@@ -343,7 +343,7 @@ Whether the template also changes **your** group is set by
 | Value | What happens to `LambdaSecurityGroupId` |
 |-------|-----------------------------------------|
 | `none` | Nothing, on create, update or delete. The functions reach the endpoints through the group's own outbound rules, so the group needs an outbound HTTPS rule that covers the endpoint addresses (allow-all, HTTPS to `0.0.0.0/0`, or HTTPS to the VPC CIDR). |
-| `https-to-endpoints` | The stack adds one outbound rule, HTTPS to the endpoint security group (`LambdaToVpcEndpointsEgress`, a standalone `AWS::EC2::SecurityGroupEgress`). ⚠️ This is not additive. When CloudFormation creates that rule it revokes the group's default allow-all outbound rule (IPv4, and IPv6 where the group has one), so a group that allowed all outbound traffic afterwards allows only HTTPS to the endpoints, and the functions lose every other destination, including a NAT or proxy route. Deleting the stack, or changing the value to `none`, removes the rule and does not put the revoked rules back, so the group can be left with no outbound rule at all. Choose it only for a group that has no outbound HTTPS rule of its own. |
+| `https-to-endpoints` | The stack adds one outbound rule, HTTPS to the endpoint security group (`LambdaToVpcEndpointsEgress`, a standalone `AWS::EC2::SecurityGroupEgress`). ⚠️ This is not additive. When CloudFormation creates that rule it revokes the group's default allow-all outbound rules (measured for IPv4; CloudFormation issues the IPv6 revoke too, which has not been observed on a group that has an IPv6 rule), so a group that allowed all outbound traffic afterwards allows only HTTPS to the endpoints, and the functions lose every other destination, including a NAT or proxy route. Deleting the stack, or changing the value to `none`, removes the rule and does not put the revoked rules back, so the group can be left with no outbound rule at all. Choose it only for a group that has no outbound HTTPS rule of its own. |
 
 `deploy-vpc-endpoints.py` and `check-vpc-endpoints.sh` choose the value for you and
 print which they chose and why, and both take `--lambda-egress-rule
@@ -351,8 +351,8 @@ none|https-to-endpoints` to set it yourself:
 
 - **A new endpoints stack** gets `none` when the group already allows outbound HTTPS
   to `0.0.0.0/0`, which the stack-created group and a group with the default rule both
-  do, and `https-to-endpoints` when it does not (such a group has no default allow-all
-  rule for CloudFormation to revoke). The check is IPv4 only, because the endpoints have
+  do, and `https-to-endpoints` when it does not (such a group has no IPv4 allow-all
+  rule to lose, though CloudFormation would still revoke an IPv6 one). The check is IPv4 only, because the endpoints have
   IPv4 addresses, and it does not recognise narrower rules such as HTTPS to the VPC
   CIDR, so a group that reaches the endpoints that way also gets the rule, which is
   harmless there; pass `--lambda-egress-rule none` to leave it out. When the group's rules cannot be read, it gets
@@ -394,15 +394,19 @@ aws cloudformation deploy --stack-name <endpoints-stack-name> \
 ```
 
 `aws cloudformation deploy` keeps the stored value of every parameter the command does
-not name, so this changes only the rule. After that, updating or deleting the
+not name, so this changes only the rule. An endpoints stack created before `VpcCidr`
+was added has no stored value for it, and the command is then rejected without changing
+anything; add `VpcCidr=<vpc-primary-cidr>` to the overrides. After that, updating or deleting the
 endpoints stack leaves the group alone. Both helper scripts print these two commands,
 with your group and stack names filled in, whenever they find an endpoints stack
 created before the parameter existed that keeps the rule.
 
 An existing endpoints stack usually has every endpoint already, and then neither
-helper deploys anything. On such a run they still print the value they would choose,
-say that it is not applied, and print the `aws cloudformation deploy` command that
-applies it.
+helper deploys anything. On such a run they still print the value they would choose.
+If that value is a change, they say it is not applied and print the `aws
+cloudformation deploy` command that applies it. If it only keeps the rule an older
+stack already has, there is nothing to apply: CloudFormation treats that update as
+having no changes, and records the value at the next update that changes something.
 
 ### Endpoint inventory
 

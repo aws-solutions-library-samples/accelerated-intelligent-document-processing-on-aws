@@ -353,12 +353,17 @@ elif [[ "$LAMBDA_HTTPS_OUT" == "true" ]]; then
   EGRESS_REASON="$LAMBDA_SG already allows outbound HTTPS, so it is left unchanged"
 elif [[ "$LAMBDA_HTTPS_OUT" == "false" ]]; then
   EGRESS_RULE="https-to-endpoints"
-  EGRESS_REASON="$LAMBDA_SG has no outbound HTTPS rule, so the functions need this one to reach the endpoints (and the group has no default allow-all rule for CloudFormation to remove)"
+  EGRESS_REASON="$LAMBDA_SG has no outbound HTTPS rule, so the functions need this one to reach the endpoints (it has no IPv4 allow-all rule to lose; CloudFormation would still revoke an IPv6 allow-all rule)"
 else
   EGRESS_RULE="none"
   EGRESS_REASON="the outbound rules of $LAMBDA_SG could not be read, so it is left unchanged; if it restricts outbound traffic, re-run with --lambda-egress-rule https-to-endpoints"
 fi
 echo "🔐 LambdaSecurityGroupEgressRule=${EGRESS_RULE:-<unchanged>}: $EGRESS_REASON." >&2
+if [[ "$EGRESS_RULE_REQUESTED" == "https-to-endpoints" && "$LAMBDA_HTTPS_OUT" == "true" ]] && ! $STACK_OWNS_RULE; then
+  echo "   ⚠️  $LAMBDA_SG already allows outbound HTTPS. Adding this rule makes" >&2
+  echo "      CloudFormation revoke the group's default allow-all outbound rules, so" >&2
+  echo "      its functions lose every other destination, including a NAT or proxy." >&2
+fi
 if $STACK_OWNS_RULE && [[ "$EGRESS_RULE" == "none" && "$LAMBDA_HTTPS_OUT" != "true" ]]; then
   echo "   ⚠️  This update deletes the stack's outbound rule on $LAMBDA_SG, and the group has no" >&2
   echo "      outbound HTTPS rule of its own, so it can be left with no outbound rule at all." >&2
@@ -380,7 +385,11 @@ if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" && "$EGRESS_RULE" !=
 fi
 echo "" >&2
 if [[ "$CREATE_COUNT" -eq 0 ]]; then
-  if $ENDPOINTS_STACK_EXISTS && [[ -n "$EGRESS_RULE" ]]; then
+  if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" && "$EGRESS_RULE" == "https-to-endpoints" ]]; then
+    echo "   Nothing needs applying: the stack already has this rule, and CloudFormation" >&2
+    echo "   records the value at the next update that changes something." >&2
+    echo "" >&2
+  elif $ENDPOINTS_STACK_EXISTS && [[ -n "$EGRESS_RULE" ]]; then
     echo "   Nothing is deployed on this run, so LambdaSecurityGroupEgressRule=$EGRESS_RULE is NOT applied." >&2
     echo "   To apply it (the stack's other parameters keep their values):" >&2
     echo "        aws cloudformation deploy --stack-name $ENDPOINTS_STACK_NAME \\" >&2

@@ -266,8 +266,8 @@ def choose_egress_rule(requested, stack_exists, previous, https_out, group_id):
     if https_out is False:
         return "https-to-endpoints", (
             f"{group_id} has no outbound HTTPS rule, so the functions need this one to "
-            "reach the endpoints (and the group has no default allow-all rule for "
-            "CloudFormation to remove)"
+            "reach the endpoints (it has no IPv4 allow-all rule to lose; CloudFormation "
+            "would still revoke an IPv6 allow-all rule)"
         )
     return "none", (
         f"the outbound rules of {group_id} could not be read, so it is left unchanged; "
@@ -297,10 +297,20 @@ def report_egress_rule(
         f"          --template-file scripts/vpc-endpoints.yaml --region {region}{profile} \\\n"
         f"          --parameter-overrides {EGRESS_RULE_PARAM}="
     )
-    if not deploying and egress_rule is not None:
+    legacy = stack_exists and previous_rule is None
+    if not deploying and legacy and egress_rule == "https-to-endpoints":
+        print("   Nothing needs applying: the stack already has this rule, and CloudFormation")
+        print("   records the value at the next update that changes something.")
+    elif not deploying and egress_rule is not None:
         print("   Nothing is deployed on this run, so this value is NOT applied. To apply it")
         print("   (the stack's other parameters keep their values):")
         print(deploy_cmd + egress_rule)
+    if args.lambda_egress_rule == "https-to-endpoints" and https_out and not (
+        stack_exists and previous_rule in (None, "https-to-endpoints")
+    ):
+        print(f"   ⚠️  {lambda_sg} already allows outbound HTTPS. Adding this rule makes")
+        print("      CloudFormation revoke the group's default allow-all outbound rules, so")
+        print("      its functions lose every other destination, including a NAT or proxy.")
     stack_owns_rule = stack_exists and previous_rule in (None, "https-to-endpoints")
     if stack_owns_rule and egress_rule == "none" and not https_out:
         print(f"   ⚠️  This update deletes the stack's outbound rule on {lambda_sg}, and the")
@@ -308,7 +318,7 @@ def report_egress_rule(
         print("      outbound rule at all. Add the outbound rules you want to the group first.")
     # Only a stack created before the parameter existed: one that stores
     # https-to-endpoints was given that value on purpose.
-    if stack_exists and previous_rule is None and egress_rule != "none":
+    if legacy and egress_rule != "none":
         print("   ℹ️  When this stack created that rule, CloudFormation removed the group's")
         print("      default allow-all outbound rules if it had them, and deleting the stack")
         print("      removes the rule. To give the group back its own outbound rules, add")
