@@ -2113,7 +2113,6 @@ Resources:
       InlineCode: |
         import cfnresponse
         import time
-        import json
         import logging
         import os
 
