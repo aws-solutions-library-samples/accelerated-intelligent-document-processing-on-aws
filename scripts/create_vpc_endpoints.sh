@@ -56,6 +56,8 @@ INTERFACE_ENDPOINTS=(
   "codebuild"
   "ecr.api"
   "ecr.dkr"
+  # The image bootstrap's preflight reads the stack status and ListImports.
+  "cloudformation"
   "glue"
 )
 

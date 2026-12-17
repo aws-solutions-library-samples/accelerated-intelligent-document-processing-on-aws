@@ -517,7 +517,8 @@ class TestDeployOperation:
         assert f'bucket         = "{BUCKET}"' in text
         assert "encrypt        = true" in text
         assert f'dynamodb_table = "idp-tf-lock-{STACK}"' in text
-        assert commands[0][0] == "init"
+        # The OpenTofu floor check runs first and reads no state.
+        assert [c[0] for c in commands[:2]] == ["version", "init"]
         # main.tf and terraform.tfvars are what a local deploy writes.
         local = tmp_path.parent / "local"
         _deploy(monkeypatch, local)
@@ -680,7 +681,8 @@ class TestDeleteChecksTheStateBucket:
             "HeadBucket",
             {"Bucket": BUCKET, "ExpectedBucketOwner": ACCOUNT},
         )
-        assert commands[0][0] == "init"
+        # The OpenTofu floor check runs first and reads no state.
+        assert [c[0] for c in commands[:2]] == ["version", "init"]
         assert ["destroy", "-auto-approve", "-input=false"] in commands
 
     def test_the_bucket_is_read_from_backend_tf_not_recomputed(self, tmp_path):

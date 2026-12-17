@@ -46,7 +46,7 @@ RESOURCE_KEYS = {
 }
 STACK_NAME_VAR = "stack_name"
 #: The root module's ``stack_name`` validation: the main template's
-#: IsStacknameLengthOK limit, refused at plan.
+#: ImageBootstrapPreflight limit, refused at plan.
 STACK_NAME_MAX_LENGTH = 25
 #: The parameter every IDP template uses for an optional IAM permissions
 #: boundary; the bridge role the translator adds honours it too.
@@ -1382,9 +1382,9 @@ class Translator:
                         hcl.block(
                             "validation",
                             [
-                                # The main template's IsStacknameLengthOK refuses
-                                # more than 25; caught here at plan instead of
-                                # part-way through an apply.
+                                # The main template's ImageBootstrapPreflight
+                                # refuses more than 25; caught here at plan
+                                # instead of part-way through an apply.
                                 f"condition = length(var.{STACK_NAME_VAR}) "
                                 f"<= {STACK_NAME_MAX_LENGTH}",
                                 'error_message = "stack_name must be at most '
@@ -1615,13 +1615,29 @@ class Translator:
     def _plan_enforced_check(self, lid: str) -> bool:
         """True for a stack-name length check the root's ``stack_name``
         validation (``STACK_NAME_MAX_LENGTH``) already refuses at plan, before
-        anything is created, so waiting for it orders nothing."""
+        anything is created, so waiting for it orders nothing.
+
+        Two shapes: the image bootstrap's ``preflight`` resource, and the
+        ``Custom::StacknameCheck`` it replaced. The preflight also refuses an
+        update while another stack imports a changing export, but only for a
+        CloudFormation stack: under the bridge its ``StackId`` names no stack, so
+        the name check is all it does.
+        """
         res = self.t.get("Resources", {}).get(lid, {})
         props = res.get("Properties", {})
+        if not self.is_root:
+            return False
+        if res.get("Type") == "Custom::IdpImageBootstrap":
+            limit = props.get("StackNameMaxLength")
+            return (
+                props.get("Mode") == "preflight"
+                and props.get("StackName") == {"Ref": "AWS::StackName"}
+                and isinstance(limit, int)
+                and limit >= STACK_NAME_MAX_LENGTH
+            )
         limit = props.get("MaxLength")
         return (
-            self.is_root
-            and res.get("Type") == "Custom::StacknameCheck"
+            res.get("Type") == "Custom::StacknameCheck"
             and props.get("InputString") == {"Ref": "AWS::StackName"}
             and isinstance(limit, int)
             and limit >= STACK_NAME_MAX_LENGTH

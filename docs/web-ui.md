@@ -1368,6 +1368,11 @@ settings, bucket names, feature flags) beyond the ones shown above.
 4. Start the development server: `npm run start`
 5. Open [http://localhost:3000](http://localhost:3000) in your browser
 
+A deployed UI reads these values from `runtime-config.json` (see below) rather than
+from `.env`. The development server has no such file, so the UI falls back to
+`.env`; that fallback exists only in development, and a production build contains
+no value from `.env` or from its build environment (`make ui-build-only` checks this).
+
 ## Configuration Options
 
 The following parameters are configured during stack deployment:
@@ -1375,12 +1380,18 @@ The following parameters are configured during stack deployment:
 - `AdminEmail`: Email address for the admin user
 - `AllowedSignUpEmailDomain`: Optional comma-separated list of allowed email domains for self-service signup
 
-### Parameters baked into the UI at build time
+### Runtime configuration (`runtime-config.json`)
 
-Some CloudFormation parameters are read by the UI as build-time constants
-(`import.meta.env.VITE_*`), which Vite substitutes into the JavaScript bundle
-when CodeBuild runs `npm run build`. Changing one of these therefore requires the
-UI to be rebuilt before it takes effect in the browser:
+The UI bundle contains no value from your stack. When the page loads, the UI
+first fetches `runtime-config.json` from beside `index.html` (`/runtime-config.json`
+with CloudFront hosting, `/api/runtime-config.json` with API Gateway hosting) and
+reads the user pool, identity pool, API and streaming URLs, Region, settings
+parameter and sign-in options from it. The stack's UI build writes the file from
+the stack's values, next to the bundle it uploads. If the file is missing or
+invalid, the UI shows an error page naming the problem instead of a blank screen.
+
+Some CloudFormation parameters change the contents of that file, so a change to
+one of them takes effect only after the UI build rewrites it:
 
 | Parameter | Affects |
 |-----------|---------|
@@ -1388,7 +1399,7 @@ UI to be rebuilt before it takes effect in the browser:
 | `ExternalIdPType` / `ExternalIdPName` | The federated "Sign in with …" button and Amplify's OAuth configuration |
 | `ExternalIdPAutoLogin` | Automatic redirect to the external IdP |
 | `EnableQuickStartWidget` | The Quick Start entry points in the UI. The chat routes read it at run time as well, and refuse Quick Start without a rebuild |
-| `WebUIHosting` | The SPA's asset base path (`/` vs `/api/`) and the OAuth redirect origin |
+| `WebUIHosting` | The OAuth redirect origin, and whether the build invalidates the CloudFront cache |
 | `CustomDomainUrl` | The OAuth redirect origin |
 
 Changing any of these on an existing stack triggers the UI rebuild

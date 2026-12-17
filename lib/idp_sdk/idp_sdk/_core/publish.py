@@ -40,6 +40,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
+from . import image_bootstrap_inline
 from .cfn_yaml import load_cfn_template, make_cfn_loader
 from .images import settings as image_settings
 from .s3_security import (
@@ -3524,6 +3525,7 @@ STDERR:
                     "<SAMPLE_FEATURES_LIST_TOKEN>": json.dumps(
                         sample_features_list or []
                     ),
+                    **self.image_bootstrap_replacements(template_content),
                 }
 
                 # Debug: show layer ARNs being used
@@ -3818,9 +3820,41 @@ STDERR:
         self._component_checksum_cache[cache_key] = result
         return result
 
+    def image_bootstrap_replacements(self, template_content=""):
+        """The tokens of the image bootstrap in a template.
+
+        ``<IMAGE_BOOTSTRAP_CODE_TOKEN>`` becomes the inline code, built from the
+        checkout being published (the working directory), as one double-quoted YAML
+        scalar. The two manifest tokens name the published ``images.json`` and its
+        hash; the publisher builds no image layout yet, so they are empty and the
+        bootstrap copies nothing.
+        """
+        replacements = {
+            "<IMAGES_MANIFEST_KEY_TOKEN>": "",
+            "<IMAGES_MANIFEST_SHA256_TOKEN>": "",
+        }
+        if image_bootstrap_inline.TOKEN in template_content:
+            code = image_bootstrap_inline.build_inline_code(Path.cwd())
+            replacements[image_bootstrap_inline.TOKEN] = (
+                image_bootstrap_inline.yaml_scalar(code)
+            )
+        return replacements
+
     def get_component_dependencies(self):
         """Map each component to its dependencies for smart rebuild detection"""
-        main_deps = ["./src", "template.yaml", "./config_library", LIB_DEPENDENCY]
+        # The image bootstrap's inline code is built from these files, so an edit
+        # to any of them must rebuild the main template.
+        bootstrap_sources = [
+            "./" + str(image_bootstrap_inline.SOURCE_DIR_IN_CHECKOUT / name)
+            for name in image_bootstrap_inline.SOURCE_NAMES
+        ]
+        main_deps = [
+            "./src",
+            "template.yaml",
+            "./config_library",
+            LIB_DEPENDENCY,
+            *bootstrap_sources,
+        ]
 
         dependencies = {
             # Main template components

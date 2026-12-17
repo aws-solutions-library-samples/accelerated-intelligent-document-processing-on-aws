@@ -168,8 +168,13 @@ CMK_TEMPLATES = [
 # structural predicate.
 CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, set[str]] = {
     "template.yaml": {
-        # Custom::StacknameCheck handler. Logs the stack name length verdict.
-        "StacknameCheckFunctionLogGroup",
+        # Custom::IdpImageBootstrap handler (the stack-name and export-import
+        # preflight, and the image copy). Logs the stack name verdict, image digests,
+        # blob counts and the names of importing stacks. It cannot use the key:
+        # CustomerManagedEncryptionKey depends on the preflight (so a too-long name
+        # fails before a retained key is created), and the preflight's function
+        # writes to this group. See idp_sdk/_core/image_bootstrap_handler.py.
+        "ImageBootstrapLogGroup",
         # Custom::ReadPreviousIDPPattern handler. Logs one SSM parameter read, and
         # `json.dumps(event)` of the custom-resource event itself, which includes
         # the presigned `ResponseURL` — a short-lived, single-use CloudFormation

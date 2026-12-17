@@ -262,9 +262,11 @@ dispatched to per-operation resolver Lambdas. That is not the only method on the
 though. `HttpApiOptionsMethod` is an ordinary unauthenticated CORS preflight, and in
 API Gateway hosting mode two further `AuthorizationType: NONE` methods —
 `WebUIRootMethod` (`GET /`) and `WebUIProxyMethod` (`GET /{proxy+}`), both conditional on
-`ServeWebUI` — serve the React bundle's `index.html` and hashed assets from the Web UI
-bucket over the same stage, deliberately and with no JWT, because the browser has no
-token until the app has loaded. Those routes serve static files only; see
+`ServeWebUI` — serve the React bundle over the same stage, deliberately and with no
+JWT, because the browser has no token until the app has loaded. The root answers only a
+302 to `index.html` on the same stage, and the proxy serves `index.html`, the hashed
+assets and `runtime-config.json` from the Web UI bucket. Those routes serve static files
+only; see
 [API Gateway Hosting](./apigateway-hosting.md).
 
 Authorization on the `/op` route is not uniform, and the difference matters when you
@@ -361,7 +363,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 139 IAM policy statements are written against `Resource: "*"` — 54 in
+extensions, 141 IAM policy statements are written against `Resource: "*"` — 56 in
 `template.yaml`, 43 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -475,7 +477,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 388 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 392 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more

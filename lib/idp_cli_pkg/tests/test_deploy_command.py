@@ -2012,6 +2012,7 @@ class TestTheCommandSurface:
             "enable_hitl",
             "custom_config",
             "parameters",
+            "ecr_repository",
             "tags",
             "wait",
             "no_rollback",
@@ -2068,3 +2069,78 @@ class TestTheCommandSurface:
             "the --parameters grammar belongs in idp_cli/parameters.py, which is "
             "kept byte-identical with the Feature Platform SDK's copy"
         )
+
+
+class TestEcrRepository:
+    """``--ecr-repository`` sets ``ExternalImageRepositoryUri``, checked before anything."""
+
+    URI = f"123456789012.dkr.ecr.{REGION}.amazonaws.com/team/idp-images"
+
+    def test_it_is_submitted_as_the_external_repository_parameter(
+        self, api_calls, cfn_template_file
+    ):
+        with mock_aws():
+            result = _deploy(
+                "--stack-name",
+                STACK,
+                "--admin-email",
+                EMAIL,
+                "--ecr-repository",
+                self.URI,
+                "--template-file",
+                cfn_template_file(extra_parameters=("ExternalImageRepositoryUri",)),
+                "--region",
+                REGION,
+            )
+        assert result.exit_code == 0, result.output
+        assert _explicit(api_calls.only("CreateStack")) == {
+            "AdminEmail": EMAIL,
+            "ExternalImageRepositoryUri": self.URI,
+        }
+
+    @pytest.mark.parametrize(
+        "uri, why",
+        [
+            ("123456789012.dkr.ecr.eu-west-1.amazonaws.com/idp", "is in eu-west-1"),
+            (f"123456789012.dkr-ecr.{REGION}.on.aws/idp", "standard ECR endpoint"),
+            (
+                f"123456789012.dkr.ecr.{REGION}.amazonaws.com/idp:latest",
+                "tag or digest",
+            ),
+            ("https://example.com/idp", "is a URL"),
+        ],
+    )
+    def test_an_unusable_repository_is_refused_before_any_call(
+        self, api_calls, cfn_template_file, uri, why
+    ):
+        with mock_aws():
+            result = _deploy(
+                "--stack-name",
+                STACK,
+                "--admin-email",
+                EMAIL,
+                "--ecr-repository",
+                uri,
+                "--template-file",
+                cfn_template_file(extra_parameters=("ExternalImageRepositoryUri",)),
+                "--region",
+                REGION,
+            )
+        assert result.exit_code == 1
+        assert why in result.output
+        assert api_calls.of("CreateStack") == []
+
+    def test_an_empty_value_switches_back_to_the_stacks_own_repository(self):
+        from idp_sdk._core.stack import build_parameters
+
+        assert build_parameters(ecr_repository="", region=REGION) == {
+            "ExternalImageRepositoryUri": ""
+        }
+        assert "ExternalImageRepositoryUri" not in build_parameters(region=REGION)
+
+    def test_it_is_refused_with_terraform(self):
+        result = _deploy(
+            "--terraform", "--stack-name", STACK, "--ecr-repository", self.URI
+        )
+        assert result.exit_code == 1
+        assert "--ecr-repository cannot be used with --terraform" in result.output

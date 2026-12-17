@@ -66,6 +66,15 @@ _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 VARIANTS = ("headless", "govcloud")
 ROOT_MARKER = "# Managed by idp-cli (idp-cli deploy --terraform)."
 MODULE_PREFIX = "module.idp."
+#: The oldest OpenTofu release the module supports. A release that renames a
+#: custom resource forgets the old one with ``removed { lifecycle { destroy =
+#: false } }``, and OpenTofu before 1.10.0 cannot parse the ``lifecycle``
+#: sub-block. The module's ``required_version`` cannot say so, because Terraform
+#: (supported from 1.7) reads the same constraint, so :meth:`TerraformRunner.init`
+#: refuses an older OpenTofu instead. Keep the minor release in step with
+#: ``OPENTOFU_FLOOR_VERSION`` in the Makefile (scripts/tests/test_terraform_check.py).
+OPENTOFU_MIN_VERSION = (1, 10, 0)
+_VERSION_LINE = re.compile(r"^(OpenTofu|Terraform) v(\d+)\.(\d+)\.(\d+)", re.M)
 # Directories never shipped in the module zip: provider caches and build scratch.
 ZIP_SKIP_DIRS = frozenset({".terraform", ".build"})
 # 1980-01-01 is the earliest timestamp a zip entry can carry.
@@ -2164,16 +2173,22 @@ def protected_addresses(*manifests: Dict[str, Any]) -> Dict[str, str]:
     """``{module-relative address: why}`` a plan may not delete or replace.
 
     The union, over the installed and the new module's ``idp-terraform.json``,
-    of ``retainedAddresses`` (CloudFormation ``DeletionPolicy: Retain``) and
+    of ``retainedAddresses`` (CloudFormation ``DeletionPolicy: Retain``),
     ``statefulAddresses`` (every resource of a type whose replacement loses
-    data, computed by the translator from its ``STATEFUL_TYPES`` list). A
-    version-1 manifest has no ``statefulAddresses``; its retained ones still
-    count.
+    data, computed by the translator from its ``STATEFUL_TYPES`` list) and
+    ``forgottenAddresses`` (renamed custom resources the module forgets with a
+    ``removed`` block, whatever their type: deleting one sends the old
+    release's handler its Delete, which for most of them destroys what the new
+    resource took over). A version-1 manifest has no ``statefulAddresses``; its
+    retained ones still count.
     """
     out: Dict[str, str] = {}
     for manifest in manifests:
         for address in manifest.get("statefulAddresses") or []:
             out.setdefault(address, "stateful")
+    for manifest in manifests:
+        for address in manifest.get("forgottenAddresses") or []:
+            out[address] = "forgotten"
     for manifest in manifests:
         for address in manifest.get("retainedAddresses") or []:
             out[address] = "retained"
@@ -2219,16 +2234,38 @@ def refuse_protected_deletions(
         return {
             "retained": " (CloudFormation retains it)",
             "stateful": " (holds data)",
+            "forgotten": (
+                " (a renamed custom resource the module forgets: deleting it "
+                "runs the old release's Delete handler)"
+            ),
         }.get(kind or "", "")
 
+    forgotten = any(
+        why.get(
+            strip_instance_keys(a.removesuffix(" (replace)")).removeprefix(
+                MODULE_PREFIX
+            )
+        )
+        == "forgotten"
+        for a in blocked
+    )
     raise IDPStackError(
         f"The plan would delete or replace {len(blocked)} resource(s) that hold "
-        "data or that CloudFormation retains (DeletionPolicy Retain), which can "
-        "lose their data:\n"
+        "data, that CloudFormation retains (DeletionPolicy Retain), or that the "
+        "module forgets, which can lose their data:\n"
         + "\n".join(f"  - {a}{reason(a)}" for a in blocked)
         + f"\nNothing was applied. Review the change with `terraform plan` in "
         f"{directory}. A resource whose address changed needs a `moved` block "
-        "(the module generates them from terraform/translator/renames.yaml). To "
+        "(the module generates them from terraform/translator/renames.yaml). "
+        + (
+            "A forgotten resource needs the module's `removed` block with "
+            "`lifecycle { destroy = false }`; check that the module's removed.tf "
+            "files are intact and that the binary is Terraform 1.7 or later or "
+            "OpenTofu 1.10 or later. "
+            if forgotten
+            else ""
+        )
+        + "To "
         f"apply it anyway, re-run with {ALLOW_REPLACE_STATEFUL_FLAG} (SDK: "
         "allow_replace_stateful=True)."
     )
@@ -3220,7 +3257,46 @@ class TerraformRunner:
             )
         return proc.stdout or ""
 
+    def check_version(self) -> None:
+        """Refuse OpenTofu older than :data:`OPENTOFU_MIN_VERSION`.
+
+        Run before ``init``: such a release cannot parse the module's
+        ``removed`` blocks, and the module's ``required_version`` admits it
+        because Terraform 1.7 is supported. Output that names neither tool is
+        let through; ``init`` then applies ``required_version`` as before.
+        """
+        env = {**self._env(), "CHECKPOINT_DISABLE": "1"}
+        try:
+            proc = subprocess.run(
+                [self.binary, "version"],
+                cwd=self.directory,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError as e:
+            logger.debug("Could not run %s version: %s", self.binary, e)
+            return
+        m = _VERSION_LINE.search(proc.stdout or "")
+        if not m:
+            logger.debug("Unrecognised `%s version` output", self.binary)
+            return
+        tool, version = m.group(1), tuple(int(n) for n in m.group(2, 3, 4))
+        if tool == "OpenTofu" and version < OPENTOFU_MIN_VERSION:
+            found = ".".join(map(str, version))
+            need = ".".join(map(str, OPENTOFU_MIN_VERSION))
+            raise IDPConfigurationError(
+                f"{self.binary} is OpenTofu {found}; the module needs OpenTofu "
+                f"{need} or later (or Terraform 1.7 or later). A release that "
+                "renames a custom resource forgets the old one with a `removed` "
+                "block carrying `lifecycle { destroy = false }`, which OpenTofu "
+                f"before {need} cannot parse. Nothing was run. Upgrade OpenTofu, "
+                "or name another binary with --terraform-bin."
+            )
+
     def init(self, upgrade: bool = False) -> None:
+        self.check_version()
         # -upgrade only when asked (see needs_upgrade): a newer module can raise
         # a provider floor, which the existing lock file would refuse.
         self.run("init", "-input=false", *(["-upgrade"] if upgrade else []))

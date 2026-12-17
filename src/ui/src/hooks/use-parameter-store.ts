@@ -6,8 +6,9 @@ import { useState, useEffect } from 'react';
 import { SSMClient, GetParameterCommand, type SSMClientConfig } from '@aws-sdk/client-ssm';
 // import { useState, useEffect } from 'react';
 import awsExports from '../aws-exports';
+import { getRuntimeConfig } from '../runtime-config';
 
-const PARAMETER_NAME = import.meta.env.VITE_SETTINGS_PARAMETER;
+const PARAMETER_NAME = getRuntimeConfig().settingsParameter;
 
 const useParameterStore = (creds: unknown): Record<string, unknown> => {
   const [settings, setSettings] = useState({});

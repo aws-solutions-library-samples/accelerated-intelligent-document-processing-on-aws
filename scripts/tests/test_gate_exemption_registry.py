@@ -466,6 +466,13 @@ def test_discovery_sees_a_file_that_is_not_committed_yet() -> None:
 #: unused one costs nothing; a marker there widens what *satisfies* a claim, so an unused
 #: one is a loophole waiting to be reached for.
 PREDICATE_DOMAIN_WORDING = {
+    "is_image_bootstrap": (
+        "image bootstrap",
+        "fills the repository",
+        "fills the image repository",
+        "inline zipfile",
+        "cannot be an image",
+    ),
     "not_a_nested_stack_of_parent": (
         "nested stack",
         "nested stacks",

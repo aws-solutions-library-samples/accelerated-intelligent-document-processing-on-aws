@@ -1525,6 +1525,7 @@ Deploy or update an IDP CloudFormation stack.
 - `wait` (bool, optional): Wait for operation to complete (default: True)
 - `no_rollback` (bool, optional): Disable rollback on failure (default: False)
 - `role_arn` (str, optional): CloudFormation service role ARN
+- `ecr_repository` (str, optional): An ECR repository you own, in the stack's Region, holding the release's images; sets `ExternalImageRepositoryUri` (see `idp-cli deploy --ecr-repository`). `stack.validate_ecr_repository(uri)` applies the same check on its own and raises `ValueError` naming the problem; an empty string switches back to the stack's own repository
 
 **Returns:** `StackDeploymentResult` with `success`, `operation`, `status`, `stack_name`, `stack_id`, `outputs`, and `error`
 

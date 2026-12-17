@@ -745,6 +745,8 @@
         "idp_sdk/_core/fit_check/report.py": 96.57,
         "idp_sdk/_core/fit_check/scripts.py": 100.0,
         "idp_sdk/_core/ids.py": 100.0,
+        "idp_sdk/_core/image_bootstrap_handler.py": 88.25,
+        "idp_sdk/_core/image_bootstrap_inline.py": 96.08,
         "idp_sdk/_core/images/__init__.py": 100.0,
         "idp_sdk/_core/images/__main__.py": 96.36,
         "idp_sdk/_core/images/_pyc_compile.py": 100.0,

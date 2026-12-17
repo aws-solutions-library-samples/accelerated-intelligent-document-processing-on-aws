@@ -295,7 +295,7 @@ def test_granted_actions_are_exactly_what_the_handler_calls(s3vectors_statements
 def _parent_nested_stack_names(count: int = 200) -> list[str]:
     """Nested stack names the parent stack can produce for DOCUMENTKB.
 
-    The parent's ``IsStacknameLengthOK`` caps its own name at 25 characters.
+    The parent's ``ImageBootstrapPreflight`` caps its own name at 25 characters.
     A stack name is a letter followed by letters, digits and hyphens, and
     CloudFormation names the nested stack
     ``<parent>-DOCUMENTKB-<12 or 13 uppercase letters and digits>``. Names with
@@ -329,9 +329,11 @@ def test_the_parent_cap_is_the_premise_of_the_exact_bucket_grant():
     so that sanitizing it only lowercases it."""
     parent = (Path(__file__).resolve().parents[5] / "template.yaml").read_text()
     match = re.search(
-        r"IsStacknameLengthOK:\n(?:.*\n){1,6}?\s+MaxLength: (\d+)", parent
+        r"ImageBootstrapPreflight:\n(?:.*\n){1,8}?\s+StackNameMaxLength: (\d+)", parent
     )
-    assert match, "IsStacknameLengthOK and its MaxLength not found in template.yaml"
+    assert match, (
+        "ImageBootstrapPreflight and its StackNameMaxLength not found in template.yaml"
+    )
     assert int(match.group(1)) == 25
     longest = max(PARENT_NESTED_STACK_NAMES, key=len)
     assert len(f"{longest}-s3-vectors") <= 63

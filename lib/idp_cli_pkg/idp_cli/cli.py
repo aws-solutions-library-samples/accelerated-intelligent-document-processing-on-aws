@@ -937,6 +937,15 @@ def cli():
 )
 @click.option("--parameters", help="Additional parameters as key=value,key2=value2")
 @click.option(
+    "--ecr-repository",
+    help=(
+        "An existing ECR repository in the stack's Region that holds this release's "
+        "images, filled with 'idp-cli publish --ecr-repository'. Sets "
+        "ExternalImageRepositoryUri: the stack creates no repository of its own and "
+        "checks that every image is there. Pass an empty value to switch back."
+    ),
+)
+@click.option(
     "--tags",
     help=(
         "Stack tags as key=value,key2=value2. Propagated by CloudFormation "
@@ -1100,6 +1109,7 @@ def deploy(
     enable_hitl: str,
     custom_config: Optional[str],
     parameters: Optional[str],
+    ecr_repository: Optional[str],
     tags: Optional[str],
     wait: bool,
     no_rollback: bool,
@@ -1212,6 +1222,7 @@ def deploy(
             "--no-rollback": no_rollback,
             "--log-level": log_level,
             "--max-concurrent": max_concurrent != 100,
+            "--ecr-repository": ecr_repository is not None,
         }
         _deploy_terraform(
             stack_name=stack_name,
@@ -1290,6 +1301,15 @@ def deploy(
 
         # `--region`, else boto3's Region, else `AWS_REGION`; refuses when none.
         region = _resolve_region(region)
+
+        if ecr_repository is not None:
+            # Checked before any build: the stack would otherwise refuse it only
+            # after a publish and an upload.
+            try:
+                IDPClient(region=region).stack.validate_ecr_repository(ecr_repository)
+            except ValueError as error:
+                console.print(f"[red]✗ Error: {error}[/red]")
+                sys.exit(1)
 
         # Handle deployment from local code
         template_path = None
@@ -1588,6 +1608,7 @@ def deploy(
                 wait=wait,
                 no_rollback=no_rollback,
                 role_arn=role_arn,
+                ecr_repository=ecr_repository,
             )
 
         # Show results

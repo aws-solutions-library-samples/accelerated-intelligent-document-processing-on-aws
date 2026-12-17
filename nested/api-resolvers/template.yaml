@@ -434,6 +434,18 @@ Mappings:
   WebUiSecurity:
     ContentSecurityPolicy:
       Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
+    # The response template of WebUIRootMethod's 302 (see there). It sets the
+    # Location header to /<stage>/index.html plus the request's query string,
+    # each key and value re-encoded. Velocity only: a Java string method
+    # (endsWith, substring) here makes API Gateway answer 500.
+    RootRedirectTemplate:
+      Value: |-
+        #set($qs = "")
+        #foreach($k in $input.params().querystring.keySet())
+        #if($qs == "")#set($sep = "?")#else#set($sep = "&")#end
+        #set($qs = "$qs$sep$util.urlEncode($k)=$util.urlEncode($input.params().querystring.get($k))")
+        #end
+        #set($context.responseOverride.header.Location = "/$context.stage/index.html$qs")
 
 Conditions:
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
@@ -5078,11 +5090,15 @@ Resources:
   # links live in the URL fragment and need no server-side rewrite; only the
   # real files (index.html + hashed assets) must resolve.
   #
-  # NOTE on base path: assets are referenced at absolute /assets/... but the API
-  # serves under the stage prefix /api. The UI is therefore built with Vite
-  # base=/api/ in this mode (see WEB_UI_HOSTING/VITE_UI_BASE_PATH in the root
-  # CodeBuild project) so asset URLs become /api/assets/... and map through the
-  # {proxy+} route to the correct S3 keys.
+  # NOTE on base path: the UI is built with relative asset URLs (Vite base
+  # './'), so index.html must be loaded from a URL ending in a slash or a file
+  # name for ./assets/... to resolve under /api/. API Gateway routes /api and
+  # /api/ to the same stage-root method and cannot tell them apart, so GET / does
+  # not serve index.html itself: it answers 302 to /api/index.html, keeping the
+  # query string (the OAuth return carries ?code=...&state=...). From there every
+  # relative URL, runtime-config.json and the feature bundles included,
+  # resolves through {proxy+}. The SPA's URL in this mode is therefore
+  # /api/index.html#/... .
   WebUIRootMethod:
     Type: AWS::ApiGateway::Method
     Condition: ServeWebUICondition
@@ -5091,71 +5107,31 @@ Resources:
       ResourceId: !GetAtt HttpApi.RootResourceId
       HttpMethod: GET
       AuthorizationType: NONE
+      # A MOCK integration that only redirects (see the base-path note above);
+      # nothing is read from S3, so this method has no error responses of its
+      # own and no S3 error document can reach the browser through it.
+      #   * ContentHandling: CONVERT_TO_TEXT on the integration and on its
+      #     response. The API declares BinaryMediaTypes */*, so without it a
+      #     browser's Accept: */* gets "Unable to transform response" (500).
+      #   * The response template is the same under every content type a
+      #     browser's Accept header names, as on the error responses below.
+      #   * The 302 carries the same security headers as every other response
+      #     from the UI's origin.
       Integration:
-        Type: AWS
-        IntegrationHttpMethod: GET
-        Credentials: !Ref WebUIProxyRoleArn
-        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:s3:path/${WebUIBucketName}/index.html"
+        Type: MOCK
         PassthroughBehavior: WHEN_NO_MATCH
+        ContentHandling: CONVERT_TO_TEXT
+        RequestTemplates:
+          application/json: '{"statusCode": 302}'
         IntegrationResponses:
-          - StatusCode: "200"
-            ContentHandling: CONVERT_TO_BINARY
-            ResponseParameters:
-              method.response.header.Content-Type: "integration.response.header.Content-Type"
-              # Security headers on the SPA document itself (ServeWebUI mode has
-              # no CloudFront ResponseHeadersPolicy in front, so set them here —
-              # CSP/X-Frame-Options/nosniff matter MOST on the HTML document).
-              method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
-              method.response.header.X-Content-Type-Options: "'nosniff'"
-              method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
-              method.response.header.X-Frame-Options: "'DENY'"
-              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
-          # The SPA's own origin also answers these, so they carry the same headers
-          # as the 200. The CSP is cheap here for the same reason it is on the
-          # assets.
-          #
-          # The BODY of every error response is a fixed string, never S3's. An S3
-          # error document describes the signed request that failed: the
-          # AccessDenied/NoSuchKey body names the bucket, the account and the
-          # assumed-role ARN, and a SignatureDoesNotMatch body also carries the
-          # signing access key id, the session token and the canonical request.
-          # None of that belongs in a response to an unauthenticated GET. Three
-          # parts make the replacement hold, and test_web_ui_proxy_error_bodies.py
-          # (scripts/tests) asserts all three on every error response of every S3
-          # integration in the repository:
-          #   * ContentHandling: CONVERT_TO_TEXT. The API declares
-          #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
-          #     with no ContentHandling API Gateway passes a binary payload through
-          #     unmodified — a mapping template would never run.
-          #   * ResponseTemplates whose values read nothing from $input, under
-          #     every content type an S3 error or a browser Accept header names;
-          #     application/json is API Gateway's default key.
-          #   * A static Content-Type, so the reply is not labelled as S3's XML.
-          - StatusCode: "404"
-            SelectionPattern: "4\\d{2}"
+          - StatusCode: "302"
             ContentHandling: CONVERT_TO_TEXT
             ResponseTemplates:
-              application/json: "Not Found"
-              application/xml: "Not Found"
-              text/xml: "Not Found"
-              text/html: "Not Found"
-              text/plain: "Not Found"
-            ResponseParameters:
-              method.response.header.Content-Type: "'text/plain; charset=utf-8'"
-              method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
-              method.response.header.X-Content-Type-Options: "'nosniff'"
-              method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
-              method.response.header.X-Frame-Options: "'DENY'"
-              method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
-          - StatusCode: "500"
-            SelectionPattern: "5\\d{2}"
-            ContentHandling: CONVERT_TO_TEXT
-            ResponseTemplates:
-              application/json: "Internal Server Error"
-              application/xml: "Internal Server Error"
-              text/xml: "Internal Server Error"
-              text/html: "Internal Server Error"
-              text/plain: "Internal Server Error"
+              application/json: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              application/xml: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              text/xml: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              text/html: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
+              text/plain: !FindInMap [WebUiSecurity, RootRedirectTemplate, Value]
             ResponseParameters:
               method.response.header.Content-Type: "'text/plain; charset=utf-8'"
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
@@ -5164,24 +5140,9 @@ Resources:
               method.response.header.X-Frame-Options: "'DENY'"
               method.response.header.Referrer-Policy: "'strict-origin-when-cross-origin'"
       MethodResponses:
-        - StatusCode: "200"
+        - StatusCode: "302"
           ResponseParameters:
-            method.response.header.Content-Type: true
-            method.response.header.Content-Security-Policy: true
-            method.response.header.X-Content-Type-Options: true
-            method.response.header.Strict-Transport-Security: true
-            method.response.header.X-Frame-Options: true
-            method.response.header.Referrer-Policy: true
-        - StatusCode: "404"
-          ResponseParameters:
-            method.response.header.Content-Type: true
-            method.response.header.Content-Security-Policy: true
-            method.response.header.X-Content-Type-Options: true
-            method.response.header.Strict-Transport-Security: true
-            method.response.header.X-Frame-Options: true
-            method.response.header.Referrer-Policy: true
-        - StatusCode: "500"
-          ResponseParameters:
+            method.response.header.Location: true
             method.response.header.Content-Type: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
@@ -5224,7 +5185,7 @@ Resources:
             ResponseParameters:
               method.response.header.Content-Type: "integration.response.header.Content-Type"
               # Security headers on served SPA assets too (ServeWebUI mode, no
-              # CloudFront in front). Same static values as WebUIRootMethod. The
+              # CloudFront in front). Same static values as WebUIRootMethod's 302. The
               # OPTIONS preflight and the gateway responses carry the other four
               # but not the CSP — they answer with JSON/no body, never a document.
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
@@ -5235,15 +5196,26 @@ Resources:
           # A missing S3 key surfaces as an S3 4xx (403 AccessDenied / 404
           # NoSuchKey) -> mapped to a 404 response. This is fine for the SPA:
           # the app uses HashRouter, so client-side routes live in the URL
-          # fragment (/api/#/...) and are served by index.html at "/" — deep
+          # fragment (/api/index.html#/...) and are served by index.html — deep
           # links never hit the server as a distinct path, so no rewrite-to-
           # index.html fallback is needed. Only genuinely nonexistent asset
           # paths return 404, which is the correct behavior.
-          # Same headers as the 200, and the same fixed bodies, for the reasons
-          # given on WebUIRootMethod: an error served from the UI's own origin is
-          # still a response from that origin, and S3's error document describes
-          # the signed request (bucket, account, role, and for a signature
-          # mismatch the access key id and session token).
+          # Same headers as the 200, and fixed bodies: an error served from the
+          # UI's own origin is still a response from that origin, and S3's error
+          # document describes the signed request (bucket, account, role, and for
+          # a signature mismatch the access key id and session token), which does
+          # not belong in a response to an unauthenticated GET. Three parts make
+          # the replacement hold, and test_web_ui_proxy_error_bodies.py
+          # (scripts/tests) asserts all three on every error response of every S3
+          # integration in the repository:
+          #   * ContentHandling: CONVERT_TO_TEXT. The API declares
+          #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
+          #     with no ContentHandling API Gateway passes a binary payload through
+          #     unmodified — a mapping template would never run.
+          #   * ResponseTemplates whose values read nothing from $input, under
+          #     every content type an S3 error or a browser Accept header names;
+          #     application/json is API Gateway's default key.
+          #   * A static Content-Type, so the reply is not labelled as S3's XML.
           - StatusCode: "404"
             SelectionPattern: "4\\d{2}"
             ContentHandling: CONVERT_TO_TEXT
@@ -5341,7 +5313,10 @@ Resources:
   # S3 error document, and the CSP mapping both methods send dropped
   # 'unsafe-inline'/'unsafe-eval' from script-src. Both are integration-response
   # changes, so the snapshot must be re-cut for an upgraded stack to serve them.
-  HttpApiDeploymentWithWebUIV7:
+  # V7 -> V8: WebUIRootMethod became a MOCK 302 to /<stage>/index.html (the UI
+  # is built with relative asset URLs, which do not resolve from /api without
+  # a trailing slash). A method/integration change, so the snapshot is re-cut.
+  HttpApiDeploymentWithWebUIV8:
     Type: AWS::ApiGateway::Deployment
     Condition: ServeWebUICondition
     DependsOn:
@@ -5353,7 +5328,7 @@ Resources:
       RestApiId: !Ref HttpApi
       Description: !Sub "Dispatcher API deployment for ${StackName} (CORS + Web UI proxy)"
 
-  HttpApiDeploymentNoWebUIV7:
+  HttpApiDeploymentNoWebUIV8:
     Type: AWS::ApiGateway::Deployment
     Condition: DoNotServeWebUICondition
     DependsOn:
@@ -5454,8 +5429,8 @@ Resources:
       RestApiId: !Ref HttpApi
       DeploymentId: !If
         - ServeWebUICondition
-        - !Ref HttpApiDeploymentWithWebUIV7
-        - !Ref HttpApiDeploymentNoWebUIV7
+        - !Ref HttpApiDeploymentWithWebUIV8
+        - !Ref HttpApiDeploymentNoWebUIV8
       StageName: api
       # JSON access-log format: request metadata only, never bodies. The error
       # and authorizer fields are what diagnose requests that never reach the

@@ -45,6 +45,7 @@ import {
   JOBS_PATH,
   REVIEW_QUEUES_PATH,
 } from '../../routes/constants';
+import { getRuntimeConfig } from '../../runtime-config';
 
 const messages = defineMessages<{
   documentsSection: NoMessageValues;
@@ -679,7 +680,7 @@ const useDeploymentInfoNavSection = (): SideNavigationProps.Item | null => {
   const currentVersion = settings?.Version as string | undefined;
   const { latestVersion, templateUrl, isUpdateAvailable } = useLatestVersion(currentVersion);
 
-  const deployedRegion = import.meta.env.VITE_AWS_REGION as string | undefined;
+  const deployedRegion = getRuntimeConfig().region || undefined;
   const stackName = settings?.StackName as string | undefined;
 
   // Build the "Update available" popover content. Admin users get a clickable
@@ -875,7 +876,7 @@ const FullNavigation = ({
       /pattern[\s\-_]?2/.test(pattern); // Regex: "pattern" followed by optional separator, then "2"
 
     // Custom Models is only available in us-east-1 (Nova fine-tuning region requirement)
-    const deployedRegion = import.meta.env.VITE_AWS_REGION as string | undefined;
+    const deployedRegion = getRuntimeConfig().region || undefined;
     const isCustomModelsSupported = deployedRegion === 'us-east-1';
 
     // Build list of items to hide from the Configuration section, by href: the text

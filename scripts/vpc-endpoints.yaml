@@ -54,13 +54,14 @@ Parameters:
   # ──────────────────────────────────────────────────────────
   # Per-endpoint creation flags
   #
-  # REQUIRED by the IDP application (14 endpoints):
+  # REQUIRED by the IDP application:
   #   execute-api (the private API Gateway REST API the Web UI calls — and, when
   #     WebUIHosting=APIGateway, the UI itself; this is what a private deployment
   #     is unreachable without),
   #   sqs, states, kms, logs,
   #   bedrock-runtime, ssm (Lambda→SSM Parameter Store calls),
   #   secretsmanager, lambda, events, athena,
+  #   cloudformation (the image bootstrap's preflight: stack status, ListImports),
   #   textract (OCR pattern — ocr/service.py calls Textract API),
   #   sts (BDA pattern — bda/bda_service.py and bda/blueprint_optimizer.py call STS for AssumeRole),
   #   monitoring (CloudWatch — workflow_tracker publishes metrics, dashboard_merger manages dashboards)
@@ -169,6 +170,12 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: Create the lambda Interface endpoint. Set to "false" if already exists.
 
+  CreateCloudFormationEndpoint:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create the cloudformation Interface endpoint (the image bootstrap's preflight reads the stack status and the importers of changing exports). Set to "false" if already exists.
+
   CreateEventsEndpoint:
     Type: String
     Default: "true"
@@ -225,6 +232,7 @@ Conditions:
   ShouldCreateSecretsManagerEndpoint: !Equals [ !Ref CreateSecretsManagerEndpoint, "true" ]
   ShouldCreateLambdaEndpoint: !Equals [ !Ref CreateLambdaEndpoint, "true" ]
   ShouldCreateEventsEndpoint: !Equals [ !Ref CreateEventsEndpoint, "true" ]
+  ShouldCreateCloudFormationEndpoint: !Equals [ !Ref CreateCloudFormationEndpoint, "true" ]
   ShouldCreateAthenaEndpoint: !Equals [ !Ref CreateAthenaEndpoint, "true" ]
   ShouldCreateTextractEndpoint: !Equals [ !Ref CreateTextractEndpoint, "true" ]
   ShouldCreateStsEndpoint: !Equals [ !Ref CreateStsEndpoint, "true" ]
@@ -574,6 +582,25 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${IDPStackName}-events"
+        - Key: IDPStack
+          Value: !Ref IDPStackName
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  CloudFormationVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateCloudFormationEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.cloudformation"
+      VpcEndpointType: Interface
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds:
+        - !Ref VpcEndpointSecurityGroup
+      PrivateDnsEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${IDPStackName}-cloudformation"
         - Key: IDPStack
           Value: !Ref IDPStackName
         - Key: Environment

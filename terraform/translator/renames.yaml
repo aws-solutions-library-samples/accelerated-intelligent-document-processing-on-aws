@@ -11,10 +11,33 @@
 #   renames:
 #     - from: PATTERNSTACK/OldBucketName
 #       to: PATTERNSTACK/NewBucketName
-#       since: 0.7.0
+#       since: "0.7.0"
 #       reason: renamed for consistency with the other buckets
 #
 # The translation fails if `to` names nothing in the templates, or if `from`
 # still exists. Entries stay after the release that needed them: a deployment
-# that skips releases is moved by every rename since its own.
+# that skips releases is moved by every rename since its own. Every entry needs
+# `since`, the release that made the rename, as a string (quote a value such as
+# "0.10", which YAML would otherwise read as the number 0.1); the translation
+# refuses an entry without one. The release replay
+# (terraform/tools/replay_releases.py) checks an entry against the releases
+# from `since` on.
+#
+# A custom resource whose old handler must not receive a Delete (a G2 rename)
+# takes `forget_old: true` instead of a move:
+#
+#   renames:
+#     - from: PATTERNSTACK/OldCustomResource
+#       to: PATTERNSTACK/OldCustomResourceG2
+#       since: "0.7.0"
+#       forget_old: true
+#       reason: the old release's Delete handler is destructive
+#
+# It writes no `moved` block, so the new resource receives a Create, and one
+# `removed { lifecycle { destroy = false } }` block for the old
+# aws_lambda_invocation, so Terraform forgets it without invoking the old
+# handler. `to` must be a custom resource. The old address is recorded in the
+# manifest's `forgottenAddresses` and written again by every later release, and
+# idp-cli refuses a plan that deletes it. OpenTofu needs 1.10 or later for the
+# block; idp-cli refuses an older one.
 renames: []

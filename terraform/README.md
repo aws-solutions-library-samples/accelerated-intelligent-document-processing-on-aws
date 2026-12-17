@@ -13,7 +13,7 @@ tier of the Terraform documentation; the user guide is
 | `translator/tests/` | unit tests and the offline per-template gate |
 | `translator/schemas/create_only.json` | the CloudFormation registry's create-only properties for each type the templates use, read from `cfn-lint` |
 | `translator/scripts/refresh_create_only.py` | regenerates that list |
-| `translator/renames.yaml` | logical-id and nested-stack renames, from which a release writes `moved` blocks |
+| `translator/renames.yaml` | logical-id and nested-stack renames, from which a release writes `moved` blocks, and `forget_old` renames of custom resources, from which it writes `removed` blocks |
 | `bridge/` | the Lambda function that runs CloudFormation custom-resource handlers for Terraform |
 | `tools/parity.py` | the release-time property comparison of a Terraform deployment with its CloudFormation twin (`make terraform-parity`), and its explained differences, `tools/parity_baseline.json` |
 | `tools/replay_releases.py` | replays the current translator over the templates of past release tags |
@@ -293,7 +293,11 @@ second writer owns part of its value. The translator computes
 (`protected_deletions` in `lib/idp_sdk/idp_sdk/_core/terraform_deploy.py`), unless
 given `--terraform-allow-replace-stateful` (the earlier name,
 `--terraform-allow-replace-retained`, still works). A deletion of an old address
-whose resource moved without a `moved` block is refused the same way.
+whose resource moved without a `moved` block is refused the same way. So is a
+deletion of any address in `forgottenAddresses`, whatever its type (see
+[`removed` blocks for `forget_old` renames](#removed-blocks-for-forget_old-renames)):
+an `aws_lambda_invocation` is in no stateful list, so without this a missing or
+bare `removed` block would send the old handler its Delete with nothing refused.
 
 ### Create-only properties fed by a custom resource
 
@@ -421,12 +425,117 @@ templates, add an entry to `renames.yaml` in the same pull request:
 renames:
   - from: PATTERNSTACK/OldBucket
     to: PATTERNSTACK/NewBucket
-    since: 0.7.0
+    since: "0.7.0"
     reason: why it was renamed
 ```
 
 The translation fails if `to` names nothing, or if `from` still exists. Leave
-entries in place after the release that needed them.
+entries in place after the release that needed them. Every entry needs `since`, as
+a string (quote a value such as `"0.10"`, which YAML reads as a number), or the
+translation fails: the release replay checks an entry only against the releases
+from `since` on (see [Replay over past releases](#replay-over-past-releases)).
+
+### `removed` blocks for `forget_old` renames
+
+A custom resource renamed because its old release's Delete handler is destructive
+(the `…G2` renames) must not be moved. Under a `moved` block the new resource
+inherits the old state and receives an Update, so its adopt-or-create Create never
+runs; without any block Terraform destroys the old resource, which sends the old
+handler the Delete. Such an entry carries `forget_old: true`:
+
+```yaml
+renames:
+  - from: PATTERNSTACK/OldCustomResource
+    to: PATTERNSTACK/OldCustomResourceG2
+    since: "0.7.0"
+    forget_old: true
+    reason: the old release's Delete handler is destructive
+```
+
+`moved.py` excludes it from every move (`_renamed`), and `plan_forgets` turns it
+into one address to forget, the old `aws_lambda_invocation`, derived from the
+identity (each nested stack is a `module.<snake id>`), so no previous manifest is
+needed. `to` must be a custom resource, and so must the previous release's
+`from` when the previous manifest has it; any other type fails the translation,
+because only an invocation is forgotten. The old `aws_lambda_permission` companion
+is not forgotten and is destroyed. That removes the bridge's permission statement
+for the old resource; a Lambda permission belongs to the function, so the bridge
+keeps any other statement on the same handler. Each address becomes
+
+```hcl
+removed {
+  from = aws_lambda_invocation.old_custom_resource
+
+  lifecycle {
+    destroy = false
+  }
+}
+```
+
+in the `removed.tf` of the module that holds it after this release's `moved`
+blocks, with a module-relative address, or in the root with the full address when
+the current tree no longer calls that module. Terraform applies a module call's
+move before it matches a `removed` block, so a resource under a nested stack that
+was renamed (in the forgetting release or any later one) is forgotten at the
+address the move gives it; a block at the old module path would name nothing, and
+the resource would be destroyed. The recorded address is the moved one. A `removed` block takes no instance key; one in a module called with
+`count`, or naming a counted resource, applies to every instance.
+
+The `lifecycle` sub-block is what makes this safe, and it is not optional. Without
+it Terraform 1.7.5 and 1.17.1 read `removed` as `destroy = true` and sent the old
+Delete for every renamed resource, with no warning, while OpenTofu read the same
+block as a forget. `removed_tf` is the only writer and has no bare form, and the
+translator checks the tree it wrote (`tree_removed_errors`) and fails the
+translation on any `removed` block without `lifecycle { destroy = false }`,
+whoever wrote it. OpenTofu before 1.10.0 refuses the sub-block at `init`
+(`Blocks of type "lifecycle" are not expected here`), so the gate's OpenTofu floor
+is 1.10 and `idp-cli` refuses an older OpenTofu before `init`
+(`OPENTOFU_MIN_VERSION`); `required_version` cannot express that, because
+Terraform 1.7 reads the same constraint.
+
+The manifest (format 5) records `forgottenAddresses`, and every later release
+writes the blocks again from the previous manifest, as it carries `moves`, so a
+deployment that skips the renaming release is still covered. A deployment that
+skipped an earlier ordinary move of the same resource still holds it at that
+move's source, and the move itself is dropped once its destination is gone, so
+every address the previous manifest's `moves` chain to a forgotten one is
+forgotten too, with both ends of each recorded move mapped through the module
+moves first, so a resource renamed inside a nested stack that is renamed later is
+still found. The old address is read from the previous manifest when it records
+the resource.
+
+One case is not covered. A release that only renames a nested stack, between a
+release that renamed a resource inside it with an ordinary move and the release
+that forgets that resource, drops the inner move from the manifest (`carry_history`
+drops a move whose destination is not live, and that destination still names the
+stack's old path), so a deployment that skips both releases holds the resource at
+an address nothing names, and destroys it. Until `carry_history` follows module
+moves, give such a resource a second `forget_old` entry from its original
+identity (for example `from: PATTERNSTACK/Original`, `to:` the same `…G2`
+resource), which forgets that address through the stack's move. A block naming an
+address absent from state is a no-op (a fresh install, a second apply, or a
+resource whose condition was false). A carried address the tree declares again is
+dropped with a warning, because Terraform refuses a `removed` block for a resource
+the configuration has, and an address that is, after the module moves, exactly
+an end of a `moved` block fails the translation.
+
+`tests/test_forget_old.py` translates a toy tree (a root custom resource, a
+conditional one, and one in a conditional nested stack) with the real translator,
+builds an appliable configuration from its permission and invocation blocks and
+its `removed.tf` files, and applies it with every pinned Terraform and OpenTofu
+release against a loopback stand-in for the Lambda Invoke API, offline. On each
+binary it asserts that the upgrade plans the old invocations as `forget`, that no
+Invoke during the apply, a second apply or the destroy carries an old logical id
+(the bridge sends a handler a Delete only for an invocation carrying that
+handler's logical id), and that the `…G2` resources receive `create`. It also
+covers a release that skips the renaming one, a fresh install and a condition
+that was false, a nested stack renamed in the forgetting release or in a later
+one, and a deployment that skipped an ordinary rename of the resource before the
+release that forgets it. The control applies the same upgrade without the `removed.tf`
+files and asserts that the stand-in does see the old Deletes and that the plan
+guard refuses that plan. What it does not run is the real bridge and handlers, so
+the last step to "no handler Delete" is read from `bridge/index.py`, and it does
+not apply the full generated module. It runs in `make terraform-binary-tests`.
 
 ## Completeness
 
@@ -867,7 +976,7 @@ same principal's credentials. Nested templates have no logging
 bucket of their own, so the root passes both down to every module through two
 variables the translator adds (`cfn_bridge_kms_key_arn` and
 `cfn_bridge_access_log_bucket`). At the root the stack's key waits on
-`IsStacknameLengthOK`, a custom resource the bridge runs, which would be a cycle; the
+`ImageBootstrapPreflight`, a custom resource the bridge runs, which would be a cycle; the
 translator leaves that one `DependsOn` out of the key, because the root module's
 `stack_name` validation refuses the same names at plan, before anything is created,
 and says so in the translation report. A key that waits on any other custom resource
@@ -893,7 +1002,12 @@ reason on the CloudFormation side, which the entry cites.
 
 `tools/replay_releases.py` extracts each release tag's templates with
 `git archive`, following the nested `TemplateURL`s, and translates them with the
-current translator `--offline --survey`. Measured on 2026-11-07, translator at this
+current translator `--offline --survey`. Each release gets only the entries of
+`renames.yaml` whose `since` is that release or an earlier one: the translator
+checks every entry it is given against the template, and an older release still
+has the `from` side and lacks the `to` side, so the whole table would fail every
+release before a rename. The translator refuses an entry with no `since`.
+Measured on 2026-11-07, translator at this
 branch:
 
 | Release | Types | New AWS types | New properties on hand-mapped types | Unmapped types | Failures |

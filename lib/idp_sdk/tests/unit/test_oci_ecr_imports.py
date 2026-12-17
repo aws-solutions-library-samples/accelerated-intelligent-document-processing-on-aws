@@ -73,3 +73,10 @@ def test_the_file_loads_standalone_under_another_name():
     spec.loader.exec_module(probe)
     assert probe.Copier.__module__ == "bootstrap_copy_probe"
     assert not [n for n in vars(probe) if n in ("idp_sdk", "idp_common")]
+
+
+def test_every_permitted_third_party_module_is_imported():
+    """A permitted module the code no longer imports would be a vacuous allowance."""
+    tree = ast.parse(SOURCE.read_text(), filename=str(SOURCE))
+    used = {name.split(".", 1)[0] for _node, name in _imports(tree)}
+    assert ALLOWED_THIRD_PARTY <= used, sorted(ALLOWED_THIRD_PARTY - used)
