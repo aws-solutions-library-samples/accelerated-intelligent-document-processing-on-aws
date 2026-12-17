@@ -342,6 +342,20 @@ describe('Details | Source', () => {
   });
 });
 
+describe('Chat with Document', () => {
+  it('shows the chat panel while the profile leaves chat on', () => {
+    state.config = { mergedConfig: { chat: { enabled: true } }, loading: false };
+    renderPanel();
+    expect(document.querySelector('[data-testid="chat-panel"]')).not.toBeNull();
+  });
+
+  it('shows no chat panel when the profile turns chat off', () => {
+    state.config = { mergedConfig: { chat: { enabled: false } }, loading: false };
+    renderPanel();
+    expect(document.querySelector('[data-testid="chat-panel"]')).toBeNull();
+  });
+});
+
 describe('Refresh', () => {
   it('re-reads the document, loading meanwhile', async () => {
     let finish: () => void = () => undefined;

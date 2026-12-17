@@ -115,3 +115,99 @@ class TestCheck:
             check_requested_chat_model(
                 retired, offered=lambda: [retired], configured=lambda: ""
             )
+
+
+class TestChatEnabled:
+    @pytest.mark.parametrize(
+        "config",
+        [
+            None,
+            {},
+            {"chat": {}},
+            {"chat": {"enabled": True}},
+            {"chat": {"enabled": None}},
+        ],
+    )
+    def test_chat_is_on_unless_the_profile_turns_it_off(self, config):
+        assert chat_models.chat_enabled(config) is True
+
+    @pytest.mark.parametrize("value", [False, "false", "FALSE", " off ", "no", "0", 0])
+    def test_a_false_value_turns_chat_off(self, value):
+        assert chat_models.chat_enabled({"chat": {"enabled": value}}) is False
+
+    @pytest.mark.parametrize("value", ["true", "yes", "1", 1])
+    def test_a_true_value_keeps_chat_on(self, value):
+        assert chat_models.chat_enabled({"chat": {"enabled": value}}) is True
+
+
+HOOK = "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-chat"
+
+
+class TestChatLambdaHookArn:
+    def test_a_bedrock_model_names_no_hook(self):
+        config = {
+            "chat": {"model": "us.amazon.nova-pro-v1:0", "model_lambda_hook_arn": HOOK}
+        }
+        assert chat_models.chat_lambda_hook_arn(config) is None
+
+    def test_the_hook_model_names_the_chat_sections_function(self):
+        config = {"chat": {"model": "LambdaHook", "model_lambda_hook_arn": HOOK}}
+        assert chat_models.chat_lambda_hook_arn(config) == HOOK
+
+    def test_the_hook_model_with_no_function_is_an_empty_string(self):
+        for arn in (None, "", "  "):
+            config = {"chat": {"model": "LambdaHook", "model_lambda_hook_arn": arn}}
+            assert chat_models.chat_lambda_hook_arn(config) == ""
+
+    def test_a_profile_before_the_chat_section_reads_summarizations_hook(self):
+        config = {
+            "chat": {"model_lambda_hook_arn": "ignored"},
+            "summarization": {"model": "LambdaHook", "model_lambda_hook_arn": HOOK},
+        }
+        assert chat_models.chat_lambda_hook_arn(config) == HOOK
+
+    def test_the_chat_model_wins_over_a_summarization_hook(self):
+        config = {
+            "chat": {"model": "us.amazon.nova-pro-v1:0"},
+            "summarization": {"model": "LambdaHook", "model_lambda_hook_arn": HOOK},
+        }
+        assert chat_models.chat_lambda_hook_arn(config) is None
+
+    def test_no_configuration_names_no_hook(self):
+        assert chat_models.chat_lambda_hook_arn(None) is None
+        assert chat_models.chat_lambda_hook_arn({}) is None
+
+
+class TestInvokeChatLambdaHook:
+    def test_the_turn_is_one_hook_request_with_the_chat_context(self):
+        client = MagicMock()
+        client.extract_text_from_response.return_value = "reply"
+
+        text = chat_models.invoke_chat_lambda_hook(
+            lambda_arn=HOOK,
+            system_prompt="sys",
+            user_text="doc text and question",
+            temperature=0.2,
+            top_p=0.3,
+            top_k=7.0,
+            max_tokens=None,
+            client=client,
+        )
+
+        assert text == "reply"
+        client.invoke_model.assert_called_once_with(
+            model_id="LambdaHook",
+            system_prompt="sys",
+            content=[{"text": "doc text and question"}],
+            temperature=0.2,
+            top_k=7.0,
+            top_p=0.3,
+            max_tokens=None,
+            context=chat_models.CHAT_HOOK_CONTEXT,
+            model_lambda_hook_arn=HOOK,
+        )
+
+    def test_the_hook_model_value_is_the_shared_clients(self):
+        from idp_common.bedrock.client import LAMBDA_HOOK_MODEL_ID
+
+        assert chat_models.LAMBDA_HOOK_MODEL == LAMBDA_HOOK_MODEL_ID

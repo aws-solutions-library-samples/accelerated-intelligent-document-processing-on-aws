@@ -321,12 +321,11 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "Each member is a model setting whose call cannot reach a LambdaHook today, and each entry carries its own reason beside it in the module: a Chat with Document processor that does not read its hook field (#2608), an embedding call the hook protocol has no operation for (#2609), a Strands agent with tools the protocol cannot carry (#2610), or an external Lambda-backed model that is not a Bedrock call at all. Whether a given call path honours a hook is read from the code that makes the call, so it is JUDGEMENT; the list is also product data, read by the hook guide's tables and by hook-only profiles (#2611), not only a gate input. A member leaves the list in the change that gives it a hook path, and the guide's table must move with it, which the same test checks.",
+      "reason": "Each member is a model setting whose call cannot reach a LambdaHook today, and each entry carries its own reason beside it in the module: an embedding call the hook protocol has no operation for (#2609), a Strands agent with tools the protocol cannot carry (#2610), or an external Lambda-backed model that is not a Bedrock call at all. Whether a given call path honours a hook is read from the code that makes the call, so it is JUDGEMENT; the list is also product data, read by the hook guide's tables and by hook-only profiles (#2611), not only a gate input. A member leaves the list in the change that gives it a hook path, and the guide's table must move with it, which the same test checks.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
       "issues": [
         2603,
-        2608,
         2609,
         2610
       ]

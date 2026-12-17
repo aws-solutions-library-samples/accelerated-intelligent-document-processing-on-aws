@@ -866,6 +866,24 @@ Chat has its own dedicated configuration section (**Processing Settings tab → 
 
 The Chat panel includes a **Model** selector that defaults to the `chat.model` in the current configuration of the profile that processed the document (its current revision, which may be newer than the one the document ran under). You can override the model for the current chat session via the dropdown. The list of selectable models comes from the `chat.model` enum in the configuration schema. The server accepts only those models and the profile's own chat model, and refuses any other model a request names (see [Document chat runs on an offered model](rbac.md#document-chat-runs-on-an-offered-model)).
 
+When the profile's `chat.model` is `LambdaHook`, every turn goes to the Lambda
+function named in `chat.model_lambda_hook_arn` (see
+[Lambda Hook Inference](lambda-hook-inference.md)). The panel then shows no model
+selector, the server ignores any model a request names, and the answer appears in
+one piece when the function returns rather than streaming in. `LambdaHook` is not
+offered in the selector for a profile on a Bedrock model, and a request naming it
+there is refused.
+
+### Turning chat off
+
+Set `chat.enabled` to `false` in a configuration profile to turn Chat with Document
+off for the documents that profile processed. The Document Detail screen then shows
+no chat panel, and a chat request that reaches the server anyway is refused with
+the message "Chat with Document is turned off in this document's configuration
+profile." Both read the profile's current configuration, as the model selector
+does. If the profile cannot be read, a chat turn is refused rather than answered
+with the default settings.
+
 > **OpenAI GPT-5.x in chat:** `openai.gpt-5.4`, `openai.gpt-5.5`, and GPT-5.6 (`openai.gpt-5.6-sol` / `-terra` / `-luna`) are supported for Chat-with-Document and **stream** token-by-token like other models. They run on the `bedrock-mantle` Responses API (US regions only) and are tuned via `chat.reasoning_effort` rather than temperature/top_p. They are hidden from the model selector in EU-region deployments. Note: chat sends the document as **text** (extracted full text), so the PDF-document-block limitation that excludes GPT-5.x from Discovery does not apply here. See [OpenAI GPT-5.x Models](./openai-models.md).
 
 > **xAI Grok in chat:** `us.xai.grok-4.6` and `global.xai.grok-4.6` are supported for Chat-with-Document. They run on the standard Converse API and are tuned via `chat.reasoning_effort` (`none`/`low`/`medium`/`high`/`xhigh`) rather than temperature/top_p, which Grok rejects. In EU-region deployments only the `global.` ID appears in the selector — there is no `eu.` Grok profile. A large-context model is recommended for chat; Grok's 500K window is ample, though not the largest offered (the `:1m` Claude variants and GPT-6 Astra's 1.05M window are bigger). See [xAI Grok Models](./grok-models.md).

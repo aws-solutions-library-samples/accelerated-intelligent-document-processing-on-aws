@@ -1712,6 +1712,12 @@ model, is refused with a 400 before the turn starts; the chat processor applies 
 same check before it calls Bedrock (`idp_common.chat_models`). An empty `modelId`
 uses the profile's model.
 
+When the profile's chat model is `LambdaHook`, the processor ignores `modelId` and
+sends the turn to the profile's hook, so a request cannot route a turn around the
+hook to a Bedrock model; a value the schema does not offer is still refused with a
+400 by the two entry points. `LambdaHook` itself names no Bedrock model, so a
+request naming it for a profile on a Bedrock model is refused by the processor.
+
 ### Layer 3: UI Adaptation (UX Convenience)
 
 The UI adapts based on the user's role and scope:
