@@ -106,7 +106,7 @@ Parameters:
   PreviousIDPPattern:
     Type: String
     Default: ''
-    Description: Previous IDPPattern from SSM (used to detect Pattern-1 → Unified upgrades)
+    Description: Previous IDPPattern from SSM (used to detect Pattern-1 -> Unified upgrades)
 
   UpdateConfigurationFunctionArn:
     Type: String
@@ -128,7 +128,7 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^$|^arn:(aws|aws-cn|aws-us-gov|aws-iso|aws-iso-b):iam::[0-9]{12}:role/[\\w+=,.@\\-/]+$"
-    ConstraintDescription: "Must be empty or a valid IAM role ARN. The ARN must NOT contain spaces — pass ExternalId via the separate BedrockHubRoleExternalId parameter."
+    ConstraintDescription: "Must be empty or a valid IAM role ARN. The ARN must NOT contain spaces - pass ExternalId via the separate BedrockHubRoleExternalId parameter."
     Description: >
       (Optional) ARN of an IAM role in a centralized hub account to assume for all
       Bedrock invocations. When set, processing Lambdas use sts:AssumeRole and route
@@ -278,7 +278,7 @@ Parameters:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Set to "true" when ApiGatewayVisibility=PRIVATE — puts processing Lambdas in VPC
+    Description: Set to "true" when ApiGatewayVisibility=PRIVATE - puts processing Lambdas in VPC
 
   LambdaSubnetIds:
     Type: CommaDelimitedList
@@ -322,16 +322,16 @@ Conditions:
   # Active, PassThrough]` rather than a literal, so setting the parameter to
   # "false" actually turns Lambda tracing off; a hardcoded `Active` cannot be
   # turned off at all, which is what the parameter's description promises.
-  # PassThrough — not an absent property — is written on the false branch: the
+  # PassThrough - not an absent property - is written on the false branch: the
   # two resolve identically, and naming it says the choice was made. Neither
   # branch changes a function's IAM: SAM attaches its X-Ray managed policy to a
   # role it GENERATES whenever Tracing is declared in any form, because it
-  # cannot evaluate the Fn::If. Which policy that is depends on the partition —
+  # cannot evaluate the Fn::If. Which policy that is depends on the partition -
   # AWSXrayWriteOnlyAccess in `aws`, AWSXRayDaemonWriteAccess in aws-cn and
-  # aws-us-gov (SAM's get_xray_managed_policy_name) — and both grant
+  # aws-us-gov (SAM's get_xray_managed_policy_name) - and both grant
   # xray:PutTraceSegments, so the behaviour is the same either way.
   # A function with an explicit `Role:` gets nothing from SAM and must carry the
-  # X-Ray grant itself — checked by scripts/tests/test_xray_tracing.py, along
+  # X-Ray grant itself - checked by scripts/tests/test_xray_tracing.py, along
   # with the rest of this.
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
   DeployInVPC: !Not [!Equals [!Ref VpcId, ""]]
@@ -361,10 +361,10 @@ Conditions:
   # That shape is only accepted in the commercial partition: GovCloud rejects it
   # with `ValidationException: Sync project does not support video/audio/document
   # modality in Standard Output Configuration` (BDA itself exists in
-  # us-gov-west-1 — it is this one project shape that is unsupported), and BDA
+  # us-gov-west-1 - it is this one project shape that is unsupported), and BDA
   # is absent from aws-cn entirely. Creating it there fails the nested stack and
   # rolls back the whole deployment even when `ocr.backend` is `textract`, so
-  # skip the project outside `aws` and let BDA_OCR_PROJECT_ARN be empty — the
+  # skip the project outside `aws` and let BDA_OCR_PROJECT_ARN be empty - the
   # `bda` OCR backend then errors clearly if it is actually selected, which is
   # the graceful degradation the OCR service already implements.
   # EnableBDAOCRProject turns it off where Bedrock Data Automation is denied or
@@ -449,7 +449,7 @@ Resources:
             description: >-
               What to do with Amazon GuardDuty Malware Protection verdicts on
               uploaded documents. Scanning itself is turned on by the
-              MalwareScanning stack parameter, not here — these settings only
+              MalwareScanning stack parameter, not here - these settings only
               decide how a verdict is acted on, so they have no effect on a stack
               deployed with MalwareScanning=DISABLED. A document GuardDuty reports
               as infected is always refused; that is not configurable.
@@ -457,7 +457,7 @@ Resources:
               on_unscannable:
                 type: string
                 enum: ["block", "allow"]
-                enumLabels: { "block": "Block — stop the document (default)", "allow": "Allow — also needs the stack parameter" }
+                enumLabels: { "block": "Block - stop the document (default)", "allow": "Allow - also needs the stack parameter" }
                 default: block
                 title: When a document cannot be scanned
                 description: >-
@@ -465,7 +465,7 @@ Resources:
                   object over its size/archive quotas, an SSE-C encrypted object,
                   or an internal scan error. `block` (default) stops the document
                   with status MALWARE_SCAN_FAILED. `allow` processes it anyway,
-                  with a CloudWatch metric and an alert — and takes effect ONLY if
+                  with a CloudWatch metric and an alert - and takes effect ONLY if
                   the AllowUnscannableDocuments stack parameter is also true, so
                   this setting cannot by itself admit a file nobody has scanned.
                 order: 0
@@ -512,7 +512,7 @@ Resources:
                 description: >-
                   Behavior when the hook errors. `fail` STOPS the execution in a
                   terminal state and never falls through to processing the
-                  un-preprocessed original — use it whenever the hook must gate
+                  un-preprocessed original - use it whenever the hook must gate
                   processing (e.g. PII redaction).
                 order: 2
               args:
@@ -520,7 +520,7 @@ Resources:
                 sectionLabel: Hook arguments
                 description: >-
                   Key/value arguments passed to the hook (as strings). The hook
-                  reads its own configuration from these — keeping the step
+                  reads its own configuration from these - keeping the step
                   generic (e.g. PII Anonymization reads mode/model/redaction here).
                 listLabel: Arguments
                 itemLabel: Argument
@@ -596,10 +596,10 @@ Resources:
                 type: string
                 title: OCR backend
                 description: >-
-                  OCR engine. 'textract' (default): AWS Textract — cheapest for
+                  OCR engine. 'textract' (default): AWS Textract - cheapest for
                   plain text ($1.50/1K pages raw) and best when you need only raw
                   text or already tune specific Textract features (Tables
-                  $15/1K, Forms $50/1K). 'bda': Amazon Bedrock Data Automation —
+                  $15/1K, Forms $50/1K). 'bda': Amazon Bedrock Data Automation -
                   flat $10/1K pages returning markdown with tables and layout
                   plus word-level confidence/bounding boxes in one call; choose
                   it for table-aware OCR (enables the extraction table tool) and
@@ -609,7 +609,7 @@ Resources:
                   with tables and layout), $8.50/1K pages, available in fewer
                   Regions. 'bedrock': LLM-based OCR. 'none': image-only, no OCR.
                 enum: ["textract", "bedrock", "bda", "textract-insights", "none"]
-                enumLabels: { "textract": "Amazon Textract (default)", "bedrock": "Bedrock LLM", "bda": "Bedrock Data Automation", "textract-insights": "Amazon Textract Insights", "none": "None — images only" }
+                enumLabels: { "textract": "Amazon Textract (default)", "bedrock": "Bedrock LLM", "bda": "Bedrock Data Automation", "textract-insights": "Amazon Textract Insights", "none": "None - images only" }
                 default: "textract"
                 order: 1
               model_id:
@@ -717,7 +717,7 @@ Resources:
                 title: Reasoning effort
                 enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                 default: "medium"
-                description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                 order: 4
                 dependsOn: { field: "model_id", reasoningCapable: true }
               max_tokens:
@@ -887,7 +887,7 @@ Resources:
                     onError:
                       type: string
                       enum: ["continue", "fail", "skip-remaining"]
-                      enumLabels: { "continue": "Continue — log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
+                      enumLabels: { "continue": "Continue - log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
                       default: continue
                       description: Behavior when this hook errors
                       order: 3
@@ -1228,7 +1228,7 @@ Resources:
             # setting below sits inside the call that uses it, so a block the selected
             # strategy does not run is not shown. docs/classification.md has the detail.
             #
-            # ⚠️ Do NOT restore the old claim that classification "is skipped when only a
+            # Warning: Do NOT restore the old claim that classification "is skipped when only a
             # single class is defined, or when a document name matches a RegEx rule".
             # Under the default `sectionSplitting: llm_determined` a multi-page document is still classified,
             # because knowing WHAT a packet contains says nothing about WHERE each section
@@ -1239,7 +1239,7 @@ Resources:
               strategy:
                 type: string
                 title: Strategy
-                description: "'Split and classify together' (stored as strategy: combined, the default): one call returns both the section boundaries and the classes — best for single-page documents and short packets. 'Split first, then classify each section' (stored as strategy: split_then_classify): a splitting call first finds the boundaries with no class list in the prompt, then one classification call is made per section — cheaper on long documents with few sections, lets each call use its own model, and tells a wrong boundary apart from a wrong class. The labels are what this form shows; the JSON and YAML views and an uploaded file use the stored values. [Choosing a strategy](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#choosing-granularity-modality-and-strategy) · [How split then classify works](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#the-split-then-classify-strategy)"
+                description: "'Split and classify together' (stored as strategy: combined, the default): one call returns both the section boundaries and the classes - best for single-page documents and short packets. 'Split first, then classify each section' (stored as strategy: split_then_classify): a splitting call first finds the boundaries with no class list in the prompt, then one classification call is made per section - cheaper on long documents with few sections, lets each call use its own model, and tells a wrong boundary apart from a wrong class. The labels are what this form shows; the JSON and YAML views and an uploaded file use the stored values. [Choosing a strategy](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#choosing-granularity-modality-and-strategy) | [How split then classify works](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#the-split-then-classify-strategy)"
                 enum: ["combined", "split_then_classify"]
                 enumLabels: { combined: "Split and classify together (one call)", split_then_classify: "Split first, then classify each section" }
                 default: "combined"
@@ -1247,7 +1247,7 @@ Resources:
               fallback_class:
                 type: string
                 title: Fallback class
-                description: "The class assigned when a class cannot be decided — for example once validation retries run out. One of your classes, or the built-in 'unclassified'. It carries no confidence score, because it is not a prediction. Extraction reads it too. [Pages classification could not classify](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#pages-classification-could-not-classify)"
+                description: "The class assigned when a class cannot be decided - for example once validation retries run out. One of your classes, or the built-in 'unclassified'. It carries no confidence score, because it is not a prediction. Extraction reads it too. [Pages classification could not classify](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#pages-classification-could-not-classify)"
                 default: "unclassified"
                 order: 0.5
               combined:
@@ -1263,7 +1263,7 @@ Resources:
                     title: Granularity
                     description: "How many calls are made. Page gives each page its own verdict and confidence score. Packet pays the class list and examples once instead of per page, and lets the model see the whole packet when placing boundaries. Image tokens are the same either way. [Page versus packet](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#page-versus-packet-granularity-opposite-failure-modes)"
                     enum: ["page", "packet"]
-                    enumLabels: { "page": "Page — one call per page, in parallel (default)", "packet": "Packet — one call for the whole document" }
+                    enumLabels: { "page": "Page - one call per page, in parallel (default)", "packet": "Packet - one call for the whole document" }
                     default: "page"
                     order: 0
                   page:
@@ -1277,7 +1277,7 @@ Resources:
                       contextPagesCount:
                         type: integer
                         title: Context pages
-                        description: "Also send k pages either side of the page being read, so an ambiguous page can be judged against its neighbours. ⚠️ Each call then carries up to 2k+1 pages — 3x at k=1, 5x at k=2, in both text and image tokens. [What each setting costs](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#what-each-setting-costs)"
+                        description: "Also send k pages either side of the page being read, so an ambiguous page can be judged against its neighbours. Warning: Each call then carries up to 2k+1 pages - 3x at k=1, 5x at k=2, in both text and image tokens. [What each setting costs](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#what-each-setting-costs)"
                         minimum: 0
                         maximum: 5
                         default: 0
@@ -1459,7 +1459,7 @@ Resources:
                           images:
                             type: string
                             title: Send page images
-                            description: "Sends each page's image — usually the largest input cost per page, so turning it off is the main cost lever. Infer (stored as an empty value) sends it when this call's task prompt contains {DOCUMENT_IMAGE}."
+                            description: "Sends each page's image - usually the largest input cost per page, so turning it off is the main cost lever. Infer (stored as an empty value) sends it when this call's task prompt contains {DOCUMENT_IMAGE}."
                             enum: ["", "true", "false"]
                             enumLabels: { "": "Infer from the task prompt (default)", "true": "Yes", "false": "No" }
                             default: ""
@@ -1525,7 +1525,7 @@ Resources:
                             title: Reasoning effort
                             enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                             default: "medium"
-                            description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                            description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                             order: 5
                             dependsOn: { field: "model", reasoningCapable: true }
                       validation:
@@ -1556,21 +1556,21 @@ Resources:
                         sectionLabel: Class confidence
                         collapsible: true
                         defaultExpanded: false
-                        description: "How much confidence the classifier reports in the class it chose — not in the extracted fields, which is Extraction > Confidence. One score per page at page granularity, one per section at packet. Costs output tokens on every call."
+                        description: "How much confidence the classifier reports in the class it chose - not in the extracted fields, which is Extraction > Confidence. One score per page at page granularity, one per section at packet. Costs output tokens on every call."
                         order: 5
                         properties:
                           mode:
                             type: string
                             title: Class confidence mode
-                            description: "Top-K (`topk`) asks for ranked candidates with probabilities ('80% W-2, 15% 1099'): better calibrated than one self-reported number, and it shows what else the page could have been. Verbalized (`verbalized`) is the cheapest and the most overconfident; Off (`off`) asks for nothing. How useful the score is depends strongly on the model — measure it on your own documents before routing work on it."
+                            description: "Top-K (`topk`) asks for ranked candidates with probabilities ('80% W-2, 15% 1099'): better calibrated than one self-reported number, and it shows what else the page could have been. Verbalized (`verbalized`) is the cheapest and the most overconfident; Off (`off`) asks for nothing. How useful the score is depends strongly on the model - measure it on your own documents before routing work on it."
                             enum: ["topk", "verbalized", "off"]
-                            enumLabels: { "topk": "Top-K — ranked candidate classes (default)", "verbalized": "Verbalized — one 0–1 score", "off": "Off — no score" }
+                            enumLabels: { "topk": "Top-K - ranked candidate classes (default)", "verbalized": "Verbalized - one 0-1 score", "off": "Off - no score" }
                             default: "topk"
                             order: 0
                           top_k_candidates:
                             type: integer
                             title: Candidates to request
-                            description: "How many ranked candidate classes to ask for in 'topk' mode. Automatically reduced to the number of classes you have defined. At least 2 — the calibration benefit comes from the model having to rank alternatives."
+                            description: "How many ranked candidate classes to ask for in 'topk' mode. Automatically reduced to the number of classes you have defined. At least 2 - the calibration benefit comes from the model having to rank alternatives."
                             minimum: 2
                             maximum: 10
                             default: 3
@@ -1610,7 +1610,7 @@ Resources:
                 type: object
                 sectionLabel: Split first, then classify each section
                 collapsible: false
-                description: "Splitting finds where each section starts and ends, with no class list in the prompt; section classification then gives each section one class. When Advanced — known document shape declares the shape, splitting makes no calls. [How split then classify works](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#the-split-then-classify-strategy)"
+                description: "Splitting finds where each section starts and ends, with no class list in the prompt; section classification then gives each section one class. When Advanced - known document shape declares the shape, splitting makes no calls. [How split then classify works](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#the-split-then-classify-strategy)"
                 order: 2
                 showWhen: [{ field: "strategy", value: "split_then_classify" }]
                 properties:
@@ -1619,7 +1619,7 @@ Resources:
                     sectionLabel: Splitting
                     collapsible: true
                     defaultExpanded: true
-                    description: "Finds where each section starts and ends. Returns page ranges only — no class — so its calls carry no class list, descriptions or examples."
+                    description: "Finds where each section starts and ends. Returns page ranges only - no class - so its calls carry no class list, descriptions or examples."
                     order: 0
                     properties:
                       method:
@@ -1643,7 +1643,7 @@ Resources:
                             title: Granularity
                             description: "How many splitting calls are made. Page decides for each page whether it starts a new section. Packet returns page ranges, with the whole packet in view when placing boundaries. [Page versus packet](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#page-versus-packet-granularity-opposite-failure-modes)"
                             enum: ["page", "packet"]
-                            enumLabels: { "page": "Page — one call per page, in parallel (default)", "packet": "Packet — one call for the whole document" }
+                            enumLabels: { "page": "Page - one call per page, in parallel (default)", "packet": "Packet - one call for the whole document" }
                             default: "page"
                             order: 0
                           boundary_hints:
@@ -1651,7 +1651,7 @@ Resources:
                             title: Boundary hints
                             description: "Whether the splitting calls are told the class names. None (`none`) is the saving; Class names (`class_names`) are worth it when a section's first page is titled like one of your classes."
                             enum: ["none", "class_names"]
-                            enumLabels: { "none": "None — no class vocabulary (default)", "class_names": "Class names — names only, as a hint" }
+                            enumLabels: { "none": "None - no class vocabulary (default)", "class_names": "Class names - names only, as a hint" }
                             default: "none"
                             order: 0.5
                           page:
@@ -1665,7 +1665,7 @@ Resources:
                               contextPagesCount:
                                 type: integer
                                 title: Context pages
-                                description: "Also send k pages either side of the page being read, so an ambiguous page can be judged against its neighbours. ⚠️ Each call then carries up to 2k+1 pages — 3x at k=1, 5x at k=2, in both text and image tokens. [What each setting costs](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#what-each-setting-costs)"
+                                description: "Also send k pages either side of the page being read, so an ambiguous page can be judged against its neighbours. Warning: Each call then carries up to 2k+1 pages - 3x at k=1, 5x at k=2, in both text and image tokens. [What each setting costs](https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/classification/#what-each-setting-costs)"
                                 minimum: 0
                                 maximum: 5
                                 default: 0
@@ -1680,7 +1680,7 @@ Resources:
                                 type: string
                                 title: Task prompt (page)
                                 format: textarea
-                                description: "Asks only whether this page starts a new section; must return a `document_boundary` of start or continue. Placeholders: {BOUNDARY_HINTS}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Not the class list or examples — those are the prefix this stage exists to drop, and they render empty here. [Default prompt](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/prompts/classification/split_then_classify.splitting.llm.page.task_prompt.txt) (`split_then_classify.splitting.llm.page.task_prompt`)"
+                                description: "Asks only whether this page starts a new section; must return a `document_boundary` of start or continue. Placeholders: {BOUNDARY_HINTS}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Not the class list or examples - those are the prefix this stage exists to drop, and they render empty here. [Default prompt](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/prompts/classification/split_then_classify.splitting.llm.page.task_prompt.txt) (`split_then_classify.splitting.llm.page.task_prompt`)"
                                 order: 2
                           packet:
                             type: object
@@ -1716,7 +1716,7 @@ Resources:
                                 type: string
                                 title: Task prompt (packet)
                                 format: textarea
-                                description: "Asks for a `segments` array of ordinal_start_page and ordinal_end_page — ranges only, no type. Placeholders: {BOUNDARY_HINTS}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Page numbers count from the first page the call is shown. [Default prompt](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/prompts/classification/split_then_classify.splitting.llm.packet.task_prompt.txt) (`split_then_classify.splitting.llm.packet.task_prompt`)"
+                                description: "Asks for a `segments` array of ordinal_start_page and ordinal_end_page - ranges only, no type. Placeholders: {BOUNDARY_HINTS}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Page numbers count from the first page the call is shown. [Default prompt](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/prompts/classification/split_then_classify.splitting.llm.packet.task_prompt.txt) (`split_then_classify.splitting.llm.packet.task_prompt`)"
                                 order: 3
                           model:
                             type: string
@@ -1840,7 +1840,7 @@ Resources:
                               images:
                                 type: string
                                 title: Send page images
-                                description: "Sends each page's image — usually the largest input cost per page, so turning it off is the main cost lever. Infer (stored as an empty value) sends it when this call's task prompt contains {DOCUMENT_IMAGE}."
+                                description: "Sends each page's image - usually the largest input cost per page, so turning it off is the main cost lever. Infer (stored as an empty value) sends it when this call's task prompt contains {DOCUMENT_IMAGE}."
                                 enum: ["", "true", "false"]
                                 enumLabels: { "": "Infer from the task prompt (default)", "true": "Yes", "false": "No" }
                                 default: ""
@@ -1906,7 +1906,7 @@ Resources:
                                 title: Reasoning effort
                                 enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                                 default: "medium"
-                                description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                                description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                                 order: 5
                                 dependsOn: { field: "model", reasoningCapable: true }
                   section_classification:
@@ -1928,7 +1928,7 @@ Resources:
                       pages:
                         type: string
                         title: Pages per section
-                        description: "Which pages are sent to classify a section. 'First page': its first page only. 'First k pages' (default): its opening pages, where a section's identity almost always is. 'All pages': every page — most accurate on an ambiguous section, but a long section then costs what page-level classification would."
+                        description: "Which pages are sent to classify a section. 'First page': its first page only. 'First k pages' (default): its opening pages, where a section's identity almost always is. 'All pages': every page - most accurate on an ambiguous section, but a long section then costs what page-level classification would."
                         enum: ["first", "first_k", "all"]
                         enumLabels: { first: "First page", first_k: "First k pages (default)", all: "All pages" }
                         default: "first_k"
@@ -1960,7 +1960,7 @@ Resources:
                             type: string
                             title: Task prompt
                             format: textarea
-                            description: "Given one section's pages, returns its class. Asked for a `class` only — the boundary was already decided. Placeholders: {CLASS_NAMES_AND_DESCRIPTIONS}, {FEW_SHOT_EXAMPLES}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Empty uses the shipped default. [Default prompt](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/prompts/classification/split_then_classify.section_classification.llm.task_prompt.txt) (`split_then_classify.section_classification.llm.task_prompt`)"
+                            description: "Given one section's pages, returns its class. Asked for a `class` only - the boundary was already decided. Placeholders: {CLASS_NAMES_AND_DESCRIPTIONS}, {FEW_SHOT_EXAMPLES}, {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Empty uses the shipped default. [Default prompt](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/lib/idp_common_pkg/idp_common/config/system_defaults/prompts/classification/split_then_classify.section_classification.llm.task_prompt.txt) (`split_then_classify.section_classification.llm.task_prompt`)"
                             order: 7
                           model:
                             type: string
@@ -2084,7 +2084,7 @@ Resources:
                               images:
                                 type: string
                                 title: Send page images
-                                description: "Sends each page's image — usually the largest input cost per page, so turning it off is the main cost lever. Infer (stored as an empty value) sends it when this call's task prompt contains {DOCUMENT_IMAGE}."
+                                description: "Sends each page's image - usually the largest input cost per page, so turning it off is the main cost lever. Infer (stored as an empty value) sends it when this call's task prompt contains {DOCUMENT_IMAGE}."
                                 enum: ["", "true", "false"]
                                 enumLabels: { "": "Infer from the task prompt (default)", "true": "Yes", "false": "No" }
                                 default: ""
@@ -2150,7 +2150,7 @@ Resources:
                                 title: Reasoning effort
                                 enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                                 default: "medium"
-                                description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                                description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                                 order: 5
                                 dependsOn: { field: "model", reasoningCapable: true }
                           validation:
@@ -2181,21 +2181,21 @@ Resources:
                             sectionLabel: Class confidence
                             collapsible: true
                             defaultExpanded: false
-                            description: "How much confidence the classifier reports in the class it chose — not in the extracted fields, which is Extraction > Confidence. One score per section. Costs output tokens on every call."
+                            description: "How much confidence the classifier reports in the class it chose - not in the extracted fields, which is Extraction > Confidence. One score per section. Costs output tokens on every call."
                             order: 5
                             properties:
                               mode:
                                 type: string
                                 title: Class confidence mode
-                                description: "Top-K (`topk`) asks for ranked candidates with probabilities ('80% W-2, 15% 1099'): better calibrated than one self-reported number, and it shows what else the section could have been. Verbalized (`verbalized`) is the cheapest and the most overconfident; Off (`off`) asks for nothing. How useful the score is depends strongly on the model — measure it on your own documents before routing work on it."
+                                description: "Top-K (`topk`) asks for ranked candidates with probabilities ('80% W-2, 15% 1099'): better calibrated than one self-reported number, and it shows what else the section could have been. Verbalized (`verbalized`) is the cheapest and the most overconfident; Off (`off`) asks for nothing. How useful the score is depends strongly on the model - measure it on your own documents before routing work on it."
                                 enum: ["topk", "verbalized", "off"]
-                                enumLabels: { "topk": "Top-K — ranked candidate classes (default)", "verbalized": "Verbalized — one 0–1 score", "off": "Off — no score" }
+                                enumLabels: { "topk": "Top-K - ranked candidate classes (default)", "verbalized": "Verbalized - one 0-1 score", "off": "Off - no score" }
                                 default: "topk"
                                 order: 0
                               top_k_candidates:
                                 type: integer
                                 title: Candidates to request
-                                description: "How many ranked candidate classes to ask for in 'topk' mode. Automatically reduced to the number of classes you have defined. At least 2 — the calibration benefit comes from the model having to rank alternatives."
+                                description: "How many ranked candidate classes to ask for in 'topk' mode. Automatically reduced to the number of classes you have defined. At least 2 - the calibration benefit comes from the model having to rank alternatives."
                                 minimum: 2
                                 maximum: 10
                                 default: 3
@@ -2347,7 +2347,7 @@ Resources:
                             order: 1
               document_shape:
                 type: object
-                sectionLabel: Advanced — known document shape
+                sectionLabel: Advanced - known document shape
                 collapsible: true
                 defaultExpanded: false
                 description: "By default every document is treated as a packet and its section boundaries are detected. Set these only when you already know a document's shape."
@@ -2424,7 +2424,7 @@ Resources:
                     onError:
                       type: string
                       enum: ["continue", "fail", "skip-remaining"]
-                      enumLabels: { "continue": "Continue — log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
+                      enumLabels: { "continue": "Continue - log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
                       default: continue
                       description: Behavior when this hook errors
                       order: 3
@@ -2454,7 +2454,7 @@ Resources:
                 type: string
                 title: Extraction mode
                 enum: ["simple", "advanced"]
-                enumLabels: { "simple": "Simple — single pass (default)", "advanced": "Advanced — sharded, for large documents" }
+                enumLabels: { "simple": "Simple - single pass (default)", "advanced": "Advanced - sharded, for large documents" }
                 default: "simple"
                 order: 1
                 description: "Simple is fast and cheap, best for short documents. Advanced is the robust engine for large documents, big tables and completeness, and shows the Advanced extraction settings below; recommended with Anthropic Claude models."
@@ -2462,15 +2462,15 @@ Resources:
                 type: string
                 title: Prompt caching
                 enum: ["auto", "off"]
-                enumLabels: { "auto": "Auto — use cache points (default)", "off": "Off — no cache points" }
+                enumLabels: { "auto": "Auto - use cache points (default)", "off": "Off - no cache points" }
                 default: "auto"
                 order: 1.05
-                description: "'auto' (default): every <<CACHEPOINT>> marker in the extraction prompts becomes a Bedrock cache point on models that support it. 'off': send no cache points. A cache write is billed at 1.25x input price and pays back only when a second request with the same prefix arrives inside the 5-minute TTL, so a low-volume deployment that processes one document of a class per TTL pays about +25% on the prefix for nothing — choose 'off' there. Each model also has a minimum cacheable prefix (512 to 4,096 tokens); below it a cache point silently does nothing, which 'idp-cli config validate' warns about per class. Applies to extraction only."
+                description: "'auto' (default): every <<CACHEPOINT>> marker in the extraction prompts becomes a Bedrock cache point on models that support it. 'off': send no cache points. A cache write is billed at 1.25x input price and pays back only when a second request with the same prefix arrives inside the 5-minute TTL, so a low-volume deployment that processes one document of a class per TTL pays about +25% on the prefix for nothing - choose 'off' there. Each model also has a minimum cacheable prefix (512 to 4,096 tokens); below it a cache point silently does nothing, which 'idp-cli config validate' warns about per class. Applies to extraction only."
               row_shortfall_action:
                 type: string
                 title: Truncated list outcome
                 enum: ["warn", "fail"]
-                enumLabels: { "warn": "Warn — report success (default)", "fail": "Fail — mark the section failed" }
+                enumLabels: { "warn": "Warn - report success (default)", "fail": "Fail - mark the section failed" }
                 default: "warn"
                 order: 1.06
                 description: "What the outcome MEANS when extraction returns fewer than half the table rows the section's own OCR text evidences for a list field. 'warn' (default): record the issue and report success. 'fail': the rows that were extracted and the diagnosis are saved, then the section is marked failed - so a document carrying a fraction of a long table cannot be reported as COMPLETED, which is the only signal most consumers read. This does not change WHEN the shortfall is detected, only what it costs, and it applies to both Simple and Advanced extraction. IMPORTANT before choosing 'fail': the check's evidence is OCR tables whose column count equals the list item's property count, summed over the whole section, and a 2- or 3-property array that models an entity GROUP rather than table rows looks identical to one that models rows. A statement's 31-row two-column Daily Balance table is therefore counted as evidence about a 5-row 2-property account summary, and a fully correct extraction scores 0.13. Choose 'fail' for a corpus whose narrow arrays really are table rows - long transaction lists are the case it was built for - after checking your classes for group-shaped arrays."
@@ -2483,7 +2483,7 @@ Resources:
                 properties:
                   max_concurrent_batches:
                     type: number
-                    description: "Max concurrent extraction agents / shards. 1 = single pass. >1 shards a section's pages into ranges (each agent sees only its pages) and runs them concurrently — speeds up long documents and avoids context-window overflow. Higher values raise Bedrock requests/min; tune to your quota. Default: 10."
+                    description: "Max concurrent extraction agents / shards. 1 = single pass. >1 shards a section's pages into ranges (each agent sees only its pages) and runs them concurrently - speeds up long documents and avoids context-window overflow. Higher values raise Bedrock requests/min; tune to your quota. Default: 10."
                     minimum: 1
                     maximum: 10
                     default: 10
@@ -2497,7 +2497,7 @@ Resources:
                     order: 2
                   restate_schema_in_system_prompt:
                     type: boolean
-                    description: "Repeat the document schema in the agent's system prompt. It is already sent as the extraction tool's input schema — the identical JSON — so this is a duplicate worth roughly 2,600 of the ~6,700 schema tokens in every request (38%). Turning it OFF reclaims that; the agent can still fetch the schema on demand. Kept ON by default because restating a schema often improves how closely the model follows it, so the duplication may be doing real work — measure completeness on your own documents before turning it off. Both copies sit inside the prompt cache, so the dollar saving is much smaller than the token count suggests. Since the shard budget subtracts the estimated prompt overhead, turning this OFF frees one schema copy of per-shard budget; whether that changes how a long document splits depends on it sitting near a boundary, and the page ceiling usually binds first"
+                    description: "Repeat the document schema in the agent's system prompt. It is already sent as the extraction tool's input schema - the identical JSON - so this is a duplicate worth roughly 2,600 of the ~6,700 schema tokens in every request (38%). Turning it OFF reclaims that; the agent can still fetch the schema on demand. Kept ON by default because restating a schema often improves how closely the model follows it, so the duplication may be doing real work - measure completeness on your own documents before turning it off. Both copies sit inside the prompt cache, so the dollar saving is much smaller than the token count suggests. Since the shard budget subtracts the estimated prompt overhead, turning this OFF frees one schema copy of per-shard budget; whether that changes how a long document splits depends on it sitting near a boundary, and the page ceiling usually binds first"
                     default: true
                     order: 2.5
                   table_parsing:
@@ -2562,7 +2562,7 @@ Resources:
                 properties:
                   enabled:
                     type: boolean
-                    description: "Require the model to answer by calling a tool whose input is your document schema. A malformed-JSON reply becomes structurally impossible for the fields the schema declares. Off by default because it is unproven — measure accuracy and completeness on your own documents before enabling it."
+                    description: "Require the model to answer by calling a tool whose input is your document schema. A malformed-JSON reply becomes structurally impossible for the fields the schema declares. Off by default because it is unproven - measure accuracy and completeness on your own documents before enabling it."
                     default: false
                     order: 0
                   fallback_to_prompt:
@@ -2580,7 +2580,7 @@ Resources:
                 properties:
                   enabled:
                     type: boolean
-                    description: "Constrain the reply to your document schema with Bedrock structured outputs. Claude models only. Off by default — measure on your own documents before enabling it."
+                    description: "Constrain the reply to your document schema with Bedrock structured outputs. Claude models only. Off by default - measure on your own documents before enabling it."
                     default: false
                     order: 0
               multi_instance_detection:
@@ -2620,7 +2620,7 @@ Resources:
                     type: string
                     description: "How to read an all-numeric date whose day/month order is ambiguous, e.g. '01/02/2024'. 'auto' (default) refuses to guess and leaves such values untouched, so nothing is silently mis-dated. Choose MDY or DMY only for a corpus whose convention you know - it never overrides a value that is already unambiguous (a 15 cannot be a month whatever this is set to)."
                     enum: ["auto", "MDY", "DMY"]
-                    enumLabels: { "auto": "Auto — leave ambiguous dates (default)", "MDY": "MDY — month/day/year", "DMY": "DMY — day/month/year" }
+                    enumLabels: { "auto": "Auto - leave ambiguous dates (default)", "MDY": "MDY - month/day/year", "DMY": "DMY - day/month/year" }
                     order: 1
                     default: "auto"
                     dependsOn: { field: "enabled", value: true }
@@ -2643,9 +2643,9 @@ Resources:
                     dependsOn: { field: "enabled", value: true }
                   fail_action:
                     type: string
-                    description: "What to do when validation fails (in Advanced extraction, after the agent's own retries). 'warn': record the outcome in metadata and proceed. 'escalate': re-extract only the failing fields with the Escalation Model (roughly doubles that section's cost, still far cheaper than human review), then warn if still invalid. 'reject': record the result as not parsed, which makes the section's Processing Report read FAILED and raises the issue at error severity; the extracted values are still stored and the document's status is unchanged, so this is a visibility setting rather than a way to reject a section. Default: warn — it is free, whereas 'escalate' spends real money on every failure, so opt into it deliberately."
+                    description: "What to do when validation fails (in Advanced extraction, after the agent's own retries). 'warn': record the outcome in metadata and proceed. 'escalate': re-extract only the failing fields with the Escalation Model (roughly doubles that section's cost, still far cheaper than human review), then warn if still invalid. 'reject': record the result as not parsed, which makes the section's Processing Report read FAILED and raises the issue at error severity; the extracted values are still stored and the document's status is unchanged, so this is a visibility setting rather than a way to reject a section. Default: warn - it is free, whereas 'escalate' spends real money on every failure, so opt into it deliberately."
                     enum: ["warn", "escalate", "reject"]
-                    enumLabels: { "warn": "Warn — record and proceed (default)", "escalate": "Escalate — re-extract failing fields", "reject": "Reject — mark as not parsed" }
+                    enumLabels: { "warn": "Warn - record and proceed (default)", "escalate": "Escalate - re-extract failing fields", "reject": "Reject - mark as not parsed" }
                     order: 2
                     default: "warn"
                     dependsOn: { field: "enabled", value: true }
@@ -2775,7 +2775,7 @@ Resources:
                 sectionLabel: Missing vs Blank Fields
                 description: >-
                   Distinguish a field that is BLANK (its source page IS in the section but the value is empty)
-                  from one that is MISSING (its source page is ABSENT from the section — e.g. a multi-page
+                  from one that is MISSING (its source page is ABSENT from the section - e.g. a multi-page
                   packet where a whole document is not present). Without this, both look identical (empty/null),
                   so you can't tell "the form had this field but it was left blank" from "that page wasn't
                   submitted at all." Applies to both standard and agentic extraction. Requires class schemas to
@@ -2917,7 +2917,7 @@ Resources:
                     title: Reasoning effort
                     enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                     default: "low"
-                    description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Defaults to low. Raise for reasoning-heavy documents. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                    description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Defaults to low. Raise for reasoning-heavy documents. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                     order: 1
                     dependsOn: { field: "model", reasoningCapable: true }
                   temperature:
@@ -2946,22 +2946,22 @@ Resources:
                 type: string
                 title: Task prompt (extraction)
                 format: textarea
-                description: "Extraction-only task prompt — used when confidence runs separately or is disabled. Placeholders: {DOCUMENT_CLASS}, {ATTRIBUTE_NAMES_AND_DESCRIPTIONS}, {FEW_SHOT_EXAMPLES} (the class's x-aws-idp-examples x-aws-idp-attributes-prompt text + images; renders empty when the class defines none), {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Use <<CACHEPOINT>> for Bedrock prompt caching. Overridable per class via 'x-aws-idp-extraction-task-prompt'."
+                description: "Extraction-only task prompt - used when confidence runs separately or is disabled. Placeholders: {DOCUMENT_CLASS}, {ATTRIBUTE_NAMES_AND_DESCRIPTIONS}, {FEW_SHOT_EXAMPLES} (the class's x-aws-idp-examples x-aws-idp-attributes-prompt text + images; renders empty when the class defines none), {DOCUMENT_TEXT}, {DOCUMENT_IMAGE}. Use <<CACHEPOINT>> for Bedrock prompt caching. Overridable per class via 'x-aws-idp-extraction-task-prompt'."
                 order: 13
                 hideWhen: { field: "extraction.confidence.mode", value: "integrated" }
               task_prompt_extraction_with_confidence:
                 type: string
-                title: Task prompt (extraction + confidence — advanced/agentic)
+                title: Task prompt (extraction + confidence - advanced/agentic)
                 format: textarea
-                description: "INTEGRATED task prompt for ADVANCED (agentic) mode — used when Confidence Assessment mode is 'integrated' and Extraction mode is 'advanced'. Instructs the agent to call the provide_field_assessment tool after extracting. The bounding-box block (Bounding-box Geometry section) is appended automatically when Geometry mode is 'llm' or 'llm_grounded'."
+                description: "INTEGRATED task prompt for ADVANCED (agentic) mode - used when Confidence Assessment mode is 'integrated' and Extraction mode is 'advanced'. Instructs the agent to call the provide_field_assessment tool after extracting. The bounding-box block (Bounding-box Geometry section) is appended automatically when Geometry mode is 'llm' or 'llm_grounded'."
                 order: 14
                 dependsOn: { field: "extraction.confidence.mode", value: "integrated" }
                 hideWhen: { field: "extraction.mode", value: "simple" }
               task_prompt_extraction_with_confidence_topk:
                 type: string
-                title: Task prompt (1-Stage TopK extraction + confidence — simple)
+                title: Task prompt (1-Stage TopK extraction + confidence - simple)
                 format: textarea
-                description: "1-Stage TopK INTEGRATED task prompt for SIMPLE (non-agentic) mode — used when Confidence Assessment mode is 'integrated' and Extraction mode is 'simple'. A single LLM call emits its top-K guesses with probabilities per field (G1/P1 … GK/PK); the top guess becomes the value and its probability the confidence. Requesting ranked alternatives yields better-calibrated confidence than single-value self-assessment."
+                description: "1-Stage TopK INTEGRATED task prompt for SIMPLE (non-agentic) mode - used when Confidence Assessment mode is 'integrated' and Extraction mode is 'simple'. A single LLM call emits its top-K guesses with probabilities per field (G1/P1 ... GK/PK); the top guess becomes the value and its probability the confidence. Requesting ranked alternatives yields better-calibrated confidence than single-value self-assessment."
                 order: 15
                 dependsOn: { field: "extraction.confidence.mode", value: "integrated" }
                 hideWhen: { field: "extraction.mode", value: "advanced" }
@@ -2982,9 +2982,9 @@ Resources:
                     type: string
                     title: Geometry mode
                     enum: ["ocr_only", "llm_grounded", "llm", "off"]
-                    enumLabels: { "ocr_only": "OCR only — match OCR lines (default)", "llm_grounded": "LLM boxes, corrected by OCR", "llm": "LLM boxes as-is (discouraged)", "off": "Off — no geometry" }
+                    enumLabels: { "ocr_only": "OCR only - match OCR lines (default)", "llm_grounded": "LLM boxes, corrected by OCR", "llm": "LLM boxes as-is (discouraged)", "off": "Off - no geometry" }
                     default: "ocr_only"
-                    description: "A box locates an extracted VALUE on the page, so a field the model returned nothing for is never located under any mode. 'ocr_only' (default): the model is not asked for boxes — each extracted value is matched to real OCR lines. No added prompt tokens, and more accurate than LLM-estimated boxes. 'llm_grounded': the model emits boxes and OCR grounding corrects them; use this when values are not present verbatim in the OCR text (reformatted dates, figures read off a chart). 'llm': the model's boxes as-is — DISCOURAGED, retained for compatibility: same prompt and cost as 'llm_grounded' then skips the correction, so never the better of the two. 'off': no geometry; the viewers stop offering to show fields on the page."
+                    description: "A box locates an extracted VALUE on the page, so a field the model returned nothing for is never located under any mode. 'ocr_only' (default): the model is not asked for boxes - each extracted value is matched to real OCR lines. No added prompt tokens, and more accurate than LLM-estimated boxes. 'llm_grounded': the model emits boxes and OCR grounding corrects them; use this when values are not present verbatim in the OCR text (reformatted dates, figures read off a chart). 'llm': the model's boxes as-is - DISCOURAGED, retained for compatibility: same prompt and cost as 'llm_grounded' then skips the correction, so never the better of the two. 'off': no geometry; the viewers stop offering to show fields on the page."
                     order: 0
                   task_prompt_bbox:
                     type: string
@@ -3004,14 +3004,14 @@ Resources:
                     type: string
                     title: Confidence scoring mode
                     enum: ["off", "separate", "integrated"]
-                    enumLabels: { "off": "Off — no confidence", "separate": "Separate — its own pass (default)", "integrated": "Integrated — same call as extraction" }
+                    enumLabels: { "off": "Off - no confidence", "separate": "Separate - its own pass (default)", "integrated": "Integrated - same call as extraction" }
                     default: "separate"
-                    description: "How per-field confidence is produced. 'off': no confidence scoring (no extra model pass, no confidence data). 'separate' (default): scored in a distinct inference — a per-shard second pass in Advanced extraction mode, or the standalone Assessment step in Simple mode. 'integrated': the extraction inference emits each value's confidence in one pass (saves a model call). In Simple extraction a class that declares list fields is automatically scored in a separate pass even when integrated is selected, because Simple + integrated loses list rows silently; set x-aws-idp-allow-integrated-lists: true on a class to opt it back in. Confidence drives HITL review and the UI confidence display."
+                    description: "How per-field confidence is produced. 'off': no confidence scoring (no extra model pass, no confidence data). 'separate' (default): scored in a distinct inference - a per-shard second pass in Advanced extraction mode, or the standalone Assessment step in Simple mode. 'integrated': the extraction inference emits each value's confidence in one pass (saves a model call). In Simple extraction a class that declares list fields is automatically scored in a separate pass even when integrated is selected, because Simple + integrated loses list rows silently; set x-aws-idp-allow-integrated-lists: true on a class to opt it back in. Confidence drives HITL review and the UI confidence display."
                     order: 0
                   list_batch_size:
                     type: integer
                     title: List batch size
-                    description: "Max list rows scored per inference in separate mode — both the Advanced in-shard pass and the Simple standalone Assessment step. Large lists (e.g. 75 rows) are unreliable in one call; batching guarantees every row is scored. Lower = more reliable but more inferences; raise for capable models."
+                    description: "Max list rows scored per inference in separate mode - both the Advanced in-shard pass and the Simple standalone Assessment step. Large lists (e.g. 75 rows) are unreliable in one call; batching guarantees every row is scored. Lower = more reliable but more inferences; raise for capable models."
                     minimum: 1
                     default: 25
                     order: 2
@@ -3200,7 +3200,7 @@ Resources:
                     title: Model parameters
                     sectionLabel: Model parameters
                     # ghostGroup => children save at the PARENT path
-                    # (extraction.confidence.temperature, ...) — purely visual grouping.
+                    # (extraction.confidence.temperature, ...) - purely visual grouping.
                     # The confidence pass always requests the model's max output tokens.
                     ghostGroup: true
                     collapsible: true
@@ -3234,7 +3234,7 @@ Resources:
                         title: Reasoning effort
                         enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                         default: "medium"
-                        description: "Reasoning effort for reasoning-capable confidence models (OpenAI GPT-5.x; Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5; xAI Grok, which accepts none|low|medium|high|xhigh but not max; OpenAI GPT-6 Astra, which accepts none|low|medium|high|xhigh|max but not minimal). Ignored by the default Nova Lite confidence model and by Sonnet 4.5 / Haiku 4.5 — Haiku 5.5 does accept it."
+                        description: "Reasoning effort for reasoning-capable confidence models (OpenAI GPT-5.x; Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5; xAI Grok, which accepts none|low|medium|high|xhigh but not max; OpenAI GPT-6 Astra, which accepts none|low|medium|high|xhigh|max but not minimal). Ignored by the default Nova Lite confidence model and by Sonnet 4.5 / Haiku 4.5 - Haiku 5.5 does accept it."
                         order: 4
                         dependsOn: { field: "model", reasoningCapable: true }
                   system_prompt:
@@ -3248,7 +3248,7 @@ Resources:
                     type: string
                     title: Task prompt (confidence)
                     format: textarea
-                    description: "CONFIDENCE-ONLY task prompt — used by the separate confidence pass (agentic in-shard second inference and the non-agentic standalone Assessment step). Placeholders: {DOCUMENT_CLASS}, {ATTRIBUTE_NAMES_AND_DESCRIPTIONS}, {EXTRACTION_RESULTS}, {OCR_TEXT_CONFIDENCE}, {DOCUMENT_IMAGE}. The Bounding-box instructions (Geometry section) are appended when Geometry mode is 'llm'/'llm_grounded'. Use <<CACHEPOINT>> for Bedrock prompt caching."
+                    description: "CONFIDENCE-ONLY task prompt - used by the separate confidence pass (agentic in-shard second inference and the non-agentic standalone Assessment step). Placeholders: {DOCUMENT_CLASS}, {ATTRIBUTE_NAMES_AND_DESCRIPTIONS}, {EXTRACTION_RESULTS}, {OCR_TEXT_CONFIDENCE}, {DOCUMENT_IMAGE}. The Bounding-box instructions (Geometry section) are appended when Geometry mode is 'llm'/'llm_grounded'. Use <<CACHEPOINT>> for Bedrock prompt caching."
                     order: 11
                     dependsOn: { field: "extraction.confidence.mode", value: "separate" }
                   image:
@@ -3321,7 +3321,7 @@ Resources:
                     onError:
                       type: string
                       enum: ["continue", "fail", "skip-remaining"]
-                      enumLabels: { "continue": "Continue — log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
+                      enumLabels: { "continue": "Continue - log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
                       default: continue
                       description: Behavior when this hook errors
                       order: 3
@@ -3340,7 +3340,7 @@ Resources:
             collapsible: true
             defaultExpanded: false
             sectionLabel: Review Routing (Optional)
-            description: "Holds documents for review in review queues. While Review Routing is on, the routing rules of this profile (the Routing Rules tab) decide whether a document is reviewed and in which review queue; review queues are created in Review Studio › Review Management. Routing rules are evaluated only while the Default review queue is enabled. The confidence threshold and Review missing required fields feed the built-in routing rules, and confidence alerts require Confidence Assessment to be enabled. Inbox messages and the bulk skip limit apply whether or not Review Routing is on."
+            description: "Holds documents for review in review queues. While Review Routing is on, the routing rules of this profile (the Routing Rules tab) decide whether a document is reviewed and in which review queue; review queues are created in Review Studio > Review Management. Routing rules are evaluated only while the Default review queue is enabled. The confidence threshold and Review missing required fields feed the built-in routing rules, and confidence alerts require Confidence Assessment to be enabled. Inbox messages and the bulk skip limit apply whether or not Review Routing is on."
             properties:
               enabled:
                 type: boolean
@@ -3543,7 +3543,7 @@ Resources:
                     title: Reasoning effort
                     enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                     default: "medium"
-                    description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                    description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                     order: 5
                     dependsOn: { field: "model", reasoningCapable: true }
               system_prompt:
@@ -3606,7 +3606,7 @@ Resources:
                     onError:
                       type: string
                       enum: ["continue", "fail", "skip-remaining"]
-                      enumLabels: { "continue": "Continue — log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
+                      enumLabels: { "continue": "Continue - log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
                       default: continue
                       description: Behavior when this hook errors
                       order: 3
@@ -3729,7 +3729,7 @@ Resources:
                     title: Model parameters
                     sectionLabel: Model parameters
                     # ghostGroup => children save at the PARENT path
-                    # (evaluation.llm_method.temperature, ...) — purely visual grouping.
+                    # (evaluation.llm_method.temperature, ...) - purely visual grouping.
                     ghostGroup: true
                     collapsible: true
                     defaultExpanded: false
@@ -3763,7 +3763,7 @@ Resources:
                         title: Reasoning effort
                         enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                         default: "medium"
-                        description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                        description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                         order: 5
                         dependsOn: { field: "model", reasoningCapable: true }
                   system_prompt:
@@ -3837,11 +3837,11 @@ Resources:
               onError:
                 type: string
                 enum: ["continue", "fail"]
-                enumLabels: { "continue": "Continue — log and proceed (default)", "fail": "Fail the document" }
+                enumLabels: { "continue": "Continue - log and proceed (default)", "fail": "Fail the document" }
                 default: continue
                 description: >-
                   Behavior when the hook errors. `fail` marks the document FAILED
-                  even though every processing step succeeded — use it only when
+                  even though every processing step succeeded - use it only when
                   the hook genuinely gates delivery.
                 order: 2
               args:
@@ -3849,7 +3849,7 @@ Resources:
                 sectionLabel: Hook arguments
                 description: >-
                   Key/value arguments passed to the hook (as strings). The hook
-                  reads its own configuration from these — keeping the step
+                  reads its own configuration from these - keeping the step
                   generic (e.g. a destination endpoint or delivery mode).
                 listLabel: Arguments
                 itemLabel: Argument
@@ -4260,14 +4260,14 @@ Resources:
                     # Cluster analysis is the one path that asks Strands for
                     # structured output (discovery_agent.py, `structured_output_model=`).
                     # When the first turn answers in prose instead of calling the tool
-                    # — a normal outcome — Strands retries with
+                    # - a normal outcome - Strands retries with
                     # `toolChoice: {"any": {}}`, which both models reject with a 400. So
                     # the model would work until a cluster happened to need the retry
                     # and then lose that cluster's analysis, which is worse than not
                     # offering it. `_validate_multi_doc_discovery_forced_tool` refuses
                     # them at config time as well, since a config can name a model this
                     # enum does not list.
-                    # ⚠️ Note Sonnet 5 one line below IS offered and does accept
+                    # Warning: Note Sonnet 5 one line below IS offered and does accept
                     # forcing: the exclusion is per model id, not per family, so do
                     # not read the absence of 5.5 as covering the 5.0 sibling or
                     # vice versa.
@@ -4772,7 +4772,7 @@ Resources:
                     title: Reasoning effort
                     enum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
                     default: "medium"
-                    description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 — note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
+                    description: "Reasoning effort for reasoning-capable models: OpenAI GPT-5.x (minimal|low|medium|high), Claude Sonnet 5 / Sonnet 4.6 / Opus 4.5-4.8 / Opus 5 / Opus 5.5 / Fable 5 / Haiku 5.5 (low|medium|high|xhigh|max), xAI Grok (none|low|medium|high|xhigh), and OpenAI GPT-6 Astra (none|low|medium|high|xhigh|max). Controls how much the model reasons before answering. This list is a superset across families; a value your model does not accept is dropped with a warning rather than sent. Higher effort costs more output tokens with little accuracy gain for extraction (measured), so lower is usually better. Ignored by Nova, Sonnet 4.5, and Haiku 4.5 - note the two Haikus differ: Haiku 5.5 accepts effort and defaults to medium."
                     order: 5
                     dependsOn: { field: "model", reasoningCapable: true }
               system_prompt:
@@ -5110,7 +5110,7 @@ Resources:
                     onError:
                       type: string
                       enum: ["continue", "fail", "skip-remaining"]
-                      enumLabels: { "continue": "Continue — log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
+                      enumLabels: { "continue": "Continue - log and proceed (default)", "fail": "Fail the document", "skip-remaining": "Skip the remaining hooks" }
                       default: continue
                       description: Behavior when this hook errors
                       order: 3
@@ -5601,7 +5601,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — per-doc BDA invocation. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc BDA invocation. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       Environment:
         Variables:
@@ -5674,7 +5674,7 @@ Resources:
           - id: W11
             reason: "Cloudwatch does not support resource-level permissions"
           - id: W89
-            reason: "This Lambda function does not require VPC access as it only interacts with AWS services via AWS APIs — placed in VPC when ApiGatewayVisibility=PRIVATE"
+            reason: "This Lambda function does not require VPC access as it only interacts with AWS services via AWS APIs - placed in VPC when ApiGatewayVisibility=PRIVATE"
           - id: W92
             reason: "Function does not require concurrent execution limits as it is designed to scale based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for this function as StepFunctions will handle retries"
@@ -5691,7 +5691,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — per-doc BDA result parsing. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc BDA result parsing. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -5861,7 +5861,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — per-doc BDA completion signal. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc BDA completion signal. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       Environment:
         Variables:
@@ -6005,7 +6005,7 @@ Resources:
   # stacks in one account no longer interfere. Degrades gracefully (empty ARN)
   # in regions/partitions without Bedrock Data Automation.
   #
-  # Gated on ShouldCreateBDAOCRProject (commercial partition only) — see that
+  # Gated on ShouldCreateBDAOCRProject (commercial partition only) - see that
   # condition for why GovCloud/China cannot create this project shape at all.
   ##########################################################################
 
@@ -6261,7 +6261,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — runs per document. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - runs per document. See docs/reporting-sql-layer.md section 10.3.
         # The rollup Lambda discovers stack membership via the native
         # aws:cloudformation:stack-name tag; no idp:stack tag needed here.
         idp:plane: data
@@ -6289,7 +6289,7 @@ Resources:
           DOCUMENT_TRACKING_MODE: dynamodb
           WORKING_BUCKET: !Ref WorkingBucket
           # ARN of the stack-scoped BDA OCR project (empty in partitions/regions
-          # without Bedrock Data Automation — see ShouldCreateBDAOCRProject; the
+          # without Bedrock Data Automation - see ShouldCreateBDAOCRProject; the
           # 'bda' backend then errors clearly).
           BDA_OCR_PROJECT_ARN:
             !If [ShouldCreateBDAOCRProject, !GetAtt BDAOCRProject.ProjectArn, ""]
@@ -6480,7 +6480,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — runs per document.
+        # Data plane - runs per document.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -6664,7 +6664,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — runs per document.
+        # Data plane - runs per document.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -6810,7 +6810,7 @@ Resources:
   # extraction container image (no extra Docker build), selected via a different
   # ImageConfig.Command. A single handler dispatches plan/shard/merge modes, each
   # reusing idp_common.extraction primitives (extract_one_shard, merge_shard_dicts)
-  # — the single source of truth shared with the in-process runtime. One fresh
+  # - the single source of truth shared with the in-process runtime. One fresh
   # 15-min Lambda runs per shard, so SFN's native per-iteration retry re-runs only
   # failed/incomplete shards (completed shards load idempotently from S3).
   ShardRuntimeFunction:
@@ -6850,7 +6850,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — per-doc (or per-shard) Bedrock batch runtime. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc (or per-shard) Bedrock batch runtime. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -7026,7 +7026,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — runs per document.
+        # Data plane - runs per document.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -7193,7 +7193,7 @@ Resources:
       Timeout: 900
       MemorySize: 4096
       Tags:
-        # Data plane — per-doc pipeline result stitching. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc pipeline result stitching. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -7335,7 +7335,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — per-doc review routing decision. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc review routing decision. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -7495,7 +7495,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — per-doc application of a completed review. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc application of a completed review. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -7645,7 +7645,7 @@ Resources:
       Timeout: 900
       MemorySize: 4096
       Tags:
-        # Data plane — runs per document.
+        # Data plane - runs per document.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -7798,7 +7798,7 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
-  # PipelineHooksDispatcherFunction — invoked from the SFN at each pipeline
+  # PipelineHooksDispatcherFunction - invoked from the SFN at each pipeline
   # extension point. Reads `Configuration#System#PipelineHooks` from the
   # ConfigurationTable and fans out to feature-registered hook Lambdas.
   # Zero-cost when no hooks are registered (one DDB GetItem + return).
@@ -7817,7 +7817,7 @@ Resources:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
         # X-Ray write. This is the one traced function in this template with an
         # explicit Role, and SAM only attaches this policy to roles it
-        # GENERATES — so the function declared a tracing mode and could not
+        # GENERATES - so the function declared a tracing mode and could not
         # write a segment. Attached unconditionally, exactly as SAM attaches it
         # to the generated roles: the grant is write-only and useless without a
         # segment to write, and making it conditional would give this role a
@@ -7897,7 +7897,7 @@ Resources:
               #    having to tag it.
               #
               # The dispatcher trusts whichever clears IAM. Function ARNs
-              # outside both categories fail closed with AccessDenied —
+              # outside both categories fail closed with AccessDenied -
               # the schema description warns admins.
               - Effect: Allow
                 Action: lambda:InvokeFunction
@@ -7927,7 +7927,7 @@ Resources:
       Runtime: python3.12
       Architectures: [arm64]
       # Hooks are invoked synchronously (RequestResponse) through the
-      # dispatcher, so its timeout must cover the LONGEST hook it fronts —
+      # dispatcher, so its timeout must cover the LONGEST hook it fronts -
       # the PII-redaction preprocessing hook budgets up to ~890s for
       # multi-page Textract+vision passes. 900 is the Lambda maximum. (The
       # boto3 lambda client read_timeout is raised to match in index.py;
@@ -7937,8 +7937,8 @@ Resources:
       MemorySize: 256
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — sync-invoked from pipeline per doc for pre/post-process hooks.
-        # See docs/reporting-sql-layer.md §10.3.
+        # Data plane - sync-invoked from pipeline per doc for pre/post-process hooks.
+        # See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       Role: !GetAtt PipelineHooksDispatcherFunctionRole.Arn
       Environment:
@@ -8000,7 +8000,7 @@ Resources:
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       Tags:
-        # Data plane — runs per document.
+        # Data plane - runs per document.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -8161,7 +8161,7 @@ Resources:
           # any future emit from imported evaluation modules matches the
           # PutMetricData IAM Condition below. Round-27 review fix
           # (adversarial pass): this function's condition was in place
-          # but the env var was missing — currently latent (no put_metric
+          # but the env var was missing - currently latent (no put_metric
           # call today) but a future addition would silently AccessDenied.
           METRIC_NAMESPACE: !Ref StackName
           TRACKING_TABLE: !Ref TrackingTable
@@ -8174,7 +8174,7 @@ Resources:
         # the run's measured calibration into the test set's confidence curve
         # (the review-effort estimator's highest-fidelity input). With read-only
         # access that write fails with AccessDenied, and because the curve update
-        # is deliberately best-effort it would fail *silently* — the estimator
+        # is deliberately best-effort it would fail *silently* - the estimator
         # would stay prior-driven forever with nothing in the logs to explain it.
         - DynamoDBCrudPolicy:
             TableName: !Ref TrackingTable
@@ -8239,8 +8239,8 @@ Resources:
       Timeout: 300
       MemorySize: 1024
       Tags:
-        # Data plane — per-doc policy classification for rule validation.
-        # See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc policy classification for rule validation.
+        # See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       Environment:
         Variables:
@@ -8364,7 +8364,7 @@ Resources:
       Timeout: 900
       MemorySize: 4096
       Tags:
-        # Data plane — per-doc rule validation. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc rule validation. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -8400,7 +8400,7 @@ Resources:
             !If [HasBedrockHubRoleExternalId, !Ref BedrockHubRoleExternalId, !Ref AWS::NoValue]
           BEDROCK_ASSUME_ROLE_SESSION_NAME:
             !If [HasBedrockHubRoleSessionName, !Ref BedrockHubRoleSessionName, !Ref AWS::NoValue]
-      # Declared because index.py calls xray_recorder.put_annotation — see the
+      # Declared because index.py calls xray_recorder.put_annotation - see the
       # note on RuleValidationPolicyClassificationFunction above.
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       LoggingConfig:
@@ -8531,7 +8531,7 @@ Resources:
       Timeout: 900
       MemorySize: 4096
       Tags:
-        # Data plane — per-doc rule-validation orchestration. See docs/reporting-sql-layer.md §10.3.
+        # Data plane - per-doc rule-validation orchestration. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
       VpcConfig: !If
         - DeployInVPC
@@ -8772,7 +8772,7 @@ Resources:
       DefinitionUri: statemachine/workflow.asl.json
       DefinitionSubstitutions:
         # Partition for service-integration ARNs (arn:${Partition}:states:::...).
-        # Hardcoded 'aws' breaks in GovCloud — Step Functions validates the
+        # Hardcoded 'aws' breaks in GovCloud - Step Functions validates the
         # partition and fails states like PostOcrHook with "resource belongs to a
         # different partition ... Expected 'aws-us-gov', was 'aws'".
         Partition: !Ref AWS::Partition
@@ -8803,7 +8803,7 @@ Resources:
         # Shared tail functions
         SummarizationLambdaArn: !GetAtt SummarizationFunction.Arn
         EvaluationLambdaArn: !GetAtt EvaluationFunction.Arn
-        # Pipeline-hooks dispatcher — invoked by the SFN at each extension
+        # Pipeline-hooks dispatcher - invoked by the SFN at each extension
         # point. Returns immediately when no hooks are registered.
         PipelineHooksDispatcherLambdaArn: !GetAtt PipelineHooksDispatcherFunction.Arn
         OutputBucket: !Ref OutputBucket
@@ -8848,7 +8848,7 @@ Resources:
             FunctionName: !Ref SummarizationFunction
         - LambdaInvokePolicy:
             FunctionName: !Ref EvaluationFunction
-        # Pipeline-hooks dispatcher — single SFN Task per hook point.
+        # Pipeline-hooks dispatcher - single SFN Task per hook point.
         - LambdaInvokePolicy:
             FunctionName: !Ref PipelineHooksDispatcherFunction
         - CloudWatchLogsFullAccess

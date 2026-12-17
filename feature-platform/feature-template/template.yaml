@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Feature template scaffold v<FEATURE_VERSION_TOKEN> — copy to your feature
+  Feature template scaffold v<FEATURE_VERSION_TOKEN> - copy to your feature
   repo and customise. Deploys into the same AWS account as the main IDP stack
   (referenced by MainStackName). Registers itself with the host on
   Create/Update, and unregisters on Delete. Copies the UMD UI bundle into the
@@ -20,7 +20,7 @@ Parameters:
   # which substitutes the literal string `<FEATURE_VERSION_TOKEN>` (see
   # below) with the value from feature.yaml -> version. Why bake it in
   # instead of using a CFN Parameter? CloudFormation Console's "Update
-  # stack" wizard ignores `param_*` query-string overrides — admins
+  # stack" wizard ignores `param_*` query-string overrides - admins
   # clicking "Update" from the IDP nav would otherwise stay on the old
   # version. By making the new template literally contain the new version
   # string, CFN sees a real template change and the update applies cleanly
@@ -93,7 +93,7 @@ Resources:
       # which rejects them (no Authorization header on preflight) and the
       # browser shows "Failed to fetch" before it can ever send the GET.
       # API Gateway HTTP APIs handle OPTIONS entirely inside the gateway when
-      # CorsConfiguration is set — preflight never reaches the authorizer or
+      # CorsConfiguration is set - preflight never reaches the authorizer or
       # the backend Lambda.
       #
       # AllowOrigins='*' is safe here because the API uses Bearer JWT
@@ -136,7 +136,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       # SAM auto-generates this function's execution role. Set the boundary on
-      # the function so it flows onto that generated role — otherwise install
+      # the function so it flows onto that generated role - otherwise install
       # fails in accounts whose SCP requires a boundary on every IAM role.
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       CodeUri: feature-api/
@@ -148,7 +148,7 @@ Resources:
       Events:
         # NOTE: Method must NOT be ANY. When the route is `ANY /{proxy+}`, it
         # matches OPTIONS too, so API Gateway's built-in CORS preflight
-        # handler (enabled via CorsConfiguration above) is bypassed — the
+        # handler (enabled via CorsConfiguration above) is bypassed - the
         # OPTIONS preflight ends up at the JWT authorizer, which rejects it
         # with 401 and the browser reports "Failed to fetch". List only the
         # methods the handler serves; add additional `Event` entries per
@@ -163,7 +163,7 @@ Resources:
         LogGroup: !Ref FeatureApiFunctionLogGroup
 
   ###########################################################################
-  # CloudWatch Log Groups — explicit retention to avoid never-expire default
+  # CloudWatch Log Groups - explicit retention to avoid never-expire default
   ###########################################################################
   FeatureApiFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -202,7 +202,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # GetObject only — the FeatureBucket (the host's artifacts bucket
+              # GetObject only - the FeatureBucket (the host's artifacts bucket
               # for OSS, or a private seller bucket for marketplace) is
               # GetObject-only by contract; we never list it. Scoped to this
               # extension's version-free base; the ui-deployer reads
@@ -228,7 +228,7 @@ Resources:
             Statement:
               # Direct Lambda invoke of the host's registerFeature resolver
               # (handles both registerFeature and unregisterFeature fields). The
-              # AppSync transport was removed — the ui-deployer invokes this
+              # AppSync transport was removed - the ui-deployer invokes this
               # function with the resolver event shape {info, arguments, identity}.
               - Effect: Allow
                 Action: lambda:InvokeFunction
@@ -256,13 +256,13 @@ Resources:
         Variables:
           FEATURE_ID: !Ref FeatureId
           FEATURE_DISPLAY_NAME: !Ref FeatureDisplayName
-          # Version is substituted at publish time — see top-of-file note
+          # Version is substituted at publish time - see top-of-file note
           # on why this is not a CFN parameter.
           FEATURE_VERSION: '<FEATURE_VERSION_TOKEN>'
           MAIN_STACK_NAME: !Ref MainStackName
           WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
           FEATURE_BUCKET: !Ref FeatureBucket
-          # Baked at publish time (see top-of-file note) — NOT a CFN param.
+          # Baked at publish time (see top-of-file note) - NOT a CFN param.
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
           REGISTER_FEATURE_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
           FEATURE_API_ENDPOINT: !GetAtt FeatureApi.ApiEndpoint
@@ -270,14 +270,14 @@ Resources:
           # Marketplace identity, baked from feature.yaml at publish time (empty
           # for non-marketplace features). The ui-deployer forwards these to the
           # host's registerFeature mutation so the install row carries the
-          # product code — no per-host FeatureProductCodeMap needed.
+          # product code - no per-host FeatureProductCodeMap needed.
           FEATURE_PRODUCT_CODE: '<FEATURE_PRODUCT_CODE_TOKEN>'
           FEATURE_LISTING_URL: '<FEATURE_LISTING_URL_TOKEN>'
           # Which authority THIS EXTENSION enforces against ("none" | "simulated"
           # | "marketplace-live"), from feature.yaml marketplace.licenseMode. The
           # ui-deployer forwards it to registerFeature so the host checks the same
           # authority the extension honours, rather than whatever the stack is
-          # pointed at — and can flag it when its own catalog disagrees.
+          # pointed at - and can flag it when its own catalog disagrees.
           FEATURE_LICENSE_MODE: '<FEATURE_LICENSE_MODE_TOKEN>'
       LoggingConfig:
         LogGroup: !Ref UiDeployerFunctionLogGroup

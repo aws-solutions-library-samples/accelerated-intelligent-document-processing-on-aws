@@ -1573,13 +1573,41 @@ _AWS_SECRET_SHAPE = re.compile(
 #: escaped only behind an odd run of backslashes, since ``\\\\`` is a literal
 #: backslash and ``\\\\![a](u)`` renders an image. The cost is a refused review
 #: that quotes ``![`` from a documentation diff or from code (``!['a']``, a regular
-#: expression's ``(?![...])``); measured over 501 earlier reviews on this
-#: repository, 8 were refused for it.
+#: expression's ``(?![...])``). That cost was the whole review, 8 of 501 at first
+#: measurement and every withheld review on GitHub since, so the markup is now
+#: defused rather than refused (:func:`defuse_resource_markup`) and this pattern is
+#: the backstop that runs on the defused text.
 _IMAGE_MARKUP = re.compile(
     r"(?<!\\)(?:\\\\)*!\["
     r"|<\s*(?:img|image|picture|source|svg|video|audio|iframe|object|embed|input)\b",
     re.IGNORECASE,
 )
+
+#: Inserted to break markup that would load a resource. U+2060 WORD JOINER is
+#: invisible, is not whitespace (so ``<\s*img`` does not skip over it) and is not a
+#: letter (so ``<`` followed by it does not open an HTML tag).
+_MARKUP_BREAK = "\u2060"
+_IMAGE_OPENER = re.compile(r"!\[")
+_RESOURCE_TAG_OPENER = re.compile(
+    r"<(?=\s*(?:img|image|picture|source|svg|video|audio|iframe|object|embed|input)\b)",
+    re.IGNORECASE,
+)
+
+
+def defuse_resource_markup(text: str) -> str:
+    """Break every image opener and resource-loading tag so none renders.
+
+    Every ``![`` becomes ``!``, a word joiner, ``[``, and every ``<`` that opens one
+    of the tags :data:`_IMAGE_MARKUP` lists is followed by a word joiner. CommonMark
+    needs ``!`` and ``[`` adjacent for an image and a letter straight after ``<`` for
+    an HTML tag, so the result renders as the text it was, with nothing fetched. It is
+    applied everywhere, code included, for the reason :data:`_IMAGE_MARKUP` gives;
+    inside code the joiner is invisible too. Escaped and already-literal spellings are
+    broken as well, which costs nothing.
+    """
+    text = _IMAGE_OPENER.sub("!" + _MARKUP_BREAK + "[", text)
+    return _RESOURCE_TAG_OPENER.sub("<" + _MARKUP_BREAK, text)
+
 
 #: The redactor's placeholders that stand for a credential. ``[account]`` and
 #: ``[email]`` are left out: an account id or an address is scrubbed and the
@@ -1597,7 +1625,11 @@ def _job_credential_values(environ: Mapping[str, str] | None = None) -> list[str
 
 
 def posting_refusals(
-    text: str, forge_host: str = "", environ: Mapping[str, str] | None = None
+    text: str,
+    forge_host: str = "",
+    environ: Mapping[str, str] | None = None,
+    *,
+    include_markup: bool = True,
 ) -> list[str]:
     """Why ``text`` must not be posted, as a list of kinds; empty means post it.
 
@@ -1611,7 +1643,10 @@ def posting_refusals(
     * an internal hostname, internal address or internal identifier, as
       ``scripts/hooks/check_commit_text.py`` defines them, apart from the host the
       comment is being posted to (``forge_host``) and its ``ssh.`` access name;
-    * markup that loads an image or another resource when the comment is viewed.
+    * markup that loads an image or another resource when the comment is viewed,
+      unless ``include_markup`` is false. :func:`publishable_review` passes false on
+      its first check because it defuses that markup instead, and then checks the
+      defused text with it on.
 
     The kinds are returned without the matched text, so a refusal can be logged.
     """
@@ -1641,9 +1676,35 @@ def posting_refusals(
             continue
         reasons.append(kind)
 
-    if _IMAGE_MARKUP.search(text):
+    if include_markup and _IMAGE_MARKUP.search(text):
         reasons.append("image or embedded-resource markup")
     return list(dict.fromkeys(reasons))
+
+
+def refusal_locations(
+    text: str,
+    kinds: list[str],
+    forge_host: str = "",
+    environ: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Where in ``text`` each of ``kinds`` occurs, as ``"line N: kind"`` entries.
+
+    For the job log of a withheld review, which is the only record of why it was
+    withheld: the text itself is not kept, because the reasons it can still be
+    withheld for are exactly what must not be published, and on a public repository
+    the job log and its artifacts are public too. Line numbers and kinds reveal
+    nothing. A kind found on no single line (a construct that spans lines, or one
+    the redactor completed) is reported with ``line ?``.
+    """
+    found: list[str] = []
+    located: set[str] = set()
+    for number, line in enumerate(text.split("\n"), 1):
+        for kind in posting_refusals(line, forge_host, environ):
+            if kind in kinds:
+                found.append(f"line {number}: {kind}")
+                located.add(kind)
+    found.extend(f"line ?: {kind}" for kind in kinds if kind not in located)
+    return found
 
 
 #: What is posted instead of a review :func:`posting_refusals` refuses. It names
@@ -1652,7 +1713,8 @@ def posting_refusals(
 WITHHELD_NOTICE = (
     "The automated review of this head was not posted, because its text contained "
     "{kinds}, which this job does not publish. Nothing is needed from the author; "
-    "the next push is reviewed as usual."
+    "the next push is reviewed as usual, and a maintainer can review this head "
+    "again by running the review by hand with its force option."
 )
 
 
@@ -1663,18 +1725,21 @@ def publishable_review(
 
     A refused review is replaced whole by :data:`WITHHELD_NOTICE`; an accepted one
     still goes through the redactor, which scrubs an account id or an address
-    rather than refusing over one. Both then go through
-    :func:`defuse_quick_actions` in :func:`compose_note`.
+    rather than refusing over one, and through :func:`defuse_resource_markup`, which
+    breaks image and resource markup rather than refusing over it. Both then go
+    through :func:`defuse_quick_actions` in :func:`compose_note`.
     """
-    reasons = posting_refusals(review, forge_host, environ)
+    reasons = posting_refusals(review, forge_host, environ, include_markup=False)
     if not reasons:
-        # Checked again after redaction and escaping, on exactly what is posted:
-        # a placeholder can complete markup (``!`` before an account id becomes
-        # ``![account]`` followed by whatever came next).
+        # Defused after redaction, because a placeholder can complete markup (``!``
+        # before an account id becomes ``![account]`` followed by whatever came
+        # next), and then checked again on exactly what is posted, markup included,
+        # so a spelling the defusing missed is still refused.
         redacted = redact.Redactor(_job_credential_values(environ))(review)
-        reasons = posting_refusals(defuse_quick_actions(redacted), forge_host, environ)
+        defused = defuse_resource_markup(redacted)
+        reasons = posting_refusals(defuse_quick_actions(defused), forge_host, environ)
         if not reasons:
-            return redacted, []
+            return defused, []
     return WITHHELD_NOTICE.format(kinds=", ".join(reasons)), reasons
 
 
@@ -1908,6 +1973,10 @@ def review_one(
     _, refusals = publishable_review(review, forge_host)
     if refusals:
         print(f"  ⚠️  review withheld; the text contained: {', '.join(refusals)}")
+        # Where, by line, so a false refusal can be diagnosed. The text itself is
+        # not kept anywhere (see refusal_locations).
+        for location in refusal_locations(review, refusals, forge_host):
+            print(f"      {location}")
     note = compose_note(merge_request, review, stat, truncated, args.model, forge_host)
     artifact = artifact_dir / f"mr-{merge_request.iid}.md"
     artifact.write_text(note)

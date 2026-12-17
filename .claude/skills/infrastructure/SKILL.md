@@ -99,6 +99,28 @@ When the gate flags a line that is genuinely fine:
     exemption needs a second file, write a second entry and its own reason — and
     if you cannot write one, that is the finding.
 
+## Template text is ASCII
+
+Write every template in plain ASCII, comments included: `-` or `--` for a dash,
+`->` for an arrow, `...` for an ellipsis, `x` for a multiplication sign.
+CloudFormation's `GetTemplate` returns each non-ASCII character of a stored
+template as `?`, so a template read back and resubmitted changes every value that
+held one. A custom resource that stores its properties then stores the `?`; the
+configuration schema in `patterns/unified/template.yaml` is one of those.
+
+- `scripts/tests/test_template_ascii.py` checks every template
+  `scripts/discover_templates.sh cfn` finds, both the raw text and every parsed key
+  and value, with no exemption list.
+- The publisher runs the same check (`idp_sdk/_core/template_ascii.py`) over each
+  packaged template before it uploads it. `sam package` writes a non-ASCII
+  character as an escape such as `\u2014`, so a packaged template is ASCII on disk
+  while its values are not; only the parsed check sees those.
+- A configuration editor label quoted in a document or an agent prompt has to be
+  changed with the label, because it is quoted verbatim.
+- The editor renders the schema's labels and descriptions as stored, so they
+  cannot be localised in the template, even as escapes. Translated editor text
+  belongs in the UI's message catalogue (see `.claude/skills/ui-i18n/SKILL.md`).
+
 ## Lambda Resource Pattern
 ```yaml
 MyFunction:
