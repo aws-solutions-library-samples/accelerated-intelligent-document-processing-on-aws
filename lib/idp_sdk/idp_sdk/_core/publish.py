@@ -841,6 +841,10 @@ STDERR:
             )
             created = self._run_tool(create)
             if created is None or created.returncode != 0:
+                # A concurrent publish may have created it between the two calls.
+                again = self._run_tool(["docker", "buildx", "inspect", PUBLISH_BUILDER])
+                created = again if again is not None and again.returncode == 0 else None
+            if created is None:
                 self._toolchain_failure(
                     f"could not create the docker-container builder {PUBLISH_BUILDER}"
                 )
@@ -855,7 +859,7 @@ STDERR:
         if driver != "docker-container":
             self._toolchain_failure(
                 f"the builder {PUBLISH_BUILDER} uses the {driver or 'unknown'} driver, "
-                "which cannot export an OCI layout; remove it with "
+                "and publishing needs the docker-container driver; remove it with "
                 f"`docker buildx rm {PUBLISH_BUILDER}` and publish again"
             )
         buildkit = leading_version(

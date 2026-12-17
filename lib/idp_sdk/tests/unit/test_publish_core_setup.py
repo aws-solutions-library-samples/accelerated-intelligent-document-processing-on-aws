@@ -819,6 +819,7 @@ def _toolchain_env(
     inspect=_INSPECT_NEW,
     node="v26.13.1",
     raises=None,
+    lose_race=False,
 ):
     """Per-command replies for the toolchain check; every call is recorded."""
     calls: list[list[str]] = []
@@ -836,7 +837,7 @@ def _toolchain_env(
         if cmd[:3] == ["docker", "buildx", "version"]:
             return reply(cmd, buildx_rc, "github.com/docker/buildx 0.12.2 e99\n")
         if cmd[:3] == ["docker", "buildx", "create"]:
-            if create_rc == 0:
+            if create_rc == 0 or lose_race:
                 state["exists"] = True
             return reply(cmd, create_rc)
         if cmd[:3] == ["docker", "buildx", "inspect"]:
@@ -943,6 +944,17 @@ def test_buildkit_exactly_at_the_minimum_is_accepted(monkeypatch):
     _toolchain_env(monkeypatch, inspect=_INSPECT_NEW.replace("v0.35.2", "v0.13.0"))
     pub, _ = make_publisher()
     pub._check_build_toolchain()
+
+
+def test_a_builder_created_by_a_concurrent_publish_is_used(monkeypatch):
+    """The second of two first publishes loses the create, and must carry on."""
+    calls = _toolchain_env(
+        monkeypatch, builder_exists=False, create_rc=1, lose_race=True
+    )
+    pub, buf = make_publisher()
+    pub._check_build_toolchain()
+    assert "BuildKit 0.35.2" in buf.getvalue()
+    assert ["docker", "buildx", "inspect", "--bootstrap", "idp-publish"] in calls
 
 
 def test_a_missing_builder_is_created_from_buildkit_image(monkeypatch):

@@ -51,7 +51,10 @@ buildx)
 		if [ -x "$plugin" ]; then echo "github.com/docker/buildx v0.39.1 9a1b2c3d"; exit 0; fi
 		[ -f "$dir/../buildx_version" ] || exit 1
 		cat "$dir/../buildx_version"; exit 0 ;;
-	create) : > "$dir/../builder_exists"; exit 0 ;;
+	create)
+		: > "$dir/../builder_exists"
+		[ -f "$dir/../create_loses_race" ] && exit 1
+		exit 0 ;;
 	inspect)
 		[ -f "$dir/../builder_exists" ] || exit 1
 		if [ "$3" = --bootstrap ]; then
@@ -80,7 +83,6 @@ _UTILITIES = (
     "sha256sum",
     "shasum",
     "sh",
-    "sort",
     "tr",
     "uname",
 )
@@ -296,15 +298,40 @@ def test_auto_never_starts_the_builder_and_required_does(tmp_path):
     assert any("--bootstrap" in c for c in _docker_calls(tmp_path))
 
 
-def test_check_refuses_to_call_an_idle_builder_ready(tmp_path):
-    """An idle builder reports no BuildKit version, so check cannot vouch for it."""
+def test_check_passes_an_idle_builder_but_says_its_buildkit_is_unverified(tmp_path):
+    """An idle builder is the state `make setup` leaves, so check must not fail on it.
+
+    It cannot report its BuildKit version while idle, so the pass says so.
+    """
     bindir = _toolbox(tmp_path)
     (tmp_path / "inspect_idle").write_text(
         "Name: idp-publish\nDriver: docker-container\n"
     )
     result = _run(tmp_path, "check", bindir)
-    assert result.returncode == 1
-    assert "is not running, so its BuildKit version cannot be read" in result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "unverified until it starts" in result.stdout
+
+
+def test_a_builder_created_concurrently_is_used(tmp_path):
+    bindir = _toolbox(tmp_path, builder=False)
+    (tmp_path / "create_loses_race").write_text("")
+    result = _run(tmp_path, "required", bindir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "created concurrently" in result.stdout
+
+
+def test_no_argument_means_check(tmp_path):
+    bindir = _toolbox(tmp_path, builder=False)
+    result = subprocess.run(
+        ["sh", str(SCRIPT)],
+        capture_output=True,
+        text=True,
+        env={"PATH": str(bindir), "HOME": str(tmp_path / "home")},
+        cwd=tmp_path,
+        timeout=60,
+    )
+    assert "(mode: check)" in result.stdout
+    assert not any("buildx create" in c for c in _docker_calls(tmp_path))
 
 
 def test_a_builder_that_fails_to_start_is_named_as_such(tmp_path):

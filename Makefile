@@ -231,7 +231,7 @@ setup-venv: lock-constraints ## Create .venv and install all packages into it, c
 setup-node: ## Install src/ui and docs-site npm dependencies from their lockfiles, plus basedpyright (needs Node 26+; fails on any error)
 	@scripts/setup_node.sh required
 
-setup-build-tools: ## Check the publish toolchain (Docker, buildx 0.13+, BuildKit 0.13+, Node 26+, uv), install the buildx plugin for this user and create the idp-publish builder; fails if anything is missing
+setup-build-tools: ## Check the publish toolchain (Docker, buildx, BuildKit 0.13+, Node 26+, uv), install the buildx plugin for this user and create the idp-publish builder; fails if anything is missing
 	@scripts/setup_build_tools.sh required
 
 check-build-tools: ## Report the publish toolchain and its versions without installing or creating anything; fails if anything is missing

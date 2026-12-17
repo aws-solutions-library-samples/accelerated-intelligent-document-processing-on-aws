@@ -6,7 +6,7 @@
 # Docker with a reachable daemon, the buildx plugin, a docker-container builder named
 # idp-publish whose BuildKit is new enough, Node and npm, and uv.
 #
-# Usage: scripts/setup_build_tools.sh check|auto|required
+# Usage: scripts/setup_build_tools.sh [check|auto|required]   (default: check)
 #
 #   check     report every tool and its version, install and create nothing, and exit
 #             1 if anything publishing needs is missing.
@@ -38,7 +38,7 @@
 # registry mirror). Unset, buildx uses its own default image.
 set -u
 
-MODE=${1:-required}
+MODE=${1:-check}
 case "$MODE" in
 check | auto | required) ;;
 *)
@@ -74,6 +74,7 @@ if [ "$MODE" = auto ]; then
 fi
 
 PROBLEMS=""
+unverified=no
 problem() {
 	PROBLEMS="${PROBLEMS}
   - $1"
@@ -262,10 +263,16 @@ if [ "$daemon" = yes ] && [ -n "${client:-}" ]; then
 			fi
 			if docker buildx create "$@" >/dev/null; then
 				echo "  … created the docker-container builder '$BUILDER'"
+			elif docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
+				# Another setup or publish created it between the two calls.
+				echo "  … the docker-container builder '$BUILDER' was created concurrently"
 			else
 				problem "could not create the builder '$BUILDER' (docker buildx create failed)."
 			fi
 		fi
+	fi
+	if [ -n "${BUILDKIT_IMAGE:-}" ] && [ "$MODE" != check ]; then
+		echo "  · BUILDKIT_IMAGE applies when the builder is created; to switch an existing builder to it, run docker buildx rm $BUILDER first"
 	fi
 	if docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
 		started=yes
@@ -280,11 +287,10 @@ if [ "$daemon" = yes ] && [ -n "${client:-}" ]; then
 		if [ "$started" = no ]; then
 			problem "the builder '$BUILDER' did not start (docker buildx inspect --bootstrap failed); a pull of the BuildKit image may have been refused or rate limited. Set BUILDKIT_IMAGE to a mirror if so."
 		elif [ "$driver" != docker-container ]; then
-			problem "the builder '$BUILDER' uses the '${driver:-unknown}' driver, which cannot export an OCI layout; remove it (docker buildx rm $BUILDER) and rerun."
-		elif [ -z "$buildkit" ] && [ "$MODE" = auto ]; then
-			ok "builder '$BUILDER' (docker-container; not started, so publish starts it and checks its BuildKit)"
+			problem "the builder '$BUILDER' uses the '${driver:-unknown}' driver, and publishing needs the docker-container driver; remove it (docker buildx rm $BUILDER) and rerun."
 		elif [ -z "$buildkit" ]; then
-			problem "the builder '$BUILDER' is not running, so its BuildKit version cannot be read; 'make setup-build-tools' starts it and checks it."
+			ok "builder '$BUILDER' (docker-container; not running, so publish starts it and checks its BuildKit)"
+			unverified=yes
 		elif version_at_least "$buildkit" "$MIN_BUILDKIT"; then
 			ok "builder '$BUILDER' (docker-container, BuildKit $buildkit)"
 		else
@@ -319,7 +325,11 @@ else
 fi
 
 if [ -z "$PROBLEMS" ]; then
-	printf '%b✅ The publish toolchain is ready.%b\n' "$GREEN" "$NC"
+	if [ "$unverified" = yes ]; then
+		printf '%b✅ The publish toolchain is ready, except that the builder'"'"'s BuildKit version is unverified until it starts (make setup-build-tools starts it and checks it).%b\n' "$GREEN" "$NC"
+	else
+		printf '%b✅ The publish toolchain is ready.%b\n' "$GREEN" "$NC"
+	fi
 	exit 0
 fi
 if [ "$MODE" = auto ]; then
