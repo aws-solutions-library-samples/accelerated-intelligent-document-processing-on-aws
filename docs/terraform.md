@@ -1209,12 +1209,25 @@ month until then. See [The retained KMS key](./idp-cli.md#the-retained-kms-key).
 It also lists the log groups AWS services created on the deployment's behalf, which
 neither `terraform destroy` nor a CloudFormation stack delete removes, because neither
 created them: the `/aws/lambda/<function>` group of each function that logs to Lambda's
-default group (the custom-resource handlers), the `/aws/codebuild/<project>` group of a
+default group, the `/aws/codebuild/<project>` group of a
 build project that logs to CodeBuild's default, and the Glue crawler's log streams.
 Each group exists only if its resource ran, and the service creates it with no
 retention. The crawler writes to `/aws-glue/crawlers`, which every crawler in the
 Region shares, so delete only the streams named after this deployment's crawler, not
 the group.
+
+Every function of this release's module logs to a group the module declares, so on
+a new deployment that list holds no Lambda group. A deployment first applied from an
+earlier release, whose custom-resource handlers logged to Lambda's default group,
+still has those `/aws/lambda/<function>` groups, and the list does not show them,
+because it is derived from each function's current logging configuration. Every
+function name starts with the `stack_name` you deployed with, and the groups the
+module declares are gone after the destroy, so this lists what is left:
+
+```bash
+aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-" \
+    --query "logGroups[].logGroupName" --output text
+```
 
 If you deployed with your own root configuration, do the same steps yourself. The
 module's `idp-terraform.json` lists the retained resources in `retainedAddresses`,
