@@ -1547,10 +1547,18 @@ whose text contains a value of one of the job's credential variables, a credenti
 shape the redactor in `scripts/ux_runner/redact.py` knows, a GitHub token, an AWS
 secret-key shape, an internal hostname or identifier as
 `scripts/hooks/check_commit_text.py` defines them (apart from the forge's own
-host), or image and embedded-resource markup. A withheld review is replaced by a
-short notice naming the kinds, which carries the usual marker so the head is not
-reviewed again; the artifact holds the same notice. An accepted review still goes
-through the redactor, which scrubs an account id or an address.
+host). A withheld review is replaced by a short notice naming the kinds, which
+carries the usual marker so the head is not reviewed again; the artifact holds the
+same notice, and the job log lists each kind with the line it was found on, never the
+text. An accepted review still goes through the redactor, which scrubs an account id
+or an address, and through `defuse_resource_markup`, which puts an invisible word
+joiner into every `![` and every resource-loading tag opener (`<img`, `<source`,
+`<input`, …), code included, so nothing in the comment loads a resource when it is
+viewed. The defused text is then checked for that markup again, and a spelling the
+defusing missed withholds the review. Markup used to withhold the review outright,
+which was the cause of every withheld review on GitHub: reviews quote code and the
+review template's own `` `<source>` `` placeholder. To review a head again, run
+the GitHub workflow by hand with a PR number and `force` set.
 
 ⚠️ **The tool sandbox is enforced by `--permission-mode manual` in the argv, not
 by a settings file.** `--allowedTools` is *additive*, so a machine whose
