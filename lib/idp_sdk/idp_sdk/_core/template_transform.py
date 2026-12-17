@@ -158,6 +158,9 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "StartUICodeBuildExecutionRole",
             "StartUICodeBuildLogGroup",
             "CodeBuildRun",
+            # Checks that a supplied KMS key lets CloudFrontDistribution read
+            # WebUIBucket; both are gone in headless mode.
+            "CustomerManagedKmsKeyCloudFrontGrantCheck",
         }
 
         # UI-API resources to strip for headless. AWS AppSync has been removed;

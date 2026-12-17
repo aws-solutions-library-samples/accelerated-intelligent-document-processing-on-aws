@@ -161,12 +161,10 @@ FUNCTION_TYPES = {"AWS::Serverless::Function", "AWS::Lambda::Function"}
 # test_exemptions_are_really_custom_resource_only re-derives the property from
 # the template and fails if an entry is not actually custom-resource-only.
 CUSTOM_RESOURCE_ONLY: dict[str, set[str]] = {
-    "template.yaml": {
-        # ServiceToken handlers for Custom::/CustomResource resources.
-        "InitializeConcurrencyTableLambda",
-        "TestSetBucketNotificationFunction",
-        "DashboardMergerFunction",
-    },
+    # template.yaml has no entry: its three custom-resource handlers that used
+    # the exemption now have their own log group, so they are encrypted with the
+    # deployment's key and keep the stack's retention (#2626). The exemption is
+    # still sound for the class; that stack's key-coverage rule is stricter.
     "nested/bedrockkb/template.yaml": {
         # Every Lambda in this stack is a ServiceToken handler.
         "GetAdjustedStackNameFunction",

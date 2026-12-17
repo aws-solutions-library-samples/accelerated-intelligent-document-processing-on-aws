@@ -113,6 +113,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import re
 from pathlib import Path
 from typing import Any
 
@@ -150,40 +151,44 @@ CMK_TEMPLATES = [
     "nested/workflows/template.yaml",
 ]
 
-# Log groups exempt from rule 1. Each belongs to a Lambda that runs ONLY during a
-# CloudFormation stack operation.
+# Log groups exempt from rule 1, each with its own reason. Every one belongs to a
+# Lambda that runs ONLY during a CloudFormation stack operation AND that the
+# deployment's key itself waits for: `CustomerManagedEncryptionKey` depends on the
+# custom resource the Lambda serves, so a `KmsKeyId` naming that key would be a
+# dependency cycle (key -> custom resource -> function -> log group -> key).
 #
-# Why an unencrypted group is acceptable for this class: the function is invoked a
-# handful of times per stack operation, and what it logs is the progress of that
-# operation rather than anything flowing through the deployment — no document
-# content, no end-user request payload, no end-user identity. The repo treats this
-# class the same way for retention (`test_lambda_log_groups.py`'s
-# CUSTOM_RESOURCE_ONLY), where an auto-created group with indefinite retention is an
-# accepted cost for the same reason.
+# Being custom-resource-only is no longer enough on its own (#2626): the issue's
+# requirement is that every log group the stack owns uses the deployment's key,
+# with any exception documented, so a custom-resource handler the key does not
+# wait for gets its own encrypted group like every other function. These two are
+# the only ones the key waits for, and both are listed with their reason in
+# docs/customer-managed-kms-key.md.
 #
-# Adding an entry here is a decision, not a formality, and it is checked rather than
-# trusted: `test_exemptions_are_evidenced_and_custom_resource_only` requires the log
-# group to carry a cfn_nag `W84` suppression with a written reason, and re-derives
-# the custom-resource-only property from the template through the sibling gate's
-# structural predicate.
-CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, set[str]] = {
+# Checked rather than trusted, three ways:
+# `test_exemptions_are_evidenced_and_custom_resource_only` requires a cfn_nag `W84`
+# suppression with a written reason and re-derives the custom-resource-only property
+# through the sibling gate's structural predicate, and
+# `test_exempt_log_groups_belong_to_checks_the_key_waits_for` re-derives the cycle
+# from the template, so an entry whose function the key stops waiting for fails and
+# has to be encrypted instead.
+CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, dict[str, str]] = {
     "template.yaml": {
-        # Custom::StacknameCheck handler. Logs the stack name length verdict.
-        "StacknameCheckFunctionLogGroup",
-        # Custom::ReadPreviousIDPPattern handler. Logs one SSM parameter read, and
-        # `json.dumps(event)` of the custom-resource event itself, which includes
-        # the presigned `ResponseURL` — a short-lived, single-use CloudFormation
-        # callback URL. That is more than "one SSM read", but it is still confined
-        # to one stack operation and contains no document or end-user data, so the
-        # exemption stands. See src/lambda/read_previous_idp_pattern/index.py.
-        "ReadPreviousIDPPatternFunctionLogGroup",
-        # Custom::CustomerManagedKmsKeyCheck handler. Logs the request type and the
-        # CustomerManagedKmsKeyArn value with its verdict. It cannot use the key:
-        # CustomerManagedEncryptionKey depends on this check (so a refused change
-        # fails before a key is created), and a log group the check's function
-        # writes to cannot also wait for that key. See
-        # src/lambda/customer_managed_kms_key_check/index.py.
-        "CustomerManagedKmsKeyCheckFunctionLogGroup",
+        # Custom::StacknameCheck handler. Logs the stack name length verdict. The
+        # key depends on IsStacknameLengthOK so that a stack name that is too long
+        # fails before the stack creates a key it retains on rollback.
+        "StacknameCheckFunctionLogGroup": (
+            "the deployment key depends on IsStacknameLengthOK, which this "
+            "function serves, so the group cannot wait for that key"
+        ),
+        # Custom::CustomerManagedKmsKeyCheck handler (and the CloudFront grant
+        # check, which uses the same function). Logs the request type, the
+        # CustomerManagedKmsKeyArn value, the distribution ARN and the verdict. The
+        # key depends on the check so that a refused change fails before a key is
+        # created. See src/lambda/customer_managed_kms_key_check/index.py.
+        "CustomerManagedKmsKeyCheckFunctionLogGroup": (
+            "the deployment key depends on CustomerManagedKmsKeyCheck, which this "
+            "function serves, so the group cannot wait for that key"
+        ),
     },
 }
 
@@ -669,6 +674,97 @@ def test_exemptions_are_evidenced_and_custom_resource_only(rel_path: str) -> Non
             f"reachable outside a stack operation can log request data, so its log "
             f"group needs the customer-managed key."
         )
+
+
+def _referenced_ids(node: Any) -> set[str]:
+    """Logical ids `node` names through Ref, GetAtt or a `${...}` in Sub."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("Ref", "!Ref") and isinstance(value, str):
+                found.add(value)
+            elif key in ("Fn::GetAtt", "!GetAtt"):
+                target = value[0] if isinstance(value, list) else str(value)
+                found.add(str(target).split(".")[0])
+            elif key in ("Fn::Sub", "!Sub"):
+                text = value[0] if isinstance(value, list) else value
+                if isinstance(text, str):
+                    for name in re.findall(r"\$\{([A-Za-z0-9]+)[.}]", text):
+                        found.add(name)
+            found |= _referenced_ids(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= _referenced_ids(value)
+    return found
+
+
+def _waits_for(doc: dict, lid: str) -> set[str]:
+    """Every resource `lid` transitively waits for: DependsOn plus references."""
+    resources = doc.get("Resources") or {}
+    seen: set[str] = set()
+    todo = [lid]
+    while todo:
+        body = resources.get(todo.pop()) or {}
+        depends = body.get("DependsOn") or []
+        direct = set(depends if isinstance(depends, list) else [depends])
+        direct |= _referenced_ids(body.get("Properties") or {})
+        for name in direct & set(resources):
+            if name not in seen:
+                seen.add(name)
+                todo.append(name)
+    return seen
+
+
+def _served_custom_resources(doc: dict, function_lid: str) -> set[str]:
+    """Resources whose ServiceToken is `function_lid`'s ARN."""
+    return {
+        lid
+        for lid, body in (doc.get("Resources") or {}).items()
+        if isinstance(body, dict)
+        and function_lid
+        in _referenced_ids((body.get("Properties") or {}).get("ServiceToken"))
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rel_path", sorted(CUSTOM_RESOURCE_ONLY_EXEMPT))
+def test_exempt_log_groups_belong_to_checks_the_key_waits_for(rel_path: str) -> None:
+    """The exemption's premise, computed: the key waits for the group's owner.
+
+    If `CustomerManagedEncryptionKey` stops depending on the custom resource an
+    exempt group's function serves, nothing prevents encrypting the group any
+    more, so the exemption is stale and this fails (#2626).
+    """
+    doc = _load(rel_path)
+    key_waits_for = _waits_for(doc, deployment_key.KEY)
+    assert key_waits_for, "the key waits for nothing; the walk reads nothing"
+    for lid, reason in sorted(CUSTOM_RESOURCE_ONLY_EXEMPT[rel_path].items()):
+        assert reason.strip(), f"{rel_path}: {lid} is exempt with no reason"
+        owner = _owning_function(doc, lid)
+        assert owner is not None, f"{rel_path}: no function writes to {lid}"
+        served = _served_custom_resources(doc, owner)
+        assert served & key_waits_for, (
+            f"{rel_path}: {lid} is exempt because the deployment key waits for "
+            f"the custom resource {owner} serves, but the key waits for none of "
+            f"{sorted(served)}. Encrypt the group with the deployment key and "
+            f"drop the exemption."
+        )
+
+
+def test_the_key_wait_walk_can_fail() -> None:
+    """The walk follows DependsOn and references, and only those."""
+    doc = {
+        "Resources": {
+            "CustomerManagedEncryptionKey": {"DependsOn": ["Check"]},
+            "Check": {"Properties": {"ServiceToken": {"!GetAtt": "Fn.Arn"}}},
+            "Fn": {"Properties": {"LoggingConfig": {"LogGroup": {"!Ref": "G"}}}},
+            "G": {},
+            "Other": {"Properties": {"ServiceToken": {"!GetAtt": "Fn2.Arn"}}},
+        }
+    }
+    waits = _waits_for(doc, "CustomerManagedEncryptionKey")
+    assert {"Check", "Fn", "G"} <= waits and "Other" not in waits
+    assert _served_custom_resources(doc, "Fn2") == {"Other"}
 
 
 def _w84_suppression_reason(body: dict) -> str | None:

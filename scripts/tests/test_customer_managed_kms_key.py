@@ -44,6 +44,11 @@ CHECK_FUNCTION = "CustomerManagedKmsKeyCheckFunction"
 CHECK_LOG_GROUP = "CustomerManagedKmsKeyCheckFunctionLogGroup"
 ALIAS = "CustomerManagedEncryptionKeyAlias"
 CHECK_TRIO = {CHECK, CHECK_FUNCTION, CHECK_LOG_GROUP}
+# Exists only with a supplied key (#2626).
+GRANT_CHECK = "CustomerManagedKmsKeyCloudFrontGrantCheck"
+# The one UseSuppliedKmsKey choice that is not a key reference: it orders the
+# UI build after the grant check, and is "" on the default branch.
+GRANT_CHECK_ORDERING = "Resources/CodeBuildRun/Properties/KmsKeyCloudFrontGrantCheck"
 
 
 @pytest.fixture(scope="module")
@@ -65,8 +70,10 @@ def _walk(node: Any, path: str, out: list[tuple[str, Any]]) -> None:
     if dk.is_deployment_key_arn(node) or dk.is_deployment_key_id(node):
         out.append(("ok", path))
         return
-    if dk.branches(node) is not None and not path.startswith(
-        f"Resources/{CHECK_FUNCTION}/"
+    if (
+        dk.branches(node) is not None
+        and not path.startswith(f"Resources/{CHECK_FUNCTION}/")
+        and path != GRANT_CHECK_ORDERING
     ):
         # Any other UseSuppliedKmsKey choice would change what the default
         # branch deploys, or what a supplied key replaces.
@@ -254,9 +261,13 @@ def test_the_default_branch_is_the_template_without_the_feature(template):
     t = copy.deepcopy(template)
     resources = _collapse(t["Resources"], 2)
     outputs = _collapse(t.get("Outputs") or {}, 2)
-    for lid in CHECK_TRIO:
+    for lid in CHECK_TRIO | {GRANT_CHECK}:
         assert lid in resources, f"{lid} is gone; revisit this test"
         del resources[lid]
+    # The grant check exists only with a supplied key, so the one property that
+    # orders the UI build after it is "" in the default render.
+    run = resources["CodeBuildRun"]["Properties"]
+    assert run.pop("KmsKeyCloudFrontGrantCheck") == ""
     key = resources[dk.KEY]
     assert key.pop("Condition") == dk.CREATE_OWN
     assert resources[ALIAS].pop("Condition") == dk.CREATE_OWN
@@ -303,6 +314,48 @@ def test_the_check_runs_first_and_is_unconditional(template):
     assert "KmsKeyId" not in resources[CHECK_LOG_GROUP]["Properties"]
 
 
+def test_the_cloudfront_grant_check_exists_exactly_where_it_is_needed(template):
+    """With a supplied key only; it reads the key as the first check accepted
+    it, for this stack's distribution when there is one, and the UI build waits
+    for it (#2626)."""
+    resources = template["Resources"]
+    check = resources[GRANT_CHECK]
+    assert check["Condition"] == dk.USE_SUPPLIED
+    props = check["Properties"]
+    assert props["ServiceToken"] == {"!GetAtt": f"{CHECK_FUNCTION}.Arn"}
+    assert props["Check"] == "CloudFrontDecryptGrant"
+    assert dk.is_checked_supplied_key(props["KeyArn"])
+    hosting, cloudfront, apigateway = props["DistributionArn"]["!If"]
+    assert hosting == "UseCloudFrontHosting" and apigateway == ""
+    assert "${CloudFrontDistribution}" in cloudfront["!Sub"]
+    ordering = resources["CodeBuildRun"]["Properties"]["KmsKeyCloudFrontGrantCheck"]
+    assert ordering == {"!If": [dk.USE_SUPPLIED, {"!Ref": GRANT_CHECK}, ""]}
+
+
+def test_the_stack_key_lets_cloudfront_read_the_web_ui(template):
+    """WebUIBucket is encrypted with the key, so CloudFront hosting needs a
+    decrypt grant for this account's distributions (#2626)."""
+    statements = template["Resources"][dk.KEY]["Properties"]["KeyPolicy"]["Statement"]
+    found = [
+        s["!If"]
+        for s in statements
+        if isinstance(s, dict) and "!If" in s and s["!If"][0] == "UseCloudFrontHosting"
+    ]
+    assert len(found) == 1, "no CloudFront statement in the key policy"
+    statement = found[0][1]
+    assert statement["Principal"] == {
+        "Service": {"!Sub": "cloudfront.${AWS::URLSuffix}"}
+    }
+    assert statement["Action"] == "kms:Decrypt"
+    assert statement["Condition"] == {
+        "ArnLike": {
+            "AWS:SourceArn": {
+                "!Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+            }
+        }
+    }
+
+
 def test_the_check_is_granted_only_what_it_calls(template):
     policies = template["Resources"][CHECK_FUNCTION]["Properties"]["Policies"]
     allows: list[tuple[Any, Any, bool]] = []
@@ -325,6 +378,8 @@ def test_the_check_is_granted_only_what_it_calls(template):
             [
                 ("cloudformation:DescribeStacks", {"!Ref": "AWS::StackId"}, False),
                 ("kms:DescribeKey", {"!Ref": dk.PARAMETER}, True),
+                # The CloudFront grant check reads the supplied key's policy.
+                ("kms:GetKeyPolicy", {"!Ref": dk.PARAMETER}, True),
             ],
         )
     )
