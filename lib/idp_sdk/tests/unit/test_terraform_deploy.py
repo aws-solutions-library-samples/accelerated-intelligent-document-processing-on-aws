@@ -1257,6 +1257,8 @@ class TestDeployOperation:
         )
         assert fetched[-1] == MODULE_URL
         assert calls.cmds == [
+            # The OpenTofu floor check, before init (TerraformRunner.check_version).
+            ["version"],
             ["init", "-input=false", "-upgrade"],
             # Read for awscc resources to adopt (none: there is no state yet).
             ["state", "pull"],
@@ -1346,7 +1348,7 @@ class TestDeployOperation:
 
         monkeypatch.setattr(tf.TerraformRunner, "state_rm", state_rm)
         deploy()
-        assert calls.cmds[1:4] == [
+        assert calls.cmds[2:5] == [
             ["state", "pull"],
             ["state", "rm", "module.idp.awscc_sqs_queue.queue"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
@@ -2013,6 +2015,102 @@ class TestStatefulResourceGuard:
             "aws_s3_bucket.b": "stateful",
         }
 
+    #: A renamed custom resource the module forgets, in a counted nested module.
+    FORGOTTEN = "module.patternstack.aws_lambda_invocation.test_set_bucket_auto_delete"
+
+    def test_a_forgotten_address_is_protected_whatever_its_type(self):
+        """An ``aws_lambda_invocation`` is in no stateful list, so without the
+        manifest's ``forgottenAddresses`` its delete (the old handler's Delete)
+        would pass the guard."""
+        new = {"forgottenAddresses": [self.FORGOTTEN]}
+        assert tf.protected_addresses({}, new) == {self.FORGOTTEN: "forgotten"}
+        # The installed module's forgotten addresses count too.
+        assert tf.protected_addresses(new, {}) == {self.FORGOTTEN: "forgotten"}
+        plan = {
+            "resource_changes": [
+                _change(
+                    "module.idp.module.patternstack[0].aws_lambda_invocation."
+                    "test_set_bucket_auto_delete",
+                    "delete",
+                ),
+                # Forgotten (a removed block with destroy = false): not a delete.
+                _change("module.idp.aws_lambda_invocation.other", "forget"),
+            ]
+        }
+        protected = tf.protected_addresses(
+            new, {"forgottenAddresses": ["aws_lambda_invocation.other"]}
+        )
+        assert tf.protected_deletions(plan, protected) == [
+            "module.idp.module.patternstack[0].aws_lambda_invocation."
+            "test_set_bucket_auto_delete"
+        ]
+
+    def test_a_forgotten_address_is_explained_in_the_refusal(self, tmp_path):
+        protected = tf.protected_addresses({"forgottenAddresses": [self.FORGOTTEN]})
+        blocked = [f"module.idp.{self.FORGOTTEN}"]
+        with pytest.raises(IDPStackError) as e:
+            tf.refuse_protected_deletions(blocked, tmp_path, protected)
+        text = str(e.value)
+        assert "runs the old release's Delete handler" in text
+        assert "lifecycle { destroy = false }" in text
+        assert "OpenTofu 1.10 or later" in text
+
+    def test_forgotten_wins_over_stateful_and_retained_wins_over_both(self):
+        address = "aws_lambda_invocation.kb"
+        assert tf.protected_addresses(
+            {"statefulAddresses": [address]}, {"forgottenAddresses": [address]}
+        ) == {address: "forgotten"}
+        assert tf.protected_addresses(
+            {"retainedAddresses": [address], "forgottenAddresses": [address]}
+        ) == {address: "retained"}
+
+
+class TestOpenTofuFloor:
+    """``init`` refuses OpenTofu before 1.10, which cannot parse the module's
+    ``removed { lifecycle { destroy = false } }`` blocks; ``required_version``
+    cannot, because Terraform 1.7 reads the same constraint."""
+
+    def _runner(self, monkeypatch, tmp_path, version_output):
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/" + b)
+        calls = _Calls({"version": version_output})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        return tf.TerraformRunner("tofu", tmp_path), calls
+
+    @pytest.mark.parametrize("version", ["1.7.10", "1.9.4", "1.8.0"])
+    def test_opentofu_before_1_10_is_refused_before_init(
+        self, monkeypatch, tmp_path, version
+    ):
+        runner, calls = self._runner(
+            monkeypatch, tmp_path, f"OpenTofu v{version}\non linux_amd64\n"
+        )
+        with pytest.raises(IDPConfigurationError) as e:
+            runner.init()
+        assert calls.cmds == [["version"]]  # init never ran
+        assert f"OpenTofu {version}" in str(e.value)
+        assert "OpenTofu 1.10.0 or later" in str(e.value)
+        assert "removed" in str(e.value)
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            "OpenTofu v1.10.0\non linux_amd64\n",
+            "OpenTofu v1.13.9\non linux_amd64\n",
+            # Terraform's floor is required_version's business, not this check's.
+            "Terraform v1.7.5\non linux_amd64\n",
+            # Output naming neither tool: init applies required_version.
+            "",
+        ],
+    )
+    def test_a_supported_or_unrecognised_binary_reaches_init(
+        self, monkeypatch, tmp_path, output
+    ):
+        runner, calls = self._runner(monkeypatch, tmp_path, output)
+        runner.init()
+        assert calls.cmds == [["version"], ["init", "-input=false"]]
+
+    def test_the_floor_is_the_one_the_message_names(self):
+        assert tf.OPENTOFU_MIN_VERSION == (1, 10, 0)
+
 
 class TestPreviousReleaseManifest:
     """Publishing passes the previous release's manifest to the translator, so
@@ -2152,7 +2250,8 @@ class TestInitUpgrade:
             module_url=module_url,
             terraform_dir=str(tmp_path),
         )
-        return calls.cmds[0]
+        assert calls.cmds[0] == ["version"]  # the OpenTofu floor check
+        return calls.cmds[1]
 
     UPGRADE = ["init", "-input=false", "-upgrade"]
     PLAIN = ["init", "-input=false"]
@@ -2581,6 +2680,7 @@ class TestDeleteOperation:
         client = IDPClient(stack_name="tfidp", region=REGION)
         result = client.stack.delete_terraform(terraform_dir=str(tmp_path))
         assert calls.cmds == [
+            ["version"],
             ["init", "-input=false"],
             ["show", "-json"],
             ["state", "list"],
@@ -2594,7 +2694,7 @@ class TestDeleteOperation:
             ["destroy", "-auto-approve", "-input=false"],
         ]
         # Emptied after reading the state and before `state rm`.
-        assert emptied == [(3, ["tfidp-input", "tfidp-output"])]
+        assert emptied == [(4, ["tfidp-input", "tfidp-output"])]
         assert result.success
         assert [r["physical_id"] for r in result.retained_resources["s3_buckets"]] == [
             "tfidp-logging"

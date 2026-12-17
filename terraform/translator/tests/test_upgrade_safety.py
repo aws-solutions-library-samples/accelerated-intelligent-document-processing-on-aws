@@ -579,7 +579,7 @@ def test_moves_from_a_previous_release_are_written_and_validate(standard, tmp_pa
     prev_path.write_text(json.dumps(previous))
     renames = tmp_path / "renames.yaml"
     renames.write_text(
-        "renames:\n  - from: Tracking\n    to: TrackingTable\n    reason: test\n"
+        'renames:\n  - from: Tracking\n    to: TrackingTable\n    since: "0.7.0"\n    reason: test\n'
     )
     out = tmp_path / "m"
     args = [
