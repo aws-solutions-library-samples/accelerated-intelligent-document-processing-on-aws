@@ -223,3 +223,18 @@ class TestPushImages:
             IDPClient(region=REGION).publish.push_images(
                 REPO_URI, source_dir=str(with_layout)
             )
+
+
+def test_an_unexpected_exception_in_the_push_is_still_a_failed_push(
+    with_layout, monkeypatch, aws_credentials
+):
+    def fail(*args, **kwargs):
+        raise KeyError("imageId")
+
+    monkeypatch.setattr(oci_ecr, "copy_layout", fail)
+    monkeypatch.setattr(oci_ecr, "default_ecr_client", lambda region, workers=16: None)
+
+    with pytest.raises(IDPProcessingError, match="KeyError"):
+        IDPClient(region=REGION).publish.push_images(
+            REPO_URI, source_dir=str(with_layout)
+        )

@@ -8426,6 +8426,19 @@ def publish(
         )
 
         if not result.success:
+            push_failed = (result.error or "").startswith("Pushing images to")
+            if push_failed and result.template_url:
+                # Only the image push failed; everything else was published.
+                console.print()
+                client.publish.print_deployment_urls(
+                    template_url=result.template_url,
+                    region=region,
+                    headless_template_url=result.headless_template_url,
+                    govcloud_template_url=result.govcloud_template_url,
+                    terraform_module_url=result.terraform_module_url,
+                    terraform_pointer_url=result.terraform_pointer_url,
+                    terraform_variant_modules=result.terraform_variant_modules,
+                )
             console.print(f"[red]✗ Publish failed: {result.error}[/red]")
             sys.exit(1)
 

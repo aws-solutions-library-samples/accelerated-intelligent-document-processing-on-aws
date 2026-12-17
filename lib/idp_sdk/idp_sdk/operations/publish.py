@@ -551,6 +551,8 @@ class PublishOperation:
             )
         except oci_ecr.OciEcrError as e:
             raise _image_copy_error(e) from None
+        except Exception as e:  # noqa: BLE001 - anything else is still a failed push
+            raise IDPProcessingError(f"{type(e).__name__}: {e}") from None
         return ImagePushResult(
             repository_uri=result.repository_uri,
             images=result.image_uris(),

@@ -139,7 +139,8 @@ _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 # dual-stack <account>.dkr-ecr[-fips].<region>.on.aws/<name>
 _REPOSITORY_URI_RE = re.compile(
     r"^(?P<account>\d{12})\.dkr[.-]ecr(?:-fips)?\.(?P<region>[a-z]{2,4}(?:-[a-z]+)+-\d+)"
-    r"\.(?P<suffix>[a-z0-9]+(?:[.-][a-z0-9]+)*)/(?P<name>[^:@]+)$"
+    r"\.(?P<suffix>amazonaws\.com(?:\.cn)?|amazonaws\.eu|on\.aws|c2s\.ic\.gov"
+    r"|sc2s\.sgov\.gov|cloud\.adc-e\.uk|csp\.hci\.ic\.gov)/(?P<name>[^:@]+)$"
 )
 _REPOSITORY_NAME_RE = re.compile(
     r"^(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*$"
@@ -1025,7 +1026,7 @@ class Copier:
 
     def put_image(self, manifest: ImageManifest) -> None:
         params: Dict[str, Any] = {
-            "imageManifest": manifest.data.decode("utf-8"),
+            "imageManifest": _manifest_text(manifest),
             "imageManifestMediaType": manifest.media_type,
             "imageDigest": manifest.digest,
         }
@@ -1196,6 +1197,12 @@ class Copier:
             )
             mark("verify", t)
             result.verify = verify
+            if verify.untagged:
+                self.log(
+                    f"{len(verify.untagged)} images are present without their "
+                    "content tag, so a rule expiring untagged images could remove "
+                    f"them: {', '.join(verify.untagged[:10])}"
+                )
             if not verify.ok:
                 raise IncompleteCopyError(
                     self.repository.uri, verify.missing, verify.media_type_mismatch
@@ -1210,6 +1217,15 @@ class Copier:
         result.seconds = time.monotonic() - started
         result.phases = phases
         return result
+
+
+def _manifest_text(manifest: ImageManifest) -> str:
+    try:
+        return manifest.data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise LayoutError(
+            f"the manifest {manifest.digest} is not UTF-8; ECR stores manifests as text"
+        ) from None
 
 
 def _snake(operation: str) -> str:

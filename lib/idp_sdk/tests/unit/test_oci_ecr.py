@@ -765,6 +765,10 @@ class TestRepositoryUri:
                 "not a valid ECR repository name",
             ),
             ("", "not an ECR repository URI"),
+            (
+                "123456789012.dkr.ecr.us-west-2.attacker.example/idp",
+                "not an ECR repository URI",
+            ),
         ],
     )
     def test_invalid(self, uri, message):
@@ -1199,3 +1203,26 @@ class TestReviewRegressions:
 
         with pytest.raises(oci_ecr.LayoutError, match="cannot read images.json"):
             oci_ecr.load_images_manifest(oci_ecr.DirSource(str(root)))
+
+
+class TestRoundTwoRegressions:
+    def test_images_left_untagged_are_logged(self, ecr, stub):
+        """A retag ECR answers with 'already exists' leaves the image untagged."""
+        lines = []
+        expect_check(stub, available=set(SIZES))
+        expect_list(stub, {A: [], B: []})
+        stub.add_client_error("put_image", "ImageAlreadyExistsException", "exists")
+        stub.add_client_error("put_image", "ImageAlreadyExistsException", "exists")
+        expect_describe(stub, [A, B], tag=False)
+
+        result = copier(ecr, log=lines.append).copy(images())
+
+        assert result.verify.untagged == sorted([A, B])
+        assert any("without their content tag" in line for line in lines)
+
+    def test_a_manifest_that_is_not_utf8_is_a_layout_error(self, ecr, stub):
+        manifest = oci_ecr.ImageManifest(
+            digest=A, data=b"\xff\xfe", media_type=OCI, blobs=[]
+        )
+        with pytest.raises(oci_ecr.LayoutError, match="not UTF-8"):
+            copier(ecr).put_image(manifest)

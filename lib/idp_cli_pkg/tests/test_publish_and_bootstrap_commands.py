@@ -183,6 +183,30 @@ class TestPublishOptionTranslation:
         assert "1 images verified in" in result.output
         assert "idp-images" in result.output and "3 of 3 blobs" in result.output
 
+    def test_a_failed_push_still_prints_the_published_urls(self, runner, tmp_path):
+        """Only the push failed, so the templates it published are still shown."""
+        client = MagicMock()
+        client.publish.build.return_value = _publish_result(
+            success=False, error="Pushing images to repo failed: denied"
+        )
+        with patch.object(cli_module, "IDPClient", return_value=client):
+            result = runner.invoke(
+                cli_module.cli,
+                [
+                    "publish",
+                    "--source-dir",
+                    str(tmp_path),
+                    "--region",
+                    "us-east-1",
+                    "--ecr-repository",
+                    "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp-images",
+                ],
+            )
+
+        assert result.exit_code == 1
+        client.publish.print_deployment_urls.assert_called_once()
+        assert "denied" in result.output
+
     def test_the_not_yet_available_refusal_exits_non_zero(self, runner, tmp_path):
         from idp_sdk.exceptions import IDPConfigurationError
 
