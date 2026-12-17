@@ -471,10 +471,12 @@ document is a Converse `document` block, which `BedrockClient` uploads under
 `temp/lambdahook/` and sends as `document.source.s3Location`; the discovery
 functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
 falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Run through `idp-cli discover` or
-the SDK against a stack, `DiscoveryOperation._configure_config_env` sets
-`DISCOVERY_BUCKET` from the stack's `DiscoveryBucket` unless either variable is
-already set; a headless stack has none, and a hook call that has to stage a
-document then fails naming both variables. Rule discovery's agentic path
+the SDK against a stack, `DiscoveryOperation._hook_staging_bucket` looks up the
+stack's `DiscoveryBucket` for each operation and passes it to `ClassesDiscovery`
+(`lambda_hook_staging_bucket=`), unless the caller set either variable. It is
+not written to the process environment, so a process working with two stacks
+stages each one's documents in its own bucket. A headless stack has none, and a
+hook call that has to stage a document then fails naming both variables. Rule discovery's agentic path
 (`rules.agentic.enabled`) does not take a hook, and refuses a `LambdaHook` model
 with a configuration error.
 

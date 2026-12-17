@@ -1054,20 +1054,30 @@ class TestStackModeConfiguresTheRevisionBucket:
 class TestStackModeSetsTheHookStagingBucket:
     """A LambdaHook discovery model reads the sample document from S3.
 
-    `BedrockClient` stages it under `temp/lambdahook/` in `WORKING_BUCKET`, else
-    `DISCOVERY_BUCKET`. The discovery Lambdas carry the second; stack-mode
-    discovery from the CLI or SDK set neither, so every hook call that carried a
-    document failed with no bucket to stage in.
+    `BedrockClient` stages it under `temp/lambdahook/`. The discovery Lambdas carry
+    `DISCOVERY_BUCKET`; stack-mode discovery from the CLI or SDK passes the stack's
+    `DiscoveryBucket` to the discovery object for each operation. It is not written
+    to the process environment, because a process that works with two stacks (a
+    notebook, the MCP connector) would then stage the second stack's documents in
+    the first one's bucket.
     """
 
-    STACK = {
-        "ConfigurationTable": "T-cfg",
-        "ConfigurationBucket": "b-cfg",
-        "DiscoveryBucket": "b-discovery",
+    STACKS = {
+        "stack-A": {
+            "ConfigurationTable": "T-A",
+            "ConfigurationBucket": "cfg-A",
+            "DiscoveryBucket": "disc-A",
+        },
+        "stack-B": {
+            "ConfigurationTable": "T-B",
+            "ConfigurationBucket": "cfg-B",
+            "DiscoveryBucket": "disc-B",
+        },
+        "headless": {"ConfigurationTable": "T-H", "ConfigurationBucket": "cfg-H"},
     }
 
-    @pytest.fixture
-    def client(self, monkeypatch):
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
         # setenv then delenv, so teardown restores each to whatever it was even
         # though the code under test writes os.environ directly.
         for name in (
@@ -1078,56 +1088,54 @@ class TestStackModeSetsTheHookStagingBucket:
         ):
             monkeypatch.setenv(name, "placeholder")
             monkeypatch.delenv(name)
-        client = IDPClient(stack_name="test-stack", region="us-east-1")
-        stack = dict(self.STACK)
+
+    def _client(self, monkeypatch, stack):
+        client = IDPClient(stack_name=stack, region="us-east-1")
         monkeypatch.setattr(
             client.config,
             "_lookup_stack_resources",
-            lambda _stack, wanted: {k: v for k, v in stack.items() if k in wanted},
+            lambda name, wanted: {
+                k: v for k, v in self.STACKS[name].items() if k in wanted
+            },
         )
-        client._test_stack = stack
         return client
 
-    def test_the_discovery_bucket_is_set_from_the_stack(self, client):
-        import os
-
-        client.discovery._configure_config_env("test-stack")
-        assert os.environ["DISCOVERY_BUCKET"] == "b-discovery"
-
-    @pytest.mark.parametrize("name", ["WORKING_BUCKET", "DISCOVERY_BUCKET"])
-    def test_a_bucket_the_caller_set_is_kept(self, client, monkeypatch, name):
-        import os
-
-        monkeypatch.setenv(name, "callers-bucket")
-        client.discovery._configure_config_env("test-stack")
-        assert os.environ[name] == "callers-bucket"
-        other = {
-            "WORKING_BUCKET": "DISCOVERY_BUCKET",
-            "DISCOVERY_BUCKET": "WORKING_BUCKET",
-        }
-        assert other[name] not in os.environ
-
-    def test_a_headless_stack_leaves_it_unset(self, client):
-        import os
-
-        del client._test_stack["DiscoveryBucket"]
-        client.discovery._configure_config_env("test-stack")
-        assert "DISCOVERY_BUCKET" not in os.environ
-
-    def test_stack_mode_discovery_builds_its_client_with_the_bucket(
-        self, client, tmp_path
-    ):
-        """End to end through `_run_with_stack`: the staging bucket the real
-        `ClassesDiscovery` hands its `BedrockClient` is the stack's."""
-        from idp_common.discovery.lambda_hook import (
-            discovery_lambda_hook_staging_bucket,
-        )
-
+    def _staged_by(self, client, stack, tmp_path):
+        """The staging bucket the ClassesDiscovery a stack-mode run builds gets."""
         seen = {}
 
         class FakeDiscovery:
             def __init__(self, *args, **kwargs):
-                seen["bucket"] = discovery_lambda_hook_staging_bucket()
+                seen["bucket"] = kwargs.get("lambda_hook_staging_bucket")
+                raise RuntimeError("stop after construction")
+
+        doc = tmp_path / f"{stack}.pdf"
+        doc.write_bytes(b"%PDF-1.4")
+        with patch(
+            "idp_common.discovery.classes_discovery.ClassesDiscovery", FakeDiscovery
+        ):
+            client.discovery._run_with_stack(stack, doc, doc.read_bytes(), None, None)
+        return seen["bucket"]
+
+    def test_two_stacks_in_one_process_each_stage_in_their_own_bucket(
+        self, monkeypatch, tmp_path
+    ):
+        import os
+
+        a = self._client(monkeypatch, "stack-A")
+        b = self._client(monkeypatch, "stack-B")
+        assert self._staged_by(a, "stack-A", tmp_path) == "disc-A"
+        assert self._staged_by(b, "stack-B", tmp_path) == "disc-B"
+        assert self._staged_by(a, "stack-A", tmp_path) == "disc-A"
+        assert "DISCOVERY_BUCKET" not in os.environ
+
+    def test_auto_detect_passes_the_bucket_too(self, monkeypatch, tmp_path):
+        client = self._client(monkeypatch, "stack-B")
+        seen = {}
+
+        class FakeDiscovery:
+            def __init__(self, *args, **kwargs):
+                seen["bucket"] = kwargs.get("lambda_hook_staging_bucket")
                 raise RuntimeError("stop after construction")
 
         doc = tmp_path / "doc.pdf"
@@ -1135,10 +1143,53 @@ class TestStackModeSetsTheHookStagingBucket:
         with patch(
             "idp_common.discovery.classes_discovery.ClassesDiscovery", FakeDiscovery
         ):
-            client.discovery._run_with_stack(
-                "test-stack", doc, doc.read_bytes(), None, None
-            )
-        assert seen["bucket"] == "b-discovery"
+            try:
+                client.discovery._auto_detect_with_stack(
+                    "stack-B", doc, doc.read_bytes()
+                )
+            except Exception:
+                pass
+        assert seen["bucket"] == "disc-B"
+
+    @pytest.mark.parametrize("name", ["WORKING_BUCKET", "DISCOVERY_BUCKET"])
+    def test_a_bucket_the_caller_set_wins(self, monkeypatch, tmp_path, name):
+        monkeypatch.setenv(name, "callers-bucket")
+        client = self._client(monkeypatch, "stack-A")
+        assert self._staged_by(client, "stack-A", tmp_path) == "callers-bucket"
+
+    def test_a_headless_stack_gives_no_bucket(self, monkeypatch, tmp_path):
+        client = self._client(monkeypatch, "headless")
+        assert self._staged_by(client, "headless", tmp_path) is None
+
+    def test_classes_discovery_hands_the_bucket_to_its_client(self, monkeypatch):
+        """The explicit bucket reaches the BedrockClient, ahead of the env."""
+        from idp_common.discovery import classes_discovery as cd
+
+        monkeypatch.setenv("DISCOVERY_BUCKET", "from-env")
+        built = {}
+
+        class FakeBedrock:
+            def __init__(self, **kwargs):
+                built.update(kwargs)
+
+        class FakeReader:
+            def __init__(self, **_):
+                pass
+
+            def get_merged_configuration(self, **_):
+                from idp_common.config.models import IDPConfig
+
+                return IDPConfig()
+
+        monkeypatch.setattr(cd.bedrock, "BedrockClient", FakeBedrock)
+        monkeypatch.setattr(cd, "ConfigurationReader", FakeReader)
+        monkeypatch.setattr(cd, "ConfigurationManager", FakeReader)
+        cd.ClassesDiscovery(
+            "local", "d.pdf", region="us-east-1", lambda_hook_staging_bucket="disc-B"
+        )
+        assert built["lambda_hook_staging_bucket"] == "disc-B"
+        cd.ClassesDiscovery("local", "d.pdf", region="us-east-1")
+        assert built["lambda_hook_staging_bucket"] == "from-env"
 
 
 @pytest.mark.unit

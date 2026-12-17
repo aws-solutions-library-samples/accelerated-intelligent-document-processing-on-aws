@@ -229,7 +229,12 @@ class ClassesDiscovery:
         input_prefix: str,
         region: Optional[str] = None,
         version: Optional[str] = None,
+        lambda_hook_staging_bucket: Optional[str] = None,
     ):
+        """``lambda_hook_staging_bucket`` is where a LambdaHook call stages the
+        sample document; when None it comes from the environment
+        (``discovery_lambda_hook_staging_bucket``), as in the discovery Lambdas.
+        """
         self.input_bucket = input_bucket
         self.input_prefix = input_prefix
         # #765: diagnostic record count from the most recent model reply
@@ -284,7 +289,9 @@ class ClassesDiscovery:
         # functions carry DISCOVERY_BUCKET rather than WORKING_BUCKET.
         self.bedrock_client = bedrock.BedrockClient(
             region=self.region,
-            lambda_hook_staging_bucket=discovery_lambda_hook_staging_bucket(),
+            lambda_hook_staging_bucket=(
+                lambda_hook_staging_bucket or discovery_lambda_hook_staging_bucket()
+            ),
         )
 
         return
