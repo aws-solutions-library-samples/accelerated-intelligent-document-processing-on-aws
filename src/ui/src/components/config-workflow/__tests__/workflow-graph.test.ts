@@ -207,6 +207,14 @@ describe('pipeline hooks', () => {
     expect(nodeOf(graph, 'hook:ocr:0').target).toEqual({ kind: 'settings', section: 'ocr' });
   });
 
+  it('at the same order run by feature id, compared by code point as the dispatcher sorts', () => {
+    const tied = profile({ ocr: { postHook: [HOOK('b-hook', { order: 50 }), HOOK('B-hook', { order: 50 })] } });
+    const graph = buildWorkflowGraph(tied, { showDisabled: false });
+    const ocr = graph.main.indexOf('ocr');
+
+    expect(graph.main.slice(ocr + 1, ocr + 3)).toEqual(['hook:ocr:1', 'hook:ocr:0']);
+  });
+
   it('run inside the section box between extraction and assessment', () => {
     const graph = buildWorkflowGraph(hooked, { showDisabled: false });
     expect(graph.section).toEqual(['extraction', 'hook:extraction:0', 'assessment']);

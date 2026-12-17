@@ -792,10 +792,14 @@ const addHookPoint = (builder: GraphBuilder, config: Rec, section: string, table
     });
   });
 
-  // The dispatcher runs a point's hooks by order, then feature id. A routing table with
-  // the same order runs after the hooks.
+  // The dispatcher runs a point's hooks by order, then feature id, compared by code point
+  // as Python sorts. A routing table with the same order runs after the hooks.
+  const byCodePoint = (x: string, y: string): number => {
+    if (x < y) return -1;
+    return x > y ? 1 : 0;
+  };
   items
-    .sort((a, b) => a.order - b.order || a.kind - b.kind || a.tie.localeCompare(b.tie))
+    .sort((a, b) => a.order - b.order || a.kind - b.kind || byCodePoint(a.tie, b.tie))
     .forEach((item) => {
       item.add();
     });

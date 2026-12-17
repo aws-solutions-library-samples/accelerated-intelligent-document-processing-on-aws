@@ -163,7 +163,7 @@ describe('the Workflow tab in the configuration editor', () => {
           id: 'low-quality',
           label: 'Low quality',
           enabled: true,
-          conditions: [{ input: 'confidence_alert_count', path: '', aggregate: 'any', test: '> 0' }],
+          conditions: [{ input: 'page_count', path: '', aggregate: 'any', test: '> 20' }],
           actions: [],
           reason: '',
         },
