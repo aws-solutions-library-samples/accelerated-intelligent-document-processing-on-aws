@@ -1335,7 +1335,19 @@ class Translator:
         that, where the stateful types are declared.)"""
         assert self.plugin is not None
         where = f"{plan.logical_id} ({plan.cfn_type}), plug-in {self.plugin.name}"
-        if plan.logical_id in self.retained and not (call.retained or call.stateful):
+        if plan.logical_id not in self.retained:
+            return
+        if call.retained is not None and not call.retained:
+            # An explicit empty tuple is not "use the default": it would record
+            # no retained address, and idp-cli delete --terraform would then
+            # empty and destroy what CloudFormation keeps.
+            raise TranslationError(
+                f"{where}: its DeletionPolicy keeps it, but the call sets "
+                "ModuleCall.retained to an empty tuple, so a delete would keep "
+                "nothing; name the resources a delete keeps, or leave retained "
+                "unset to use .stateful"
+            )
+        if not (call.retained or call.stateful):
             raise TranslationError(
                 f"{where}: its DeletionPolicy keeps it, so the call must name the "
                 "resources a delete keeps (ModuleCall.retained or .stateful)"

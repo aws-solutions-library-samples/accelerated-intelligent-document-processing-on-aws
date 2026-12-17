@@ -311,6 +311,34 @@ def test_a_retained_resource_must_name_what_a_delete_keeps(schema):
     )
 
 
+@pytest.mark.parametrize(
+    "deletion_policy, refused",
+    [("Retain", True), ("RetainExceptOnUpdate", True), ("Delete", False)],
+)
+def test_an_empty_retained_tuple_is_refused_for_a_retained_resource(
+    schema, deletion_policy, refused
+):
+    """``retained=()`` is not the default: with a non-empty ``stateful`` it used to
+    pass the check and record no retained address, so ``idp-cli delete
+    --terraform`` emptied and destroyed a bucket CloudFormation keeps."""
+
+    def keep_nothing(resource):
+        return bucket_call(resource, retained=())
+
+    template = {
+        "Resources": {
+            "Data": {"Type": "AWS::S3::Bucket", "DeletionPolicy": deletion_policy}
+        }
+    }
+    tr = Translator(template, schema, plugin=make_plugin(emit=keep_nothing))
+    if refused:
+        with pytest.raises(TranslationError, match=r"retained to an empty tuple"):
+            tr.render()
+    else:
+        tr.render()
+        assert tr.retained_addresses() == []
+
+
 def test_stateful_and_retained_addresses_are_inside_the_module(schema):
     template = {
         "Resources": {

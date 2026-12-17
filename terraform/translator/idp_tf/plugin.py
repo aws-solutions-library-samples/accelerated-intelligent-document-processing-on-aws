@@ -132,7 +132,8 @@ class ModuleCall:
     stateful: tuple[str, ...] = ()
     #: Addresses inside the module that ``idp-cli delete --terraform`` removes
     #: from state before destroying, for a resource whose ``DeletionPolicy``
-    #: keeps it. Defaults to ``stateful``.
+    #: keeps it. Defaults to ``stateful``. For a retained resource the
+    #: translator refuses an empty tuple, which would keep nothing.
     retained: tuple[str, ...] | None = None
 
 

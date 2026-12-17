@@ -650,7 +650,7 @@ another resource's type, for a value whose shape depends on what it references.
 | `ref` | the output equal to CloudFormation's `Ref` for the resource |
 | `attributes` | `Fn::GetAtt` attribute name to output name |
 | `stateful` | addresses inside the module (`aws_s3_bucket.this`) that hold the resource's data, written to `statefulAddresses` as `module.<label>.<address>` |
-| `retained` | addresses inside the module that `idp-cli delete --terraform` keeps for a `DeletionPolicy` other than `Delete`; defaults to `stateful` |
+| `retained` | addresses inside the module that `idp-cli delete --terraform` keeps for a `DeletionPolicy` other than `Delete`; defaults to `stateful` when unset. An empty tuple for a retained resource is refused, because it would keep nothing |
 
 The translator keeps everything around the plug-in's arguments:
 
@@ -675,7 +675,7 @@ The translator keeps everything around the plug-in's arguments:
 
 A claim the translator cannot carry over is refused rather than written with a
 setting missing: a type that holds data (`safety.STATEFUL_TYPES`) without `stateful`
-addresses, or a retained resource with neither list, because `idp-cli`'s plan guard and
+addresses, a retained resource with neither list or with `retained=()`, because `idp-cli`'s plan guard and
 its delete match exact resource addresses and a module address alone would protect
 nothing; and any resource with an entry in `LIFECYCLE_OVERRIDES`,
 `STABLE_CUSTOM_OUTPUTS` or `UPDATED_BY_REPLACEMENT`, or a function in
