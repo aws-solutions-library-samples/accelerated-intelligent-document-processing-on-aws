@@ -63,7 +63,11 @@ they fail:
   setting it to `LambdaHook` makes the analysis step fail; the picklist does not
   offer it for that reason.
 - **Policy discovery with `discovery.rules.agentic.enabled`**, and its review
-  agent.
+  agent. With `discovery.rules.model` set to `LambdaHook` and agentic mode on,
+  policy discovery stops with a configuration error naming both settings before
+  any model call
+  ([#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610));
+  turn agentic mode off to send it to the hook.
 - **Synthetic test-set generation** in `idp-cli bootstrap`. With
   `--model-lambda-hook-arn` the configuration profile is still created and the
   test set is skipped, with a message saying so.
