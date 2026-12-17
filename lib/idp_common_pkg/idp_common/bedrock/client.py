@@ -3922,7 +3922,14 @@ class BedrockClient:
                 )
 
                 # Extract usage/metering from the Lambda response
-                usage = response_payload.get("usage", {})
+                # A reply that is JSON but not an object (a bare list, null) has
+                # no usage; it is returned for the caller to refuse, not retried
+                # as an unexpected error that every attempt would repeat.
+                usage = (
+                    response_payload.get("usage", {})
+                    if isinstance(response_payload, dict)
+                    else {}
+                )
                 if not usage:
                     # Provide default metering if Lambda doesn't return usage
                     usage = {

@@ -92,6 +92,8 @@ def embed_one(embed_input: dict, input_type: str):
             body["texts"] = [text or ""]
     else:
         # Amazon Titan Multimodal Embeddings / Titan Text Embeddings.
+        if image is not None and "titan-embed-text" in model:
+            raise ValueError(f"{TARGET_MODEL_ID} embeds text only, not images")
         body = {}
         if text:
             body["inputText"] = text

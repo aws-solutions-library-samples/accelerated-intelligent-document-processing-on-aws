@@ -306,3 +306,14 @@ def test_a_configuration_error_is_a_value_error_naming_the_cause():
     with pytest.raises(LambdaHookConfigurationError) as raised:
         validate_lambda_hook_arn(None)
     assert isinstance(raised.value, ValueError)
+
+
+@pytest.mark.parametrize("reply", [[[0.1, 0.2]], None, "oops", 3])
+def test_a_reply_that_is_not_an_object_is_refused_once(reply, monkeypatch):
+    client, hook, runtime, _ = _client(reply, monkeypatch)
+    with pytest.raises(LambdaHookProtocolError, match="not a JSON object"):
+        client.generate_embedding(
+            text="x", model_id="LambdaHook", model_lambda_hook_arn=HOOK
+        )
+    assert len(hook.payloads) == 1, "refused, not retried"
+    assert not runtime.mock_calls

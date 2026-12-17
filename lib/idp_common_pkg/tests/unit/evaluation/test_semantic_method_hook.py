@@ -210,3 +210,28 @@ def test_outside_the_switch_a_refused_reply_keeps_the_fallback(monkeypatch):
     )
     assert comparator.compare("Acme", "Acme") == 1.0
     assert comparator.compare("Acme", "Other") == 0.0
+
+
+class _ListHook(_Hook):
+    """A hook answering with a bare vector list instead of an object."""
+
+    def invoke(self, FunctionName: str, Payload: bytes, **_kw: Any) -> dict:
+        self.payloads.append(json.loads(Payload))
+        return {"StatusCode": 200, "Payload": io.BytesIO(b"[[0.1, 0.2]]")}
+
+
+def test_a_non_object_reply_fails_the_evaluation(monkeypatch):
+    client = comparators._get_embedding_client()
+    fake = _ListHook()
+    monkeypatch.setattr(client, "_lambda_client", fake)
+    monkeypatch.setattr(client, "_client", MagicMock(name="bedrock-runtime"))
+    comparator = comparators.IDPSemanticComparator(
+        model_id="LambdaHook", model_lambda_hook_arn=HOOK
+    )
+    with (
+        comparators.surface_model_call_errors(True),
+        comparators.cache_evaluation_embeddings(),
+    ):
+        with pytest.raises(comparators.ModelCallFailed, match="reply was refused"):
+            comparator.compare("Acme", "Acme")
+    assert len(fake.payloads) == 1
