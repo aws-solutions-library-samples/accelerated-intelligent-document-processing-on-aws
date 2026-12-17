@@ -47,7 +47,7 @@ bedrock_client = boto3.client("bedrock-runtime")
 s3_client = boto3.client("s3")
 
 # A multimodal model embeds both the section images and the SEMANTIC text values.
-TARGET_MODEL_ID = os.environ.get("TARGET_MODEL_ID", "us.cohere.embed-v4:0")
+TARGET_MODEL_ID = os.environ.get("TARGET_MODEL_ID") or "us.cohere.embed-v4:0"
 
 
 def read_s3_uri(uri: str) -> bytes:

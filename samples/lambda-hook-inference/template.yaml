@@ -28,8 +28,10 @@ Parameters:
 
   EmbeddingsTargetModelId:
     Type: String
-    Default: "us.cohere.embed-v4:0"
-    Description: Bedrock embeddings model for the bedrock-embeddings-proxy sample function.
+    Default: ""
+    Description: >
+      Bedrock embeddings model for the bedrock-embeddings-proxy sample function,
+      for example us.cohere.embed-v4:0 (used when empty).
 
   SageMakerEndpointName:
     Type: String

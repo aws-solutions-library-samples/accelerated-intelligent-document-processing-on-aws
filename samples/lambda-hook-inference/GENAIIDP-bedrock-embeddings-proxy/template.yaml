@@ -39,10 +39,11 @@ Parameters:
 
   TargetModelId:
     Type: String
-    Default: "us.cohere.embed-v4:0"
+    Default: ""
     Description: >
-      Bedrock embeddings model to embed with. Cohere Embed v3/v4 and Amazon Titan
-      (Multimodal) Embeddings request shapes are supported.
+      Bedrock embeddings model to embed with, for example us.cohere.embed-v4:0
+      (used when empty). Cohere Embed v3/v4 and Amazon Titan (Multimodal)
+      Embeddings request shapes are supported.
 
 Conditions:
   HasKMSKey: !Not [!Equals [!Ref CustomerManagedEncryptionKeyArn, ""]]

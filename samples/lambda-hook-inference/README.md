@@ -333,8 +333,7 @@ sam deploy --guided \
   --stack-name GENAIIDP-bedrock-embeddings-proxy \
   --parameter-overrides \
     IDPWorkingBucket=<your-idp-working-bucket-name> \
-    IDPDiscoveryBucket=<your-idp-discovery-bucket-name> \
-    TargetModelId=us.cohere.embed-v4:0
+    IDPDiscoveryBucket=<your-idp-discovery-bucket-name>
 ```
 
 Then set any of the embedding settings to the hook:
