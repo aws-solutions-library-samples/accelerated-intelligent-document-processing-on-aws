@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 """The canonical image inventory, derived from the templates.
 
-Every Lambda function in every template a deployment uses is read here and classified
+Every Lambda function in the root stack, its nested stacks and the feature stacks
+(including the feature scaffold, so a new feature starts from the same rule) is read here and classified
 by how it is packaged (``image``, ``zip`` or ``inline``). The image functions are
 grouped into image records: one record per distinct image, naming the functions that
 pull it. Nothing in this module is a hand-maintained list of images. The templates are
@@ -27,7 +28,8 @@ skipped, because an image the inventory cannot read is an image nothing would bu
 
 The template universe is the root ``template.yaml``, every stack it deploys as an
 ``AWS::CloudFormation::Stack`` (followed transitively), and every tracked
-``feature-platform/*/template.yaml``. Templates outside that universe (customer samples,
+``feature-platform/*/template.yaml`` (tracked, or new and not ignored). Templates
+outside that universe (customer samples,
 notebook examples, test infrastructure) are not packaged by the publisher;
 ``scripts/tests/test_image_inventory.py`` holds the list of them and checks it is
 closed.
@@ -37,7 +39,7 @@ Usage::
     python3 scripts/image_inventory.py            # per-template counts and the images
     python3 scripts/image_inventory.py --json     # the machine-readable inventory
 
-This module imports only the standard library and PyYAML. The CloudFormation YAML
+This module imports only the standard library, plus PyYAML through the loader. The CloudFormation YAML
 loader is loaded from ``lib/idp_sdk/idp_sdk/_core/cfn_yaml.py`` by path, so the
 SDK package itself is not imported.
 """
@@ -45,7 +47,6 @@ SDK package itself is not imported.
 from __future__ import annotations
 
 import argparse
-import ast
 import functools
 import importlib.util
 import json
@@ -62,29 +63,17 @@ ROOT_TEMPLATE = "template.yaml"
 FEATURE_TEMPLATE_GLOB = "feature-platform/*/template.yaml"
 
 FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
-REPOSITORY_TYPE = "AWS::ECR::Repository"
 STACK_TYPE = "AWS::CloudFormation::Stack"
 
-#: The custom-resource type the image bootstrap serves. The bootstrap is the one
-#: function that cannot be an image, because it fills the repository the images live
-#: in; see :func:`bootstrap_verdict`.
-BOOTSTRAP_RESOURCE_TYPE = "Custom::IdpImageBootstrap"
-
-#: The token the publisher replaces with the bootstrap's code, and the source files it
-#: concatenates into that code. A bootstrap whose ``Code.ZipFile`` is the token is
-#: judged by reading these files.
-BOOTSTRAP_CODE_TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
-BOOTSTRAP_CODE_SOURCES = (
-    "lib/idp_sdk/idp_sdk/_core/oci_ecr.py",
-    "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py",
-)
-
-#: Third-party modules the bootstrap may import: the managed python runtime provides
-#: boto3 and botocore, and nothing else outside the standard library.
-BOOTSTRAP_ALLOWED_THIRD_PARTY = frozenset({"boto3", "botocore"})
-
 _CFN_YAML = REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py"
-_DIGEST_TOKEN = re.compile(r"@<IMAGE_DIGEST:(?P<key>[a-z0-9][a-z0-9._-]*)>")
+#: The whole target form: the stack's repository URI, ``@``, and one digest token.
+#: The root stack and its nested stacks receive the root repository's URI as the
+#: ``ImageRepositoryUri`` parameter; a feature stack references its own
+#: ``ImageRepository`` resource.
+_DIGEST_URI = re.compile(
+    r"^\$\{(?:ImageRepositoryUri|ImageRepository\.RepositoryUri)\}"
+    r"@<IMAGE_DIGEST:(?P<key>[a-z0-9][a-z0-9._-]*)>$"
+)
 _LEGACY_URI = re.compile(r"^\$\{[A-Za-z0-9_.]+\}:(?P<tag>.+)$")
 _NESTED_URL = re.compile(r"^\./(?P<dir>.+?)/\.aws-sam/packaged\.ya?ml$")
 
@@ -221,6 +210,7 @@ def referenced_logical_id(value: Any) -> str | None:
 
 
 def _tracked(pathspec: str, root: Path) -> list[str]:
+    """Files git tracks, or would track (untracked and not ignored), matching it."""
     result = subprocess.run(
         [
             "git",
@@ -342,7 +332,13 @@ def read_image(
             "of one, so the inventory cannot tell which image it pulls"
         )
     metadata = (resource.get("Metadata") or {}).get("IdpImage")
-    digest = _DIGEST_TOKEN.search(text)
+    if "<IMAGE_DIGEST:" in text and not _DIGEST_URI.match(text.strip()):
+        raise InventoryError(
+            f"{where} has ImageUri {text!r}, which carries a digest token but is not "
+            "exactly '${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>' (or "
+            "'${ImageRepository.RepositoryUri}@...' in a feature stack)"
+        )
+    digest = _DIGEST_URI.match(text.strip())
     if digest:
         if not isinstance(metadata, dict):
             raise InventoryError(
@@ -494,159 +490,6 @@ def build_inventory(
 def repository_inventory() -> Inventory:
     """The inventory of this checkout, computed once per process."""
     return build_inventory()
-
-
-# --------------------------------------------------------------------------- #
-# The image bootstrap: the one function that is not an image
-# --------------------------------------------------------------------------- #
-
-
-def custom_resources_served_by(
-    document: Mapping[str, Any], logical_id: str
-) -> list[tuple[str, str]]:
-    """``(custom resource logical id, type)`` for every resource whose token is it."""
-    served: list[tuple[str, str]] = []
-    for resource_id, resource in (document.get("Resources") or {}).items():
-        if not isinstance(resource, dict):
-            continue
-        resource_type = resource.get("Type")
-        if not isinstance(resource_type, str) or not (
-            resource_type.startswith("Custom::")
-            or resource_type == "AWS::CloudFormation::CustomResource"
-        ):
-            continue
-        token = (resource.get("Properties") or {}).get("ServiceToken")
-        if referenced_logical_id(token) == logical_id:
-            served.append((resource_id, resource_type))
-    return sorted(served)
-
-
-def imported_modules(code: str) -> set[str]:
-    """Every module ``code`` imports, as written (dotted, absolute)."""
-    tree = ast.parse(code)
-    modules: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                modules.add("." * node.level + (node.module or ""))
-            elif node.module:
-                modules.add(node.module)
-    return modules
-
-
-def disallowed_imports(code: str, own_modules: Iterable[str] = ()) -> list[str]:
-    """Imports outside the standard library, boto3, botocore and ``own_modules``.
-
-    ``own_modules`` are the dotted names of the sources concatenated into the same
-    ``ZipFile`` body, which may refer to one another before concatenation.
-    """
-    own = set(own_modules)
-    return sorted(
-        module
-        for module in imported_modules(code)
-        if module not in own
-        and (
-            module.startswith(".")
-            or (
-                module.split(".", 1)[0] not in sys.stdlib_module_names
-                and module.split(".", 1)[0] not in BOOTSTRAP_ALLOWED_THIRD_PARTY
-            )
-        )
-    )
-
-
-def inline_code(resource: Mapping[str, Any]) -> str | None:
-    """A function's literal inline code (``InlineCode`` or ``Code.ZipFile``), if any."""
-    properties = resource.get("Properties") or {}
-    code = properties.get("InlineCode")
-    if code is None and isinstance(properties.get("Code"), dict):
-        code = properties["Code"].get("ZipFile")
-    return code if isinstance(code, str) else None
-
-
-def _bootstrap_code(zip_file: Any, root: Path) -> tuple[str | None, list[str], str]:
-    """``(code, own module names, description)``; code None when it is unreadable."""
-    if isinstance(zip_file, str) and zip_file.strip() == BOOTSTRAP_CODE_TOKEN:
-        parts: list[str] = []
-        for rel in BOOTSTRAP_CODE_SOURCES:
-            path = root / rel
-            if not path.is_file():
-                return None, [], f"{BOOTSTRAP_CODE_TOKEN} names {rel}, which is absent"
-            parts.append(path.read_text(encoding="utf-8"))
-        own = []
-        for rel in BOOTSTRAP_CODE_SOURCES:
-            dotted = Path(rel).with_suffix("").parts
-            own.append(dotted[-1])
-            if "lib" in dotted:
-                package_parts = dotted[dotted.index("lib") + 2 :]
-                own.append(".".join(package_parts))
-        return "\n".join(parts), own, f"the sources {list(BOOTSTRAP_CODE_SOURCES)}"
-    if isinstance(zip_file, str):
-        return zip_file, [], "its literal ZipFile body"
-    return None, [], f"its ZipFile is {zip_file!r}, not a literal or the code token"
-
-
-def bootstrap_verdict(
-    template: str,
-    document: Mapping[str, Any],
-    logical_id: str,
-    root: Path = REPO_ROOT,
-) -> tuple[bool, str]:
-    """Whether ``logical_id`` in ``template`` is a legitimate image bootstrap.
-
-    Three things must all hold:
-
-    1. it is an ``AWS::Lambda::Function`` whose code is ``Code.ZipFile`` (either a
-       literal Python body or the publisher's code token);
-    2. that code imports only the standard library, boto3 and botocore; and
-    3. it is the ``ServiceToken`` of exactly one ``Custom::IdpImageBootstrap`` and of
-       no other custom resource.
-    """
-    where = f"{template}#{logical_id}"
-    resource = (document.get("Resources") or {}).get(logical_id)
-    if not isinstance(resource, dict):
-        return (False, f"{where} is not a resource of {template}")
-    if resource.get("Type") != "AWS::Lambda::Function":
-        return (
-            False,
-            f"{where} is {resource.get('Type')!r}; the bootstrap is an "
-            "AWS::Lambda::Function with Code.ZipFile",
-        )
-    code_block = (resource.get("Properties") or {}).get("Code")
-    if not isinstance(code_block, dict) or "ZipFile" not in code_block:
-        return (False, f"{where} has no Code.ZipFile")
-    code, own, described = _bootstrap_code(code_block["ZipFile"], root)
-    if code is None:
-        return (False, f"{where}: {described}")
-    try:
-        disallowed = disallowed_imports(code, own)
-    except SyntaxError as error:
-        return (False, f"{where}: {described} does not parse as Python: {error}")
-    if disallowed:
-        return (
-            False,
-            f"{where}: {described} imports {disallowed}, which are neither the "
-            "standard library nor boto3/botocore",
-        )
-    served = custom_resources_served_by(document, logical_id)
-    bootstraps = [rid for rid, rtype in served if rtype == BOOTSTRAP_RESOURCE_TYPE]
-    others = [
-        f"{rid} ({rtype})" for rid, rtype in served if rtype != BOOTSTRAP_RESOURCE_TYPE
-    ]
-    if len(bootstraps) != 1 or others:
-        return (
-            False,
-            f"{where} serves {len(bootstraps)} {BOOTSTRAP_RESOURCE_TYPE} resource(s) "
-            f"{bootstraps} and other custom resources {others}; a bootstrap serves "
-            "exactly one of the first and none of the second",
-        )
-    return (
-        True,
-        f"{where} is Code.ZipFile importing only stdlib and boto3, and serves "
-        f"{bootstraps[0]}",
-    )
 
 
 # --------------------------------------------------------------------------- #

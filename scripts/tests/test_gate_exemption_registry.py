@@ -531,13 +531,6 @@ PREDICATE_DOMAIN_WORDING = {
         "nothing imports it",
         "cannot be discovered",
     ),
-    "is_image_bootstrap": (
-        "image bootstrap",
-        "bootstrap function",
-        "fills the repository",
-        "code.zipfile",
-        "not an image",
-    ),
 }
 
 

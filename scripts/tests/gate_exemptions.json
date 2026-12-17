@@ -3679,20 +3679,6 @@
         2584
       ]
     },
-    "scripts/tests/test_image_inventory.py::BOOTSTRAP_EXEMPT_PER_STACK": {
-      "kind": "exemption",
-      "memberKind": "a (template, logical id) pair naming the function that serves a Custom::IdpImageBootstrap",
-      "turnsOff": "the requirement that the function is a container image, for each function gate_premises.is_image_bootstrap holds for, up to the pinned number per template",
-      "premise": [
-        "is_image_bootstrap"
-      ],
-      "reason": "The image bootstrap copies every image into the repository the other functions pull from, so it cannot itself be pulled from that repository. The gate calls the predicate on every function that is neither an image nor pending conversion, and pins one per template; a template declaring the bootstrap resource, or owning an image repository with nothing left to convert, must have exactly one.",
-      "ratchet": "count-pinned",
-      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
-      "issues": [
-        2584
-      ]
-    },
     "scripts/tests/test_image_inventory.py::TEMPLATES_NOT_IN_PUBLISH": {
       "kind": "exemption",
       "memberKind": "deployable path (a CloudFormation template declaring Lambda functions)",
@@ -3704,20 +3690,6 @@
       "reason": "No published artifact contains these templates, so how their functions are packaged is outside the published-image rule. Each member carries its own reason in the constant, and both premises are computed per member by test_a_template_outside_the_publish_is_neither_nested_nor_built.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_image_inventory.py"
-    },
-    "scripts/image_inventory.py::BOOTSTRAP_ALLOWED_THIRD_PARTY": {
-      "kind": "exemption",
-      "memberKind": "a top-level Python module name",
-      "turnsOff": "the refusal of a third-party import in the image bootstrap's code, for the module named",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "reason": "The bootstrap runs on the managed python runtime with nothing packaged beside its code, so it may import only what that runtime supplies. Why JUDGEMENT: what the runtime supplies is AWS's to decide and cannot be read from this tree. The evidence the tree does hold is checked per member: test_each_allowed_bootstrap_import_is_used_by_inline_code requires each member to be imported by at least one inline function in the inventoried templates, which already deploy and run that way.",
-      "ratchet": "non-vacuity",
-      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
-      "predicateConsidered": {
-        "is_image_bootstrap": "That predicate decides whether a function is the image bootstrap, and it reads this constant to do so. This entry is about which modules the bootstrap's code may import, which the predicate consumes rather than computes."
-      }
     }
   }
 }

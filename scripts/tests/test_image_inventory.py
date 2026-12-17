@@ -1,16 +1,14 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Every Lambda function is an image, or its stack's one image bootstrap.
+"""Every Lambda function is a container image.
 
 The prebuilt-image design delivers every function as a container image built at
-publish time and pinned by digest, with one exception per image-owning stack: the
-bootstrap, an inline ``Code.ZipFile`` function that copies the images into the
-stack's repository and so cannot itself be one of them. This module is the gate for
-that rule, and it reads the templates through ``scripts/image_inventory.py``, the
-canonical inventory, rather than restating any list of images.
+publish time and pinned by digest. This module is the gate for that rule. It reads the
+templates through ``scripts/image_inventory.py``, the canonical inventory, rather than
+restating any list of images.
 
-Today most functions are still zip or inline, and the conversion lands in later work
+Most functions are still zip or inline today, and the conversion lands in later work
 packages. So the rule is enforced as a ratchet rather than switched off:
 
 * ``PENDING_IMAGE_CONVERSION`` names, per template, every function not yet converted.
@@ -18,18 +16,22 @@ packages. So the rule is enforced as a ratchet rather than switched off:
   function fails as unaccounted, and a converted (or deleted) function that is still
   listed fails as stale. So the list must be shrunk as functions are converted, and
   growing it takes an edit to this file that a reviewer sees.
-* ``test_every_function_is_an_image_or_the_image_bootstrap`` states the end state and
-  is a strict ``xfail`` for as long as anything is pending. When the list is empty the
-  condition is false and the test simply runs.
-* A non-image function outside the pending list passes only if
-  ``gate_premises.is_image_bootstrap`` holds for it, and at most
-  ``BOOTSTRAP_EXEMPT_PER_STACK`` of those may sit in one template.
+* ``test_every_function_is_an_image`` states the end state and is a strict ``xfail``
+  for as long as anything is pending. When the list is empty the condition is false
+  and the test simply runs.
 
-The inventory is also checked against today's build: in each template the image keys
-the functions pull must equal ``DockerBuildRun.ExpectedImages`` and the images the
-buildspec loop builds. That is the three-way equality #1088 asked for, which #2221 made
-true for the unified stack. Here it is asserted through the canonical inventory, for
-every template that still uses the legacy build.
+The design has one exception per image-owning stack: the image bootstrap, an inline
+``Code.ZipFile`` function that copies the images into the stack's repository and so
+cannot itself be one of them. No bootstrap exists yet, so that carve-out is not here:
+it is added, with its computed premise and registry entry, in the same change that adds
+the first bootstrap. Until then the end-state test allows no exception at all.
+
+The inventory is also checked against today's build: in each template that declares
+``ExpectedImages``, the image keys the functions pull must equal that list, and must
+equal the images the template's buildspec loop builds where the buildspec is a file.
+That is the three-way equality #1088 asked for, which #2221 made true for the unified
+stack. Here it is asserted through the canonical inventory, for every template that
+still uses the legacy build.
 """
 
 from __future__ import annotations
@@ -55,8 +57,8 @@ REPO_ROOT = gate_premises.REPO_ROOT
 #: template. The reason is the same for every member and it is a fact about the plan, not
 #: about the function: the design converts every function, and this one has not been
 #: converted yet. Generated from the inventory when the gate was written; remove a member
-#: when its function becomes an image, and never add one (a new function is written as an
-#: image from the start).
+#: when its function becomes an image. A function added before the publisher stamps image
+#: digests has nowhere else to go, so it is added here, in its template's block.
 PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
     "feature-platform/confbench-testset/template.yaml": frozenset(
         {
@@ -273,16 +275,6 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
     ),
 }
 
-
-#: The bootstrap carve-out, pinned: functions serving this custom-resource type may be
-#: packaged as something other than an image, at most this many per template, and each
-#: one only if ``gate_premises.is_image_bootstrap`` holds for it. A template declaring a
-#: ``Custom::IdpImageBootstrap`` must have exactly this many, and a template that owns an
-#: image repository with nothing left to convert must have one too.
-BOOTSTRAP_EXEMPT_PER_STACK: dict[str, int] = {
-    image_inventory.BOOTSTRAP_RESOURCE_TYPE: 1
-}
-
 #: Templates that declare Lambda functions but that the publisher neither packages nor
 #: deploys as part of a stack, each with its own reason. The gate does not apply to them
 #: because no published artifact contains them. Each member's premise is computed below
@@ -333,23 +325,10 @@ def _pending_members() -> set[str]:
 
 
 def _non_image_disagreement(
-    non_image: set[str], pending: set[str], bootstrap: set[str]
+    non_image: set[str], pending: set[str]
 ) -> tuple[list[str], list[str]]:
     """``(unaccounted, stale)``: the two directions the pending list can be wrong in."""
-    unaccounted = sorted(non_image - pending - bootstrap)
-    stale = sorted(pending - non_image)
-    return unaccounted, stale
-
-
-def _bootstraps(inventory: image_inventory.Inventory) -> set[str]:
-    """Non-image, non-pending functions the bootstrap predicate holds for."""
-    pending = _pending_members()
-    return {
-        record.member
-        for record in inventory.non_image_functions()
-        if record.member not in pending
-        and gate_premises.is_image_bootstrap(record.member)[0]
-    }
+    return sorted(non_image - pending), sorted(pending - non_image)
 
 
 # --------------------------------------------------------------------------- #
@@ -378,10 +357,12 @@ def _templates_declaring_functions() -> set[str]:
         text=True,
     ).stdout.split()
     found: set[str] = set()
+    unreadable: list[str] = []
     for template in out:
         try:
             document = image_inventory.load_template(template)
-        except Exception:  # an unparseable template is cfn-lint's to report
+        except Exception as error:  # noqa: BLE001 - reported below, never skipped
+            unreadable.append(f"{template}: {error}")
             continue
         resources = document.get("Resources") or {}
         if any(
@@ -390,6 +371,10 @@ def _templates_declaring_functions() -> set[str]:
             for body in resources.values()
         ):
             found.add(template)
+    assert not unreadable, (
+        "templates the closure check cannot read, so it cannot say whether they "
+        f"declare Lambda functions: {unreadable}"
+    )
     return found
 
 
@@ -443,18 +428,12 @@ def test_a_template_outside_the_publish_is_neither_nested_nor_built(
 
 
 # --------------------------------------------------------------------------- #
-# Every function is an image or the bootstrap
+# Every function is an image
 # --------------------------------------------------------------------------- #
 
 
-def test_the_inventory_finds_images_and_functions() -> None:
-    inventory = _inventory()
-    assert inventory.images, "the inventory found no image, which it does today"
-    assert any(r.packaging != "image" for r in inventory.functions) or not (
-        PENDING_IMAGE_CONVERSION
-    ), (
-        "nothing is pending in the inventory but PENDING_IMAGE_CONVERSION lists functions"
-    )
+def test_the_inventory_finds_images() -> None:
+    assert _inventory().images, "the inventory found no image, which it does today"
 
 
 def test_the_non_image_functions_are_exactly_the_pending_conversions() -> None:
@@ -468,15 +447,13 @@ def test_the_non_image_functions_are_exactly_the_pending_conversions() -> None:
             f"{template} has an empty pending set; delete the key instead"
         )
     non_image = {r.member for r in inventory.non_image_functions()}
-    unaccounted, stale = _non_image_disagreement(
-        non_image, _pending_members(), _bootstraps(inventory)
-    )
+    unaccounted, stale = _non_image_disagreement(non_image, _pending_members())
     assert not unaccounted, (
-        "these functions are not container images, are not in "
-        "PENDING_IMAGE_CONVERSION, and are not a verified image bootstrap "
-        f"(gate_premises.is_image_bootstrap): {unaccounted}. Write a new function as "
-        "an image (PackageType: Image, ImageUri ${ImageRepositoryUri}@<IMAGE_DIGEST:"
-        "<key>>, Metadata.IdpImage); the pending list may only shrink."
+        "these functions are not container images and are not in "
+        f"PENDING_IMAGE_CONVERSION: {unaccounted}. Once the publisher stamps image "
+        "digests, write a new function as an image (PackageType: Image, ImageUri "
+        "${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>, Metadata.IdpImage). Until then, add "
+        "it to its template's block in PENDING_IMAGE_CONVERSION."
     )
     assert not stale, (
         "PENDING_IMAGE_CONVERSION lists functions that are now images or no longer "
@@ -492,110 +469,9 @@ def test_the_non_image_functions_are_exactly_the_pending_conversions() -> None:
     ),
     strict=True,
 )
-def test_every_function_is_an_image_or_the_image_bootstrap() -> None:
-    inventory = _inventory()
-    bootstraps = _bootstraps(inventory)
-    offenders = sorted(
-        r.member for r in inventory.non_image_functions() if r.member not in bootstraps
-    )
+def test_every_function_is_an_image() -> None:
+    offenders = sorted(r.member for r in _inventory().non_image_functions())
     assert not offenders, f"functions that are not images: {offenders}"
-
-
-def _declares(document: dict, resource_type: str) -> bool:
-    return any(
-        isinstance(r, dict) and r.get("Type") == resource_type
-        for r in (document.get("Resources") or {}).values()
-    )
-
-
-def _bootstrap_count_problems(
-    documents: dict[str, dict], bootstraps: set[str], pending: set[str], limit: int
-) -> list[str]:
-    """Templates with more bootstraps than the pin, or fewer than they need."""
-    per_template = Counter(member.split("#", 1)[0] for member in bootstraps)
-    problems = [
-        f"{t} has {n} image bootstraps, more than the pinned {limit}"
-        for t, n in sorted(per_template.items())
-        if n > limit
-    ]
-    for template, document in documents.items():
-        needs = _declares(document, image_inventory.BOOTSTRAP_RESOURCE_TYPE) or (
-            _declares(document, image_inventory.REPOSITORY_TYPE)
-            and template not in pending
-        )
-        if needs and per_template.get(template, 0) != limit:
-            problems.append(
-                f"{template} declares a {image_inventory.BOOTSTRAP_RESOURCE_TYPE} or owns "
-                f"an image repository with nothing left to convert, so it needs exactly "
-                f"{limit} verified image bootstrap; it has {per_template.get(template, 0)}"
-            )
-    return problems
-
-
-def test_the_bootstrap_count_per_stack_is_pinned() -> None:
-    inventory = _inventory()
-    documents = {t: image_inventory.load_template(t) for t in inventory.templates}
-    problems = _bootstrap_count_problems(
-        documents,
-        _bootstraps(inventory),
-        set(PENDING_IMAGE_CONVERSION),
-        BOOTSTRAP_EXEMPT_PER_STACK[image_inventory.BOOTSTRAP_RESOURCE_TYPE],
-    )
-    assert not problems, (
-        "A stack has one image repository and one bootstrap that fills it: "
-        + "; ".join(problems)
-    )
-
-
-def test_the_bootstrap_count_rule_goes_red_in_each_direction() -> None:
-    repo = {"Resources": {"R": {"Type": image_inventory.REPOSITORY_TYPE}}}
-    boot = {"Resources": {"B": {"Type": image_inventory.BOOTSTRAP_RESOURCE_TYPE}}}
-    # Two bootstraps in one stack: over the pin.
-    assert _bootstrap_count_problems({}, {"t#A", "t#B"}, set(), 1)
-    # A repository with nothing pending and no bootstrap: under it.
-    assert _bootstrap_count_problems({"t": repo}, set(), set(), 1)
-    # The same repository while conversion is pending: nothing required yet.
-    assert not _bootstrap_count_problems({"t": repo}, set(), {"t"}, 1)
-    # A declared bootstrap resource with no verified function behind it.
-    assert _bootstrap_count_problems({"t": boot}, set(), {"t"}, 1)
-    assert not _bootstrap_count_problems({"t": boot}, {"t#B"}, {"t"}, 1)
-
-
-def _inline_imports() -> dict[str, set[str]]:
-    """``{top-level module: {member, ...}}`` over every inline function inventoried."""
-    found: dict[str, set[str]] = {}
-    for record in _inventory().non_image_functions():
-        resource = (
-            image_inventory.load_template(record.template).get("Resources") or {}
-        )[record.logical_id]
-        code = image_inventory.inline_code(resource)
-        if code is None:
-            continue
-        try:
-            modules = image_inventory.imported_modules(code)
-        except SyntaxError:
-            continue
-        for module in modules:
-            found.setdefault(module.split(".", 1)[0], set()).add(record.member)
-    return found
-
-
-@pytest.mark.parametrize(
-    "module", sorted(image_inventory.BOOTSTRAP_ALLOWED_THIRD_PARTY)
-)
-def test_each_allowed_bootstrap_import_is_used_by_inline_code(module: str) -> None:
-    """Non-vacuity, per member of ``BOOTSTRAP_ALLOWED_THIRD_PARTY``.
-
-    Each module the bootstrap may import beyond the standard library must be one that
-    inline code in these templates imports today with nothing packaged beside it,
-    which is the evidence in this tree that the managed runtime supplies it. A member
-    no inline function imports shields nothing and is deleted.
-    """
-    users = _inline_imports().get(module, set())
-    assert users, (
-        f"BOOTSTRAP_ALLOWED_THIRD_PARTY allows {module!r}, and no inline function in the "
-        "inventoried templates imports it, so the entry shields nothing. Delete it."
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -622,10 +498,22 @@ def _templates_with_legacy_build() -> list[str]:
 def test_the_legacy_build_comparison_is_not_vacuous_while_the_legacy_build_exists() -> (
     None
 ):
-    if not any(r.image_form == "legacy-tag" for r in _inventory().functions):
-        pytest.skip("no template uses the legacy image build any more")
-    assert "patterns/unified/template.yaml" in _templates_with_legacy_build(), (
+    """Both halves of the comparison must still be read for the unified stack.
+
+    The buildspec half reads only a buildspec that is a file in the repository, so
+    moving the unified buildspec inline would otherwise stop the pulled-versus-built
+    comparison with every test still green.
+    """
+    unified = "patterns/unified/template.yaml"
+    if not _legacy_keys(unified):
+        pytest.skip("the unified stack no longer uses the legacy image build")
+    document = image_inventory.load_template(unified)
+    assert image_inventory.expected_images(document), (
         "the unified stack builds images today, and no ExpectedImages was read from it"
+    )
+    assert image_inventory.buildspec_files(document), (
+        "the unified stack builds images today, and no buildspec file was read from "
+        "it, so the inventory is no longer compared with what the build produces"
     )
 
 
@@ -658,18 +546,14 @@ def test_the_inventory_equals_expected_images_and_the_buildspec(template: str) -
 
 def test_an_unlisted_zip_function_is_reported_as_unaccounted() -> None:
     unaccounted, stale = _non_image_disagreement(
-        {"t.yaml#A", "t.yaml#New"}, {"t.yaml#A"}, set()
+        {"t.yaml#A", "t.yaml#New"}, {"t.yaml#A"}
     )
     assert unaccounted == ["t.yaml#New"] and stale == []
 
 
 def test_a_converted_function_still_listed_is_reported_as_stale() -> None:
-    unaccounted, stale = _non_image_disagreement(set(), {"t.yaml#A"}, set())
+    unaccounted, stale = _non_image_disagreement(set(), {"t.yaml#A"})
     assert unaccounted == [] and stale == ["t.yaml#A"]
-
-
-def test_a_verified_bootstrap_is_neither() -> None:
-    assert _non_image_disagreement({"t.yaml#Boot"}, set(), {"t.yaml#Boot"}) == ([], [])
 
 
 def test_a_template_outside_both_sets_is_reported() -> None:
@@ -697,8 +581,6 @@ _SYNTHETIC = """\
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Resources:
-  Repo:
-    Type: AWS::ECR::Repository
   Converted:
     Type: AWS::Serverless::Function
     Metadata:
@@ -728,19 +610,11 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       InlineCode: "def handler(e, c): pass"
-  Boot:
+  ZipFileFunction:
     Type: AWS::Lambda::Function
     Properties:
       Code:
-        ZipFile: |
-          import json
-          import boto3
-          def handler(event, context):
-              return json.dumps({})
-  BootRun:
-    Type: Custom::IdpImageBootstrap
-    Properties:
-      ServiceToken: !GetAtt Boot.Arn
+        ZipFile: "def handler(e, c): pass"
 """
 
 
@@ -756,7 +630,7 @@ def test_the_inventory_reads_both_image_forms_and_every_packaging(
         "Legacy": "image",
         "Zipped": "zip",
         "Inline": "inline",
-        "Boot": "inline",
+        "ZipFileFunction": "inline",
     }
     images = {(i.key, i.form): i.users for i in inventory.images}
     assert images == {
@@ -765,81 +639,15 @@ def test_the_inventory_reads_both_image_forms_and_every_packaging(
     }
 
 
-def test_the_bootstrap_predicate_accepts_a_well_formed_bootstrap(
-    tmp_path: Path,
-) -> None:
-    _write(tmp_path, "t.yaml", _SYNTHETIC)
-    document = image_inventory.load_template("t.yaml", tmp_path)
-    holds, why = image_inventory.bootstrap_verdict("t.yaml", document, "Boot", tmp_path)
-    assert holds, why
-
-
-@pytest.mark.parametrize(
-    ("change", "expected"),
-    [
-        (("import json\n", "import requests\n"), "imports ['requests']"),
-        (("Type: Custom::IdpImageBootstrap", "Type: Custom::Other"), "serves 0"),
-        (
-            (
-                "  Boot:\n    Type: AWS::Lambda::Function",
-                "  Boot:\n    Type: AWS::Serverless::Function",
-            ),
-            "is 'AWS::Serverless::Function'",
-        ),
-    ],
-    ids=["third-party-import", "not-serving-a-bootstrap", "not-a-plain-lambda"],
-)
-def test_the_bootstrap_predicate_refuses_a_broken_bootstrap(
-    tmp_path: Path, change: tuple[str, str], expected: str
-) -> None:
-    old, new = change
-    assert old in _SYNTHETIC
-    _write(tmp_path, "t.yaml", _SYNTHETIC.replace(old, new))
-    document = image_inventory.load_template("t.yaml", tmp_path)
-    holds, why = image_inventory.bootstrap_verdict("t.yaml", document, "Boot", tmp_path)
-    assert not holds and expected in why, why
-
-
-def test_a_second_custom_resource_on_the_bootstrap_is_refused(tmp_path: Path) -> None:
-    extra = "  Other:\n    Type: Custom::Other\n    Properties:\n      ServiceToken: !GetAtt Boot.Arn\n"
-    _write(tmp_path, "t.yaml", _SYNTHETIC + extra)
-    document = image_inventory.load_template("t.yaml", tmp_path)
-    holds, why = image_inventory.bootstrap_verdict("t.yaml", document, "Boot", tmp_path)
-    assert not holds and "Other (Custom::Other)" in why, why
-
-
-def test_a_bootstrap_built_from_the_code_token_is_judged_by_its_sources(
-    tmp_path: Path,
-) -> None:
-    text = _SYNTHETIC.replace(
-        "ZipFile: |\n          import json\n          import boto3\n"
-        "          def handler(event, context):\n              return json.dumps({})\n",
-        f'ZipFile: "{image_inventory.BOOTSTRAP_CODE_TOKEN}"\n',
-    )
-    assert image_inventory.BOOTSTRAP_CODE_TOKEN in text
-    _write(tmp_path, "t.yaml", text)
-    document = image_inventory.load_template("t.yaml", tmp_path)
-    holds, why = image_inventory.bootstrap_verdict("t.yaml", document, "Boot", tmp_path)
-    assert not holds and "absent" in why, why
-    first, second = image_inventory.BOOTSTRAP_CODE_SOURCES
-    _write(tmp_path, first, "import hashlib\nimport boto3\n")
-    _write(
-        tmp_path,
-        second,
-        "from idp_sdk._core.oci_ecr import copy\nimport urllib.request\n",
-    )
-    holds, why = image_inventory.bootstrap_verdict("t.yaml", document, "Boot", tmp_path)
-    assert holds, why
-    _write(tmp_path, second, "import idp_common\n")
-    holds, why = image_inventory.bootstrap_verdict("t.yaml", document, "Boot", tmp_path)
-    assert not holds and "idp_common" in why, why
+_DIGEST_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling'
 
 
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
         (
-            "    Metadata:\n      IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n      PackageType: Image\n      ImageUri",
+            "    Metadata:\n      IdpImage: {source: src/lambda/a, recipe: python}\n"
+            "    Properties:\n      PackageType: Image\n      ImageUri",
             "    Properties:\n      PackageType: Image\n      ImageUri",
             "no Metadata.IdpImage",
         ),
@@ -854,9 +662,32 @@ def test_a_bootstrap_built_from_the_code_token_is_judged_by_its_sources(
             "cannot read it",
         ),
         (
-            "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n      PackageType: Image\n      Code",
-            "IdpImage: {source: src/lambda/other, recipe: python}\n    Properties:\n      PackageType: Image\n      Code",
+            "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "IdpImage: {source: src/lambda/other, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
             "disagree on how it is built",
+        ),
+        (
+            _DIGEST_URI,
+            'ImageUri: "public.ecr.aws/x/y@<IMAGE_DIGEST:a>"\n  Sibling',
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _DIGEST_URI,
+            'ImageUri: !Sub "${OtherRepo.RepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling',
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _DIGEST_URI,
+            'ImageUri: !Sub "${ImageRepositoryUri}:latest@<IMAGE_DIGEST:a>"\n  Sibling',
+            "carries a digest token but is not exactly",
+        ),
+        (
+            _DIGEST_URI,
+            'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a><IMAGE_DIGEST:b>"\n'
+            "  Sibling",
+            "carries a digest token but is not exactly",
         ),
     ],
     ids=[
@@ -864,6 +695,10 @@ def test_a_bootstrap_built_from_the_code_token_is_judged_by_its_sources(
         "computed-uri",
         "unreadable-uri",
         "conflicting-sources",
+        "digest-outside-the-stack-repository",
+        "digest-on-another-repository",
+        "digest-after-a-tag",
+        "two-digest-tokens",
     ],
 )
 def test_an_unreadable_image_function_is_refused_rather_than_skipped(
@@ -873,6 +708,15 @@ def test_an_unreadable_image_function_is_refused_rather_than_skipped(
     _write(tmp_path, "t.yaml", _SYNTHETIC.replace(old, new, 1))
     with pytest.raises(image_inventory.InventoryError, match=expected):
         image_inventory.build_inventory(tmp_path, ["t.yaml"])
+
+
+def test_a_feature_stack_digest_names_its_own_repository(tmp_path: Path) -> None:
+    text = _SYNTHETIC.replace(
+        "${ImageRepositoryUri}", "${ImageRepository.RepositoryUri}"
+    )
+    _write(tmp_path, "t.yaml", text)
+    images = image_inventory.build_inventory(tmp_path, ["t.yaml"]).images
+    assert ("a", "digest") in {(i.key, i.form) for i in images}
 
 
 def test_a_globals_package_type_is_honoured(tmp_path: Path) -> None:
