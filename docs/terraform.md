@@ -591,10 +591,10 @@ is applied, run the steps from your own root configuration and apply the saved p
 file, so that what is applied is exactly what was reviewed:
 
 ```bash
-# Plan job. Before init installs the new module, keep the manifest of the one
-# that is deployed (on a first deployment there is none; skip this line and pass
-# the new manifest for both below).
-cp .terraform/modules/idp/idp-terraform.json idp-terraform.previous.json
+# Plan job. $ARTIFACTS is storage your pipeline keeps between jobs, where the
+# apply job below saves the manifest of the module it applied. On a first
+# deployment there is none: copy the new module's manifest after init instead.
+cp "$ARTIFACTS/idp-terraform.applied.json" idp-terraform.previous.json
 terraform init
 terraform plan -out=idp.tfplan
 terraform show -json idp.tfplan > idp-plan.json
@@ -616,6 +616,8 @@ jq -r --slurpfile old idp-terraform.previous.json \
 # Apply job, after approval, from the same configuration and lock file
 terraform init
 terraform apply idp.tfplan
+# Keep the manifest of the module just applied, for the next plan job.
+cp .terraform/modules/idp/idp-terraform.json "$ARTIFACTS/idp-terraform.applied.json"
 ```
 
 The `jq` command prints nothing when the plan deletes and replaces none of those
@@ -624,10 +626,10 @@ reads both manifests because a resource whose address changes, such as a bucket 
 plug-in now writes as a module or one renamed with no `moved` block, is protected
 under its old address only in the deployed module's manifest: the new manifest
 names the new address, so checking it alone reports nothing while the plan
-deletes the bucket. `idp-cli` checks the same union. A plan job that starts from a
-clean checkout has no `.terraform/modules/idp/` to copy from; keep the
-`idp-terraform.json` of the module you last applied as an artifact of that apply
-and use it as `idp-terraform.previous.json`. The command
+deletes the bucket. `idp-cli` checks the same union. The deployed manifest comes
+from the apply job rather than from `.terraform/` in the plan job's workspace,
+because a reused workspace in which an earlier plan was rejected already holds
+the new, unapplied module there, and a clean checkout holds none. The command
 assumes the module block is named `idp`, as in the example above. Review the rest of
 the plan as for any change (`terraform show idp.tfplan` prints it readably).
 

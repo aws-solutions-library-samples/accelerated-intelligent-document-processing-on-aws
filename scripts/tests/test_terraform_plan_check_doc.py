@@ -128,3 +128,73 @@ def test_a_manifest_without_stateful_addresses_still_counts(run):
     assert run(previous, _manifest(), changes) == [
         "delete module.idp.aws_s3_bucket.logs"
     ]
+
+
+FAKE_TERRAFORM = r"""#!/bin/sh
+set -e
+case "$1" in
+  init)
+    mkdir -p .terraform/modules/idp
+    cp "$FAKE_NEW_MANIFEST" .terraform/modules/idp/idp-terraform.json ;;
+  plan) : ;;
+  show) cat "$FAKE_PLAN" ;;
+  apply) : ;;
+  *) echo "fake terraform: unhandled $*" >&2; exit 2 ;;
+esac
+"""
+
+
+def _documented_block() -> str:
+    text = DOC.read_text(encoding="utf-8")
+    section = text[text.index("#### Reviewing a plan before it is applied") :]
+    block = re.search(r"```bash\n(.*?)```", section, re.S)
+    assert block, "the plan-review section has no bash block"
+    return block.group(1)
+
+
+def test_the_recipe_reads_the_applied_manifest_in_a_reused_workspace(tmp_path):
+    """A plan job in a workspace where an earlier plan for the new module was
+    rejected: `.terraform/modules/idp/` already holds the new, unapplied module.
+    The previous manifest must still be the applied one, kept by the apply job."""
+    if not shutil.which("jq"):
+        pytest.skip("jq is not installed")
+    work, artifacts, bin_dir = tmp_path / "w", tmp_path / "artifacts", tmp_path / "bin"
+    for d in (work, artifacts, bin_dir):
+        d.mkdir()
+    deployed = _manifest(stateful=["aws_s3_bucket.input_bucket"])
+    new = _manifest(stateful=["module.input_bucket.aws_s3_bucket.this"])
+    (artifacts / "idp-terraform.applied.json").write_text(json.dumps(deployed))
+    (work / ".terraform" / "modules" / "idp").mkdir(parents=True)
+    (work / ".terraform/modules/idp/idp-terraform.json").write_text(json.dumps(new))
+    (tmp_path / "new.json").write_text(json.dumps(new))
+    plan = {
+        "resource_changes": [
+            {
+                "address": "module.idp.aws_s3_bucket.input_bucket",
+                "change": {"actions": ["delete"]},
+            }
+        ]
+    }
+    (tmp_path / "plan.json").write_text(json.dumps(plan))
+    terraform = bin_dir / "terraform"
+    terraform.write_text(FAKE_TERRAFORM)
+    terraform.chmod(0o755)
+    script = work / "recipe.sh"
+    script.write_text("set -e\n" + _documented_block())
+    result = subprocess.run(  # noqa: S603 - fixed argv
+        ["bash", str(script)],
+        cwd=work,
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "ARTIFACTS": str(artifacts),
+            "FAKE_NEW_MANIFEST": str(tmp_path / "new.json"),
+            "FAKE_PLAN": str(tmp_path / "plan.json"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "delete module.idp.aws_s3_bucket.input_bucket" in result.stdout
+    # The apply job leaves the applied module's manifest for the next plan job.
+    assert json.loads((artifacts / "idp-terraform.applied.json").read_text()) == new
