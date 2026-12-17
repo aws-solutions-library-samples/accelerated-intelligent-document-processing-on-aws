@@ -473,8 +473,13 @@ functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
 falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Rule discovery's agentic path
 (`rules.agentic.enabled`) does not take a hook.
 
-`multi_document.model_lambda_hook_arn` reaches the reflection report only, the one
-single-call step. The per-cluster analysis agent reads the same
+`multi_document.model_lambda_hook_arn` is read by two steps. With
+`embedding_model_id: LambdaHook`, `EmbeddingService` sends each document image to
+it as a protocol version 2 `embed` request (context `discovery/embedding`), staged
+in the discovery bucket by the embed function; and the reflection report, the one
+single-call analysis step, uses it when `analysis_model_id` is `LambdaHook`. One
+function serving both reads the request's `operation`. The per-cluster analysis
+agent reads the same
 `analysis_model_id` and has no hook route yet, so `analysis_model_id: LambdaHook`
 fails the analysis step; the save step reads the profile and uses the hook for the
 reflection only when `analysis_model_id` is `LambdaHook`, and otherwise keeps the

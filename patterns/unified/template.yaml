@@ -2294,8 +2294,15 @@ Resources:
                           model:
                             type: string
                             title: Embeddings model
-                            description: "A multimodal Bedrock embeddings model ID. Empty uses Cohere Embed v4 for the stack's Region (us., eu. or global. profile)."
+                            description: "A multimodal Bedrock embeddings model ID. Empty uses Cohere Embed v4 for the stack's Region (us., eu. or global. profile). Enter 'LambdaHook' to send each embedding request to a custom Lambda function instead."
                             order: 1
+                          model_lambda_hook_arn:
+                            type: string
+                            title: Embeddings Lambda hook ARN
+                            description: "Lambda function ARN for custom embeddings (used when the embeddings model is 'LambdaHook'). Function name must start with GENAIIDP-. It receives a protocolVersion 2 'embed' request."
+                            default: ""
+                            order: 1.5
+                            dependsOn: { field: "model", value: "LambdaHook" }
                           min_similarity:
                             type: number
                             title: Minimum similarity

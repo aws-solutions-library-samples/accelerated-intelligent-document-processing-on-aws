@@ -285,6 +285,40 @@ _SETTINGS: tuple[HookableSetting, ...] = (
             ),
         ),
     ),
+    HookableSetting(
+        "classification.split_then_classify.section_classification.embeddings.model",
+        "classification.split_then_classify.section_classification.embeddings."
+        "model_lambda_hook_arn",
+        "Classification (section embeddings)",
+        ("SectionClassification",),
+        note=(
+            "An 'embed' request (protocolVersion 2), with method: embeddings. The "
+            "LLM fallback for a low-confidence section reads "
+            "section_classification.llm's own model and hook."
+        ),
+    ),
+    HookableSetting(
+        "evaluation.semantic_method.model_id",
+        "evaluation.semantic_method.model_lambda_hook_arn",
+        "Evaluation (SEMANTIC method)",
+        ("Evaluation",),
+        note=(
+            "An 'embed' request (protocolVersion 2) per distinct value a SEMANTIC "
+            "field compares. Laid under each SEMANTIC field's method config, so a "
+            "field's own model_id wins."
+        ),
+    ),
+    HookableSetting(
+        "discovery.multi_document.embedding_model_id",
+        "discovery.multi_document.model_lambda_hook_arn",
+        "Multi-document discovery (embeddings)",
+        ("discovery/embedding",),
+        note=(
+            "An 'embed' request (protocolVersion 2) per document. The reflection "
+            "report reads the same hook field when analysis_model_id is LambdaHook, "
+            "so one function serving both reads the request's operation."
+        ),
+    ),
 )
 
 #: Every model setting that reaches the hook, keyed by its dotted path.
@@ -314,6 +348,16 @@ HOOKABLE_SCHEMA_KEYS: dict[str, SchemaModelKey] = {
                 "the method config over evaluation.llm_method, so the call reads "
                 "evaluation.llm_method.model_lambda_hook_arn unless the method "
                 "config sets its own model_lambda_hook_arn."
+            ),
+        ),
+        SchemaModelKey(
+            "x-aws-idp-evaluation-method-config.model_id",
+            "evaluation.semantic_method.model_id",
+            note=(
+                "On a property compared by the SEMANTIC method; the Stickler mapper "
+                "lays evaluation.semantic_method under the method config, so the "
+                "call reads evaluation.semantic_method.model_lambda_hook_arn unless "
+                "the method config sets its own model_lambda_hook_arn."
             ),
         ),
     )
@@ -349,16 +393,6 @@ UNCOVERED_MODEL_SETTINGS: dict[str, UncoveredModelSetting] = {
             "Chat with Document streams from Bedrock and does not read "
             "chat.model_lambda_hook_arn yet, and a request may name any offered model",
             2608,
-        ),
-        UncoveredModelSetting(
-            "classification.split_then_classify.section_classification.embeddings.model",
-            "an embedding call; the hook protocol has no embedding operation",
-            2609,
-        ),
-        UncoveredModelSetting(
-            "discovery.multi_document.embedding_model_id",
-            "an embedding call; the hook protocol has no embedding operation",
-            2609,
         ),
         UncoveredModelSetting(
             "discovery.multi_document.analysis_model_id",
@@ -479,13 +513,6 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "generator)",
             "separately deployed extensions with their own bedrock-runtime clients "
             "and no hook setting",
-        ),
-        ModelFeature(
-            "semantic_evaluation",
-            "SEMANTIC evaluation",
-            "an embedding call whose model comes from the schema's comparator "
-            "settings; the hook protocol has no embedding operation",
-            2609,
         ),
     )
 }
@@ -638,7 +665,7 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         "_get_embedding_client",
         "BedrockClient",
         1,
-        ("semantic_evaluation",),
+        ("evaluation.semantic_method.model_id",),
     ),
     ModelClientSite(
         f"{_C}/extraction/agentic_idp.py",

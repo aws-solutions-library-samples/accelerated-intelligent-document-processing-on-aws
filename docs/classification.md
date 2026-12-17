@@ -1574,6 +1574,8 @@ classification:
       k: "2"
       embeddings:
         model: ""                  # empty: Cohere Embed v4 for the stack's Region
+        # model: LambdaHook          # or send each embedding request to a hook:
+        # model_lambda_hook_arn: arn:aws:lambda:...:function:GENAIIDP-...
         references: examples       # examples | descriptions
         min_similarity: 0.0
         temperature: 0.034
@@ -1583,6 +1585,10 @@ classification:
         on_low_confidence: llm     # required with method: embeddings
       llm: {...}                   # labels every section below the thresholds
 ```
+
+With `model: LambdaHook`, each embedding request goes to the function in
+`model_lambda_hook_arn` as an `embed` request instead of to Bedrock; see
+[Embedding requests](lambda-hook-inference.md#embedding-requests).
 
 **How a section is labelled.** The pages `pages` and `k` select are downscaled to
 `max_image_dimension` pixels on the longer side, embedded, and averaged into one

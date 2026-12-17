@@ -675,6 +675,20 @@ default, `medium`, so an evaluation on such a model sends `medium` unless you se
 another value under `llm_method`. A higher effort can cost more and take longer for
 each comparison. The shipped model, Nova 2 Lite, has no effort control.
 
+`semantic_method` sets the embedding model of every `SEMANTIC` field that does not
+name its own `model_id` in `x-aws-idp-evaluation-method-config`. It is not in the
+shipped file, and with nothing set each field keeps Stickler's default model.
+Set `model_id: LambdaHook` with a `model_lambda_hook_arn` to send the embedding
+requests to a hook instead of Bedrock (see
+[Embedding requests](lambda-hook-inference.md#embedding-requests)):
+
+```yaml
+evaluation:
+  semantic_method:
+    model_id: LambdaHook
+    model_lambda_hook_arn: arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-my-embeddings
+```
+
 A prompt you leave out uses the shipped one; an empty
 `system_prompt` or `task_prompt` is refused: every section whose class has an
 `LLM` field is reported as a failed evaluation with a configuration error naming

@@ -2869,7 +2869,16 @@ class EmbeddingsConfig(BaseModel):
         description=(
             "A multimodal Bedrock embeddings model. Empty uses the Cohere Embed v4 "
             "profile callable from the stack's Region (the multi-document discovery "
-            "default)."
+            "default). Use 'LambdaHook' to send each embedding request to a custom "
+            "Lambda function instead of Bedrock."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for custom embeddings (used when model is "
+            "'LambdaHook'). Function name must start with GENAIIDP-. The function "
+            "receives a protocolVersion 2 'embed' request; see the LambdaHook guide."
         ),
     )
     min_similarity: float = Field(
@@ -5145,6 +5154,34 @@ class EvaluationLLMMethodConfig(RegionalModelDefaults):
         return _parse_optional_max_tokens(v)
 
 
+class EvaluationSemanticMethodConfig(BaseModel):
+    """The embedding model ``SEMANTIC`` fields are compared with.
+
+    Laid under every ``SEMANTIC`` field's ``x-aws-idp-evaluation-method-config`` by
+    the Stickler mapper, so a field's own ``model_id`` still wins. Empty values
+    are not laid, so with nothing set each field keeps the model it had: its own
+    ``model_id``, else Stickler's default.
+    """
+
+    model_id: str = Field(
+        default="",
+        description=(
+            "Embedding model for SEMANTIC fields that do not name their own "
+            "(x-aws-idp-evaluation-method-config.model_id). Empty keeps Stickler's "
+            "default model. Use 'LambdaHook' to send the embedding requests to a "
+            "custom Lambda function instead of Bedrock."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for SEMANTIC embeddings (used when model_id is "
+            "'LambdaHook'). Function name must start with GENAIIDP-. The function "
+            "receives a protocolVersion 2 'embed' request; see the LambdaHook guide."
+        ),
+    )
+
+
 class EvaluationConfig(BaseModel):
     """Evaluation configuration for assessment"""
 
@@ -5152,6 +5189,10 @@ class EvaluationConfig(BaseModel):
     llm_method: EvaluationLLMMethodConfig = Field(
         default_factory=EvaluationLLMMethodConfig,
         description="LLM method configuration for evaluation",
+    )
+    semantic_method: EvaluationSemanticMethodConfig = Field(
+        default_factory=EvaluationSemanticMethodConfig,
+        description="Embedding model configuration for SEMANTIC evaluation",
     )
 
 
@@ -5215,7 +5256,11 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
 
     embedding_model_id: str = Field(
         default="us.cohere.embed-v4:0",
-        description="Bedrock model ID for generating document embeddings",
+        description=(
+            "Bedrock model ID for generating document embeddings. Use 'LambdaHook' "
+            "to send the embedding requests to the function in "
+            "model_lambda_hook_arn instead of Bedrock."
+        ),
     )
     analysis_model_id: str = Field(
         default="us.anthropic.claude-sonnet-4-6",
@@ -5224,10 +5269,13 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
     model_lambda_hook_arn: Optional[str] = Field(
         default=None,
         description=(
-            "Lambda function ARN for custom inference (used when analysis_model_id "
-            "is 'LambdaHook'). Function name must start with GENAIIDP-. Reaches the "
-            "single-call reflection report only: the per-cluster analysis agent "
-            "and the embeddings do not take a hook yet."
+            "Lambda function ARN for custom inference. Function name must start "
+            "with GENAIIDP-. Used for the document embeddings when "
+            "embedding_model_id is 'LambdaHook' (a protocolVersion 2 'embed' "
+            "request) and for the single-call reflection report when "
+            "analysis_model_id is 'LambdaHook'; one function can serve both by "
+            "reading the request's 'operation'. The per-cluster analysis agent "
+            "does not take a hook yet."
         ),
     )
     temperature: float = Field(

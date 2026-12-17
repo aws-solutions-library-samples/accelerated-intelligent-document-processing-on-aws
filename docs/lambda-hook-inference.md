@@ -58,6 +58,9 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Class discovery** (with ground truth) | `discovery.with_ground_truth.model_id` | `discovery.with_ground_truth.model_lambda_hook_arn` | Discovering a class schema from a sample and its expected values |
 | **Auto-split** | `discovery.auto_split.model_id` | `discovery.auto_split.model_lambda_hook_arn` | Detecting section boundaries in a discovery sample |
 | **Policy discovery** | `discovery.rules.model` | `discovery.rules.model_lambda_hook_arn` | Discovering rules from a policy document (traditional path) |
+| **Classification** (section embeddings) | `classification.split_then_classify.section_classification.embeddings.model` | `classification.split_then_classify.section_classification.embeddings.model_lambda_hook_arn` | The embedding requests of section classification by embeddings (`method: embeddings`); an [`embed` request](#embedding-requests) |
+| **Evaluation** (SEMANTIC method) | `evaluation.semantic_method.model_id` | `evaluation.semantic_method.model_lambda_hook_arn` | The embeddings a `SEMANTIC` field is compared with (YAML or JSON only); an [`embed` request](#embedding-requests) |
+| **Multi-document discovery** (embeddings) | `discovery.multi_document.embedding_model_id` | `discovery.multi_document.model_lambda_hook_arn` | The document embeddings clustering runs on (YAML or JSON only); an [`embed` request](#embedding-requests) |
 
 These hookable calls are not selected by a configuration setting of their own:
 
@@ -67,8 +70,9 @@ These hookable calls are not selected by a configuration setting of their own:
 | Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook` (YAML or JSON only) |
 
 A class schema can name a model for that class alone, in place of a setting (the
-evaluation key's `model` sits on one LLM-judged property, and that method config may
-also carry its own `model_lambda_hook_arn`).
+evaluation keys sit on one property: `model` on an LLM-judged one, `model_id` on a
+`SEMANTIC` one, and that method config may also carry its own
+`model_lambda_hook_arn`).
 Each of these keys follows the overridden setting's hook when it is `LambdaHook`.
 A Bedrock model id in one of them is called on Bedrock for that class, even when
 the setting itself is `LambdaHook`:
@@ -79,6 +83,7 @@ the setting itself is `LambdaHook`:
 | `x-aws-idp-extraction-escalation-model` | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` |
 | `x-aws-idp-confidence-escalation-model` | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` |
 | `x-aws-idp-evaluation-method-config.model` | `evaluation.llm_method.model` | `evaluation.llm_method.model_lambda_hook_arn` |
+| `x-aws-idp-evaluation-method-config.model_id` | `evaluation.semantic_method.model_id` | `evaluation.semantic_method.model_lambda_hook_arn` |
 
 ### When a hookable setting still reaches Bedrock
 
@@ -89,7 +94,12 @@ the setting itself is `LambdaHook`:
   to `LambdaHook` to escalate through `extraction.confidence.model_lambda_hook_arn`
   (empty turns escalation off). A Bedrock model id in either is called on Bedrock.
 - **A class-schema model key** (above) naming a Bedrock model is called on Bedrock
-  for that class.
+  for that class. A `SEMANTIC` field that names its own `model_id` in its method
+  config is the common case: it keeps that model even when
+  `evaluation.semantic_method.model_id` is `LambdaHook`.
+- **The section-embeddings low-confidence fallback** classifies a section with
+  `section_classification.llm`, which has its own model and hook ARN; hook it too
+  if direct Bedrock calls are denied.
 - **Agentic extraction** (`extraction.mode: advanced`, which sets
   `extraction.agentic.enabled`) runs a Strands agent and does not reach the hook,
   so `extraction.model` and the validation escalation go to Bedrock on that path
@@ -109,9 +119,6 @@ number will move to the tables above when that issue is done.
 | Setting or feature | Why it does not reach the hook | Issue |
 |--------------------|--------------------------------|-------|
 | `chat.model` | Chat with Document streams from Bedrock and does not read `chat.model_lambda_hook_arn` yet, and a request may name any offered model | [#2608](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2608) |
-| `classification.split_then_classify.section_classification.embeddings.model` | An embedding call; the hook protocol has no embedding operation | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
-| `discovery.multi_document.embedding_model_id` | An embedding call | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
-| SEMANTIC evaluation | An embedding call whose model comes from the schema's comparator settings | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
 | `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent with tools; only the reflection report (above) honours the hook. The picklist does not offer `LambdaHook` for that reason | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | `extraction.agentic.review_agent_model` | A Strands agent; the hook protocol carries one request with no tool use | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | `discovery.rules.agentic.review_agent_model` | A Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
@@ -338,6 +345,106 @@ signal to the assessment model that every line was unreliable — see
 A hook may also return `usage.pages` (in addition to / instead of token counts) to
 enable per-page cost metering. See **GENAIIDP-mistral-ocr-hook** for a worked example.
 
+## Protocol versions
+
+Every request above is **protocol version 1**, and it carries no version field:
+a hook written for it keeps receiving exactly that payload. A call the version 1
+payload cannot express is sent as **protocol version 2**, which adds two
+top-level fields:
+
+| Field | Value | Meaning |
+|-------|-------|---------|
+| `protocolVersion` | `2` | Absent means version 1. Set per call, not per hook, so one hook can receive both |
+| `operation` | `converse` (default) or `embed` | What the request asks for |
+
+A hook written for version 1 ignores fields it does not know, so it would answer a
+version 2 request as if it were a version 1 one. The accelerator therefore
+requires every version 2 reply to **echo `protocolVersion: 2`**; a reply without
+it fails the call with an error naming the hook, and is not retried. To serve
+both versions from one function, branch on `event.get("protocolVersion")` and
+`event.get("operation")`.
+
+## Embedding requests
+
+The embedding settings in the [Supported Steps](#supported-steps) table send an
+`embed` request, one per text or image to embed:
+
+```json
+{
+  "protocolVersion": 2,
+  "operation": "embed",
+  "modelId": "LambdaHook",
+  "inputs": [
+    {
+      "image": {
+        "format": "png",
+        "source": {"s3Location": {"uri": "s3://working-bucket/temp/lambdahook/abc123.png"}}
+      }
+    }
+  ],
+  "inputType": "search_document",
+  "context": "SectionClassification"
+}
+```
+
+- **`inputs`** holds one object per vector to return. Each has a `text`, an
+  `image` (a Converse image block passed by S3 reference, staged like the images
+  above), or both. The accelerator sends one input per request today.
+- **`inputType`** is the purpose the caller states — `search_document` for the
+  section-embeddings references and SEMANTIC values, `search_query` for a section
+  being classified, `clustering` for multi-document discovery. Cohere Embed reads
+  it; a model that does not distinguish purposes can ignore it.
+- **`context`** is `SectionClassification`, `Evaluation` or `discovery/embedding`.
+  An image that cannot be staged (no staging bucket) fails the call, rather than
+  being sent inline.
+
+The reply must echo the version and return one vector per input, in order:
+
+```json
+{
+  "protocolVersion": 2,
+  "embeddings": [[0.0123, -0.0456, 0.0789]],
+  "usage": {"inputTokens": 12}
+}
+```
+
+A reply without `protocolVersion: 2`, without an `embeddings` list, with a
+different number of vectors than inputs, or with a vector that is not a non-empty
+list of finite numbers fails the request with an error naming the hook. `usage` is
+optional and metered as for a Converse call, under `<context>/lambda_hook/<function
+name>`.
+
+Every vector one feature compares must come from the same model, because cosine
+similarity between two models' vectors means nothing: section classification
+compares a section with reference vectors it embedded through the same hook, and
+caches those per hook ARN. Pick the hook's model once; changing it invalidates
+the `temperature` fitted for section classification by embeddings, as changing a
+Bedrock embeddings model does.
+
+```yaml
+classification:
+  split_then_classify:
+    section_classification:
+      method: embeddings
+      embeddings:
+        model: "LambdaHook"
+        model_lambda_hook_arn: "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-bedrock-embeddings-proxy"
+evaluation:
+  semantic_method:
+    model_id: "LambdaHook"
+    model_lambda_hook_arn: "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-bedrock-embeddings-proxy"
+discovery:
+  multi_document:
+    embedding_model_id: "LambdaHook"
+    model_lambda_hook_arn: "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-bedrock-embeddings-proxy"
+```
+
+`discovery.multi_document.model_lambda_hook_arn` is also the hook of the
+reflection report when `analysis_model_id` is `LambdaHook`, which receives a
+version 1 Converse request; a function serving both branches on `operation`. The
+multi-document embed function stages images in the discovery bucket under
+`temp/lambdahook/`, so the hook needs `s3:GetObject` there as well.
+
 ## Sample Lambda Functions
 
 Ready-to-deploy sample Lambda hook functions are provided in [`samples/lambda-hook-inference/`](../samples/lambda-hook-inference/):
@@ -349,6 +456,7 @@ Ready-to-deploy sample Lambda hook functions are provided in [`samples/lambda-ho
 | **GENAIIDP-chandra-ocr-hook** | Calls the [Datalab Chandra OCR 2](https://github.com/datalab-to/chandra) hosted API for high-quality OCR — converts page images to structured Markdown, JSON, or HTML |
 | **GENAIIDP-mistral-ocr-hook** | Calls the hosted [Mistral OCR](https://mistral.ai/news/ocr-4/) API for high-quality OCR — returns Markdown **plus per-word confidence and bounding-box geometry** (Textract format) for explainability, with per-page cost metering. Fully serverless |
 | **GENAIIDP-cohere-parse-hook** | Calls the hosted [Cohere Parse](https://cohere.com/blog/parse) API for low-cost OCR ($1.50 / 1,000 pages) — converts Cohere's HTML tables to Markdown pipe tables and returns **table/figure bounding boxes**, but **no confidence scores** (Parse provides none). Fully serverless |
+| **GENAIIDP-bedrock-embeddings-proxy** | Answers protocol version 2 `embed` requests with a Bedrock embeddings model (Cohere Embed v4 by default); see [Embedding requests](#embedding-requests) |
 | **GENAIIDP-w2-copy-consistency** | **Assessment** hook (not OCR): deterministically flags Form-W2 fields that disagree across duplicate copies of the same employee on one page (hand-filled Copy B vs Copy C). Pure Python comparison — no LLM call, no added inference cost. No-op passthrough for every other document class |
 
 Each sample includes:

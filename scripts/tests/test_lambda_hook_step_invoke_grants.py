@@ -46,6 +46,9 @@ FUNCTIONS = {
     ("nested/multi-doc-discovery/template.yaml", "MultiDocDiscoverySaveFunction"): (
         "discovery.multi_document reflection report"
     ),
+    ("nested/multi-doc-discovery/template.yaml", "MultiDocDiscoveryEmbedFunction"): (
+        "discovery.multi_document.embedding_model_id (embed requests)"
+    ),
 }
 
 

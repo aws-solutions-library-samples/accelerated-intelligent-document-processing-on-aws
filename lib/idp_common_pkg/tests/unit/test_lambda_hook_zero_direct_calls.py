@@ -110,8 +110,20 @@ class _Hook:
         self.invocations: list[tuple[str, str]] = []
 
     def invoke(self, FunctionName: str, Payload: Any, **_kwargs: Any) -> dict:
-        context = json.loads(Payload).get("context", "")
+        payload = json.loads(Payload)
+        context = payload.get("context", "")
         self.invocations.append((FunctionName, context))
+        if payload.get("operation") == "embed":
+            # A protocol version 2 embed reply: one vector per input.
+            reply = {
+                "protocolVersion": 2,
+                "embeddings": [[0.6, 0.8, 0.0] for _ in payload["inputs"]],
+                "usage": {"inputTokens": 1},
+            }
+            return {
+                "StatusCode": 200,
+                "Payload": io.BytesIO(json.dumps(reply).encode()),
+            }
         reply = {
             "output": {
                 "message": {
@@ -510,6 +522,63 @@ def _bootstrap(config: IDPConfig) -> None:
     )
 
 
+@driver("classification.split_then_classify.section_classification.embeddings.model")
+def _section_embeddings(config: IDPConfig) -> None:
+    from types import SimpleNamespace
+
+    from idp_common.classification.embeddings_labeler import EmbeddingSectionLabeler
+
+    section = config.classification.split_then_classify.section_classification
+    labeler = EmbeddingSectionLabeler(SimpleNamespace(region="us-east-1"), section)
+    vector, metering = labeler._embed(
+        image_bytes=_png(), input_type="search_query", where="the probe section"
+    )
+    assert vector and all(
+        k.startswith("SectionClassification/lambda_hook/") for k in metering
+    )
+
+
+def _semantic_compare(comparator: Any) -> None:
+    from idp_common.evaluation.stickler_backend.comparators import (
+        cache_evaluation_embeddings,
+        surface_model_call_errors,
+    )
+
+    # Inside the switch a denied call raises rather than falling back to string
+    # equality; the identical vectors the stand-in returns score 1.0, which string
+    # equality of these two values would not.
+    with surface_model_call_errors(True), cache_evaluation_embeddings():
+        assert comparator.compare("Acme Corp", "ACME Corporation") == 1.0
+
+
+@driver("evaluation.semantic_method.model_id")
+def _semantic_evaluation(config: IDPConfig) -> None:
+    from idp_common.evaluation.stickler_backend import comparators
+
+    comparators._embedding_client = None
+    semantic = config.evaluation.semantic_method
+    _semantic_compare(
+        comparators.IDPSemanticComparator(
+            model_id=semantic.model_id,
+            model_lambda_hook_arn=semantic.model_lambda_hook_arn,
+        )
+    )
+
+
+@driver("discovery.multi_document.embedding_model_id")
+def _multi_document_embeddings(config: IDPConfig) -> None:
+    from idp_common.bedrock.client import BedrockClient
+    from idp_common.discovery.multi_document_discovery import MultiDocumentDiscovery
+
+    discovery = MultiDocumentDiscovery(
+        region="us-east-1",
+        config=config.discovery.multi_document.model_dump(),
+        bedrock_client=BedrockClient(region="us-east-1", metrics_enabled=False),
+    )
+    embeddings, valid = discovery.embedding_service.embed_images_from_bytes([_png()])
+    assert valid == [0] and len(embeddings) == 1
+
+
 @driver("multi_document_reflection")
 def _reflection(config: IDPConfig) -> None:
     from idp_common.bedrock.client import BedrockClient
@@ -602,7 +671,29 @@ def _schema_evaluation(config: IDPConfig) -> None:
         assert comparator.compare("A-1", "A 1") == 1.0
 
 
+def _schema_semantic_evaluation(config: IDPConfig) -> None:
+    from idp_common.evaluation.stickler_backend import comparators
+    from idp_common.evaluation.stickler_backend.mapper import SticklerConfigMapper
+
+    comparators._embedding_client = None
+    assert config.evaluation.semantic_method.model_id == BEDROCK_MODEL
+    schema = copy.deepcopy(config.classes[0])
+    schema["properties"]["InvoiceNumber"]["x-aws-idp-evaluation-method"] = "SEMANTIC"
+    built = SticklerConfigMapper.build_stickler_model_config(
+        schema, semantic_config=config.evaluation.semantic_method.model_dump()
+    )
+    field = built["schema"]["properties"]["InvoiceNumber"][
+        "x-aws-stickler-comparator-config"
+    ]
+    # The field's own model_id wins over the setting; the hook comes from it.
+    assert field["model_id"] == coverage.LAMBDA_HOOK_MODEL
+    _semantic_compare(comparators.IDPSemanticComparator(**field))
+
+
 SCHEMA_DRIVERS["x-aws-idp-evaluation-method-config.model"] = _schema_evaluation
+SCHEMA_DRIVERS["x-aws-idp-evaluation-method-config.model_id"] = (
+    _schema_semantic_evaluation
+)
 SCHEMA_DRIVERS["x-aws-idp-extraction-model"] = _schema_extraction
 SCHEMA_DRIVERS["x-aws-idp-extraction-escalation-model"] = _schema_extraction_escalation
 SCHEMA_DRIVERS["x-aws-idp-confidence-escalation-model"] = lambda c: _assess(

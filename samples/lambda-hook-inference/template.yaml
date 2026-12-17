@@ -26,6 +26,11 @@ Parameters:
     Default: "us.amazon.nova-pro-v1:0"
     Description: Bedrock model ID for the bedrock-proxy sample function.
 
+  EmbeddingsTargetModelId:
+    Type: String
+    Default: "us.cohere.embed-v4:0"
+    Description: Bedrock embeddings model for the bedrock-embeddings-proxy sample function.
+
   SageMakerEndpointName:
     Type: String
     Default: ""
@@ -194,6 +199,55 @@ Resources:
     # parameter and a KmsKeyId here if your account requires CMK-encrypted logs.
     Properties:
       LogGroupName: !Sub "/${AWS::StackName}/lambda/BedrockProxyFunction"
+      RetentionInDays: !Ref LogRetentionDays
+
+  # =========================================================================
+  # GENAIIDP-bedrock-embeddings-proxy
+  # Answers LambdaHook protocol version 2 'embed' requests with a Bedrock
+  # embeddings model
+  # =========================================================================
+  BedrockEmbeddingsProxyFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (model ID and log level)"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for sample Lambda hook function - errors handled by IDP pipeline"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency - sample function for demonstration purposes"
+    Properties:
+      FunctionName: GENAIIDP-bedrock-embeddings-proxy
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      CodeUri: GENAIIDP-bedrock-embeddings-proxy/
+      Timeout: 120
+      MemorySize: 512
+      Environment:
+        Variables:
+          TARGET_MODEL_ID: !Ref EmbeddingsTargetModelId
+          LOG_LEVEL: INFO
+      Policies:
+        - Statement:
+            # Read images from IDP working bucket
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+      LoggingConfig:
+        LogGroup: !Ref BedrockEmbeddingsProxyFunctionLogGroup
+
+  BedrockEmbeddingsProxyFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    # Not CMK-encrypted: this template takes no CustomerManagedEncryptionKeyArn
+    # parameter, so it has no key to use and stays deployable standalone. Add the
+    # parameter and a KmsKeyId here if your account requires CMK-encrypted logs.
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/BedrockEmbeddingsProxyFunction"
       RetentionInDays: !Ref LogRetentionDays
 
   # =========================================================================
@@ -391,6 +445,10 @@ Outputs:
   BedrockProxyFunctionArn:
     Description: ARN of the Bedrock proxy Lambda hook function
     Value: !GetAtt BedrockProxyFunction.Arn
+
+  BedrockEmbeddingsProxyFunctionArn:
+    Description: ARN of the Bedrock embeddings proxy Lambda hook function
+    Value: !GetAtt BedrockEmbeddingsProxyFunction.Arn
 
   SageMakerHookFunctionArn:
     Description: ARN of the SageMaker Lambda hook function
