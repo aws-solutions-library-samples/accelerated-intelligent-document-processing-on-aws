@@ -138,6 +138,7 @@ echo "   Subnets: $SUBNET_IDS" >&2
 #     monitoring (CloudWatch — DashboardMerger custom resource),
 #     bedrock-runtime, ssm (Lambda→SSM Parameter Store),
 #     secretsmanager, lambda, events, athena,
+#     cloudformation (the image bootstrap's preflight: stack status, ListImports),
 #     textract (OCR pattern — ocr/service.py calls Textract),
 #     sts (BDA pattern — bda/bda_service.py calls STS AssumeRole)
 #   2 required only for SSM Session Manager testing bastion:
@@ -163,6 +164,7 @@ declare -A ENDPOINTS=(
   [CreateEc2MessagesEndpoint]="ec2messages"
   [CreateSecretsManagerEndpoint]="secretsmanager"
   [CreateLambdaEndpoint]="lambda"
+  [CreateCloudFormationEndpoint]="cloudformation"
   [CreateEventsEndpoint]="events"
   [CreateAthenaEndpoint]="athena"
   [CreateTextractEndpoint]="textract"

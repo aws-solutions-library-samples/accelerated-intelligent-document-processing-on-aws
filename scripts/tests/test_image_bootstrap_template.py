@@ -157,13 +157,17 @@ def test_the_stack_name_check_moved_into_the_preflight(resources) -> None:
     assert props["Mode"] == "preflight"
     assert props["StackNameMaxLength"] == 25
     assert props["StackName"] == {"Fn::Ref": "AWS::StackName"}
-    exports = [e["Fn::Sub"] for e in props["ExportsChangingThisRelease"]]
-    assert exports == [
-        "${AWS::StackName}-RegisterFeatureFunctionArn",
-        "${AWS::StackName}-RegisterFeatureHooksFunctionArn",
-        "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn",
-        "${AWS::StackName}-DmnEngineFunctionArn",
-    ]
+    # Empty until the change that changes an export's value lists it: listed early,
+    # the refusal blocks every update of a stack with an importer for nothing.
+    assert props["ExportsChangingThisRelease"] == []
+
+
+def test_both_bootstrap_resources_change_on_every_release(resources) -> None:
+    """A custom resource gets an Update only when its properties change, and the
+    release version is the property that changes each release. Without it the
+    preflight's import check would run on the first upgrade only."""
+    for name in ("ImageBootstrapPreflight", "ImageBootstrap"):
+        assert resources[name]["Properties"]["ReleaseVersion"] == "<VERSION>", name
 
 
 def test_every_changing_export_is_one_a_template_declares() -> None:
@@ -185,6 +189,9 @@ def test_every_changing_export_is_one_a_template_declares() -> None:
     props = gate_premises.load_template(TEMPLATE)["Resources"][
         "ImageBootstrapPreflight"
     ]["Properties"]
+    assert declared, (
+        "no export was read from the two templates; the check reads nothing"
+    )
     for export in props["ExportsChangingThisRelease"]:
         assert export["Fn::Sub"] in declared, export
 

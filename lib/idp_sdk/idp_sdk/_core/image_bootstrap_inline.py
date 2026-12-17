@@ -13,12 +13,14 @@ with :func:`build_inline_code`'s output, which is:
 3. ``image_bootstrap_handler.py`` without the block between its ``idp-inline``
    markers, which imports from ``oci_ecr`` the names step 2 has just defined.
 
-Docstrings and comments are removed from both, because they are about half of the
-text and the template carries the result once per stack. Nothing else changes, and
-the build proves it: the result must parse to the same syntax tree as the sources with
-their docstrings removed (a body that held only a docstring holds ``pass``), or the
-build fails. Line numbers in a traceback therefore do not match the source files; the
-function and the message do.
+Docstrings and comments are removed from both, and each line is re-indented to
+``INDENT`` spaces a level (a continuation line inside brackets to one level more),
+because docstrings, comments and indentation are over a third of the text and the
+template carries the result once per stack. Nothing else changes, and the build proves
+it: the result must parse to the same syntax tree as the sources with their docstrings
+removed (a body that held only a docstring holds ``pass``), or the build fails. Line
+numbers in a traceback therefore do not match the source files; the function and the
+message do.
 
 ``INLINE_BUDGET_BYTES`` bounds the result; a test keeps it under the budget, so the
 root template stays well inside CloudFormation's 1 MB limit for a template body.
@@ -31,6 +33,8 @@ from pathlib import Path
 from typing import List, Tuple
 
 TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
+#: Spaces per indentation level in the inline code.
+INDENT = 2
 INLINE_BUDGET_BYTES = 64 * 1024
 BEGIN_MARKER = "# idp-inline: begin source-only imports"
 END_MARKER = "# idp-inline: end source-only imports"
@@ -160,7 +164,7 @@ def strip(text: str, name: str = "source") -> str:
     for number, line in enumerate(lines, start=1):
         if line.strip() or number in protected:
             kept.append(line)
-    result = "".join(kept)
+    result = reindent("".join(kept))
     # Removing a docstring can leave an emptied "class X:" header only when the
     # docstring was its sole statement, and that case became "pass" above. Prove it.
     try:
@@ -172,6 +176,53 @@ def strip(text: str, name: str = "source") -> str:
     if not same:
         raise InlineBuildError(f"{name}: stripping changed the code, not only its text")
     return result
+
+
+def reindent(text: str, width: int = INDENT) -> str:
+    """``text`` with each line's leading space set to ``width`` a level.
+
+    The level of a line that starts a statement is the number of open blocks; a line
+    that continues a statement (inside brackets, or after a backslash) gets one level
+    more, which Python ignores. A line inside a multi-line string is left as it is,
+    because its leading space is part of the string.
+    """
+    lines = text.splitlines(keepends=True)
+    depth = 0
+    brackets = 0
+    starts_statement = True
+    levels = {}
+    inside_string = set()
+    seen_line = 0
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        kind, value = token.type, token.string
+        if token.end[0] > token.start[0]:
+            inside_string.update(range(token.start[0] + 1, token.end[0] + 1))
+        if kind == tokenize.INDENT:
+            depth += 1
+            continue
+        if kind == tokenize.DEDENT:
+            depth -= 1
+            continue
+        if kind in (tokenize.NL, tokenize.COMMENT, tokenize.ENDMARKER):
+            continue
+        row = token.start[0]
+        if row != seen_line:
+            seen_line = row
+            levels[row] = depth if (starts_statement and brackets == 0) else depth + 1
+        if kind == tokenize.NEWLINE:
+            starts_statement = True
+            continue
+        starts_statement = False
+        if kind == tokenize.OP and value in "([{":
+            brackets += 1
+        elif kind == tokenize.OP and value in ")]}":
+            brackets -= 1
+    out = []
+    for number, line in enumerate(lines, start=1):
+        if number in levels and number not in inside_string:
+            line = " " * (width * levels[number]) + line.lstrip(" \t")
+        out.append(line)
+    return "".join(out)
 
 
 def build_inline_code(checkout=None) -> str:

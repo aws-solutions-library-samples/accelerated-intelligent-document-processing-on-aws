@@ -185,6 +185,16 @@ def keeps_strings():
     # not a comment, inside a string
     line three"""
     return text, "# not a comment either"
+
+
+def string_then_bracket():
+    if True:
+        return (
+            """first
+        second"""
+        ), [
+            1,
+        ]
 '''
 
 
@@ -201,8 +211,25 @@ def test_strip_removes_docstrings_and_comments_and_keeps_every_string():
         and "a comment" not in stripped.split('"""')[0]
     )
     assert "trailing" not in stripped
-    assert "class Only:\n    pass" in stripped
+    assert "class Only:\n  pass" in stripped
     assert namespace["More"].value == 1
+    # A multi-line string's last line is followed by more code on the same line;
+    # re-indentation must not touch it.
+    assert namespace["string_then_bracket"]() == ("first\n        second", [1])
+
+
+def test_reindent_sets_two_spaces_a_level_outside_strings():
+    stripped = strip(SAMPLE)
+    assert "\n  if True:\n    return (\n" in stripped
+    leading = [len(line) - len(line.lstrip(" ")) for line in stripped.splitlines()]
+    assert max(leading) <= 8, "a hanging indent survived"
+
+
+def test_the_inline_code_is_two_space_indented():
+    for line in build_inline_code().splitlines():
+        indent = len(line) - len(line.lstrip(" "))
+        if line.strip() and not line.lstrip().startswith(("'", '"')):
+            assert indent % image_bootstrap_inline.INDENT == 0, line
 
 
 def test_reference_tree_tells_different_code_apart():

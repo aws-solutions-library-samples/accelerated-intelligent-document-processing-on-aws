@@ -169,6 +169,12 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: Create the lambda Interface endpoint. Set to "false" if already exists.
 
+  CreateCloudFormationEndpoint:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create the cloudformation Interface endpoint (the image bootstrap's preflight reads the stack status and the importers of changing exports). Set to "false" if already exists.
+
   CreateEventsEndpoint:
     Type: String
     Default: "true"
@@ -225,6 +231,7 @@ Conditions:
   ShouldCreateSecretsManagerEndpoint: !Equals [ !Ref CreateSecretsManagerEndpoint, "true" ]
   ShouldCreateLambdaEndpoint: !Equals [ !Ref CreateLambdaEndpoint, "true" ]
   ShouldCreateEventsEndpoint: !Equals [ !Ref CreateEventsEndpoint, "true" ]
+  ShouldCreateCloudFormationEndpoint: !Equals [ !Ref CreateCloudFormationEndpoint, "true" ]
   ShouldCreateAthenaEndpoint: !Equals [ !Ref CreateAthenaEndpoint, "true" ]
   ShouldCreateTextractEndpoint: !Equals [ !Ref CreateTextractEndpoint, "true" ]
   ShouldCreateStsEndpoint: !Equals [ !Ref CreateStsEndpoint, "true" ]
@@ -574,6 +581,25 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${IDPStackName}-events"
+        - Key: IDPStack
+          Value: !Ref IDPStackName
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  CloudFormationVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateCloudFormationEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.cloudformation"
+      VpcEndpointType: Interface
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds:
+        - !Ref VpcEndpointSecurityGroup
+      PrivateDnsEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${IDPStackName}-cloudformation"
         - Key: IDPStack
           Value: !Ref IDPStackName
         - Key: Environment

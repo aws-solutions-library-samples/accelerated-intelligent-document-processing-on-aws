@@ -63,6 +63,8 @@ REQUIRED_ENDPOINTS = {
     "CreateEc2MessagesEndpoint":     "ec2messages",
     "CreateSecretsManagerEndpoint":  "secretsmanager",
     "CreateLambdaEndpoint":          "lambda",
+    # The image bootstrap's preflight reads the stack status and ListImports.
+    "CreateCloudFormationEndpoint":  "cloudformation",
     "CreateEventsEndpoint":          "events",
     "CreateAthenaEndpoint":          "athena",
     # OCR pattern: ocr/service.py calls Textract API

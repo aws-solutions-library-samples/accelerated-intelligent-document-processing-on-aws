@@ -50,9 +50,19 @@ repository, kept by the garbage collection above.
 Continuation. A copy that cannot finish before the invocation's deadline invokes this
 function again asynchronously with the same event, and only the invocation that
 finishes answers CloudFormation. Each invocation re-checks which blobs are present, so
-a duplicated delivery costs time, not correctness. The chain stops with a failure when
-it exceeds ``CHAIN_SECONDS`` (within the resource's ``ServiceTimeout`` of 3600 s), when
-an invocation makes no progress, or when the stack's status changes under it.
+a duplicated delivery costs time, not correctness. The chain's clock starts when the
+first invocation does, and the copier's deadline is the earlier of the invocation's
+and the chain's (the resource's ``ServiceTimeout`` less ``ANSWER_MARGIN``), so no blob
+is started that would finish after CloudFormation stops waiting. The chain stops with
+a named failure when too little of that time is left to start another invocation,
+when an invocation makes no progress, or when the stack's status changes under it;
+and garbage collection is skipped if the status changed during the final invocation.
+Under Terraform the bridge waits for one invocation at most (its own 900 s), so a
+copy that needs a second one fails the apply there and a re-run continues it.
+
+IAM. The grants the copy needs are attached by a policy created just before the copy
+resource, so an ``AccessDenied`` on a Create is retried for ``IAM_RETRY_SECONDS``
+before it is reported, as the Terraform bridge does for its own role.
 
 Terraform. The bridge that runs custom resources under Terraform passes a
 ``StackId`` naming no real stack. ``DescribeStacks`` then reports that it does not
@@ -78,6 +88,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 # idp-inline: begin source-only imports
 from idp_sdk._core.oci_ecr import (
+    DEFAULT_BLOB_BYTES_PER_SECOND,
+    DEFAULT_RESERVE_SECONDS,
+    DEFAULT_WORKERS,
+    AccessDeniedError,
     Copier,
     OciEcrError,
     S3Source,
@@ -96,11 +110,22 @@ LOG.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 MODES = ("preflight", "copy", "verify")
 CONTINUATION_KEY = "IdpImageBootstrapContinuation"
-#: The longest a copy chain may run: the custom resource's ServiceTimeout (3600 s)
-#: minus a margin for the last invocation to answer.
-CHAIN_SECONDS = 3420
-#: The most invocations a chain may take; four 900 s invocations fill an hour.
-MAX_INVOCATIONS = 6
+#: The resource's ServiceTimeout when its properties do not say (CloudFormation's
+#: maximum, and what the template sets).
+SERVICE_TIMEOUT_SECONDS = 3600
+#: Kept free at the end of the chain for the last invocation to put the images,
+#: verify them and answer.
+ANSWER_MARGIN = 60
+#: A backstop on the chain's length in invocations. Each invocation copies for at
+#: most its 900 s less the copier's 120 s reserve, so an hour holds five.
+MAX_INVOCATIONS = 5
+#: Upload threads; the copier's default, a module constant so a test can pin one.
+COPY_WORKERS = DEFAULT_WORKERS
+#: The upload rate the deadline assumes per blob; the copier's default.
+BLOB_BYTES_PER_SECOND = DEFAULT_BLOB_BYTES_PER_SECOND
+#: How long an AccessDenied on a Create is retried while a new grant propagates.
+IAM_RETRY_SECONDS = 60
+IAM_RETRY_INTERVAL = 15
 SUCCESS = "SUCCESS"
 FAILED = "FAILED"
 #: CloudFormation refuses a response body over 4096 bytes; the reason is kept short.
@@ -187,6 +212,11 @@ class Stack:
         self.region = region_of(event)
         self._read = False
         self._status: Optional[str] = None
+
+    def refresh(self) -> Optional[str]:
+        """The status read again, best effort."""
+        self._read = False
+        return self.status(required=False)
 
     def status(self, required: bool = True) -> Optional[str]:
         """The stack status, or ``None`` when no CloudFormation stack has this id.
@@ -315,10 +345,32 @@ def repository(props: Dict[str, Any], region: str) -> Any:
     return ref
 
 
-def deadline_of(context: Any) -> Any:
-    if context is None or not hasattr(context, "get_remaining_time_in_millis"):
-        return None
-    return lambda: context.get_remaining_time_in_millis() / 1000.0
+def chain_limit(props: Dict[str, Any]) -> float:
+    """Seconds from the chain's start until its answer is due."""
+    try:
+        timeout = int(props.get("ServiceTimeout") or SERVICE_TIMEOUT_SECONDS)
+    except (TypeError, ValueError):
+        timeout = SERVICE_TIMEOUT_SECONDS
+    return max(60, min(timeout, SERVICE_TIMEOUT_SECONDS)) - ANSWER_MARGIN
+
+
+def chain_start(event: Dict[str, Any]) -> float:
+    """When the chain's first invocation started (this one's, for the first)."""
+    state = event.get(CONTINUATION_KEY) or {}
+    return float(state.get("startedAt") or event.get("_idpInvocationStart") or now())
+
+
+def deadline_of(context: Any, event: Dict[str, Any]) -> Any:
+    """The seconds left: the invocation's, or the chain's when that is less."""
+    end = chain_start(event) + chain_limit(event.get("ResourceProperties") or {})
+
+    def left() -> float:
+        chain = end - now()
+        if context is None or not hasattr(context, "get_remaining_time_in_millis"):
+            return chain
+        return min(context.get_remaining_time_in_millis() / 1000.0, chain)
+
+    return left
 
 
 # --- the modes ----------------------------------------------------------------------
@@ -452,7 +504,9 @@ def copy(event: Dict[str, Any], context: Any, stack: Stack) -> Optional[Result]:
         ref,
         source,
         ecr_client=client("ecr", stack.region),
-        deadline=deadline_of(context),
+        workers=COPY_WORKERS,
+        blob_bytes_per_second=BLOB_BYTES_PER_SECOND,
+        deadline=deadline_of(context, event),
         log=LOG.info,
     )
     outcome = copier.copy(records)
@@ -467,10 +521,19 @@ def copy(event: Dict[str, Any], context: Any, stack: Stack) -> Optional[Result]:
         return None
     digests = {r["digest"] for r in records}
     collected = "no previous generation"
+    began = (event.get(CONTINUATION_KEY) or {}).get("stackStatus") or stack.status(
+        required=False
+    )
     if event["RequestType"] == "Update":
-        collected = collect_garbage(
-            copier, digests, event.get("OldResourceProperties"), stack.region
-        )
+        now_status = stack.refresh()
+        if began and now_status and now_status != began:
+            # A newer operation owns the repository now; its generations are not
+            # the ones this request knows about.
+            collected = f"stack moved from {began} to {now_status}, nothing deleted"
+        else:
+            collected = collect_garbage(
+                copier, digests, event.get("OldResourceProperties"), stack.region
+            )
     LOG.info("garbage collection: %s", collected)
     return Result(
         SUCCESS,
@@ -513,9 +576,17 @@ def collect_garbage(copier: Copier, current: Set[str], old: Any, region: str) ->
 def start_continuation(event: Dict[str, Any], context: Any, stack: Stack) -> None:
     state = dict(event.get(CONTINUATION_KEY) or {})
     state["invocation"] = int(state.get("invocation", 1)) + 1
-    state.setdefault("startedAt", now())
+    state.setdefault("startedAt", chain_start(event))
     state.setdefault("stackStatus", stack.status(required=False))
-    payload = dict(event)
+    left = (
+        chain_start(event) + chain_limit(event.get("ResourceProperties") or {}) - now()
+    )
+    if left < DEFAULT_RESERVE_SECONDS:
+        raise BootstrapError(
+            "the copy did not finish within the resource's ServiceTimeout; "
+            f"{int(left)} s were left, too few to start another invocation"
+        )
+    payload = {k: v for k, v in event.items() if k != "_idpInvocationStart"}
     payload[CONTINUATION_KEY] = state
     LOG.info("deadline reached; continuing in invocation %s", state["invocation"])
     try:
@@ -535,14 +606,18 @@ def check_continuation(event: Dict[str, Any], stack: Stack) -> None:
     state = event.get(CONTINUATION_KEY)
     if not state:
         return
-    elapsed = now() - float(state.get("startedAt") or now())
-    if elapsed > CHAIN_SECONDS:
+    limit = chain_limit(event.get("ResourceProperties") or {})
+    elapsed = now() - chain_start(event)
+    if elapsed > limit - DEFAULT_RESERVE_SECONDS:
         raise BootstrapError(
-            f"the copy did not finish within {CHAIN_SECONDS} s across "
-            f"{state.get('invocation')} invocations"
+            f"the copy did not finish within the resource's ServiceTimeout ({int(elapsed)}"
+            f" s across {state.get('invocation')} invocations)"
         )
     if int(state.get("invocation", 1)) > MAX_INVOCATIONS:
-        raise BootstrapError(f"the copy took more than {MAX_INVOCATIONS} invocations")
+        raise BootstrapError(
+            f"the copy did not finish within the resource's ServiceTimeout: it took "
+            f"more than {MAX_INVOCATIONS} invocations"
+        )
     began = state.get("stackStatus")
     status = stack.status(required=False)
     if began and status and status != began:
@@ -559,23 +634,25 @@ def handle(event: Dict[str, Any], context: Any) -> Optional[Result]:
     props = event.get("ResourceProperties") or {}
     mode = props.get("Mode")
     stack = Stack(event)
-    if mode not in MODES:
-        raise BootstrapError(f"Mode {mode!r} is not one of {', '.join(MODES)}")
     request = event.get("RequestType")
     if request == "Delete":
+        # First, whatever the properties say: a Delete that failed would wedge the
+        # stack operation.
         why = classify_delete(stack.status(required=False))
         LOG.info("Delete of %s: %s; nothing to do", event.get("LogicalResourceId"), why)
         return Result(SUCCESS, stable_physical_id(event), f"nothing deleted: {why}")
+    if mode not in MODES:
+        raise BootstrapError(f"Mode {mode!r} is not one of {', '.join(MODES)}")
     if request not in ("Create", "Update"):
         raise BootstrapError(f"RequestType {request!r} is not Create, Update or Delete")
     if mode == "preflight":
         return preflight(event, stack)
-    check_continuation(event, stack)
+    event = dict(event)
+    event.setdefault("_idpInvocationStart", now())
     status = stack.status(required=False)
     try:
-        if mode == "verify":
-            return verify(event, stack)
-        return copy(event, context, stack)
+        check_continuation(event, stack)
+        return copy_or_verify(event, context, stack, mode)
     except (
         OciEcrError,
         BootstrapError,
@@ -591,7 +668,26 @@ def handle(event: Dict[str, Any], context: Any) -> Optional[Result]:
             stable_physical_id(event),
             f"{status}: {error}; ignored so that the rollback completes (the previous "
             "generation's images were kept)",
+            {"RepositoryUri": str(props.get("RepositoryUri") or "")},
         )
+
+
+def copy_or_verify(
+    event: Dict[str, Any], context: Any, stack: Stack, mode: str
+) -> Optional[Result]:
+    """Run the mode, retrying an AccessDenied on a Create while IAM propagates."""
+    started = now()
+    while True:
+        try:
+            if mode == "verify":
+                return verify(event, stack)
+            return copy(event, context, stack)
+        except AccessDeniedError as error:
+            waited = now() - started
+            if event.get("RequestType") != "Create" or waited >= IAM_RETRY_SECONDS:
+                raise
+            LOG.warning("access denied after %d s, retrying: %s", waited, error)
+            time.sleep(IAM_RETRY_INTERVAL)
 
 
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:

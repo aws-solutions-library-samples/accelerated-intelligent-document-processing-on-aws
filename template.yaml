@@ -678,8 +678,9 @@ Parameters:
       image is present and fails, naming the missing ones, if not. The repository
       policy must let this account's Lambda functions pull (ecr:BatchGetImage and
       ecr:GetDownloadUrlForLayer) and, for a repository in another account, let
-      this account call ecr:DescribeImages and ecr:ListImages. Leave empty for a
-      repository the stack creates and fills itself.
+      this account call ecr:DescribeImages and ecr:ListImages. Do not give another
+      stack's own image repository: that stack deletes the images of its older
+      releases. Leave empty for a repository the stack creates and fills itself.
     AllowedPattern: "^(|[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*)$"
     ConstraintDescription: >-
       Must be empty or an ECR repository URI without a tag or digest:
@@ -2233,12 +2234,18 @@ Resources:
               Action:
                 - ecr:ListImages
                 - ecr:DescribeImages
-              Resource: !Sub
-                # The first path segment and a wildcard, so a namespaced name
-                # (team/idp-images) is covered; read-only actions.
-                - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}*"
-                - Account: !Select [0, !Split [".", !Ref ExternalImageRepositoryUri]]
-                  Name: !Select [1, !Split ["/", !Ref ExternalImageRepositoryUri]]
+              # The repository's first path segment, exactly and as a namespace
+              # (Fn::Split takes only a literal delimiter, so the full name of a
+              # namespaced repository cannot be cut out of the URI).
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}"
+                  - Account: !Select [0, !Split [".", !Ref ExternalImageRepositoryUri]]
+                    Name: !Select [1, !Split ["/", !Ref ExternalImageRepositoryUri]]
+                - !Sub
+                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}/*"
+                  - Account: !Select [0, !Split [".", !Ref ExternalImageRepositoryUri]]
+                    Name: !Select [1, !Split ["/", !Ref ExternalImageRepositoryUri]]
             - !Ref AWS::NoValue
 
   # Unnamed on purpose: it is new on every upgraded stack, and a straggler log
@@ -2300,12 +2307,10 @@ Resources:
       StackNameMaxLength: 25
       # The exports whose value this release changes. While another stack imports
       # one, CloudFormation cannot update it, and finds that out only at the end of
-      # the update; the preflight refuses at the start instead.
-      ExportsChangingThisRelease:
-        - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
-        - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
-        - !Sub "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"
-        - !Sub "${AWS::StackName}-DmnEngineFunctionArn"
+      # the update; the preflight refuses at the start instead. An export is listed
+      # by the change that changes its value, and only then: listed early, the
+      # refusal blocks every update of a stack with an importer for nothing.
+      ExportsChangingThisRelease: []
       ReleaseVersion: "<VERSION>"
 
   ImageRepository:

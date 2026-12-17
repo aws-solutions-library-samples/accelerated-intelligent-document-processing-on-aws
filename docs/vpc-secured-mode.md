@@ -100,7 +100,7 @@ domains.
 - **EventBridge**: `com.amazonaws.region.events` — workflow event routing
 - **CodeBuild**: `com.amazonaws.region.codebuild` — Docker image builds
 - **ECR API**: `com.amazonaws.region.ecr.api` — container registry
-- **CloudFormation**: `com.amazonaws.region.cloudformation` — the image bootstrap's preflight reads the stack's status and lists the stacks importing an export the release changes; without it a deployment in a VPC with no internet route fails at `ImageBootstrapPreflight`, naming this endpoint. Not yet created by the automated script below
+- **CloudFormation**: `com.amazonaws.region.cloudformation` — the image bootstrap's preflight reads the stack's status and lists the stacks importing an export the release changes; without it a deployment in a VPC with no internet route fails at `ImageBootstrapPreflight`, naming this endpoint
 - **ECR Docker**: `com.amazonaws.region.ecr.dkr` — container image pulls
 - **Glue**: `com.amazonaws.region.glue` — reporting catalog
 - **Execute API**: `com.amazonaws.region.execute-api` — private API Gateway access

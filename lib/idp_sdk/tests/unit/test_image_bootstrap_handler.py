@@ -936,15 +936,91 @@ class TestContinuation:
         payload = event("Create", copy_props(v1))
         payload[h.CONTINUATION_KEY] = {
             "invocation": 4,
-            "startedAt": world.clock[0] - h.CHAIN_SECONDS - 1,
+            "startedAt": world.clock[0] - 3600 + h.ANSWER_MARGIN + 100,
             "stackStatus": "CREATE_IN_PROGRESS",
         }
 
         world.run(payload)
 
         assert world.response["Status"] == "FAILED"
-        assert "did not finish within" in world.response["Reason"]
+        assert (
+            "did not finish within the resource's ServiceTimeout"
+            in world.response["Reason"]
+        )
         assert world.ecr.calls == []
+
+    def test_the_whole_chain_answers_before_the_service_timeout(
+        self, world, monkeypatch
+    ):
+        """End to end, through the handler, with a clock that every blob advances.
+
+        Each blob takes 300 s and one worker copies them in turn, so an invocation
+        fits two; the last answer must come before CloudFormation stops waiting at
+        3600 s, whether it is a success or the chain's own named failure.
+        """
+        monkeypatch.setattr(h, "COPY_WORKERS", 1)
+        # 3,000-byte layers at 10 bytes a second: the deadline's estimate is the
+        # 300 s each one takes on the clock.
+        monkeypatch.setattr(h, "BLOB_BYTES_PER_SECOND", 10)
+        v1 = world.layouts.publish(
+            "1", {f"img{n}": [layer(200 + n, 3000)] for n in range(16)}
+        )
+        complete = world.ecr.complete_layer_upload
+
+        def slow_complete(**kw):
+            # Ten bytes a second, as the deadline assumes: 300 s per layer.
+            world.clock[0] += len(world.ecr.uploads[kw["uploadId"]]) / 10
+            return complete(**kw)
+
+        world.ecr.complete_layer_upload = slow_complete
+        first_start = world.clock[0]
+        event_now = event("Create", copy_props(v1))
+        answered = None
+        for _ in range(h.MAX_INVOCATIONS + 1):
+            start = world.clock[0]
+            context = ClockContext(world, start + 900)
+            world.run(event_now, context)
+            assert world.clock[0] <= start + 900, "an invocation ran past its timeout"
+            if world.responses:
+                answered = world.responses[0]
+                break
+            event_now = world.lam.invocations[-1]["Payload"]
+        assert answered is not None, "the chain never answered"
+        assert world.clock[0] - first_start < 3600 - h.ANSWER_MARGIN + 1
+        assert answered["Status"] == "FAILED", answered["Reason"]
+        assert "ServiceTimeout" in answered["Reason"]
+
+    def test_a_chain_that_fits_completes_across_invocations(self, world, monkeypatch):
+        monkeypatch.setattr(h, "COPY_WORKERS", 1)
+        # 3,000-byte layers at 10 bytes a second: the deadline's estimate is the
+        # 300 s each one takes on the clock.
+        monkeypatch.setattr(h, "BLOB_BYTES_PER_SECOND", 10)
+        v1 = world.layouts.publish(
+            "1", {f"img{n}": [layer(300 + n, 3000)] for n in range(3)}
+        )
+        complete = world.ecr.complete_layer_upload
+
+        def slow_complete(**kw):
+            # Ten bytes a second, as the deadline assumes: 300 s per layer.
+            world.clock[0] += len(world.ecr.uploads[kw["uploadId"]]) / 10
+            return complete(**kw)
+
+        world.ecr.complete_layer_upload = slow_complete
+        event_now = event("Create", copy_props(v1))
+        for invocation in range(h.MAX_INVOCATIONS):
+            world.run(event_now, ClockContext(world, world.clock[0] + 900))
+            if world.responses:
+                break
+            event_now = world.lam.invocations[-1]["Payload"]
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert invocation >= 1, (
+            "the test needs more than one invocation to mean anything"
+        )
+        assert set(world.ecr.images) == set(v1["digests"].values())
+        first = world.lam.invocations[0]["Payload"][h.CONTINUATION_KEY]["startedAt"]
+        assert first == 1_000_000.0, (
+            "the chain's clock starts when the first invocation does"
+        )
 
     def test_a_chain_stops_when_the_stack_moved_on(self, world):
         v1 = self._big(world)
@@ -979,6 +1055,126 @@ class TestContinuation:
 
 
 # --- the response -----------------------------------------------------------------------
+
+
+class ClockContext:
+    """A Lambda context whose remaining time is read from the world's clock."""
+
+    def __init__(self, world, ends_at):
+        self.world = world
+        self.ends_at = ends_at
+        self.invoked_function_arn = FUNCTION_ARN
+        self.log_stream_name = "stream"
+
+    def get_remaining_time_in_millis(self):
+        return int((self.ends_at - self.world.clock[0]) * 1000)
+
+
+class TestRoundOneFixes:
+    def test_a_delete_with_an_unknown_mode_still_succeeds(self, world):
+        world.cfn.status = "DELETE_IN_PROGRESS"
+
+        world.run(event("Delete", copy_props(Mode="mirror"), physical="images-1"))
+
+        assert world.response["Status"] == "SUCCESS"
+
+    def test_a_chain_refused_during_a_rollback_lets_the_rollback_complete(self, world):
+        world.cfn.status = "UPDATE_ROLLBACK_IN_PROGRESS"
+        payload = event("Update", copy_props(), old=copy_props(), physical="images-9")
+        payload[h.CONTINUATION_KEY] = {
+            "invocation": h.MAX_INVOCATIONS + 1,
+            "startedAt": world.clock[0],
+            "stackStatus": "UPDATE_ROLLBACK_IN_PROGRESS",
+        }
+
+        world.run(payload)
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["Data"] == {"RepositoryUri": REPO_URI}
+
+    def test_a_stack_that_moved_on_during_the_copy_collects_nothing(self, world):
+        """The race of a stale invocation with a newer operation."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        v3 = world.layouts.publish("3", {"a": [layer(3)]})
+        world.run(event("Create", copy_props(v1)))
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+        statuses = iter(["UPDATE_IN_PROGRESS", "UPDATE_ROLLBACK_IN_PROGRESS"])
+        world.cfn.describe_stacks = lambda StackName: {
+            "Stacks": [{"StackStatus": next(statuses)}]
+        }
+
+        world.run(event("Update", copy_props(v3), old=copy_props(v2), physical="p"))
+
+        assert "nothing deleted" in world.response["Reason"]
+        assert set(v1["digests"].values()) <= repo_digests(world)
+
+    def test_access_denied_on_a_create_is_retried_while_iam_propagates(
+        self, world, monkeypatch
+    ):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        check = world.ecr.batch_check_layer_availability
+        denials = [2]
+
+        def denied_twice(**kw):
+            if denials[0]:
+                denials[0] -= 1
+                raise client_error(
+                    "BatchCheckLayerAvailability", "AccessDeniedException", "no"
+                )
+            return check(**kw)
+
+        world.ecr.batch_check_layer_availability = denied_twice
+        sleeps = []
+        monkeypatch.setattr(
+            h.time,
+            "sleep",
+            lambda s: (
+                sleeps.append(s),
+                world.clock.__setitem__(0, world.clock[0] + s),
+            ),
+        )
+
+        world.run(event("Create", copy_props(v1)))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert sleeps == [h.IAM_RETRY_INTERVAL, h.IAM_RETRY_INTERVAL]
+
+    def test_access_denied_that_outlasts_propagation_fails(self, world, monkeypatch):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+
+        def always_denied(**kw):
+            raise client_error(
+                "BatchCheckLayerAvailability", "AccessDeniedException", "no"
+            )
+
+        world.ecr.batch_check_layer_availability = always_denied
+        monkeypatch.setattr(
+            h.time, "sleep", lambda s: world.clock.__setitem__(0, world.clock[0] + s)
+        )
+
+        world.run(event("Create", copy_props(v1)))
+
+        assert world.response["Status"] == "FAILED"
+        assert "AccessDenied" in world.response["Reason"]
+
+    def test_access_denied_on_an_update_is_not_retried(self, world, monkeypatch):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+
+        def always_denied(**kw):
+            raise client_error(
+                "BatchCheckLayerAvailability", "AccessDeniedException", "no"
+            )
+
+        world.ecr.batch_check_layer_availability = always_denied
+        sleeps = []
+        monkeypatch.setattr(h.time, "sleep", sleeps.append)
+
+        world.run(event("Update", copy_props(v1), old=copy_props(v1), physical="p"))
+
+        assert world.response["Status"] == "FAILED" and sleeps == []
 
 
 class TestResponse:
