@@ -533,7 +533,9 @@ sample does). Images are fitted to Bedrock's request size before staging, as for
 a Bedrock agent. A turn is not started in the last seconds of the extraction
 Lambda's invocation, but one already started runs to its end, and a throttled or
 failed turn is retried by the agent's own retry ladder, not by a second ladder
-per turn. Each turn is metered with `requests` and any unit the hook reports, as
+per turn: a Lambda throttle, service error or resource conflict, an unhandled
+function error (a crash or timeout of the hook) and a dropped connection are
+retried, and a handled function error or a refused reply is not. Each turn is metered with `requests` and any unit the hook reports, as
 a version 1 call is.
 
 The hook returns one reply per turn; streaming is not part of the protocol. The

@@ -1832,7 +1832,10 @@ deadline guard wraps `converse_stream`, which is never called, so
 refuses to begin a turn inside `DEADLINE_RESERVE_SECONDS` with
 `AgentDeadlineExceeded`; a turn already begun cannot be cut off part-way, as a
 stream can, and runs to its end. The hook ladder is given no retries:
-`invoke_agent_with_retry` is the only retrier of a turn, as it is on Bedrock.
+`invoke_agent_with_retry` is the only retrier of a turn, as it is on Bedrock. So
+that it retries what the hook ladder would have, the provider re-raises a Lambda
+error the ladder treats as transient (`RETRYABLE_INVOKE_ERRORS`) and an
+`Unhandled` function error as Strands' `ModelThrottledException`.
 `toolResult` blocks keep their `status`. Metering adds the hook ladder's
 `requests` and any other unit the hook reports to Strands' token counts. No `maxTokens` is sent unless the caller
 passes one, and no guardrail, reasoning field or cache point is added. Usage is

@@ -245,3 +245,117 @@ def test_agentic_policy_discovery_sends_its_turns_to_the_rules_hook(runtime):
         ":function:GENAIIDP-rules-hook"
     )
     assert agentic_idp is not None
+
+
+def _client_error(code: str) -> Exception:
+    from botocore.exceptions import ClientError
+
+    return ClientError({"Error": {"Code": code, "Message": "transient"}}, "Invoke")
+
+
+def _unhandled(message: str) -> dict:
+    return {
+        "StatusCode": 200,
+        "FunctionError": "Unhandled",
+        "Payload": io.BytesIO(json.dumps({"errorMessage": message}).encode()),
+    }
+
+
+class _FlakyHook(_Hook):
+    """Fails the turn numbered ``fail_on`` (1-based) twice, then answers."""
+
+    def __init__(self, failure: Any, fail_on: int) -> None:
+        super().__init__()
+        self.failure = failure
+        self.fail_on = fail_on
+        self.failures_left = 2
+        self.attempts = 0
+
+    def invoke(self, FunctionName: str, Payload: bytes, **kw: Any) -> dict:
+        self.attempts += 1
+        if len(self.payloads) + 1 == self.fail_on and self.failures_left:
+            self.failures_left -= 1
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            return self.failure()
+        return super().invoke(FunctionName=FunctionName, Payload=Payload, **kw)
+
+
+@pytest.mark.parametrize("fail_on", [1, 2], ids=["first-turn", "later-turn"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(_client_error("TooManyRequestsException"), id="throttle"),
+        pytest.param(_client_error("ServiceException"), id="service"),
+        pytest.param(_client_error("EC2ThrottledException"), id="ec2-throttle"),
+        pytest.param(_client_error("ResourceConflictException"), id="conflict"),
+        pytest.param(
+            lambda: _unhandled("Task timed out after 30.00 seconds"), id="unhandled"
+        ),
+    ],
+)
+def test_a_transient_hook_failure_is_retried_by_the_agent_ladder(
+    failure, fail_on, runtime, monkeypatch
+):
+    """With no retries on the hook ladder, the agent's ladder retries what the
+    hook ladder would have: each turn fails twice and the run still completes,
+    one invocation per attempt."""
+    from idp_common.extraction.agentic_idp import structured_output_async
+
+    calls, _ = runtime
+    flaky = _FlakyHook(failure, fail_on)
+
+    async def no_sleep(*_a: Any, **_k: Any) -> None:
+        return None
+
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
+    monkeypatch.setattr(boto3.session.Session, "client", _client_factory(flaky))
+    result, _ = asyncio.run(
+        structured_output_async(
+            model_id="LambdaHook",
+            data_format=Invoice,
+            prompt="Extract. Invoice INV-7.",
+            config=_config(),
+            context="Extraction",
+            strands_throttle_retries=False,
+        )
+    )
+    assert result.invoice_number == "INV-7"
+    assert flaky.attempts == len(flaky.payloads) + 2
+    assert calls == []
+
+
+def test_a_handled_function_error_is_not_retried(runtime, monkeypatch):
+    from idp_common.extraction.agentic_idp import structured_output_async
+
+    def handled() -> dict:
+        return {
+            "StatusCode": 200,
+            "FunctionError": "Handled",
+            "Payload": io.BytesIO(b'{"errorMessage": "bad input"}'),
+        }
+
+    flaky = _FlakyHook(handled, 1)
+    monkeypatch.setattr(boto3.session.Session, "client", _client_factory(flaky))
+    with pytest.raises(Exception, match="bad input"):
+        asyncio.run(
+            structured_output_async(
+                model_id="LambdaHook",
+                data_format=Invoice,
+                prompt="x",
+                config=_config(),
+                strands_throttle_retries=False,
+            )
+        )
+    assert flaky.attempts == 1
+
+
+def _client_factory(hook: Any):
+    def fake_client(_session: Any, service_name: str, *_a: Any, **_k: Any) -> Any:
+        if service_name == "bedrock-runtime":
+            raise AssertionError("a bedrock-runtime client was built")
+        if service_name == "lambda":
+            return hook
+        return MagicMock(name=service_name)
+
+    return fake_client

@@ -38,6 +38,19 @@ logger = logging.getLogger(__name__)
 #: The ``model`` value that sends a call to a hook (``BedrockClient``'s).
 LAMBDA_HOOK_MODEL_ID = "LambdaHook"
 
+#: Lambda ``Invoke`` error codes the hook ladder treats as transient
+#: (``BedrockClient._invoke_lambda_hook_with_retry``). With the ladder's own
+#: retries off, a turn that ends on one is re-raised as Strands'
+#: ``ModelThrottledException`` so the agent's ladder retries it instead.
+RETRYABLE_INVOKE_ERRORS = frozenset(
+    {
+        "TooManyRequestsException",
+        "ServiceException",
+        "EC2ThrottledException",
+        "ResourceConflictException",
+    }
+)
+
 
 def default_lambda_hook_staging_bucket() -> Optional[str]:
     """``WORKING_BUCKET``, else ``DISCOVERY_BUCKET``, else None.
@@ -109,13 +122,26 @@ class LambdaHookConverseClient:
                 "returning an error. Step Functions retries the step in a new "
                 "invocation."
             )
-        response, metering = self._bedrock.invoke_lambda_hook_converse(
-            self.lambda_arn,
-            request,
-            context=self.context,
-            max_retries=self.max_retries,
-            staged=self._staged,
-        )
+        try:
+            response, metering = self._bedrock.invoke_lambda_hook_converse(
+                self.lambda_arn,
+                request,
+                context=self.context,
+                max_retries=self.max_retries,
+                staged=self._staged,
+            )
+        except ClientError as e:
+            code = (e.response.get("Error") or {}).get("Code", "")
+            if code in RETRYABLE_INVOKE_ERRORS:
+                raise _retryable(e) from e
+            raise
+        except RuntimeError as e:
+            # An unhandled function error is retried on every hook call, as a
+            # crash or timeout of the hook that may not recur; a handled one is
+            # the hook's own answer and is not.
+            if getattr(e, "function_error", None) == "Unhandled":
+                raise _retryable(e) from e
+            raise
         for key, units in metering.items():
             total = self.metering.setdefault(key, {})
             for unit, value in units.items():
@@ -137,6 +163,13 @@ class LambdaHookConverseClient:
             },
             "CountTokens",
         )
+
+
+def _retryable(error: BaseException) -> Exception:
+    """``error`` as the exception the agent ladder and Step Functions retry."""
+    from strands.types.exceptions import ModelThrottledException
+
+    return ModelThrottledException(f"LambdaHook turn failed transiently: {error}")
 
 
 class LambdaHookModel(BedrockModel):

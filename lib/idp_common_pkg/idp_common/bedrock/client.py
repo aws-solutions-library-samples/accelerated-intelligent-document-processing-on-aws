@@ -4038,7 +4038,11 @@ class BedrockClient:
                     # out-of-time raise above: ``except Exception`` below counts it on
                     # the way out. Counting it at both points reported every request
                     # that ended on a function error as two failures (#1706).
-                    raise RuntimeError(f"LambdaHook function error: {error_message}")
+                    # ``function_error`` says which kind it was, for a caller that
+                    # retries in its own ladder (LambdaHookConverseClient).
+                    error = RuntimeError(f"LambdaHook function error: {error_message}")
+                    error.function_error = function_error  # type: ignore[attr-defined]
+                    raise error
             else:
                 # Parse response payload
                 response_payload = json.loads(

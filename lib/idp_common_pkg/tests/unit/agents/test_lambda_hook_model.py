@@ -374,12 +374,16 @@ def test_the_agentic_hook_model_has_no_ladder_of_its_own(runtime_trap):
 
     model.client._bedrock._lambda_client = _Throttled()
     model.client._bedrock._put_metric = MagicMock()
-    with pytest.raises(ClientError):
+    from strands.types.exceptions import ModelThrottledException
+
+    # Re-raised for the agent's ladder to retry, as the hook ladder would have.
+    with pytest.raises(ModelThrottledException) as raised:
         model.client.converse(
             modelId="LambdaHook",
             messages=[{"role": "user", "content": [{"text": "x"}]}],
         )
     assert len(calls) == 1
+    assert isinstance(raised.value.__cause__, ClientError)
 
 
 def test_tool_result_status_reaches_the_hook(runtime_trap):
