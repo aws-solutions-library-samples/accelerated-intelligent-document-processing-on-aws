@@ -46,14 +46,21 @@ CLASSIFICATION_CALL_FIELDS = {
     "classification.split_then_classify.section_classification.llm.model",
 }
 
-# Model fields the catalog check leaves alone. Each premise is evaluated below.
+# Model fields the catalog check leaves alone, each with the embedding model
+# family it takes that pricing.yaml does not list. Each premise is evaluated below.
 UNPRICED_MODEL_FIELDS = {
-    # Embedding models. pricing.yaml prices the Cohere Embed v4 profiles the
-    # defaults resolve to, but these fields also take Titan Multimodal Embeddings,
-    # which the embeddings client supports and pricing.yaml does not list, so a
-    # catalog check would refuse a supported configuration.
-    "classification.split_then_classify.section_classification.embeddings.model",
-    "discovery.multi_document.embedding_model_id",
+    # Multimodal embedding models. pricing.yaml prices the Cohere Embed v4
+    # profiles the defaults resolve to, but these fields also take Titan
+    # Multimodal Embeddings, which the embeddings client supports and
+    # pricing.yaml does not list, so a catalog check would refuse a supported
+    # configuration.
+    "classification.split_then_classify.section_classification.embeddings.model": (
+        "titan-embed-image"
+    ),
+    "discovery.multi_document.embedding_model_id": "titan-embed-image",
+    # The SEMANTIC fields' embedding model. Its empty default keeps Stickler's
+    # default, a Titan Text Embeddings model, which pricing.yaml does not list.
+    "evaluation.semantic_method.model_id": "titan-embed-text",
 }
 
 # Per-class keys whose value is a Bedrock model ID, and the one that is not.
@@ -225,12 +232,12 @@ def test_openai_spelling_variant_is_refused_in_agentic_mode() -> None:
 def test_every_model_field_is_checked_or_named_as_unpriced() -> None:
     universe = set(_idpconfig_model_fields())
     covered = set(_CATALOG_MODEL_FIELDS) | CLASSIFICATION_CALL_FIELDS
-    assert not covered & UNPRICED_MODEL_FIELDS
-    assert universe - covered - UNPRICED_MODEL_FIELDS == set(), (
+    assert not covered & set(UNPRICED_MODEL_FIELDS)
+    assert universe - covered - set(UNPRICED_MODEL_FIELDS) == set(), (
         "A model field is neither catalog-checked nor named as unpriced. Add it to "
         "_CATALOG_MODEL_FIELDS in merge_utils.py if pricing.yaml prices its models."
     )
-    assert (covered | UNPRICED_MODEL_FIELDS) - universe == set(), (
+    assert (covered | set(UNPRICED_MODEL_FIELDS)) - universe == set(), (
         "A listed model field no longer exists in IDPConfig."
     )
 
@@ -240,18 +247,22 @@ def test_unpriced_field_premise_holds(path: str) -> None:
     """Each exclusion rests on the field taking a supported model the catalog lacks.
 
     The field names an embedding model; the Bedrock embeddings client builds a
-    request body for Titan Multimodal Embeddings; and no catalog id is one. If
-    pricing.yaml gains a Titan Multimodal row, the premise is gone and the field
-    belongs in ``_CATALOG_MODEL_FIELDS``.
+    request body for its Titan family; and no catalog id is one. If pricing.yaml
+    gains a row of that family, the premise is gone and the field belongs in
+    ``_CATALOG_MODEL_FIELDS``.
     """
     import idp_common.bedrock.client as bedrock_client
 
     assert path in _idpconfig_model_fields()
-    assert "embed" in path
-    family = "titan-embed-image"
-    assert f'"{family}" in model_lower' in Path(bedrock_client.__file__).read_text(
-        encoding="utf-8"
-    ), f"the embeddings client no longer dispatches on {family}; re-read {path}"
+    assert "embed" in path or path == "evaluation.semantic_method.model_id"
+    family = UNPRICED_MODEL_FIELDS[path]
+    # Titan Text Embeddings is dispatched by the family's common prefix.
+    dispatched = "titan-embed-image" if family == "titan-embed-image" else "titan-embed"
+    assert f'"{dispatched}" in model_lower' in Path(
+        bedrock_client.__file__
+    ).read_text(encoding="utf-8"), (
+        f"the embeddings client no longer dispatches on {dispatched}; re-read {path}"
+    )
     catalog = _load_valid_bedrock_models()
     assert catalog, "the catalog loaded empty, so the next assertion is about nothing"
     priced = sorted(model for model in catalog if family in model)
