@@ -306,7 +306,7 @@ EGRESS_RULES=$(aws ec2 describe-security-groups $AWS_FLAGS \
   --query 'SecurityGroups[0].IpPermissionsEgress' \
   --output json 2>/dev/null) || EGRESS_RULES=""
 
-# "true" when an outbound rule admits TCP 443 to 0.0.0.0/0, "false" when none
+# "true" when an outbound rule admits TCP 443 to 0.0.0.0/0 or ::/0, "false" when none
 # does, "unknown" when the rules could not be read.
 LAMBDA_HTTPS_OUT=$(printf '%s' "$EGRESS_RULES" | python3 -c '
 import json, sys
@@ -316,10 +316,10 @@ def https(rule):
         return True
     return proto in ("tcp", "6") and rule.get("FromPort", 0) <= 443 <= rule.get("ToPort", 65535)
 rules = json.load(sys.stdin)
-print("true" if any(
-    https(r) and any(x.get("CidrIp") == "0.0.0.0/0" for x in r.get("IpRanges", []))
-    for r in rules
-) else "false")
+def anywhere(rule):
+    return any(x.get("CidrIp") == "0.0.0.0/0" for x in rule.get("IpRanges", [])) or any(
+        x.get("CidrIpv6") == "::/0" for x in rule.get("Ipv6Ranges", []))
+print("true" if any(https(r) and anywhere(r) for r in rules) else "false")
 ' 2>/dev/null) || LAMBDA_HTTPS_OUT="unknown"
 
 PREVIOUS_EGRESS_RULE=""
@@ -364,11 +364,13 @@ if $STACK_OWNS_RULE && [[ "$EGRESS_RULE" == "none" && "$LAMBDA_HTTPS_OUT" != "tr
   echo "      outbound HTTPS rule of its own, so it can be left with no outbound rule at all." >&2
   echo "      Add the outbound rules you want to the group before running the command." >&2
 fi
-if $STACK_OWNS_RULE && [[ "$EGRESS_RULE" != "none" ]]; then
+# Only a stack created before the parameter existed: one that stores
+# https-to-endpoints was given that value on purpose.
+if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" && "$EGRESS_RULE" != "none" ]]; then
   echo "   ℹ️  When this stack created that rule, CloudFormation removed the group's default" >&2
   echo "      allow-all outbound rules if it had them, and deleting the stack removes the rule." >&2
   echo "      To give the group back its own outbound rules, add them, for example" >&2
-  echo "        aws ec2 authorize-security-group-egress --group-id $LAMBDA_SG --region $REGION \\" >&2
+  echo "        aws ec2 authorize-security-group-egress --group-id $LAMBDA_SG --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2
   echo "          --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'" >&2
   echo "      then switch the stack to none (its other parameters keep their values):" >&2
   echo "        aws cloudformation deploy --stack-name $ENDPOINTS_STACK_NAME \\" >&2
@@ -377,6 +379,14 @@ if $STACK_OWNS_RULE && [[ "$EGRESS_RULE" != "none" ]]; then
 fi
 echo "" >&2
 if [[ "$CREATE_COUNT" -eq 0 ]]; then
+  if $ENDPOINTS_STACK_EXISTS && [[ -n "$EGRESS_RULE" ]]; then
+    echo "   Nothing is deployed on this run, so LambdaSecurityGroupEgressRule=$EGRESS_RULE is NOT applied." >&2
+    echo "   To apply it (the stack's other parameters keep their values):" >&2
+    echo "        aws cloudformation deploy --stack-name $ENDPOINTS_STACK_NAME \\" >&2
+    echo "          --template-file scripts/vpc-endpoints.yaml --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2
+    echo "          --parameter-overrides LambdaSecurityGroupEgressRule=$EGRESS_RULE" >&2
+    echo "" >&2
+  fi
   echo "✅ All required VPC endpoints already exist. No deployment needed." >&2
   exit 0
 fi

@@ -198,6 +198,7 @@ HTTP_ANYWHERE = [
     {"IpProtocol": "tcp", "FromPort": 80, "ToPort": 80,
      "IpRanges": [{"CidrIp": "0.0.0.0/0"}]},
 ]  # fmt: skip
+ALLOW_ALL_IPV6 = [{"IpProtocol": "-1", "Ipv6Ranges": [{"CidrIpv6": "::/0"}]}]
 UNREADABLE = None
 NEW_STACK = None
 OLD_STACK: dict[str, str] = {"CreateSqsEndpoint": "true"}
@@ -295,6 +296,7 @@ CASES = [
     pytest.param(HTTPS_ANYWHERE, NEW_STACK, (), "none", id="new-stack-idp-created-group"),
     pytest.param(HTTP_ANYWHERE, NEW_STACK, (), "https-to-endpoints", id="new-stack-no-https-rule"),
     pytest.param(UNREADABLE, NEW_STACK, (), "none", id="new-stack-unreadable-group"),
+    pytest.param(ALLOW_ALL_IPV6, NEW_STACK, (), "none", id="new-stack-ipv6-allow-all-group"),
     pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, (), "https-to-endpoints", id="old-stack-narrowed-group"),
     pytest.param(UNREADABLE, OLD_STACK, (), "https-to-endpoints", id="old-stack-unreadable-group"),
     pytest.param(HTTPS_ANYWHERE + ONLY_TO_ENDPOINTS, OLD_STACK, (), "none", id="old-stack-idp-created-group"),
@@ -402,6 +404,54 @@ def test_check_script_reports_the_rule_when_nothing_needs_deploying(tmp_path) ->
     _, err = _sh_choice(tmp_path, ONLY_TO_ENDPOINTS, OLD_STACK, all_exist=True)
     assert "No deployment needed" in err, err
     assert f"--parameter-overrides {PARAM}=none" in err, err
+
+
+# On an existing stack every endpoint usually exists already, so "nothing to deploy"
+# is the ordinary run. The helpers must not present the value as applied then.
+NOTHING_DEPLOYED = [
+    pytest.param(HTTPS_ANYWHERE + ONLY_TO_ENDPOINTS, OLD_STACK, (), "none", id="old-stack-idp-created-group"),
+    pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, ("--lambda-egress-rule", "none"), "none", id="flag-none"),
+    pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, (), "https-to-endpoints", id="old-stack-narrowed-group"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("egress", "stack_params", "args", "value"), NOTHING_DEPLOYED)
+def test_deploy_helper_says_a_value_is_not_applied_when_nothing_deploys(
+    capsys, egress, stack_params, args, value
+) -> None:
+    _, out = _py_choice(capsys, egress, stack_params, *args, all_exist=True)
+    assert "NOT applied" in out, out
+    assert f"--parameter-overrides {PARAM}={value}" in out, out
+
+
+@pytest.mark.parametrize(("egress", "stack_params", "args", "value"), NOTHING_DEPLOYED)
+def test_check_script_says_a_value_is_not_applied_when_nothing_deploys(
+    tmp_path, egress, stack_params, args, value
+) -> None:
+    _, err = _sh_choice(tmp_path, egress, stack_params, *args, all_exist=True)
+    assert "NOT applied" in err, err
+    assert f"--parameter-overrides {PARAM}={value}" in err, err
+
+
+def test_deploy_helper_gives_no_restore_advice_for_a_deliberate_choice(capsys) -> None:
+    """A stack that stores https-to-endpoints was given that value on purpose."""
+    _, out = _py_choice(capsys, ONLY_TO_ENDPOINTS, {PARAM: "https-to-endpoints"})
+    assert "authorize-security-group-egress" not in out, out
+
+
+def test_check_script_gives_no_restore_advice_for_a_deliberate_choice(tmp_path) -> None:
+    _, err = _sh_choice(tmp_path, ONLY_TO_ENDPOINTS, {PARAM: "https-to-endpoints"})
+    assert (
+        "authorize-security-group-egress" not in err.split("Checking Lambda SG")[0]
+    ), err
+
+
+def test_check_script_restore_commands_carry_the_profile(tmp_path) -> None:
+    _, err = _sh_choice(tmp_path, ONLY_TO_ENDPOINTS, OLD_STACK, "--profile", "p1")
+    restore = [
+        line for line in err.splitlines() if "authorize-security-group-egress" in line
+    ]
+    assert restore and all("--profile p1" in line for line in restore[:1]), err
 
 
 def test_check_script_refuses_an_unknown_value(tmp_path) -> None:

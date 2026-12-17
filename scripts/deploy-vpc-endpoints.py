@@ -162,7 +162,7 @@ def parse_args():
              "owns is kept unless the group has an outbound HTTPS rule of its own.",
     )
     args = parser.parse_args()
-    by_service ={service: param for param, service in OPTIONAL_ENDPOINTS.items()}
+    by_service = {service: param for param, service in OPTIONAL_ENDPOINTS.items()}
     requested = [s.strip() for s in args.optional_endpoints.split(",") if s.strip()]
     unknown = sorted(set(requested) - set(by_service))
     if unknown:
@@ -216,7 +216,7 @@ def endpoint_exists(ec2_client, vpc_id, region, service_suffix):
 
 
 def allows_https_out(ec2_client, group_id):
-    """Whether the group has an outbound rule admitting TCP 443 to 0.0.0.0/0.
+    """Whether the group has an outbound rule admitting TCP 443 to 0.0.0.0/0 or ::/0.
 
     Returns None when the rules cannot be read.
     """
@@ -231,7 +231,10 @@ def allows_https_out(ec2_client, group_id):
             proto in ("tcp", "6")
             and rule.get("FromPort", 0) <= 443 <= rule.get("ToPort", 65535)
         )
-        if covers and any(r.get("CidrIp") == "0.0.0.0/0" for r in rule.get("IpRanges", [])):
+        anywhere = any(
+            r.get("CidrIp") == "0.0.0.0/0" for r in rule.get("IpRanges", [])
+        ) or any(r.get("CidrIpv6") == "::/0" for r in rule.get("Ipv6Ranges", []))
+        if covers and anywhere:
             return True
     return False
 
@@ -274,11 +277,13 @@ def choose_egress_rule(requested, stack_exists, previous, https_out, group_id):
 
 
 def report_egress_rule(
-    args, ec2_client, lambda_sg, region, endpoints_stack_name, stack_exists, previous_params
-):
+    args, ec2_client, lambda_sg, region, endpoints_stack_name, stack_exists,
+    previous_params, deploying=True,
+):  # fmt: skip
     """Choose LambdaSecurityGroupEgressRule, print the choice and its consequences.
 
-    Returns the value to send, or None for UsePreviousValue.
+    Returns the value to send, or None for UsePreviousValue. With ``deploying``
+    false nothing will be sent, so the command that applies the value is printed.
     """
     https_out = allows_https_out(ec2_client, lambda_sg)
     previous_rule = previous_params.get(EGRESS_RULE_PARAM)
@@ -286,13 +291,24 @@ def report_egress_rule(
         args.lambda_egress_rule, stack_exists, previous_rule, https_out, lambda_sg
     )
     print(f"\n🔐 {EGRESS_RULE_PARAM}={egress_rule or '<UsePreviousValue>'}: {reason}.")
+    profile = f" --profile {args.profile}" if args.profile else ""
+    deploy_cmd = (
+        f"        aws cloudformation deploy --stack-name {endpoints_stack_name} \\\n"
+        f"          --template-file scripts/vpc-endpoints.yaml --region {region}{profile} \\\n"
+        f"          --parameter-overrides {EGRESS_RULE_PARAM}="
+    )
+    if not deploying and egress_rule is not None:
+        print("   Nothing is deployed on this run, so this value is NOT applied. To apply it")
+        print("   (the stack's other parameters keep their values):")
+        print(deploy_cmd + egress_rule)
     stack_owns_rule = stack_exists and previous_rule in (None, "https-to-endpoints")
     if stack_owns_rule and egress_rule == "none" and not https_out:
         print(f"   ⚠️  This update deletes the stack's outbound rule on {lambda_sg}, and the")
         print("      group has no outbound HTTPS rule of its own, so it can be left with no")
         print("      outbound rule at all. Add the outbound rules you want to the group first.")
-    if stack_owns_rule and egress_rule != "none":
-        profile = f" --profile {args.profile}" if args.profile else ""
+    # Only a stack created before the parameter existed: one that stores
+    # https-to-endpoints was given that value on purpose.
+    if stack_exists and previous_rule is None and egress_rule != "none":
         print("   ℹ️  When this stack created that rule, CloudFormation removed the group's")
         print("      default allow-all outbound rules if it had them, and deleting the stack")
         print("      removes the rule. To give the group back its own outbound rules, add")
@@ -301,9 +317,7 @@ def report_egress_rule(
               f"--region {region}{profile} \\")
         print("          --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'")
         print("      then switch the stack to none (its other parameters keep their values):")
-        print(f"        aws cloudformation deploy --stack-name {endpoints_stack_name} \\")
-        print(f"          --template-file scripts/vpc-endpoints.yaml --region {region}{profile} \\")
-        print(f"          --parameter-overrides {EGRESS_RULE_PARAM}=none")
+        print(deploy_cmd + "none")
     return egress_rule
 
 
@@ -444,6 +458,7 @@ def main():
                 args, ec2, lambda_sg, region, endpoints_stack_name, True,
                 {p["ParameterKey"]: p.get("ParameterValue", "")
                  for p in stack.get("Parameters", [])},
+                deploying=False,
             )  # fmt: skip
         print("\n✅ All required VPC endpoints already exist. Nothing to deploy.")
         sys.exit(0)

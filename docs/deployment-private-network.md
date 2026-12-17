@@ -350,13 +350,13 @@ print which they chose and why, and both take `--lambda-egress-rule
 none|https-to-endpoints` to set it yourself:
 
 - **A new endpoints stack** gets `none` when the group already allows outbound HTTPS
-  to `0.0.0.0/0`, which the stack-created group and a group with the default rule both
+  to `0.0.0.0/0` or `::/0`, which the stack-created group and a group with the default rule both
   do, and `https-to-endpoints` when it does not (such a group has no default allow-all
   rule for CloudFormation to revoke). When the group's rules cannot be read, it gets
   `none`.
 - **An endpoints stack that already stores a value** keeps it.
 - **An endpoints stack created before the parameter existed** already owns the rule.
-  It gets `none` when the group also has an outbound HTTPS rule to `0.0.0.0/0` of its
+  It gets `none` when the group also has an outbound HTTPS rule to `0.0.0.0/0` or `::/0` of its
   own, so removing the stack's rule changes nothing the functions use, and
   `https-to-endpoints` otherwise, which keeps the rule exactly as it is: the resource
   keeps its logical id and properties, so the update leaves it in place.
@@ -393,8 +393,13 @@ aws cloudformation deploy --stack-name <endpoints-stack-name> \
 `aws cloudformation deploy` keeps the stored value of every parameter the command does
 not name, so this changes only the rule. After that, updating or deleting the
 endpoints stack leaves the group alone. Both helper scripts print these two commands,
-with your group and stack names filled in, whenever they find an endpoints stack that
-owns the rule, including on a run that finds nothing to deploy.
+with your group and stack names filled in, whenever they find an endpoints stack
+created before the parameter existed that keeps the rule.
+
+An existing endpoints stack usually has every endpoint already, and then neither
+helper deploys anything. On such a run they still print the value they would choose,
+say that it is not applied, and print the `aws cloudformation deploy` command that
+applies it.
 
 ### Endpoint inventory
 
