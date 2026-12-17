@@ -671,6 +671,14 @@ tracking row.
   [Run overrides](../config/README.md#run-overrides--run_overridespy)).
   `requeue_for_later_start(..., overrides=...)` writes them for a routing rerun and
   `{}` for a reprocess.
+- An `override` outcome of a table at a hook point merges its settings over the
+  document's `config_overrides` in the same run (see
+  [Tables at hook points](../review_queues/README.md#tables-at-hook-points)). They
+  last for that run: the run a later `run_from` asks for starts with the plan's
+  overrides alone, set as above. When the run's overrides set
+  `summarization.enabled` to `false`, the Review Routing step answers
+  `skip_summarization: true`, and `CheckSummarizationSkipped` skips the step as it
+  does for a plan's `skipSummarization`.
 
 ## The processing mode
 

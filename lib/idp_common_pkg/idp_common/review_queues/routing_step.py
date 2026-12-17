@@ -31,10 +31,12 @@ apart (``RoutingEngineErrors``). A storage failure does raise, so the state retr
 others): the pipeline-hooks dispatcher asks for one table among the Lambda hooks
 of its point, and the state after the section map for every table at
 ``post_extraction``. It answers ``continue`` or ``rerun``: a table there holds no
-document for review. It fails closed: a table that cannot be evaluated raises
-``RoutingTableError``, and so does a ``run_from`` outcome the document cannot
-follow, so the document stops rather than going on as if the table had not been
-there.
+document for review. An ``override`` outcome continues, with the settings of the
+steps still to run changed on the document (``config_overrides``), which the
+step Lambdas pass to the configuration loader. It fails closed: a table that
+cannot be evaluated raises ``RoutingTableError``, and so do a ``run_from`` outcome
+the document cannot follow and an ``override`` outcome that does not apply, so
+the document stops rather than going on as if the table had not been there.
 """
 
 from __future__ import annotations
@@ -68,7 +70,12 @@ from idp_common.config.routing_reason import (
     format_value,
     render_reason,
 )
-from idp_common.config.routing_validation import REVIEW_RESULT_CHOICES, routing_input
+from idp_common.config.routing_validation import (
+    REVIEW_RESULT_CHOICES,
+    override_start,
+    routing_input,
+)
+from idp_common.config.run_overrides import merged
 from idp_common.decision_tables import evaluate
 from idp_common.decision_tables.models import DecisionResult, EngineError
 from idp_common.decision_tables.sfeel import display_values
@@ -92,6 +99,7 @@ from .routing import (
 )
 from .routing_dmn import (
     KIND_NO_REVIEW,
+    KIND_OVERRIDE,
     KIND_QUEUE,
     KIND_RUN_FROM,
     OUTPUT_OUTCOME,
@@ -122,6 +130,7 @@ __all__ = [
     "evaluate_table",
     "fallback_text",
     "hook_tables",
+    "override_history_entries",
     "routing_table",
     "runs_tables_at",
     "test_table",
@@ -172,6 +181,10 @@ FALLBACK_RERUN_UNAVAILABLE = "rerun_unavailable"
 #: outcome runs the document again (the run that follows routes it again).
 _WITHDRAW_RERUN = "superseded_rerun"
 
+#: The document history event of an ``override`` outcome at a hook stage
+#: (``idp_common.document_history.events``).
+HISTORY_OVERRIDE_EVENT = "overridden_by_routing"
+
 #: ``RoutedBy.inputs`` holds at most this many values, each cut to this many bytes.
 MAX_ROUTED_INPUTS = 20
 MAX_INPUT_VALUE_BYTES = 200
@@ -219,7 +232,9 @@ class RoutingDecision(BaseModel):
     #: The rule that matched; empty when none did.
     rule_id: str = ""
     #: For ``rerun``: the step the document runs again from, the profile (``""``
-    #: keeps the document's) and the settings changed for that run.
+    #: keeps the document's) and the settings changed for that run. For
+    #: ``continue`` at a hook stage: the settings ``override`` outcomes changed
+    #: for the steps still to run, merged in table order.
     start_at: str = ""
     profile: str = ""
     overrides: Dict[str, Any] = Field(default_factory=dict)
@@ -230,6 +245,10 @@ class RoutingDecision(BaseModel):
     #: Its ``inputs`` can hold extracted values, so it is left out of a dump of
     #: the decision and the handler does not log it.
     routed_by: Optional[RoutedBy] = Field(default=None, exclude=True)
+    #: For ``continue`` at a hook stage: the routing record of each ``override``
+    #: outcome that applied, in table order. Left out of a dump for the same
+    #: reason as ``routed_by``.
+    override_records: List[RoutedBy] = Field(default_factory=list, exclude=True)
 
 
 def routing_table(config: Any) -> Optional[RoutingTable]:
@@ -918,6 +937,10 @@ def decide(
         start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
         target = str(result.outputs.get(OUTPUT_PROFILE) or "")
         overrides = overrides_of(result.outputs.get(OUTPUT_OVERRIDES))
+        if outcome_kind == KIND_OVERRIDE:
+            # A save refuses it at this step, where only summarization is left;
+            # a stored one is not followed, and a person looks at the document.
+            raise RoutingTableError("an override outcome at the Review Routing step")
     except Exception as error:  # noqa: BLE001 — a table or a document it cannot read
         _log_evaluation_failure(table, error, "routing_evaluation_failed", run=True)
         if finalizing and item is not None:
@@ -1121,10 +1144,12 @@ def _done_at_hook(
     profile: str = "",
     overrides: Optional[Dict[str, Any]] = None,
     routed_by: Optional[RoutedBy] = None,
+    override_records: Optional[List[RoutedBy]] = None,
 ) -> RoutingDecision:
     rerun = f" start_at={start_at} profile={profile}" if decision == RERUN else ""
-    if decision == RERUN and overrides:
-        # The keys only: the values stay in the record and the request.
+    if overrides:
+        # The keys only: the values stay in the record, the request and the
+        # document.
         rerun += f" overrides={','.join(sorted(overrides))}"
     logger.info(
         "event=routing_decision stage=%s table=%s decision=%s reason=%s rule=%s%s",
@@ -1149,6 +1174,7 @@ def _done_at_hook(
         stage=stage,
         table_id=table_id,
         routed_by=routed_by,
+        override_records=list(override_records or []),
     )
 
 
@@ -1248,12 +1274,23 @@ def decide_at_hook(
        whose outcome is ``run_from`` decides: ``rerun_check`` is asked with its
        step, profile and overrides, a live review an earlier run left behind is
        withdrawn, and the answer carries the overrides and the routing record
-       (``RoutedBy``). When none does, the run continues.
+       (``RoutedBy``). The run that follows starts with that outcome's overrides
+       alone: what an ``override`` outcome changed in this run does not carry
+       over.
+    5. An ``override`` outcome's settings are checked as a save checks them,
+       from the first step still to run after ``stage``, and merged over the
+       ones before it, key by key. When no table answers ``run_from``, they are
+       merged over the document's ``config_overrides`` (the run plan's, and those
+       of tables at earlier points), checked against the configuration as a
+       whole, and set on the document; the answer is ``continue``, with them and
+       a routing record of each outcome. The caller saves the document for the
+       next state.
 
     Raises:
         RoutingTableError: a table could not be evaluated, its outcome names a
-            review queue, or ``rerun_check`` refuses the step and the profile.
-            The message names no value the table read.
+            review queue, ``rerun_check`` refuses the step and the profile, or
+            an ``override`` outcome's settings do not apply. The message names
+            no value the table read.
     """
     if is_test_studio_document(document):
         return _done_at_hook(
@@ -1290,6 +1327,8 @@ def decide_at_hook(
         document, config, mode, s3, MAX_WORKERS, hook_results=hook_results
     )
     reason, decided_by, last_rule = REASON_DEFAULT_OUTCOME, "", ""
+    changed: Dict[str, Any] = {}
+    records: List[RoutedBy] = []
     for table in tables:
         evaluated = without_run_from(table) if skip_run_from else table
         try:
@@ -1310,6 +1349,30 @@ def decide_at_hook(
                 f"Routing table '{table.id}' at {stage} sends the document to a "
                 f"review queue, which only the Review Routing step can do"
             )
+        if outcome_kind == KIND_OVERRIDE:
+            changes = _override_changes(
+                table, stage, result.outputs.get(OUTPUT_OVERRIDES)
+            )
+            changed = merged(changed, changes)
+            used = (
+                _expressions([rule])
+                if rule is not None
+                else _expressions([r for r in evaluated.rules if r.enabled])
+            )
+            records.append(
+                RoutedBy(
+                    table_id=table.id,
+                    rule_id=rule_id,
+                    rule_label=rule.label if rule is not None else "",
+                    profile=getattr(document, "config_version", None) or "default",
+                    config_revision=getattr(document, "config_revision", None),
+                    inputs=_bounded_inputs(values, used),
+                    evaluated_at=_iso(now),
+                    overrides=changes,
+                    stage=stage,
+                )
+            )
+            continue
         if outcome_kind != KIND_RUN_FROM:
             continue
         start_at = str(result.outputs.get(OUTPUT_START_AT) or "")
@@ -1375,9 +1438,135 @@ def decide_at_hook(
             overrides=overrides,
             routed_by=routed_by,
         )
+    if changed:
+        _apply_in_run(document, config, changed, stage=stage, tables=records)
     return _done_at_hook(
-        CONTINUE, reason, stage=stage, table_id=decided_by, rule_id=last_rule
+        CONTINUE,
+        reason,
+        stage=stage,
+        table_id=decided_by,
+        rule_id=last_rule,
+        overrides=changed,
+        override_records=records,
     )
+
+
+def _override_changes(table: RoutingTable, stage: str, output: Any) -> Dict[str, Any]:
+    """The settings an ``override`` outcome of ``table`` changes, checked.
+
+    The check a save makes (``run_overrides.override_problem``), from the first
+    step still to run after ``stage``, without the stack's model list.
+
+    Raises:
+        RoutingTableError: the output is not overrides, it names none, or they
+            do not apply at ``stage``. The message names keys, never values.
+    """
+    from idp_common.config.run_overrides import key_names, override_problem
+
+    try:
+        changes = overrides_of(output)
+    except ValueError as error:
+        raise _hook_evaluation_failure(table, stage, error) from None
+    problem = (
+        override_problem(changes, override_start(stage), stage=stage)
+        if changes
+        else "the outcome names no setting to change"
+    )
+    if problem:
+        logger.error(
+            "event=routing_table_override_refused stage=%s table=%s overrides=%s",
+            stage,
+            table.id,
+            key_names(changes),
+        )
+        raise RoutingTableError(
+            f"Routing table '{table.id}' at {stage} overrides settings, and it "
+            f"cannot: {problem}"
+        )
+    return changes
+
+
+def _apply_in_run(
+    document: Any,
+    config: Any,
+    changed: Mapping[str, Any],
+    *,
+    stage: str,
+    tables: List[RoutedBy],
+) -> None:
+    """Set ``changed`` on the document, over its ``config_overrides``, key by key.
+
+    The configuration with all of them applied is validated first, as the step
+    Lambdas' loader will apply them (``run_overrides.apply_overrides``), so a
+    document never goes on with settings its next step cannot load.
+
+    Raises:
+        RoutingTableError: the overrides do not apply to the configuration. The
+            message names the keys and the fields, not the values.
+    """
+    from idp_common.config.configuration_manager import ConfigurationValidationError
+    from idp_common.config.run_overrides import apply_overrides, key_names
+
+    total = merged(getattr(document, "config_overrides", None), changed)
+    try:
+        apply_overrides(config, total)
+    except Exception as error:  # noqa: BLE001 — fails closed, below
+        logger.error(
+            "event=routing_table_override_refused stage=%s overrides=%s error=%s",
+            stage,
+            key_names(changed),
+            type(error).__name__,
+        )
+        # Its message names keys and fields only; another error's is not kept.
+        why = (
+            str(error)
+            if isinstance(error, ConfigurationValidationError)
+            else type(error).__name__
+        )
+        named = ", ".join(f"'{record.table_id}'" for record in tables)
+        raise RoutingTableError(
+            f"Routing tables {named} at {stage} override settings that do not "
+            f"apply to the configuration: {why}"
+            if len(tables) > 1
+            else f"Routing table {named} at {stage} overrides settings that do "
+            f"not apply to the configuration: {why}"
+        ) from None
+    document.config_overrides = total
+
+
+def override_history_entries(
+    document: Any, decision: RoutingDecision, *, execution_arn: str
+) -> List[Any]:
+    """The document history entries of the ``override`` outcomes in ``decision``.
+
+    One ``overridden_by_routing`` entry per outcome, with the stage, the table,
+    the routing rule, the keys it changed and its routing record (which holds the
+    values it read and set, as ``rerun_by_routing`` does). Keyed on the execution
+    and the table, so each outcome of a run is one entry.
+    """
+    from idp_common.document_history import DocumentHistoryEntry
+
+    entries = []
+    for record in decision.override_records:
+        details = {
+            "stage": record.stage,
+            "table_id": record.table_id,
+            "rule_id": record.rule_id,
+            "rule_label": record.rule_label or None,
+            "override_keys": sorted(record.overrides or {}),
+            "routed_by": record.model_dump(mode="json", exclude_none=True),
+        }
+        entries.append(
+            DocumentHistoryEntry.new(
+                document.input_key,
+                HISTORY_OVERRIDE_EVENT,
+                source="run",
+                source_id=f"{execution_arn}/{record.stage}/{record.table_id}",
+                run_id=execution_arn or None,
+                details={k: v for k, v in details.items() if v is not None},
+            )
+        )
+    return entries
 
 
 def _rerun_refusal(

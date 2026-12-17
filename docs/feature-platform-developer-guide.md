@@ -578,7 +578,9 @@ Three things to know:
   `metering`, `metering_baseline`, `errors`, `hitl_metadata`, and
   `processing_issues`. Always load → mutate → return. `metering` is this run's
   usage and `metering_baseline` the earlier runs'; see
-  [Pipeline hooks](feature-platform.md#pipeline-hooks).
+  [Pipeline hooks](feature-platform.md#pipeline-hooks). It also drops
+  `config_overrides`, the settings a routing rule changed for the later steps of
+  the run (see [Overriding settings in this run](review-routing.md#overriding-settings-in-this-run)).
 - **Omitting `updatedDocument` changes nothing.** The document passes through
   byte-identical, so read-only hooks need no changes.
 - **`postExtraction` is section-scoped** (it runs inside the section Map), so

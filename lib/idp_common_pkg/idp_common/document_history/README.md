@@ -61,6 +61,7 @@ item:
 | Queue events (`QUEUE_EVENTS`) | `review_queues.store` (`queue_twin_put`) | `queue` / the queue history item's key | the queue item's |
 | `uploaded`, `reuploaded` | QueueSender | `doc` / the S3 object version, else the event's `sequencer` | the S3 event's |
 | `run_finished` | WorkflowTracker, at every terminal status | `run` / the execution ARN | the execution's `stopDate` |
+| `overridden_by_routing` | The Review Routing function, for an `override` outcome of a table at a hook point (`review_queues.routing_step.override_history_entries`) | `run` / `<execution ARN>/<stage>/<table id>` | now |
 | `reprocessed` | `run_plan.reprocess.ReprocessService` | `doc` / the run's message id | now |
 | `superseded_by_reprocess` | the same, for a finished review a run replaces | `doc` / the review-history entry's `historyId` | that entry's |
 | `changes_processed`, `page_text_edited`, `page_class_reset`, `reextracted`, `page_grouping_edited` | ProcessChangesResolver | `doc` / the run's message id | now |
@@ -71,7 +72,9 @@ item:
 `details` are snake_case. A result event (`RESULT_EVENTS`) carries `details.review`,
 the `ReviewResultEntry` just recorded. `field_edited` carries `section_id`, `changes`
 (`[{"field", "from", "to"}]`), `change_count`, `history_id` and `baseline` (whether
-the evaluation baseline changed too). An entry written from an existing dict marks
+the evaluation baseline changed too). `overridden_by_routing` carries `stage`,
+`table_id`, `rule_id`, `rule_label`, `override_keys` (the keys it changed) and
+`routed_by`, the routing record with the values it read and set. An entry written from an existing dict marks
 that dict with `historyId`, and a queue history item it mirrors with `Mirrored`.
 
 ## Field edits

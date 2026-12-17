@@ -645,7 +645,8 @@ in a warning notice on the job.
 The **Routing Rules** tab on a profile's Configuration page, after **Policy Schema**, holds
 the profile's routing tables, in the order they run. The Review Routing step's table
 decides whether a processed document is reviewed and in which review queue. A table at
-a hook point can run a document again from a step. A table's header holds its label,
+a hook point can run a document again from a step, or override settings of the steps
+still to run in this run. A table's header holds its label,
 **Runs after**, its **Order** and an on and off switch, and **Add routing table** adds
 one (see [Editing the table](./review-routing.md#editing-the-table)). A table lists its
 routing rules in the order they are tried, with each one's id, label, conditions,
@@ -703,6 +704,10 @@ settings on the page, unsaved changes included, and changes nothing.
 - **Review Routing** is a decision. Under it are the hold conditions, the routing rules
   in the order they are tried, and the default outcome. A routing rule has an arrow to
   its review queue, and a queue appears once.
+- A routing table at a hook point is a decision among that step's hooks. A routing rule
+  that runs the document again has an arrow back to the step it starts at. A routing
+  rule that overrides settings names them, and has a dotted arrow to the later steps it
+  changes. The legend explains the dotted arrow when the drawing has one.
 - The review of a held document follows. **Complete** applies the corrections and runs
   policy rules and routing again. **Send back** processes the document again from
   classification. **Reject** ends it.

@@ -33,3 +33,25 @@ describe('historyDetailLines', () => {
     expect(lines).toContain('Pages: 3');
   });
 });
+
+describe('a Settings changed by a routing rule entry', () => {
+  const overridden = entry('overridden_by_routing', {
+    stage: 'post_classification',
+    table_id: 'escalate',
+    rule_id: 'long',
+    rule_label: 'Long documents',
+    override_keys: ['extraction.model', 'summarization.enabled'],
+    routed_by: { overrides: { 'extraction.model': 'us.anthropic.claude-sonnet-4-6', 'summarization.enabled': false } },
+  });
+
+  it('names the routing rule and the settings it changed', () => {
+    const lines = historyDetailLines(intl, overridden);
+
+    expect(lines).toContain('Routing rule: Long documents');
+    expect(lines).toContain('Settings changed: extraction.model, summarization.enabled');
+  });
+
+  it('shows no value it set', () => {
+    expect(historyDetailLines(intl, overridden).join('\n')).not.toContain('claude-sonnet');
+  });
+});
