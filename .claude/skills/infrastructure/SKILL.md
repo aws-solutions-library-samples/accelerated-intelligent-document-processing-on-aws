@@ -117,6 +117,9 @@ configuration schema in `patterns/unified/template.yaml` is one of those.
   while its values are not; only the parsed check sees those.
 - A configuration editor label quoted in a document or an agent prompt has to be
   changed with the label, because it is quoted verbatim.
+- The editor renders the schema's labels and descriptions as stored, so they
+  cannot be localised in the template, even as escapes. Translated editor text
+  belongs in the UI's message catalogue (see `.claude/skills/ui-i18n/SKILL.md`).
 
 ## Lambda Resource Pattern
 ```yaml
