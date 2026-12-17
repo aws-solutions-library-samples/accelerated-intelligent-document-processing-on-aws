@@ -317,6 +317,7 @@ class TestRunAppliesTheRule:
             "setup_environment": setup_environment,
             "setup_artifacts_bucket": setup_artifacts_bucket,
             "_prepare_for_build_at_start": lambda self: None,
+            "apply_mirror_settings": lambda self: None,
             "check_prerequisites": lambda self: None,
             "_validate_python_linting": lambda self: True,
         }.items():

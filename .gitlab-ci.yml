@@ -653,6 +653,53 @@ dmn_engine_checks:
   script:
     - make dmn-engine-test DMN_ENGINE_MAVEN_REPO="$CI_PROJECT_DIR/.cache/m2"
 
+# Docker for the jobs that build container images: a docker-in-docker service the
+# job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
+# each job. The service runs privileged, which the runner must allow. The daemon
+# listens on the loopback interface only: on the Kubernetes executor the job and
+# its services share the pod's network namespace, so the job reaches it there,
+# while the pod's own address (which other pods can route to) has no listener. TLS
+# is off for that reason, set on the service itself because a job's script cannot
+# reach a service's environment. The bind mounts the image build's Maven stage
+# makes are resolved by the service's daemon, so they need the job's build
+# directory to be visible to the service as well.
+.docker_in_docker_service: &docker_in_docker_service
+  - name: public.ecr.aws/docker/library/docker:27.5-dind
+    alias: docker
+    command: ["--host=tcp://127.0.0.1:2375", "--tls=false"]
+    variables:
+      DOCKER_TLS_CERTDIR: ""
+
+# The publish-time image build with real tools (`make images-smoke`): one arm64
+# image per recipe, built twice into different directories with the second build's
+# caches bypassed, compared byte for byte, and the bytecode of every Python image
+# read back. No AWS. The job image is the Docker CLI (with buildx) on Alpine, whose
+# python3 is CPython 3.12, the Lambda runtime's version; nothing is pip-installed,
+# because the image build imports only the standard library. COPY-only Dockerfiles
+# build for arm64 here without emulation. IMAGES_SMOKE_REQUIRE_DOCKER makes an
+# unreachable daemon a failure rather than a skip. The BuildKit image is pinned in
+# images/base-images.lock.json and lives on Docker Hub; the project variables
+# BUILDKIT_IMAGE (a mirror copy, as <ref>@sha256:<digest>) and IDP_REGISTRY_MIRRORS
+# (PREFIX=REPLACEMENT, comma-separated) reach this job and govcloud_deploy as
+# environment variables and point every publish-time pull at a mirror, which keeps
+# the runners clear of Docker Hub's anonymous pull limits. Mirrors GitHub's
+# `images_smoke`.
+images_smoke:
+  <<: *fast_check_job
+  image: public.ecr.aws/docker/library/docker:27.5-cli
+  services: *docker_in_docker_service
+  tags:
+    - arch:amd64
+  variables:
+    DOCKER_HOST: tcp://127.0.0.1:2375
+    IMAGES_SMOKE_REQUIRE_DOCKER: "1"
+  before_script:
+    - apk add --no-cache python3 py3-pip make git bash
+    - python3 -m pip install --break-system-packages 'uv==0.13.9'
+    - python3 --version && uv --version && docker buildx version
+  script:
+    - make images-smoke PYTHON=python3
+
 deployment_validation:
   variables:
     # code.aws.dev max pod size (32 CPU / 64Gi) for test speed
@@ -1511,8 +1558,15 @@ govcloud_deploy:
   # Bounded by the one-hour credentials regardless; this only stops a hung job.
   timeout: 75m
   rules: *govcloud_rules_manual
+  # publish builds the container images, which needs Docker and buildx: the
+  # docker-in-docker service, the distribution's Docker CLI, and the pinned buildx
+  # plugin that scripts/setup_build_tools.sh installs (checksum-verified). The
+  # variables are exported in the script because a job-level `variables:` would
+  # replace the anchor's whole map.
+  services: *docker_in_docker_service
   script:
-    - apt-get install -y zip
+    - export DOCKER_HOST=tcp://127.0.0.1:2375
+    - apt-get install -y zip docker.io
     # The shared uv setup leaves the virtualenv unseeded. SAM needs pip
     # on the matching Python runtime to resolve Lambda dependencies.
     - python3.12 -m ensurepip --upgrade
@@ -1524,6 +1578,9 @@ govcloud_deploy:
     - uv tool install 'aws-sam-cli==1.141.0'
     - export PATH="$HOME/.local/bin:$PATH"
     - sam --version
+    # Installs buildx, creates and starts the idp-publish builder, and fails on
+    # anything publish's own prerequisite check would refuse.
+    - bash scripts/setup_build_tools.sh required
     - python3 scripts/sdlc/transform_deploy_test.py govcloud
         --region us-gov-west-1 --phase deploy
         --state-file "$GOVCLOUD_STATE_FILE" --json-out govcloud-deploy-result.json

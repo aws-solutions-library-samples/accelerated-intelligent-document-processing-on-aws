@@ -1,0 +1,480 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The image build's parts: settings, requirements, recipes, bytecode and the store."""
+
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from idp_sdk._core.images import python_build, recipes
+from idp_sdk._core.images.requirements import RequirementsError, read_requirements
+from idp_sdk._core.images.settings import (
+    MirrorSettings,
+    RegistryMirror,
+    SettingsError,
+    apply_mirrors,
+    load_lock,
+    normalize_reference,
+)
+from idp_sdk._core.images.store import (
+    PYC_MAGIC_312,
+    Store,
+    bytecode_findings,
+)
+from idp_sdk._core.images.tools import BuildError, Runner
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+# --------------------------------------------------------------------------- #
+# Settings
+# --------------------------------------------------------------------------- #
+
+
+def test_the_committed_lock_pins_every_image_by_digest():
+    lock = load_lock(REPO_ROOT)
+    assert set(lock) == {
+        "lambda-python",
+        "lambda-java",
+        "maven",
+        "lambda-adapter",
+        "buildkit",
+    }
+    for ref in lock.values():
+        assert ref.digest.startswith("sha256:") and len(ref.digest) == 71
+        assert "@" not in ref.name
+    assert lock["lambda-python"].name.endswith(":3.12-arm64")
+    assert lock["lambda-java"].name.endswith(":21-arm64")
+
+
+def test_a_flag_beats_its_environment_variable_which_beats_nothing():
+    environ = {"PIP_INDEX_URL": "https://pip", "UV_INDEX_URL": "https://uv"}
+    assert MirrorSettings.from_sources({}, environ).python_index_url == "https://uv"
+    assert (
+        MirrorSettings.from_sources(
+            {}, {"PIP_INDEX_URL": "https://pip"}
+        ).python_index_url
+        == "https://pip"
+    )
+    flagged = MirrorSettings.from_sources({"python_index_url": "https://flag"}, environ)
+    assert flagged.python_index_url == "https://flag"
+    assert MirrorSettings.from_sources({}, {}).python_index_url is None
+
+
+@pytest.mark.parametrize(
+    "setting, variable",
+    [
+        ("npm_registry", "npm_config_registry"),
+        ("npm_registry", "NPM_CONFIG_REGISTRY"),
+        ("node_mirror", "NODE_MIRROR"),
+        ("node_mirror", "NVM_NODEJS_ORG_MIRROR"),
+        ("maven_mirror_url", "MAVEN_MIRROR_URL"),
+        ("buildkit_image", "BUILDKIT_IMAGE"),
+        ("lambda_python_base_image", "IDP_LAMBDA_PYTHON_BASE_IMAGE"),
+    ],
+)
+def test_each_setting_defaults_from_its_environment_variable(setting, variable):
+    settings = MirrorSettings.from_sources({}, {variable: "value"})
+    assert getattr(settings, setting) == "value"
+
+
+def test_list_settings_split_and_repeat():
+    settings = MirrorSettings.from_sources(
+        {},
+        {
+            "UV_EXTRA_INDEX_URL": "https://a https://b",
+            "IDP_REGISTRY_MIRRORS": "public.ecr.aws=m/e, docker.io=m/d",
+        },
+    )
+    assert settings.python_extra_index_url == ("https://a", "https://b")
+    assert [m.prefix for m in settings.registry_mirrors] == [
+        "public.ecr.aws",
+        "docker.io",
+    ]
+
+
+def test_the_tool_environment_carries_the_mirrors_to_npm_pip_and_uv():
+    env = MirrorSettings.from_sources(
+        {
+            "python_index_url": "https://p",
+            "npm_registry": "https://n",
+            "node_mirror": "https://o",
+        },
+        {},
+    ).tool_environment()
+    assert env == {
+        "UV_INDEX_URL": "https://p",
+        "PIP_INDEX_URL": "https://p",
+        "npm_config_registry": "https://n",
+        "NODE_MIRROR": "https://o",
+    }
+
+
+@pytest.mark.parametrize(
+    "reference, expected",
+    [
+        ("moby/buildkit:v1", "docker.io/moby/buildkit:v1"),
+        ("python:3", "docker.io/library/python:3"),
+        ("public.ecr.aws/lambda/python:3.12", "public.ecr.aws/lambda/python:3.12"),
+        ("localhost/x:1", "localhost/x:1"),
+        ("registry:5000/x", "registry:5000/x"),
+    ],
+)
+def test_references_are_normalized_as_docker_reads_them(reference, expected):
+    assert normalize_reference(reference) == expected
+
+
+def test_the_longest_registry_mirror_prefix_wins_and_docker_hub_matches_either_spelling():
+    mirrors = [
+        RegistryMirror.parse("public.ecr.aws=m.example.com/ecr"),
+        RegistryMirror.parse("public.ecr.aws/lambda=m.example.com/lambda"),
+        RegistryMirror.parse("moby=m.example.com/hub/moby"),
+    ]
+    assert (
+        apply_mirrors("public.ecr.aws/lambda/python:3", mirrors)
+        == "m.example.com/lambda/python:3"
+    )
+    assert (
+        apply_mirrors("public.ecr.aws/docker/library/maven:3", mirrors)
+        == "m.example.com/ecr/docker/library/maven:3"
+    )
+    assert (
+        apply_mirrors("docker.io/moby/buildkit:v1", mirrors)
+        == "m.example.com/hub/moby/buildkit:v1"
+    )
+    assert apply_mirrors("public.ecr.awsx/y", mirrors) == "public.ecr.awsx/y"
+
+
+def test_a_malformed_registry_mirror_is_refused():
+    with pytest.raises(SettingsError, match="PREFIX=REPLACEMENT"):
+        RegistryMirror.parse("public.ecr.aws")
+
+
+def test_an_override_without_a_digest_is_pinned_by_asking_the_registry():
+    lock = load_lock(REPO_ROOT)
+    asked = []
+    settings = MirrorSettings.from_sources(
+        {
+            "maven_image": "mirror.example.com/maven:3",
+            "registry_mirrors": ["mirror.example.com=m2.example.com"],
+        },
+        {},
+    )
+    resolved = settings.resolve_images(
+        lock, lambda ref: asked.append(ref) or "sha256:" + "a" * 64
+    )
+    assert asked == ["m2.example.com/maven:3"]
+    assert resolved["maven"].pinned == "m2.example.com/maven:3@sha256:" + "a" * 64
+    assert resolved["lambda-python"] == lock["lambda-python"]
+
+
+def test_an_override_without_a_digest_and_no_lookup_is_refused():
+    settings = MirrorSettings.from_sources({"maven_image": "maven:3"}, {})
+    with pytest.raises(SettingsError, match="no digest"):
+        settings.resolve_images(load_lock(REPO_ROOT), None)
+
+
+def test_a_lock_that_misses_an_image_or_pins_an_unknown_one_is_refused(tmp_path):
+    (tmp_path / "images").mkdir()
+    data = json.loads((REPO_ROOT / "images" / "base-images.lock.json").read_text())
+    del data["images"]["maven"]
+    (tmp_path / "images" / "base-images.lock.json").write_text(json.dumps(data))
+    with pytest.raises(SettingsError, match="does not pin the 'maven' image"):
+        load_lock(tmp_path)
+    data = json.loads((REPO_ROOT / "images" / "base-images.lock.json").read_text())
+    data["images"]["extra"] = data["images"]["maven"]
+    (tmp_path / "images" / "base-images.lock.json").write_text(json.dumps(data))
+    with pytest.raises(SettingsError, match="nothing uses"):
+        load_lock(tmp_path)
+
+
+# --------------------------------------------------------------------------- #
+# Requirements
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    for name, dist in (("idp_common_pkg", "idp_common"), ("idp_sdk", "idp-sdk")):
+        (tmp_path / "lib" / name).mkdir(parents=True)
+        (tmp_path / "lib" / name / "pyproject.toml").write_text(
+            f'[project]\nname = "{dist}"\n'
+        )
+    (tmp_path / "fn").mkdir()
+    return tmp_path
+
+
+def _requirements(checkout, text):
+    (checkout / "fn" / "requirements.txt").write_text(text)
+    return read_requirements(checkout, "fn")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "../../lib/idp_common_pkg[ocr,core]",
+        "../../../lib/idp_common_pkg[core, ocr]  # comment",
+        "./lib/idp_common_pkg/[ocr,core]",
+        "../../lib/idp_common_pkg[core]\n../../lib/idp_common_pkg[ocr]",
+    ],
+)
+def test_a_first_party_path_at_any_depth_is_named_by_its_lib_directory(checkout, line):
+    parsed = _requirements(checkout, f"boto3>=1\n{line}\n")
+    assert parsed.third_party == ("boto3>=1",)
+    (first,) = parsed.first_party
+    assert (first.directory, first.distribution, first.extras) == (
+        "lib/idp_common_pkg",
+        "idp_common",
+        ("core", "ocr"),
+    )
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ("-r other.txt", "is an option"),
+        ("--extra-index-url https://x", "is an option"),
+        ("-e ../../lib/idp_common_pkg", "is an option"),
+        ("../../vendor/thing", "something other than a package under lib/"),
+        ("thing @ file:///tmp/thing.whl", "is a direct reference"),
+        (
+            "requests @ https://example.invalid/requests-2.0-py3-none-any.whl",
+            "is a direct reference",
+        ),
+        ("git+https://example.invalid/repo.git", "is a direct reference"),
+        ("thing@file:///tmp/thing.whl", "is a direct reference"),
+        ("thing@file:/tmp/thing.whl", "is a direct reference"),
+        ("thing @ file:thing.whl", "is a direct reference"),
+        ("thing@ https://example.invalid/t.whl", "is a direct reference"),
+        ("idp_common[core]>=0.1", "first-party package"),
+        ("idp-sdk", "first-party package"),
+        ("IDP.Common", "first-party package"),
+    ],
+)
+def test_options_includes_and_other_paths_are_refused(checkout, line, message):
+    with pytest.raises(RequirementsError, match=message):
+        _requirements(checkout, line + "\n")
+
+
+def test_no_requirements_file_is_an_empty_set(checkout):
+    assert read_requirements(checkout, "fn").empty
+
+
+# --------------------------------------------------------------------------- #
+# Recipes
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("recipe", recipes.RECIPES)
+def test_no_recipe_runs_anything_in_the_image(recipe):
+    text = recipes.dockerfile(
+        recipe, recipes.Layers(1, True, True), ("a::b",), {"k": "v"}
+    )
+    instructions = {line.split()[0] for line in text.splitlines()}
+    assert instructions <= {"ARG", "FROM", "COPY", "ENV", "CMD", "ENTRYPOINT", "LABEL"}
+
+
+def test_the_lwa_recipe_overrides_the_entrypoint_and_copies_the_arm64_adapter():
+    text = recipes.dockerfile("python-lwa", recipes.Layers(1, True, True), None)
+    assert "FROM ${LAMBDA_ADAPTER_IMAGE} AS adapter" in text
+    assert "COPY --from=adapter /lambda-adapter /opt/extensions/lambda-adapter" in text
+    assert 'ENTRYPOINT ["/var/task/run.sh"]' in text
+    assert "AWS_LWA_INVOKE_MODE=response_stream" in text and "PORT=8080" in text
+    assert "AWS_LAMBDA_EXEC_WRAPPER" not in text
+
+
+def test_the_python_recipe_defaults_its_command_and_tolerates_no_git():
+    text = recipes.dockerfile("python", recipes.Layers(0, False, True), None)
+    assert text.splitlines()[-1] == 'CMD ["index.handler"]'
+    assert "GIT_PYTHON_REFRESH=quiet" in text and "PYTHONDONTWRITEBYTECODE=1" in text
+
+
+def test_the_java_recipe_needs_a_handler():
+    with pytest.raises(recipes.RecipeError, match="ImageConfig.Command"):
+        recipes.dockerfile("java", recipes.Layers(0, False, True), None)
+
+
+def test_the_first_party_layers_come_first():
+    text = recipes.dockerfile("python", recipes.Layers(2, True, True), None)
+    copies = [line for line in text.splitlines() if line.startswith("COPY")]
+    assert copies == [
+        "COPY --from=fp-0 . /var/task/",
+        "COPY --from=fp-1 . /var/task/",
+        "COPY --from=deps . /var/task/",
+        "COPY --from=code . /var/task/",
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Bytecode
+# --------------------------------------------------------------------------- #
+
+SET_HEAVY = "def f(x):\n    return x in {'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'}\n"
+
+
+def _tree(root, count=12):
+    for index in range(count):
+        package = root / f"pkg{index % 3}"
+        package.mkdir(parents=True, exist_ok=True)
+        (package / f"m{index}.py").write_text(SET_HEAVY + f"VALUE = {index}\n")
+
+
+def test_bytecode_is_unchecked_hash_and_records_the_task_path(tmp_path):
+    _tree(tmp_path / "a")
+    compiler = python_build.Compiler(sys.executable, "3.12.0")
+    python_build.compile_bytecode(tmp_path / "a", compiler, Runner(), jobs=8)
+
+    pycs = sorted((tmp_path / "a").rglob("*.pyc"))
+    assert len(pycs) == 12
+    for pyc in pycs:
+        data = pyc.read_bytes()
+        assert data[:4] == importlib.util.MAGIC_NUMBER
+        assert int.from_bytes(data[4:8], "little") == 1  # unchecked-hash
+        assert b"/var/task/pkg" in data and str(tmp_path).encode() not in data
+
+
+def test_bytecode_is_the_same_whichever_directory_it_was_compiled_in(tmp_path):
+    compiler = python_build.Compiler(sys.executable, "3.12.0")
+    for name in ("a", "b"):
+        _tree(tmp_path / name)
+        python_build.compile_bytecode(tmp_path / name, compiler, Runner(), jobs=8)
+    a = {
+        p.relative_to(tmp_path / "a"): p.read_bytes()
+        for p in (tmp_path / "a").rglob("*.pyc")
+    }
+    b = {
+        p.relative_to(tmp_path / "b"): p.read_bytes()
+        for p in (tmp_path / "b").rglob("*.pyc")
+    }
+    assert a == b
+
+
+def test_the_share_count_is_a_constant_not_the_host_cpu_count():
+    assert python_build.BYTECODE_SHARES == 4
+
+
+def test_a_file_that_does_not_compile_fails_the_build_naming_it(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "bad.py").write_text("def (:\n")
+    compiler = python_build.Compiler(sys.executable, "3.12.0")
+    with pytest.raises(BuildError, match="bad.py"):
+        python_build.compile_bytecode(tmp_path / "a", compiler, Runner(), jobs=1)
+
+
+def test_the_compile_environment_fixes_the_hash_seed():
+    env = Runner().env()
+    assert env["PYTHONHASHSEED"] == "0" and env["SOURCE_DATE_EPOCH"] == "0"
+    assert env["UV_NO_INSTALLER_METADATA"] == "1"
+
+
+def _header(flags, magic=PYC_MAGIC_312):
+    return magic + flags.to_bytes(4, "little") + b"\0" * 8
+
+
+def test_the_bytecode_check_names_every_missing_or_wrong_pyc():
+    files = {
+        "var/task/ok.py": None,
+        "var/task/__pycache__/ok.cpython-312.pyc": _header(1),
+        "var/task/missing.py": None,
+        "var/task/stamp.py": None,
+        "var/task/__pycache__/stamp.cpython-312.pyc": _header(0),
+        "var/task/checked.py": None,
+        "var/task/__pycache__/checked.cpython-312.pyc": _header(3),
+        "var/task/other.py": None,
+        "var/task/__pycache__/other.cpython-312.pyc": _header(1, b"\x00\x00\r\n"),
+        "var/task/data.json": None,
+    }
+    findings = bytecode_findings(files)
+    assert len(findings) == 4
+    assert any(f.startswith("var/task/missing.py: no") for f in findings)
+    assert any("stamp.py" in f and "flags 0" in f for f in findings)
+    assert any("checked.py" in f and "flags 3" in f for f in findings)
+    assert any("other.py" in f and "magic" in f for f in findings)
+
+
+# --------------------------------------------------------------------------- #
+# Store
+# --------------------------------------------------------------------------- #
+
+
+def _oci_tar(path, payload=b"layer"):
+    layer = gzip.compress(payload, mtime=0)
+    config = b'{"architecture":"arm64"}'
+    blobs = {hashlib.sha256(b).hexdigest(): b for b in (layer, config)}
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {
+                "digest": "sha256:" + hashlib.sha256(config).hexdigest(),
+                "size": len(config),
+            },
+            "layers": [
+                {
+                    "digest": "sha256:" + hashlib.sha256(layer).hexdigest(),
+                    "size": len(layer),
+                }
+            ],
+        }
+    ).encode()
+    digest = hashlib.sha256(manifest).hexdigest()
+    blobs[digest] = manifest
+    index = json.dumps(
+        {
+            "manifests": [
+                {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": "sha256:" + digest,
+                }
+            ]
+        }
+    ).encode()
+    with tarfile.open(path, "w") as tar:
+        for name, data in [
+            ("index.json", index),
+            *((f"blobs/sha256/{h}", b) for h, b in blobs.items()),
+        ]:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return "sha256:" + digest
+
+
+def test_an_import_stores_each_blob_once_and_returns_the_manifest(tmp_path):
+    store = Store(tmp_path / "oci")
+    store.init()
+    digest = _oci_tar(tmp_path / "a.tar")
+    manifest = store.import_oci_tar(tmp_path / "a.tar")
+    again = store.import_oci_tar(tmp_path / "a.tar")
+    assert manifest.digest == again.digest == digest
+    assert len(list(store.blob_dir.iterdir())) == 3 and store.complete(digest)
+
+
+def test_a_blob_whose_bytes_do_not_match_its_name_is_refused(tmp_path):
+    store = Store(tmp_path / "oci")
+    store.init()
+    with pytest.raises(BuildError, match="does not hash to its name"):
+        store.put("sha256:" + "0" * 64, io.BytesIO(b"other bytes"))
+    assert list(store.blob_dir.iterdir()) == []
+
+
+def test_prune_keeps_exactly_the_listed_images(tmp_path):
+    store = Store(tmp_path / "oci")
+    store.init()
+    keep = store.import_oci_tar(_write(tmp_path, b"one"))
+    store.import_oci_tar(_write(tmp_path, b"two"))
+    assert store.prune([keep.digest]) == 2  # the other image's manifest and layer
+    assert store.complete(keep.digest)
+
+
+def _write(tmp_path, payload):
+    path = tmp_path / f"{payload.decode()}.tar"
+    _oci_tar(path, payload)
+    return path

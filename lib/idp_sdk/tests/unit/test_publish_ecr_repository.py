@@ -3,12 +3,13 @@
 
 """`client.publish.build(ecr_repository=...)` and `client.publish.push_images`.
 
-Two properties matter. While the publish does not build images, the option must
-refuse **before** anything is built, because otherwise a user waits through a full
-publish to learn that nothing could be pushed. And once it does build them, the
-push must run against the publisher's local layout, report what it pushed, and turn
-a failure into a failed publish whose message is the copier's (which names the call,
-the resource and the remedy), not a stack trace.
+Two properties matter. When the publish would build no image (the checkout's
+templates declare none in the digest form), the option must refuse **before**
+anything is built, because otherwise a user waits through a full publish to learn
+that nothing could be pushed. And when it builds them, the push must run against
+the publisher's local layout, report what it pushed, and turn a failure into a
+failed publish whose message is the copier's (which names the call, the resource
+and the remedy), not a stack trace.
 """
 
 import shutil
@@ -26,6 +27,13 @@ from idp_sdk.exceptions import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def pub_repo_root():
+    from pathlib import Path
+
+    return Path(__file__).resolve().parents[4]
+
 
 REGION = "us-west-2"
 REPO_URI = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/{REPO_NAME}"
@@ -75,15 +83,21 @@ def fake_ecr(monkeypatch):
 
 @pytest.fixture
 def images_built(monkeypatch):
-    """What the image-build change switches on."""
-    monkeypatch.setattr(pub, "PUBLISH_BUILDS_IMAGE_LAYOUT", True)
+    """A checkout whose templates declare images in the digest form."""
+    monkeypatch.setattr(pub, "_digest_image_count", lambda source_dir: 2)
+
+
+@pytest.fixture
+def no_digest_images(monkeypatch):
+    """A checkout whose templates declare no image in the digest form yet."""
+    monkeypatch.setattr(pub, "_digest_image_count", lambda source_dir: 0)
 
 
 class TestBuildGate:
-    def test_refused_before_anything_is_built(
-        self, source_tree, publisher, aws_credentials
+    def test_refused_before_anything_is_built_when_no_image_would_be(
+        self, source_tree, publisher, no_digest_images, aws_credentials
     ):
-        with pytest.raises(IDPConfigurationError, match="not available yet") as caught:
+        with pytest.raises(IDPConfigurationError, match="nothing to push") as caught:
             IDPClient(region=REGION).publish.build(
                 source_dir=str(source_tree), bucket="b", ecr_repository=REPO_URI
             )
@@ -91,9 +105,28 @@ class TestBuildGate:
         assert RecordingPublisher.instances == []
         assert pub.LOCAL_IMAGE_LAYOUT_DIR in str(caught.value)
 
-    def test_the_gate_is_closed_in_this_tree(self):
-        """The image build has not landed; flipping this is that change's job."""
-        assert pub.PUBLISH_BUILDS_IMAGE_LAYOUT is False
+    def test_the_publish_builds_the_layout(self):
+        """The image build stage writes the layout; the gate is open."""
+        assert pub.PUBLISH_BUILDS_IMAGE_LAYOUT is True
+
+    def test_the_layout_path_is_the_one_the_publisher_writes(self):
+        from idp_sdk._core import publish as core
+
+        assert pub.LOCAL_IMAGE_LAYOUT_DIR == core.IMAGE_LAYOUT_DIR
+
+    def test_an_unreadable_inventory_is_refused_before_anything_is_built(
+        self, source_tree, publisher, aws_credentials
+    ):
+        # No scripts/image_inventory.py in this checkout.
+        with pytest.raises(IDPConfigurationError, match="image_inventory.py"):
+            IDPClient(region=REGION).publish.build(
+                source_dir=str(source_tree), bucket="b", ecr_repository=REPO_URI
+            )
+        assert RecordingPublisher.instances == []
+
+    def test_the_real_inventory_is_counted(self):
+        """This checkout's templates are still being converted; the count is read."""
+        assert pub._digest_image_count(str(pub_repo_root())) >= 0
 
     def test_an_invalid_uri_is_refused_before_the_gate(
         self, source_tree, publisher, aws_credentials

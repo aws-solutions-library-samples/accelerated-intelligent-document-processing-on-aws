@@ -223,6 +223,18 @@ def test_auto_creates_a_missing_builder_and_check_does_not(tmp_path):
     assert not any("--bootstrap" in c for c in _docker_calls(tmp_path))
 
 
+def test_an_unset_buildkit_image_creates_the_builder_from_the_pin(tmp_path):
+    lock = json.loads(
+        (SCRIPT.parent.parent / "images" / "base-images.lock.json").read_text()
+    )
+    pinned = lock["images"]["buildkit"]
+    bindir = _toolbox(tmp_path, builder=False)
+    created = _run(tmp_path, "auto", bindir, BUILDKIT_IMAGE="")
+    assert created.returncode == 0, created.stdout + created.stderr
+    (create,) = [c for c in _docker_calls(tmp_path) if c.startswith("buildx create")]
+    assert create.endswith(f"--driver-opt image={pinned['ref']}@{pinned['digest']}")
+
+
 def test_no_docker_prints_the_install_command_and_fails_only_when_required(tmp_path):
     bindir = _toolbox(tmp_path, docker=False)
     auto = _run(tmp_path, "auto", bindir)

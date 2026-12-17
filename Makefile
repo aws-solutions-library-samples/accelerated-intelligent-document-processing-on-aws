@@ -1310,6 +1310,20 @@ dmn-engine-test: ## Build and test the workflows DMN engine (Maven + JDK 21, or 
 		$(MAKE) --no-print-directory -C nested/workflows dmn-engine; \
 	fi
 
+# The publish-time image build (idp_sdk/_core/images) with the real tools: Docker
+# and the idp-publish BuildKit builder, uv, a CPython 3.12 and the pinned Maven
+# container. It builds one image per recipe (python with and without the shared
+# idp_common layer, python-lwa, java) twice into different directories, the second
+# with every cache bypassed, and fails unless the two images.json files are
+# byte-identical, every Python image carries unchecked-hash bytecode for every .py,
+# no layer holds a path of this machine, every locked pin is installed, and no file
+# is left owned by another user. Needs network access for the base
+# images and the package index. Without Docker it prints SKIPPED and exits 0, unless
+# IMAGES_SMOKE_REQUIRE_DOCKER=1, which both CIs set. See scripts/images_smoke.py.
+.PHONY: images-smoke
+images-smoke: ## Build a handful of real arm64 Lambda images twice and compare them (needs Docker)
+	$(PYTHON) scripts/images_smoke.py
+
 # api-test-static is the OFFLINE half (tier 1, CI-safe) — it stays in this
 # pytest group. The full api-test (tier 3, needs a live stack) lives in the
 # "Stack tests" group below, alongside its `stacktest-rbac` alias.

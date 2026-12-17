@@ -608,8 +608,10 @@ skipped them — the same class of gap as the SRT/dep-audit note below. Now on b
 `make check-coverage-debt-cicd`, the UI vitest suite,
 `scripts/check_first_party_deps.py`,
 `scripts/sdlc/validate_service_role_permissions.py`, `make srt-scan`,
-`scripts/security/dep_audit.py`, `make terraform-check` and `make dmn-engine-test`
-(the workflows DMN engine's Maven build and JUnit suite). The type gate is the
+`scripts/security/dep_audit.py`, `make terraform-check`, `make dmn-engine-test`
+(the workflows DMN engine's Maven build and JUnit suite) and `make images-smoke` (the
+publish-time image build with real Docker, run twice and compared; GitLab gives it a
+docker-in-docker service). The type gate is the
 whole-tree `make typecheck`; `make typecheck-pr` is a developer convenience and runs
 in neither CI.
 
@@ -753,14 +755,14 @@ every draft pull request with no review having run.
 
 Three things about what it reads. GitHub can require job-level contexts only, never
 individual steps, so how the jobs are arranged decides the mapping:
-twelve of the fourteen shared gates live in `developer-tests.yml` (seven parallel jobs),
+thirteen of the fifteen shared gates live in `developer-tests.yml` (eight parallel jobs),
 the SRT scan in `security-checks.yml` (one), and the dependency audit in
 `dep-audit.yml`, which is path-filtered and so can never be required (see
-[Security Scanning](#security-scanning)). The fourteen shared gates therefore produce
-eight requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
-than it looks** — the test suites, the Terraform gate and the DMN engine build are their own contexts now, so all
-eight have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
-eight so that
+[Security Scanning](#security-scanning)). The fifteen shared gates therefore produce
+nine requireable contexts in total. ⚠️ That means **requiring only the lint context is weaker
+than it looks** — the test suites, the Terraform gate, the DMN engine build and the image build smoke test are their own contexts now, so all
+nine have to be required; `test_check_branch_protection.py`'s `MUST_BE_REQUIRED` names all
+nine so that
 regression fails rather than passing quietly. It reads classic branch protection **and** rulesets,
 because a branch can be governed entirely by a ruleset while the classic endpoint
 reports nothing. And it separates "not protected" from "cannot see": the classic
@@ -1555,6 +1557,18 @@ packaged source, and the functions reference the resulting ECR image URIs throug
 `ImageUri`. ⚠️ **Publishing nevertheless requires Docker with buildx and Node 26**:
 the publisher's prerequisite check refuses to start without them (see "Building and
 Publishing" above). Deploying a published template needs neither.
+
+The publish-time replacement is in place for any function a template declares in the
+digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>` with
+`Metadata.IdpImage`): `idp_sdk/_core/images` builds each such image for arm64 on the
+publishing host (dependencies installed by uv for `aarch64-manylinux_2_34`, wheels
+only; COPY-only Dockerfiles, so no emulation; unchecked-hash bytecode) into one
+deduplicated OCI layout, `.aws-sam/images/oci`, whose `images.json` records every
+digest. The base images it pulls are pinned by digest in `images/base-images.lock.json`,
+and the publish's mirror flags are listed in `docs/dependency-mirroring.md`. Until the
+templates are converted the inventory names no such image and the stage writes an
+empty layout. `make images-smoke` builds a handful of real images twice and
+compares them.
 
 Docker is also needed for local Lambda testing (`sam local invoke`, below) and for the
 containerised dry run of the MR UX test.

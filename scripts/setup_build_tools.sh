@@ -35,8 +35,32 @@
 # is installed.
 #
 # BUILDKIT_IMAGE, when set, is the BuildKit image the builder is created from (for a
-# registry mirror). Unset, buildx uses its own default image.
+# registry mirror). Unset, it is the image images/base-images.lock.json pins, which is
+# the one the publisher's image build uses; only when that file cannot be read does
+# buildx fall back to its own default image.
 set -u
+
+# The pinned BuildKit image, <ref>@<digest>, read from the lock file beside this
+# script with the shell alone (this script must not depend on python or jq).
+pinned_buildkit() {
+	lock="${0%/*}/../images/base-images.lock.json"
+	[ -r "$lock" ] || return 1
+	in_entry=no ref="" digest=""
+	while IFS= read -r line; do
+		case "$line" in
+		*'"buildkit": {'*) in_entry=yes ;;
+		*'}'*) [ "$in_entry" = yes ] && break ;;
+		*'"ref":'*) [ "$in_entry" = yes ] && { ref=${line#*\"ref\": \"}; ref=${ref%%\"*}; } ;;
+		*'"digest":'*) [ "$in_entry" = yes ] && { digest=${line#*\"digest\": \"}; digest=${digest%%\"*}; } ;;
+		esac
+	done <"$lock"
+	[ -n "$ref" ] && [ -n "$digest" ] || return 1
+	echo "$ref@$digest"
+}
+USER_BUILDKIT_IMAGE=${BUILDKIT_IMAGE:-}
+if [ -z "$USER_BUILDKIT_IMAGE" ]; then
+	BUILDKIT_IMAGE=$(pinned_buildkit) || BUILDKIT_IMAGE=""
+fi
 
 MODE=${1:-check}
 case "$MODE" in
@@ -280,7 +304,7 @@ if [ "$daemon" = yes ] && [ -n "${client:-}" ]; then
 			fi
 		fi
 	fi
-	if [ -n "${BUILDKIT_IMAGE:-}" ] && [ "$MODE" != check ]; then
+	if [ -n "$USER_BUILDKIT_IMAGE" ] && [ "$MODE" != check ]; then
 		echo "  · BUILDKIT_IMAGE applies when the builder is created; to switch an existing builder to it, run docker buildx rm $BUILDER first"
 	fi
 	if docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
