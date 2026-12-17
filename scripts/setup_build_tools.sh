@@ -185,7 +185,11 @@ install_buildx() {
 	}
 	asset="buildx-v${BUILDX_RELEASE}.linux-${arch}"
 	url="https://github.com/docker/buildx/releases/download/v${BUILDX_RELEASE}/${asset}"
-	plugin_dir="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
+	if [ -z "${DOCKER_CONFIG:-}" ] && [ -z "${HOME:-}" ]; then
+		echo "      neither DOCKER_CONFIG nor HOME is set, so there is no plugin directory to install into"
+		return 1
+	fi
+	plugin_dir="${DOCKER_CONFIG:-${HOME:-}/.docker}/cli-plugins"
 	work=$(mktemp -d) || return 1
 	echo "      downloading $url"
 	if ! curl -fsSL --retry 3 -o "$work/$asset" "$url"; then
@@ -195,8 +199,12 @@ install_buildx() {
 	fi
 	if command -v sha256sum >/dev/null 2>&1; then
 		got=$(sha256sum "$work/$asset" | awk '{ print $1 }')
-	else
+	elif command -v shasum >/dev/null 2>&1; then
 		got=$(shasum -a 256 "$work/$asset" | awk '{ print $1 }')
+	else
+		rm -rf "$work"
+		echo "      neither sha256sum nor shasum is on PATH, so the download cannot be verified; nothing was installed"
+		return 1
 	fi
 	if [ "$got" != "$sha" ]; then
 		rm -rf "$work"
@@ -243,7 +251,7 @@ if command -v docker >/dev/null 2>&1; then
 			if [ -n "$client" ]; then
 				ok "buildx $client"
 			else
-				problem "buildx was installed but docker does not find it; check ${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins."
+				problem "buildx was installed but docker does not find it; check ${DOCKER_CONFIG:-${HOME:-}/.docker}/cli-plugins."
 			fi
 		else
 			problem "the docker buildx plugin is not installed, and it could not be installed (see above)."
@@ -256,6 +264,7 @@ if [ "$daemon" = yes ] && [ -n "${client:-}" ]; then
 	if ! docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
 		if [ "$MODE" = check ]; then
 			echo "  · the docker-container builder '$BUILDER' does not exist yet; 'make setup-build-tools' or the first publish creates it"
+			unverified=yes
 		else
 			set -- --name "$BUILDER" --driver docker-container
 			if [ -n "${BUILDKIT_IMAGE:-}" ]; then

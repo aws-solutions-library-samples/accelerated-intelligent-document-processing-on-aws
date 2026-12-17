@@ -208,6 +208,7 @@ def test_auto_creates_a_missing_builder_and_check_does_not(tmp_path):
     checked = _run(tmp_path, "check", bindir)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert "does not exist yet" in checked.stdout
+    assert "unverified until it starts" in checked.stdout
     assert not any("buildx create" in c for c in _docker_calls(tmp_path))
 
     created = _run(
@@ -415,3 +416,30 @@ def test_the_version_floors_agree_with_the_publisher_and_the_ui():
     assert _assignment(SCRIPT, r"^MIN_BUILDKIT=(\S+)$") == _assignment(
         publish, r'^MIN_BUILDKIT_VERSION = "([^"]+)"$'
     )
+
+
+def test_auto_without_home_or_docker_config_warns_instead_of_crashing(tmp_path):
+    """`set -u` must not turn an unset HOME into a failed `make setup`."""
+    bindir = _toolbox(tmp_path, buildx=None, curl_payload=b"x")
+    result = subprocess.run(
+        ["sh", str(SCRIPT), "auto"],
+        capture_output=True,
+        text=True,
+        env={"PATH": str(bindir)},
+        cwd=tmp_path,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "neither DOCKER_CONFIG nor HOME is set" in result.stdout
+    assert not (tmp_path / "curl.log").exists()
+
+
+def test_a_download_is_refused_when_no_hash_tool_exists(tmp_path):
+    bindir = _toolbox(tmp_path, buildx=None, curl_payload=b"x")
+    for tool in ("sha256sum", "shasum"):
+        if (bindir / tool).is_symlink():
+            (bindir / tool).unlink()
+    result = _run(tmp_path, "required", bindir, DOCKER_CONFIG=str(tmp_path / "dc"))
+    assert result.returncode == 1
+    assert "neither sha256sum nor shasum" in result.stdout
+    assert not (tmp_path / "dc" / "cli-plugins" / "docker-buildx").exists()
