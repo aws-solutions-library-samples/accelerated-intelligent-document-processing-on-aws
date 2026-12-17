@@ -168,6 +168,7 @@
         "idp_common/config/routing_references.py": 100.0,
         "idp_common/config/routing_validation.py": 99.18,
         "idp_common/config/rule_specificity.py": 100.0,
+        "idp_common/config/run_overrides.py": 94.16,
         "idp_common/config/schema_constants.py": 100.0,
         "idp_common/config/schema_utils.py": 100.0,
         "idp_common/config/system_defaults/__init__.py": 100.0,
