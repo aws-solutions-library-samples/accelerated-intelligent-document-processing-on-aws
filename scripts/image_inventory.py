@@ -71,10 +71,10 @@ _CFN_YAML = REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py"
 #: ``ImageRepositoryUri`` parameter; a feature stack references its own
 #: ``ImageRepository`` resource.
 _DIGEST_URI = re.compile(
-    r"^\$\{(?:ImageRepositoryUri|ImageRepository\.RepositoryUri)\}"
+    r"^\$\{(?P<repo>ImageRepositoryUri|ImageRepository\.RepositoryUri)\}"
     r"@<IMAGE_DIGEST:(?P<key>[a-z0-9][a-z0-9._-]*)>$"
 )
-_LEGACY_URI = re.compile(r"^\$\{[A-Za-z0-9_.]+\}:(?P<tag>.+)$")
+_LEGACY_URI = re.compile(r"^\$\{[A-Za-z0-9_]+\.RepositoryUri\}:(?P<tag>.+)$")
 _NESTED_URL = re.compile(r"^\./(?P<dir>.+?)/\.aws-sam/packaged\.ya?ml$")
 
 
@@ -92,6 +92,7 @@ class FunctionRecord:
     packaging: str  # "image", "zip" or "inline"
     image_key: str | None = None
     image_form: str | None = None  # "digest" or "legacy-tag", for images only
+    image_repository: str | None = None  # the digest form's repository variable
     source: str | None = None
     recipe: str | None = None
     command: tuple[str, ...] | None = None
@@ -310,18 +311,29 @@ def _image_uri(resource_type: str, properties: dict, globals_fn: dict) -> Any:
 
 
 def _uri_text(value: Any) -> str | None:
+    """The ``ImageUri`` text, or None when it is computed or binds its own variables.
+
+    A list-form ``!Sub`` with a variable map can rebind ``ImageRepositoryUri`` (or
+    anything else) to any value, so its text does not say what it pulls.
+    """
     if isinstance(value, str):
         return value
     sub = _intrinsic(value, "Sub")
-    if isinstance(sub, list) and sub:
+    if isinstance(sub, list):
+        if len(sub) != 1 and not (len(sub) == 2 and not sub[1]):
+            return None
         sub = sub[0]
     return sub if isinstance(sub, str) else None
 
 
 def read_image(
     template: str, logical_id: str, resource: dict, globals_fn: dict
-) -> tuple[str, str, str | None, str | None]:
-    """``(key, form, source, recipe)`` for one image function, or InventoryError."""
+) -> tuple[str, str, str | None, str | None, str | None]:
+    """``(key, form, source, recipe, repository)`` for one image function.
+
+    ``repository`` is the substituted repository variable of the digest form. Raises
+    InventoryError for anything it cannot read.
+    """
     properties = resource.get("Properties") or {}
     resource_type = resource.get("Type", "")
     where = f"{template}: {logical_id}"
@@ -329,7 +341,8 @@ def read_image(
     if text is None:
         raise InventoryError(
             f"{where} is PackageType Image, but its ImageUri is not a string or a !Sub "
-            "of one, so the inventory cannot tell which image it pulls"
+            "of one without a variable map, so the inventory cannot tell which image it "
+            "pulls"
         )
     metadata = (resource.get("Metadata") or {}).get("IdpImage")
     if "<IMAGE_DIGEST:" in text and not _DIGEST_URI.match(text.strip()):
@@ -353,13 +366,25 @@ def read_image(
                 f"{where}: Metadata.IdpImage must give a non-empty 'source' and "
                 f"'recipe', and gives {metadata!r}"
             )
-        return digest.group("key"), "digest", source.rstrip("/"), recipe
+        source = source.strip().removeprefix("./").rstrip("/")
+        return digest.group("key"), "digest", source, recipe, digest.group("repo")
     legacy = _LEGACY_URI.match(text.strip())
     if legacy:
-        literal = legacy.group("tag").split("${", 1)[0].rstrip("-")
+        tag = legacy.group("tag")
+        literal = tag.split("${", 1)[0].rstrip("-")
         if literal and not re.fullmatch(r"[A-Za-z0-9._-]+", literal):
             raise InventoryError(f"{where}: image tag prefix {literal!r} is not a name")
-        return literal or logical_id, "legacy-tag", None, None
+        if not literal and not re.fullmatch(r"\$\{[A-Za-z0-9_.]+\}", tag):
+            raise InventoryError(
+                f"{where}: image tag {tag!r} starts with a substitution and is not one "
+                "computed value, so it has no key; put the image name first"
+            )
+        if literal and "${" not in tag:
+            raise InventoryError(
+                f"{where}: image tag {tag!r} carries no version, so it does not say "
+                "which build it pulls"
+            )
+        return literal or logical_id, "legacy-tag", None, None, None
     raise InventoryError(
         f"{where} has ImageUri {text!r}, which is neither "
         "'${<repository uri>}@<IMAGE_DIGEST:<key>>' nor the legacy "
@@ -401,7 +426,7 @@ def functions_in(template: str, document: Mapping[str, Any]) -> list[FunctionRec
                 )
             )
             continue
-        key, form, source, recipe = read_image(
+        key, form, source, recipe, repository = read_image(
             template, logical_id, resource, globals_fn
         )
         records.append(
@@ -414,6 +439,7 @@ def functions_in(template: str, document: Mapping[str, Any]) -> list[FunctionRec
                 image_form=form,
                 source=source,
                 recipe=recipe,
+                image_repository=repository,
                 command=_command(resource),
                 condition=condition if isinstance(condition, str) else None,
             )
@@ -441,6 +467,18 @@ def group_images(
             if record.image_form == "digest" and record.template in in_root
             else record.template
         )
+        if record.image_form == "digest":
+            expected = (
+                "ImageRepositoryUri"
+                if record.template in in_root
+                else "ImageRepository.RepositoryUri"
+            )
+            if record.image_repository != expected:
+                raise InventoryError(
+                    f"{record.member} pulls from ${{{record.image_repository}}}, and a "
+                    f"function in {'the root stack or a nested stack' if scope == 'root' else 'a feature stack'} "
+                    f"pulls from ${{{expected}}}"
+                )
         grouped.setdefault((scope, record.image_key), []).append(record)
     images: list[ImageRecord] = []
     for (scope, key), users in sorted(grouped.items()):
@@ -476,6 +514,15 @@ def build_inventory(
     functions: list[FunctionRecord] = []
     for template in chosen:
         functions.extend(functions_in(template, load_template(template, root)))
+    missing = sorted(
+        f"{f.member} -> {f.source}"
+        for f in functions
+        if f.image_form == "digest" and f.source and not (root / f.source).is_dir()
+    )
+    if missing:
+        raise InventoryError(
+            f"Metadata.IdpImage.source names a directory that does not exist: {missing}"
+        )
     root_closure = (
         root_stack_templates(root) if (root / ROOT_TEMPLATE).is_file() else []
     )

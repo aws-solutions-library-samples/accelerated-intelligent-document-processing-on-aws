@@ -3668,7 +3668,7 @@
     "scripts/tests/test_image_inventory.py::PENDING_IMAGE_CONVERSION": {
       "kind": "exemption",
       "memberKind": "a (template, logical id) pair naming a Lambda function that is still zip or inline packaged",
-      "turnsOff": "test_every_function_is_an_image_or_the_image_bootstrap's requirement that the function is a container image, per member; that test is a strict xfail while any member remains. test_the_non_image_functions_are_exactly_the_pending_conversions still requires every member to exist and still be zip or inline packaged.",
+      "turnsOff": "test_every_function_is_an_image's requirement that the function is a container image, per member; that test is a strict xfail while any member remains. test_the_non_image_functions_are_exactly_the_pending_conversions still requires every member to exist and still be zip or inline packaged, and test_the_pending_list_is_pinned_to_its_ceiling pins how many there are.",
       "premise": [
         "JUDGEMENT"
       ],

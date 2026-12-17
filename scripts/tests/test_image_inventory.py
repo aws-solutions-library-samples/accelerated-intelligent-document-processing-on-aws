@@ -31,7 +31,9 @@ The inventory is also checked against today's build: in each template that decla
 equal the images the template's buildspec loop builds where the buildspec is a file.
 That is the three-way equality #1088 asked for, which #2221 made true for the unified
 stack. Here it is asserted through the canonical inventory, for every template that
-still uses the legacy build.
+declares ``ExpectedImages`` (the unified and multi-doc-discovery stacks today). The
+decision-model decider feature builds its image another way and declares none, so it
+is not compared.
 """
 
 from __future__ import annotations
@@ -57,8 +59,10 @@ REPO_ROOT = gate_premises.REPO_ROOT
 #: template. The reason is the same for every member and it is a fact about the plan, not
 #: about the function: the design converts every function, and this one has not been
 #: converted yet. Generated from the inventory when the gate was written; remove a member
-#: when its function becomes an image. A function added before the publisher stamps image
-#: digests has nowhere else to go, so it is added here, in its template's block.
+#: when its function becomes an image, and lower PENDING_CEILING to match. A function
+#: added before the publisher stamps image digests has nowhere else to go, so it is added
+#: here, in its template's block, and the ceiling is raised in the same change, where a
+#: reviewer sees it.
 PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
     "feature-platform/confbench-testset/template.yaml": frozenset(
         {
@@ -311,6 +315,11 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
     ),
 }
 
+#: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
+#: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
+#: lowered as functions are converted, so the backlog only grows by a visible edit here.
+PENDING_CEILING = 153
+
 
 def _inventory() -> image_inventory.Inventory:
     return image_inventory.repository_inventory()
@@ -461,6 +470,20 @@ def test_the_non_image_functions_are_exactly_the_pending_conversions() -> None:
     )
 
 
+def test_the_pending_list_is_pinned_to_its_ceiling() -> None:
+    pending = len(_pending_members())
+    assert pending <= PENDING_CEILING, (
+        f"PENDING_IMAGE_CONVERSION holds {pending} functions, more than the pinned "
+        f"{PENDING_CEILING}. Write the new function as an image, or raise the ceiling in "
+        "this change and say why."
+    )
+    assert pending == PENDING_CEILING, (
+        f"PENDING_IMAGE_CONVERSION holds {pending} functions and the ceiling is "
+        f"{PENDING_CEILING}; lower PENDING_CEILING to {pending} so the backlog cannot "
+        "grow back unseen."
+    )
+
+
 @pytest.mark.xfail(
     condition=bool(PENDING_IMAGE_CONVERSION),
     reason=(
@@ -546,14 +569,14 @@ def test_the_inventory_equals_expected_images_and_the_buildspec(template: str) -
 
 def test_an_unlisted_zip_function_is_reported_as_unaccounted() -> None:
     unaccounted, stale = _non_image_disagreement(
-        {"t.yaml#A", "t.yaml#New"}, {"t.yaml#A"}
+        {"template.yaml#A", "template.yaml#New"}, {"template.yaml#A"}
     )
-    assert unaccounted == ["t.yaml#New"] and stale == []
+    assert unaccounted == ["template.yaml#New"] and stale == []
 
 
 def test_a_converted_function_still_listed_is_reported_as_stale() -> None:
-    unaccounted, stale = _non_image_disagreement(set(), {"t.yaml#A"})
-    assert unaccounted == [] and stale == ["t.yaml#A"]
+    unaccounted, stale = _non_image_disagreement(set(), {"template.yaml#A"})
+    assert unaccounted == [] and stale == ["template.yaml#A"]
 
 
 def test_a_template_outside_both_sets_is_reported() -> None:
@@ -575,6 +598,8 @@ def _write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+    (root / "src" / "lambda" / "a").mkdir(parents=True, exist_ok=True)
+    (root / "src" / "lambda" / "other").mkdir(parents=True, exist_ok=True)
 
 
 _SYNTHETIC = """\
@@ -621,8 +646,8 @@ Resources:
 def test_the_inventory_reads_both_image_forms_and_every_packaging(
     tmp_path: Path,
 ) -> None:
-    _write(tmp_path, "t.yaml", _SYNTHETIC)
-    inventory = image_inventory.build_inventory(tmp_path, ["t.yaml"])
+    _write(tmp_path, "template.yaml", _SYNTHETIC)
+    inventory = image_inventory.build_inventory(tmp_path, ["template.yaml"])
     packaging = {r.logical_id: r.packaging for r in inventory.functions}
     assert packaging == {
         "Converted": "image",
@@ -634,12 +659,12 @@ def test_the_inventory_reads_both_image_forms_and_every_packaging(
     }
     images = {(i.key, i.form): i.users for i in inventory.images}
     assert images == {
-        ("a", "digest"): ("t.yaml#Converted", "t.yaml#Sibling"),
-        ("b-function", "legacy-tag"): ("t.yaml#Legacy",),
+        ("a", "digest"): ("template.yaml#Converted", "template.yaml#Sibling"),
+        ("b-function", "legacy-tag"): ("template.yaml#Legacy",),
     }
 
 
-_DIGEST_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling'
+_CONVERTED_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling'
 
 
 @pytest.mark.parametrize(
@@ -669,25 +694,59 @@ _DIGEST_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Siblin
             "disagree on how it is built",
         ),
         (
-            _DIGEST_URI,
+            _CONVERTED_URI,
             'ImageUri: "public.ecr.aws/x/y@<IMAGE_DIGEST:a>"\n  Sibling',
             "carries a digest token but is not exactly",
         ),
         (
-            _DIGEST_URI,
+            _CONVERTED_URI,
             'ImageUri: !Sub "${OtherRepo.RepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling',
             "carries a digest token but is not exactly",
         ),
         (
-            _DIGEST_URI,
+            _CONVERTED_URI,
             'ImageUri: !Sub "${ImageRepositoryUri}:latest@<IMAGE_DIGEST:a>"\n  Sibling',
             "carries a digest token but is not exactly",
         ),
         (
-            _DIGEST_URI,
+            _CONVERTED_URI,
             'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a><IMAGE_DIGEST:b>"\n'
             "  Sibling",
             "carries a digest token but is not exactly",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub ["${ImageRepositoryUri}@<IMAGE_DIGEST:a>", '
+            '{ImageRepositoryUri: "public.ecr.aws/x/y"}]\n  Sibling',
+            "without a variable map",
+        ),
+        (
+            _CONVERTED_URI,
+            'ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:a>"\n'
+            "  Sibling",
+            "a nested stack pulls from",
+        ),
+        (
+            "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "IdpImage: {source: no/such/dir, recipe: python}\n    Properties:\n"
+            "      PackageType: Image\n      Code",
+            "does not exist",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: !Sub "${SomeoneElsesRepo}:latest"',
+            "cannot read it",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:${ImageVersion}-ocr"',
+            "starts with a substitution",
+        ),
+        (
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:b-function-${ImageVersion}"',
+            'ImageUri: !Sub "${ECRRepository.RepositoryUri}:latest"',
+            "carries no version",
         ),
     ],
     ids=[
@@ -699,35 +758,58 @@ _DIGEST_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Siblin
         "digest-on-another-repository",
         "digest-after-a-tag",
         "two-digest-tokens",
+        "sub-with-a-variable-map",
+        "root-stack-naming-a-feature-repository",
+        "missing-source-directory",
+        "legacy-tag-on-an-unknown-repository",
+        "legacy-tag-without-a-key",
+        "legacy-tag-without-a-version",
     ],
 )
 def test_an_unreadable_image_function_is_refused_rather_than_skipped(
     tmp_path: Path, old: str, new: str, expected: str
 ) -> None:
     assert old in _SYNTHETIC
-    _write(tmp_path, "t.yaml", _SYNTHETIC.replace(old, new, 1))
+    _write(tmp_path, "template.yaml", _SYNTHETIC.replace(old, new, 1))
     with pytest.raises(image_inventory.InventoryError, match=expected):
-        image_inventory.build_inventory(tmp_path, ["t.yaml"])
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
 
 
 def test_a_feature_stack_digest_names_its_own_repository(tmp_path: Path) -> None:
+    feature = "feature-platform/f/template.yaml"
     text = _SYNTHETIC.replace(
         "${ImageRepositoryUri}", "${ImageRepository.RepositoryUri}"
     )
-    _write(tmp_path, "t.yaml", text)
-    images = image_inventory.build_inventory(tmp_path, ["t.yaml"]).images
+    _write(tmp_path, feature, text)
+    images = image_inventory.build_inventory(tmp_path, [feature]).images
     assert ("a", "digest") in {(i.key, i.form) for i in images}
+    _write(tmp_path, feature, _SYNTHETIC)
+    with pytest.raises(image_inventory.InventoryError, match="a feature stack"):
+        image_inventory.build_inventory(tmp_path, [feature])
+
+
+def test_a_leading_dot_slash_names_the_same_source(tmp_path: Path) -> None:
+    text = _SYNTHETIC.replace(
+        "IdpImage: {source: src/lambda/a, recipe: python}\n    Properties:\n"
+        "      PackageType: Image\n      Code",
+        "IdpImage: {source: ./src/lambda/a/, recipe: python}\n    Properties:\n"
+        "      PackageType: Image\n      Code",
+    )
+    _write(tmp_path, "template.yaml", text)
+    images = image_inventory.build_inventory(tmp_path, ["template.yaml"]).images
+    (shared,) = [i for i in images if i.key == "a"]
+    assert shared.source == "src/lambda/a" and len(shared.users) == 2
 
 
 def test_a_globals_package_type_is_honoured(tmp_path: Path) -> None:
     _write(
         tmp_path,
-        "t.yaml",
+        "template.yaml",
         "Globals:\n  Function:\n    PackageType: Image\nResources:\n  F:\n"
         "    Type: AWS::Serverless::Function\n    Properties:\n"
         '      ImageUri: !Sub "${Repo.RepositoryUri}:k-${V}"\n',
     )
-    (record,) = image_inventory.build_inventory(tmp_path, ["t.yaml"]).functions
+    (record,) = image_inventory.build_inventory(tmp_path, ["template.yaml"]).functions
     assert (record.packaging, record.image_key) == ("image", "k")
 
 
