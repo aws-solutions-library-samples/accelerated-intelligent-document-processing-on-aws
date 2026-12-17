@@ -14,6 +14,7 @@ and the request id. The resolver has no suite of its own, so it is loaded by pat
 import importlib.util
 import io
 import json
+import logging
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -22,6 +23,13 @@ import pytest
 
 _RESOLVER = Path(__file__).resolve().parent.parent / "calculate_capacity_resolver"
 _ROLE = "arn:aws:sts::123456789012:assumed-role/IDP-CapacityResolverRole/fn"
+
+
+@pytest.fixture(autouse=True)
+def _capture_every_log_level(caplog):
+    """The Lambda logs through the root logger at the level LOG_LEVEL names, so the
+    assertions below read the captured log records at every level."""
+    caplog.set_level(logging.DEBUG)
 
 
 @pytest.fixture
@@ -49,7 +57,7 @@ def _with_client(monkeypatch, resolver, client):
 
 
 @pytest.mark.unit
-def test_an_invoke_failure_is_reported_by_request_id(resolver, monkeypatch, capsys):
+def test_an_invoke_failure_is_reported_by_request_id(resolver, monkeypatch, caplog):
     from botocore.exceptions import ClientError
 
     client = MagicMock()
@@ -65,7 +73,7 @@ def test_an_invoke_failure_is_reported_by_request_id(resolver, monkeypatch, caps
     assert result["success"] is False
     assert _ROLE not in rendered
     assert "req-r-1" in result["errorMessage"]
-    assert _ROLE in capsys.readouterr().out
+    assert _ROLE in "\n".join(caplog.messages)
 
 
 @pytest.mark.unit

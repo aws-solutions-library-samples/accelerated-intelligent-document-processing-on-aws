@@ -23,15 +23,15 @@ def updateSSMParameter(props):
     response = ssm.get_parameter(Name=parameterName)
     settingsJSON = response['Parameter']['Value']
     settings = json.loads(settingsJSON)
-    print(f"Existing settings: {settings}")
+    logger.info(f"Existing settings: {settings}")
     for key, value in parameterValues.items():
         settings[key] = value
-    print(f"Updated settings: {settings}")
+    logger.info(f"Updated settings: {settings}")
     newSettingsJSON = json.dumps(settings)
     ssm.put_parameter(Name=parameterName, Value=newSettingsJSON, Overwrite=True)
                         
 def handler(event, context):        
-    print(json.dumps(sanitize_event_for_logging(event)))
+    logger.info(json.dumps(sanitize_event_for_logging(event)))
     status = cfnresponse.SUCCESS
     responseData = {}
     reason = "Success"
@@ -40,7 +40,7 @@ def handler(event, context):
         try:
             updateSSMParameter(props)
         except Exception as e:
-            print(e)
+            logger.error(e)
             reason = f"Exception thrown: {e}"
             status = cfnresponse.FAILED              
     cfnresponse.send(event, context, status, responseData, reason=reason)

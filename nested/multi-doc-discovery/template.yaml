@@ -520,6 +520,9 @@ Resources:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       # The same handler the unified pattern's DockerBuildRun uses, so both
       # container builds wait the same hour and both reuse images on rollback.
       CodeUri: ../../src/lambda/start_codebuild

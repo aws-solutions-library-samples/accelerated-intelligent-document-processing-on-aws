@@ -5495,6 +5495,9 @@ Resources:
         ]
       Role: !GetAtt CodeBuildExecutionRole.Arn
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       VpcConfig:
         !If

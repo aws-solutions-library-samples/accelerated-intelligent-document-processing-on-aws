@@ -138,7 +138,9 @@ so that switch does not reach them. Note the boundary: the REST API stage does n
 X-Ray, so an API-initiated call is traced from the Lambda inward rather than from the edge.
 
 Logging verbosity is a single deploy-time parameter. `LogLevel` defaults to `WARN` and
-applies across the Lambda functions and the API stage;
+applies across the Lambda functions and the API stage. Every function in the main stack
+and its nested stacks takes its `LOG_LEVEL` from it, and none of their code fixes a level
+of its own; `scripts/tests/test_lambda_log_level.py` asserts both, per function.
 `scripts/tests/test_log_level_default.py` pins that default so it cannot silently regress
 to `INFO`, because at `INFO` the accelerator can write presigned URLs, document contents
 and PII into CloudWatch Logs. That gate accounts for every template in the tree declaring a `LogLevel` parameter,
