@@ -863,10 +863,10 @@ describe('the value of a condition, as an expression', () => {
 describe('the outcome', () => {
   const queue = () => group('Outcome and reason').findContent().findSelect()!;
 
-  it('keeps one choice: a review queue, or no review', () => {
+  it('keeps one choice: a review queue, no review, or running the document again', () => {
     renderModal({ rule: RULE });
 
-    expect(screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual(['queue', 'no_review']);
+    expect(screen.getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual(['queue', 'no_review', 'run_from']);
     expect(queue().findTrigger().getElement().textContent).toContain('Claims');
   });
 

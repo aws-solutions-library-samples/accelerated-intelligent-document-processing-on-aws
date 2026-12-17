@@ -2261,6 +2261,7 @@ const ConfigurationLayout = (): React.JSX.Element => {
                   classes={formValues.classes}
                   policyClasses={formValues.policy_classes}
                   routingServerError={routingServerError}
+                  profiles={versions.map((version) => version.versionName)}
                   onRoutingChange={(routing) => {
                     const updatedConfig = { ...formValues, routing };
                     setFormValues(updatedConfig);

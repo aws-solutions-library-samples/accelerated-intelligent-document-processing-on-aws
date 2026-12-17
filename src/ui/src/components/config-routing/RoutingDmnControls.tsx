@@ -1,11 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
 //
-// Export the routing table as a DMN file, and import one. The server does both
-// conversions; an imported table replaces the one in the form, unsaved, after the
-// Admin confirms.
+// Export a routing table as a DMN file, and import one. The server does both
+// conversions; an imported table's routing rules replace those of the table it is
+// imported into, unsaved, after the Admin confirms.
 //
-// The tab's "More actions" menu starts an import and an export through the ref. This
+// The table's "More actions" menu starts an import and an export through the ref. This
 // component holds what they need on the page: the file picker, the confirmation of an
 // import, and the error of either.
 import React, { useImperativeHandle, useRef, useState } from 'react';
