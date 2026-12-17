@@ -255,7 +255,6 @@ def main():
     if not subnet_ids:
         print("❌ Could not determine subnet IDs. Pass --subnet-ids explicitly.")
         sys.exit(1)
-    print(f"   Subnets:   {subnet_ids}")
 
     # ── Check each endpoint ───────────────────────────────────────────────
     print(f"\n🔍 Checking existing VPC endpoints in {args.vpc_id} (region: {region})...\n")
@@ -352,6 +351,14 @@ def main():
             stack_exists = True
 
     # ── Build CFN parameters ──────────────────────────────────────────────
+    keep_subnets = stack_exists and not args.subnet_ids and "SubnetIds" in previous_params
+    if keep_subnets:
+        print(
+            f"   Subnets:   {previous_params['SubnetIds']} (kept from "
+            f"'{endpoints_stack_name}'; pass --subnet-ids to move the endpoints)"
+        )
+    else:
+        print(f"   Subnets:   {subnet_ids}")
     parameters = [
         {"ParameterKey": "IDPStackName",           "ParameterValue": args.stack_name},
         {"ParameterKey": "VpcId",                  "ParameterValue": args.vpc_id},
@@ -362,7 +369,7 @@ def main():
         # re-run for the security group should have.
         (
             {"ParameterKey": "SubnetIds", "UsePreviousValue": True}
-            if stack_exists and not args.subnet_ids and "SubnetIds" in previous_params
+            if keep_subnets
             else {"ParameterKey": "SubnetIds", "ParameterValue": subnet_ids}
         ),
         {"ParameterKey": "LambdaSecurityGroupId",  "ParameterValue": lambda_sg},

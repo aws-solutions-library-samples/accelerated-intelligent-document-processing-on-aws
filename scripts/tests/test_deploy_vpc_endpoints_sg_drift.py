@@ -362,3 +362,13 @@ def test_a_rolled_back_stack_with_nothing_missing_gets_the_hint(monkeypatch, cap
     assert world["writes"] == []
     out = capsys.readouterr().out
     assert "created elsewhere" in out and SUPPLIED_SG in out
+
+
+def test_an_update_reports_the_subnets_it_keeps(monkeypatch, capsys):
+    params = _stack_params_0618(OLD_SG)
+    params["SubnetIds"] = "subnet-ENDPOINT1,subnet-ENDPOINT2"
+    world = _world(REQUIRED.values(), endpoints_stack_params=params)
+    _run(monkeypatch, world)
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "Subnets:" in ln]
+    assert lines and all("subnet-ENDPOINT1,subnet-ENDPOINT2" in ln for ln in lines)
+    assert not [ln for ln in lines if "subnet-a,subnet-b" in ln]
