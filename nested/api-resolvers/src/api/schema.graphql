@@ -2305,17 +2305,23 @@ type ReviewRoutedBy @aws_cognito_user_pools {
   policyFailureCount: Int
 }
 
-# What a routing table decides for a document (testRoutingTable). decision is hold
-# or continue; outcomeKind is queue or no_review. matchedRuleId is empty when the
-# table's default outcome applied. staleReferences names what the table refers to
-# and this document does not have (a class, a section result). reason is what the
-# reviewer would read and reasonSource where it comes from (admin or fallback);
-# both are null when the outcome is no review.
+# What a routing table decides for a document (testRoutingTable). decision is hold,
+# continue or rerun; outcomeKind is queue, no_review or run_from. matchedRuleId is
+# empty when the table's default outcome applied. For a run_from outcome, startAt is
+# the step the document would run again from, profile the profile it would run
+# under (empty to keep its own) and overrides the settings it would change, as a
+# JSON object; the three are null for other outcomes. staleReferences names what
+# the table refers to and this document does not have (a class, a section result).
+# reason is what the reviewer would read and reasonSource where it comes from
+# (admin or fallback); both are null when the outcome is no review.
 type RoutingTestResult @aws_cognito_user_pools {
   decision: String!
   matchedRuleId: String
   ruleLabel: String
   outcomeKind: String!
+  startAt: String
+  profile: String
+  overrides: AWSJSON
   outcomeQueue: String
   placedQueue: String
   fallbackReason: String

@@ -4,6 +4,9 @@ query TestRoutingTable($objectKey: String!, $routing: AWSJSON) {
     matchedRuleId
     ruleLabel
     outcomeKind
+    startAt
+    profile
+    overrides
     outcomeQueue
     placedQueue
     fallbackReason

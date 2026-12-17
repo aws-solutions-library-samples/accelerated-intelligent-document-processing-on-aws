@@ -409,6 +409,94 @@ export const OutcomeIcon = ({
 export const outcomeKindMessage = (kind: OutcomeKind, stage: string = REVIEW_ROUTING_STAGE): MessageDescriptor =>
   kind === 'no_review' && isHookStage(stage) ? messages.outcomeNoAction : KIND_LABELS[kind][0];
 
+/** How an outcome is worded after its mark, in the rules table and in a routing test's answer. */
+const summaryMessages = defineMessages<{
+  queue: { readonly queue: string };
+  notReviewed: NoMessageValues;
+  runFrom: { readonly step: string };
+  runFromProfile: { readonly step: string; readonly profile: string };
+  override: { readonly settings: string };
+}>({
+  queue: {
+    id: 'routing.layout.outcomeQueue',
+    defaultMessage: 'Review queue: {queue}',
+    description: 'Outcome of a routing rule in the table: the review queue a matching document goes to. {queue} is the name of the queue.',
+  },
+  notReviewed: {
+    id: 'routing.layout.notReviewed',
+    defaultMessage: 'Not reviewed',
+    description: 'Outcome of a routing rule in the table: a matching document is not reviewed.',
+  },
+  runFrom: {
+    id: 'routing.table.outcomeRunFrom',
+    defaultMessage: 'Run again from {step}',
+    description:
+      'Outcome of a routing rule in the table, and the decision of a routing test: the document runs again from a step. {step} is the name of the step.',
+  },
+  runFromProfile: {
+    id: 'routing.table.outcomeRunFromProfile',
+    defaultMessage: 'Run again from {step} under {profile}',
+    description:
+      'Outcome of a routing rule in the table, and the decision of a routing test: the document runs again from a step under another profile. {step} is the name of the step, {profile} the name of the profile.',
+  },
+  override: {
+    id: 'routing.table.outcomeOverride',
+    defaultMessage: 'Override {settings}',
+    description:
+      'Outcome of a routing rule in the table or of a routing test, or a second line of a Run again outcome: the settings it changes. {settings} is the list of their keys.',
+  },
+});
+
+/**
+ * An outcome as the rules table shows it: its mark, then its text. A new run that
+ * overrides settings lists their keys on a second line. Keys only: the values are in the
+ * routing rule.
+ */
+export const OutcomeSummary = ({
+  outcome,
+  stage = REVIEW_ROUTING_STAGE,
+  queueName,
+}: {
+  outcome: OutcomeDraft;
+  stage?: string;
+  /** The name of a queue, for display; the id when the queue is not known. */
+  queueName: (queueId: string) => string;
+}): React.JSX.Element => {
+  const intl = useIntl();
+  const settings = intl.formatList(
+    outcome.overrides.map((row) => row.key),
+    { type: 'conjunction' },
+  );
+  const stepLabel = (step: string): string => {
+    const message = stepMessage(step);
+    return message ? intl.formatMessage(message) : step;
+  };
+  const text = (): string => {
+    if (outcome.kind === 'queue') return intl.formatMessage(summaryMessages.queue, { queue: queueName(outcome.queue) });
+    if (outcome.kind === 'override') return intl.formatMessage(summaryMessages.override, { settings });
+    if (outcome.kind === 'run_from') {
+      const step = stepLabel(outcome.startAt);
+      return outcome.profile
+        ? intl.formatMessage(summaryMessages.runFromProfile, { step, profile: outcome.profile })
+        : intl.formatMessage(summaryMessages.runFrom, { step });
+    }
+    return stage === REVIEW_ROUTING_STAGE
+      ? intl.formatMessage(summaryMessages.notReviewed)
+      : intl.formatMessage(outcomeKindMessage('no_review', stage));
+  };
+  return (
+    <SpaceBetween size="xxxs">
+      <span>
+        <OutcomeIcon kind={outcome.kind} stage={stage} />
+        {text()}
+      </span>
+      {outcome.kind === 'run_from' && outcome.overrides.length > 0 && (
+        <Box color="text-body-secondary">{intl.formatMessage(summaryMessages.override, { settings })}</Box>
+      )}
+    </SpaceBetween>
+  );
+};
+
 const outcomeKindDescription = (kind: OutcomeKind, stage: string): MessageDescriptor =>
   kind === 'no_review' && isHookStage(stage) ? messages.outcomeNoActionDescription : KIND_LABELS[kind][1];
 

@@ -39,11 +39,10 @@ import { defineMessages, FormattedMessage, useIntl, type MessageTag, type NoMess
 import type { RoutingTestResult } from '../../graphql/generated/operation-types';
 import { reviewManagementHref } from '../../routes/constants';
 import { TableEmptyState } from '../common/table';
-import { stepMessage } from '../run-plan/StartStepPicker';
 import ReasonField from './ReasonField';
 import { conditionText } from './RoutingConditionsEditor';
 import RoutingDmnControls, { type RoutingDmnControlsRef } from './RoutingDmnControls';
-import RoutingOutcomeEditor, { OutcomeIcon, outcomeKindMessage, type QueueChoice } from './RoutingOutcomeEditor';
+import RoutingOutcomeEditor, { OutcomeSummary, type QueueChoice } from './RoutingOutcomeEditor';
 import RoutingRuleModal from './RoutingRuleModal';
 import RoutingTestPanel from './RoutingTestPanel';
 import RunsAfterSelect, { runsAfterMessage, stageMessage } from './RunsAfterSelect';
@@ -108,8 +107,6 @@ const messages = defineMessages<{
   conditionsColumn: NoMessageValues;
   noConditions: NoMessageValues;
   outcomeColumn: NoMessageValues;
-  outcomeQueue: { readonly queue: string };
-  notReviewed: NoMessageValues;
   enabledColumn: NoMessageValues;
   enabledAria: { readonly id: string };
   actionsColumn: NoMessageValues;
@@ -147,9 +144,6 @@ const messages = defineMessages<{
   deleteTableBody: NoMessageValues;
   reviewRoutingTaken: NoMessageValues;
   notInBlueprintMode: { readonly stage: string };
-  outcomeRunFrom: { readonly step: string };
-  outcomeRunFromProfile: { readonly step: string; readonly profile: string };
-  outcomeOverride: { readonly settings: string };
 }>({
   counter: {
     id: 'routing.layout.counter',
@@ -287,16 +281,6 @@ const messages = defineMessages<{
     id: 'routing.layout.outcomeColumn',
     defaultMessage: 'Outcome',
     description: 'Column header: what a routing rule does with a document it matches.',
-  },
-  outcomeQueue: {
-    id: 'routing.layout.outcomeQueue',
-    defaultMessage: 'Review queue: {queue}',
-    description: 'Outcome of a routing rule in the table: the review queue a matching document goes to. {queue} is the name of the queue.',
-  },
-  notReviewed: {
-    id: 'routing.layout.notReviewed',
-    defaultMessage: 'Not reviewed',
-    description: 'Outcome of a routing rule in the table: a matching document is not reviewed.',
   },
   enabledColumn: {
     id: 'routing.layout.enabledColumn',
@@ -482,23 +466,6 @@ const messages = defineMessages<{
     defaultMessage: 'This profile uses Blueprint mode, which does not reach {stage}. The table does not run.',
     description:
       'Warning on a routing table set to run at a point Blueprint mode does not have. {stage} is the name of the point: OCR, Classification or Extraction (after all sections).',
-  },
-  outcomeRunFrom: {
-    id: 'routing.table.outcomeRunFrom',
-    defaultMessage: 'Run again from {step}',
-    description: 'Outcome of a routing rule in the table: the document runs again from a step. {step} is the name of the step.',
-  },
-  outcomeRunFromProfile: {
-    id: 'routing.table.outcomeRunFromProfile',
-    defaultMessage: 'Run again from {step} under {profile}',
-    description:
-      'Outcome of a routing rule in the table: the document runs again from a step under another profile. {step} is the name of the step, {profile} the name of the profile.',
-  },
-  outcomeOverride: {
-    id: 'routing.table.outcomeOverride',
-    defaultMessage: 'Override {settings}',
-    description:
-      'Outcome of a routing rule in the table, or a second line of a Run again outcome: the settings it changes. {settings} is the list of their keys.',
   },
 });
 /** What the table says when its routing rules are not evaluated, or read something that is off. */
@@ -788,49 +755,6 @@ const RoutingTableEditor = ({
   const queueName = (queueId: string): string => queues?.find((queue) => queue.id === queueId)?.name || queueId;
   const queueKnown = (queueId: string): boolean => queueId === DEFAULT_QUEUE_ID || !queues || queues.some((queue) => queue.id === queueId);
 
-  const stepLabel = (step: string): string => {
-    const message = stepMessage(step);
-    return message ? intl.formatMessage(message) : step;
-  };
-  const outcomeText = (rule: RoutingRule): string => {
-    const outcome = outcomeOf(rule.actions);
-    const settings = intl.formatList(
-      outcome.overrides.map((row) => row.key),
-      { type: 'conjunction' },
-    );
-    if (outcome.kind === 'queue') return intl.formatMessage(messages.outcomeQueue, { queue: queueName(outcome.queue) });
-    if (outcome.kind === 'override') return intl.formatMessage(messages.outcomeOverride, { settings });
-    if (outcome.kind === 'run_from') {
-      const step = stepLabel(outcome.startAt);
-      return outcome.profile
-        ? intl.formatMessage(messages.outcomeRunFromProfile, { step, profile: outcome.profile })
-        : intl.formatMessage(messages.outcomeRunFrom, { step });
-    }
-    return atReviewRouting ? intl.formatMessage(messages.notReviewed) : intl.formatMessage(outcomeKindMessage('no_review', table.stage));
-  };
-  /** The outcome of a routing rule in the table: its mark, its text, and the settings a new run overrides. */
-  const outcomeCell = (rule: RoutingRule): React.ReactNode => {
-    const outcome = outcomeOf(rule.actions);
-    return (
-      <SpaceBetween size="xxxs">
-        <span>
-          <OutcomeIcon kind={outcome.kind} stage={table.stage} />
-          {outcomeText(rule)}
-        </span>
-        {outcome.kind === 'run_from' && outcome.overrides.length > 0 && (
-          <Box color="text-body-secondary">
-            {intl.formatMessage(messages.outcomeOverride, {
-              settings: intl.formatList(
-                outcome.overrides.map((row) => row.key),
-                { type: 'conjunction' },
-              ),
-            })}
-          </Box>
-        )}
-      </SpaceBetween>
-    );
-  };
-
   const missingBuiltIns = atReviewRouting ? missingBuiltInRules(table, defaults) : [];
   const restoreBuiltIns = (): void => setRules([...rules, ...missingBuiltIns]);
 
@@ -908,7 +832,11 @@ const RoutingTableEditor = ({
         </SpaceBetween>
       ),
     },
-    { id: 'outcome', header: intl.formatMessage(messages.outcomeColumn), cell: (row) => outcomeCell(row.rule) },
+    {
+      id: 'outcome',
+      header: intl.formatMessage(messages.outcomeColumn),
+      cell: (row) => <OutcomeSummary outcome={outcomeOf(row.rule.actions)} stage={table.stage} queueName={queueName} />,
+    },
     {
       id: 'enabled',
       header: intl.formatMessage(messages.enabledColumn),
