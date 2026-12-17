@@ -2268,7 +2268,6 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
     # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
-    # checkov:skip=CKV_AWS_272: "Inline bootstrap code; it cannot be signed or be an image from the repository it fills"
     Properties:
       Description: !Sub "Copies the release's images into the image repository of ${AWS::StackName}"
       Runtime: python3.12
