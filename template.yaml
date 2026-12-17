@@ -17844,8 +17844,10 @@ Resources:
               - ""
             # The stack values the web UI reads at load time. The buildspec
             # writes them to build/runtime-config.json with
-            # scripts/write-runtime-config.mjs; none is compiled into the
-            # bundle.
+            # scripts/write-runtime-config.mjs (which lists the ones it reads);
+            # none is compiled into the bundle. The bucket names and the
+            # capacity-planning literals at the end are no longer read by
+            # anything and go with this project.
           - Name: VITE_SETTINGS_PARAMETER
             Value: !Ref SettingsParameter
           - Name: VITE_USER_POOL_ID
