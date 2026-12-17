@@ -25,6 +25,8 @@ Evaluation is three-valued: a test is ``True``, ``False`` or ``None`` (unknown).
   unknown, else ``False``. ``not(...)`` of ``None`` is ``None``.
 - A number is compared exactly (``idp_common.field_paths.exact_numeric_reading``):
   an int, a float, a ``Decimal`` or a numeric string is a number, a boolean never.
+  A float is read as its shortest decimal (``repr``), so ``0.8`` is 0.8, not the
+  binary value just above it. A NaN or an infinite float is not a number.
 - A date endpoint compares with a ``date``, with an ISO ``YYYY-MM-DD`` string and
   with the date part of an ISO date-time string or a ``datetime``.
 - Strings are case-sensitive.
@@ -35,6 +37,7 @@ do ``not(5)`` and ``!= 5``.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -313,6 +316,10 @@ def _reading(endpoint: Endpoint, value: Any) -> Any:
     if value is None:
         return None
     if endpoint.kind == NUMBER:
+        # A float as written, not as its binary value: the double nearest 0.8 is
+        # above 0.8. NaN and infinity have no decimal and are refused below.
+        if isinstance(value, float) and math.isfinite(value):
+            value = Decimal(repr(value))
         try:
             return exact_numeric_reading(value, "Real")
         except ValueError:

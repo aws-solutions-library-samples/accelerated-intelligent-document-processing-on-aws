@@ -208,6 +208,54 @@ class TestQuantifiers:
         assert result.default_used is True
 
 
+class TestFloatReading:
+    """A float is read as its shortest decimal, so a value on a threshold routes
+    the way the rule reads (#2628)."""
+
+    def _table(self, entry, *, quantifier="", allowed_values=""):
+        return _table(
+            [_rule("r", [entry], ['"queue"', '"specialist"'])],
+            inputs=[
+                TableInput(
+                    id="i",
+                    expression="confidence",
+                    quantifier=quantifier,
+                    allowed_values=allowed_values,
+                )
+            ],
+        )
+
+    def test_a_value_on_a_greater_than_threshold_does_not_match(self):
+        result = evaluate(self._table("> 0.8"), {"confidence": 0.8})
+
+        assert result.matched_rule_id == ""
+        assert result.default_used is True
+
+    def test_a_value_equal_to_the_literal_matches(self):
+        result = evaluate(self._table("= 0.1"), {"confidence": 0.1})
+
+        assert result.matched_rule_id == "r"
+
+    def test_a_value_on_an_open_bound_does_not_match(self):
+        result = evaluate(self._table("(0.8..1]"), {"confidence": 0.8})
+
+        assert result.default_used is True
+
+    def test_any_reads_each_element_as_written(self):
+        above = self._table("> 0.8", quantifier="any")
+        equal = self._table("= 0.1", quantifier="any")
+
+        assert evaluate(above, {"confidence": [0.5, 0.8]}).default_used is True
+        assert evaluate(equal, {"confidence": [0.7, 0.1]}).matched_rule_id == "r"
+
+    def test_an_allowed_value_is_read_as_written(self):
+        result = evaluate(
+            self._table("-", allowed_values="0.1, 0.5"), {"confidence": 0.1}
+        )
+
+        assert result.matched_rule_id == "r"
+
+
 class TestInputsUsedAndDeterminism:
     def test_inputs_used_holds_exactly_the_tables_inputs(self):
         result = evaluate(
