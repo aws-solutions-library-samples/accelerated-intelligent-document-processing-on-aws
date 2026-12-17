@@ -34,7 +34,7 @@ next one, since the profile can change in between.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Dict, Literal, Mapping, Optional
+from typing import Any, Callable, Dict, Literal, Mapping, Optional, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -145,7 +145,7 @@ def read_record(document_service: Any, object_key: str, token: str) -> Dict[str,
         return {}
     from idp_common.dynamodb.service import convert_decimals_to_native
 
-    return dict(convert_decimals_to_native(dict(routed_by)))
+    return cast(Dict[str, Any], convert_decimals_to_native(dict(routed_by)))
 
 
 def rerun_of(output_data: Any) -> Optional[RerunRequest]:
