@@ -57,6 +57,7 @@
         "idp_common/agents/common/cost_metrics.py": 97.44,
         "idp_common/agents/common/dynamodb_logger.py": 100.0,
         "idp_common/agents/common/idp_agent.py": 89.8,
+        "idp_common/agents/common/lambda_hook_model.py": 97.1,
         "idp_common/agents/common/monitoring.py": 84.79,
         "idp_common/agents/common/oauth_auth.py": 20.83,
         "idp_common/agents/common/response_utils.py": 22.58,
