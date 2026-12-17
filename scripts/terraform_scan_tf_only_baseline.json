@@ -27,9 +27,9 @@
     },
     "CKV_AWS_145": {
       "name": "Ensure that S3 buckets are encrypted with KMS by default",
-      "reason": "Accepted, per bucket. LoggingBucket: S3 server access logging can deliver only to a bucket with SSE-S3 default encryption, so SSE-KMS is not available to it. WebUIBucket: SSE-S3 as in the template; it holds the UI's static build, served to every browser. The bridge buckets of the custom-resource bridge the translator adds use the stack's customer-managed key and pass.",
+      "reason": "Accepted, per bucket. LoggingBucket: S3 server access logging can deliver only to a bucket with SSE-S3 default encryption, so SSE-KMS is not available to it. WebUIBucket uses the stack's customer-managed key since #2626 and passes. The bridge buckets of the custom-resource bridge the translator adds use the stack's customer-managed key and pass.",
       "counts": {
-        "aws_s3_bucket": 2
+        "aws_s3_bucket": 1
       }
     },
     "CKV_AWS_272": {
@@ -55,9 +55,9 @@
     },
     "CKV_AWS_338": {
       "name": "Ensure CloudWatch log groups retains logs for at least 1 year",
-      "reason": "Accepted. Retention is the deployer's LogRetentionDays parameter (default 30 days, up to 3653), applied as in the template; checkov wants at least 365 days. Includes the root UI build's log group (UICodeBuildLogGroup) and the four bridge log groups of the custom-resource bridge the translator adds (terraform/translator/idp_tf/static_files.py), fixed at 30 days. The workflows stack's log groups take LogRetentionDays the same way; one more is counted here. The ExtractBench Pro dataset deployer's log group takes LogRetentionDays the same way; one more is counted here.",
+      "reason": "Accepted. Retention is the deployer's LogRetentionDays parameter (default 30 days, up to 3653), applied as in the template; checkov wants at least 365 days. Includes the root UI build's log group (UICodeBuildLogGroup) and the four bridge log groups of the custom-resource bridge the translator adds (terraform/translator/idp_tf/static_files.py), fixed at 30 days. The workflows stack's log groups take LogRetentionDays the same way; one more is counted here. The ExtractBench Pro dataset deployer's log group takes LogRetentionDays the same way; one more is counted here. The log groups #2626 adds for InitializeConcurrencyTableLambda, DashboardMergerFunction and TestSetBucketNotificationFunction take LogRetentionDays the same way; three more are counted here.",
       "counts": {
-        "aws_cloudwatch_log_group": 72
+        "aws_cloudwatch_log_group": 75
       }
     },
     "CKV_AWS_355": {

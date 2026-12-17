@@ -87,6 +87,16 @@ Replace `111122223333` with your account ID; in AWS GovCloud (US) the partition 
       "Resource": "*"
     },
     {
+      "Sid": "Allow CloudFront to read the Web UI bucket",
+      "Effect": "Allow",
+      "Principal": { "Service": "cloudfront.amazonaws.com" },
+      "Action": "kms:Decrypt",
+      "Resource": "*",
+      "Condition": {
+        "ArnLike": { "AWS:SourceArn": "arn:aws:cloudfront::111122223333:distribution/*" }
+      }
+    },
+    {
       "Sid": "Allow S3 Vectors indexing service to use the key",
       "Effect": "Allow",
       "Principal": { "Service": "indexing.s3vectors.amazonaws.com" },
@@ -104,6 +114,32 @@ rolls back, with an `AccessDeniedException` from `CreateIndex` naming
 `indexing.s3vectors.amazonaws.com` on the `S3VectorBucketAndIndex` resource of the
 knowledge base's nested stack. You can leave it out only when the knowledge base
 is disabled or uses OpenSearch Serverless.
+
+The CloudFront statement is needed whenever `WebUIHosting` is `CloudFront`, which
+is the default. The web UI bucket is encrypted with the deployment's key, and the
+CloudFront distribution reads it through origin access control, so the
+distribution must be allowed to call `kms:Decrypt` on the key; see
+[Restrict access to an Amazon S3 origin](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html#oac-permissions-sse-kms)
+in the CloudFront Developer Guide. The statement is scoped to the distributions in
+your account rather than to the stack's distribution because the distribution does
+not exist until the stack creates it; the web UI bucket's own bucket policy is what
+limits reads to the stack's distribution. Once the stack exists you can narrow the
+condition to `StringEquals` on the distribution's ARN, which is
+`arn:aws:cloudfront::111122223333:distribution/<id>`, with the id of the
+distribution whose domain name is in the stack's web UI URL output. With
+`WebUIHosting` set to `APIGateway` the statement is not needed: the role API
+Gateway reads the bucket with is granted `kms:Decrypt` through IAM.
+
+A custom resource, `CustomerManagedKmsKeyCloudFrontGrantCheck`, reads your key
+policy once the distribution exists and, if no statement lets the distribution
+decrypt, fails the stack operation with a message giving the statement to add,
+before the web UI is built into the bucket. Without the statement the stack would
+otherwise deploy and the web UI would answer every request with HTTP 403. The check
+refuses only when it is sure: if the stack cannot read the key policy
+(`kms:GetKeyPolicy`), or a statement could grant the access under a condition the
+check does not evaluate (it evaluates `aws:SourceArn` and `aws:SourceAccount` with
+the string and ARN operators), it lets the operation continue and logs why. It does
+not read KMS grants.
 
 The first statement is the default key policy AWS KMS gives a new key. It delegates
 access to IAM, so an IAM policy in the account can grant use of the key; without
@@ -176,8 +212,51 @@ correct the key and apply again. See [Terraform](./terraform.md).
   host's EBS key, and the keys given by `ArtifactsBucketKmsKeyArn` and
   `ReportingBucketKmsKeyArn` for buckets you bring.
 - A few resources do not use the deployment's key whichever key that is, and
-  supplying one does not change them: the access-log bucket and the web UI bucket
-  use S3-managed encryption (`AES256`), the Feature Platform's installed-features
-  table uses the AWS managed DynamoDB key, and the log groups of the few Lambda
-  functions that run only during a stack operation, this parameter's own check
-  among them, are not encrypted with a customer managed key.
+  supplying one does not change them. They are listed, with the reason for each,
+  under [Exceptions](#exceptions).
+
+## Exceptions
+
+Every S3 bucket and CloudWatch log group the main stack and its nested stacks own
+is encrypted with the deployment's key except the ones below.
+`scripts/tests/test_bucket_encryption.py` and
+`scripts/tests/test_log_group_encryption.py` fail when a bucket or log group is
+added without the key and is not one of them.
+
+| Resource | Encryption | Why |
+|---|---|---|
+| `LoggingBucket` | S3-managed (`AES256`) | It receives the S3 server access logs of the stack's other buckets and the CloudFront standard logs. Amazon S3 requires a server access log destination bucket to use SSE-S3, and with SSE-KMS it might deliver log objects encrypted with a key you cannot access ([Enabling Amazon S3 server access logging](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html)). |
+| `StacknameCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function that checks the stack name's length. The deployment's key waits for that check, so that a stack name that is too long fails before the stack creates a key it would keep after the rollback, and a log group encrypted with the key would have to wait for the key in turn. It logs only the stack name and the verdict. |
+| `CustomerManagedKmsKeyCheckFunctionLogGroup` | CloudWatch Logs default encryption | The log group of the function behind `CustomerManagedKmsKeyCheck` and `CustomerManagedKmsKeyCloudFrontGrantCheck`. The deployment's key waits for the first check for the same reason. It logs only the request type, the key and distribution ARNs and the verdict. |
+
+The Feature Platform's installed-features table uses the AWS managed DynamoDB key.
+Installable feature stacks and the sample stacks own their own buckets and log
+groups; which of their log groups use the key is recorded per stack in
+`scripts/tests/test_log_group_encryption.py`.
+
+## Upgrading a stack created before the web UI bucket used the key
+
+Updating an existing stack to a release that encrypts the web UI bucket and the
+remaining log groups with the deployment's key changes them in place; no resource
+is replaced and no data is re-encrypted.
+
+- The web UI bucket's default encryption changes to SSE-KMS. Objects already in it
+  keep S3-managed encryption, which stays readable, until the next UI build
+  overwrites them; the update runs that build.
+- Three functions that used Lambda's automatically created
+  `/aws/lambda/<function name>` log group now log to a log group the stack creates,
+  with the key and the stack's `LogRetentionDays`. Their earlier
+  `/aws/lambda/<function name>` groups are not deleted by the update and keep no
+  retention; delete them by hand if you do not need their logs. They are the
+  groups of the functions whose logical ids are `InitializeConcurrencyTableLambda`,
+  `DashboardMergerFunction` and `TestSetBucketNotificationFunction`, named
+  `/aws/lambda/` followed by the function's name.
+- **A stack created with a supplied key and `WebUIHosting` set to `CloudFront`
+  needs the CloudFront statement above in the key policy before the update.**
+  Without it `CustomerManagedKmsKeyCloudFrontGrantCheck` fails the update, which
+  rolls back, rather than leaving the web UI unreadable.
+- Installed features copy their UI bundles into the web UI bucket. A feature stack
+  built from this release grants its UI deployer the key actions it needs; a
+  feature stack installed from an earlier release fails to copy its bundle the
+  next time that feature stack itself is updated, until it is updated to a release
+  that has the grant. Bundles already copied stay readable.

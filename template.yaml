@@ -2141,13 +2141,18 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StacknameCheckFunctionLogGroup}"
                 - !GetAtt StacknameCheckFunctionLogGroup.Arn
 
+  # Not encrypted with the deployment's key: CustomerManagedEncryptionKey
+  # depends on IsStacknameLengthOK, so that a stack name that is too long fails
+  # before the stack creates a key it retains on rollback. A log group the
+  # check's function writes to cannot also wait for that key. One of the
+  # documented exceptions in docs/customer-managed-kms-key.md.
   StacknameCheckFunctionLogGroup:
     Metadata:
       cfn_nag:
         rules_to_suppress:
           - id: W84
-            reason: "LogGroup does not require KMS Key Id, since it's only logging checks on stack name length"
-    # checkov:skip=CKV_AWS_158: "LogGroup does not require KMS Key Id, since it's only logging checks on stack name length"
+            reason: "Logs one stack name length verdict per stack operation; the deployment key depends on this check, so the group cannot wait for that key"
+    # checkov:skip=CKV_AWS_158: "Logs one stack name length verdict per stack operation; the deployment key depends on this check"
     Type: AWS::Logs::LogGroup
     Properties:
       RetentionInDays: !Ref LogRetentionDays
@@ -3740,14 +3745,9 @@ Resources:
                 - !GetAtt ReadPreviousIDPPatternFunctionLogGroup.Arn
 
   ReadPreviousIDPPatternFunctionLogGroup:
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W84
-            reason: "LogGroup does not require KMS Key Id"
-    # checkov:skip=CKV_AWS_158: "LogGroup does not require KMS Key Id"
     Type: AWS::Logs::LogGroup
     Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   PreviousIDPPatternValue:
@@ -4260,6 +4260,10 @@ Resources:
               - Effect: Allow
                 Action: kms:DescribeKey
                 Resource: !Ref CustomerManagedKmsKeyArn
+              # Read by CustomerManagedKmsKeyCloudFrontGrantCheck only.
+              - Effect: Allow
+                Action: kms:GetKeyPolicy
+                Resource: !Ref CustomerManagedKmsKeyArn
           - !Ref AWS::NoValue
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
@@ -4289,6 +4293,33 @@ Resources:
       ServiceToken: !GetAtt CustomerManagedKmsKeyCheckFunction.Arn
       StackName: !Ref AWS::StackName
       KeyArn: !Ref CustomerManagedKmsKeyArn
+
+  # WebUIBucket is encrypted with the deployment's key, and CloudFront reads it
+  # through origin access control, so a supplied key's policy must grant this
+  # stack's distribution kms:Decrypt; the stack cannot add that statement to a
+  # key it does not own. This reads the supplied key's policy once the
+  # distribution exists and fails the stack operation, naming the statement
+  # to add, when no statement grants it, instead of the UI answering 403.
+  # Conditioned on the supplied key only, not on CloudFront hosting as well, so
+  # that the GovCloud transform, which collapses UseCloudFrontHosting, needs no
+  # rule for it; the headless transform removes it with the rest of the UI.
+  # CodeBuildRun reads its result, so the UI is written only after it passes.
+  # Same function as the check above; see
+  # src/lambda/customer_managed_kms_key_check/index.py.
+  CustomerManagedKmsKeyCloudFrontGrantCheck:
+    Type: Custom::CustomerManagedKmsKeyCloudFrontGrantCheck
+    Condition: UseSuppliedKmsKey
+    Properties:
+      ServiceToken: !GetAtt CustomerManagedKmsKeyCheckFunction.Arn
+      StackName: !Ref AWS::StackName
+      Check: CloudFrontDecryptGrant
+      KeyArn: !GetAtt CustomerManagedKmsKeyCheck.KeyArn
+      # Empty with WebUIHosting=APIGateway, where there is nothing to check:
+      # WebUIProxyRole reads the bucket and is granted kms:Decrypt through IAM.
+      DistributionArn: !If
+        - UseCloudFrontHosting
+        - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
+        - ""
 
   # Retained on stack deletion, like the data it encrypts. Most of this stack's
   # S3 buckets are retained (DeletionPolicy Retain or RetainExceptOnCreate) and
@@ -4387,6 +4418,25 @@ Resources:
               - kms:Decrypt
               - kms:GenerateDataKey*
             Resource: "*"
+          # WebUIBucket is encrypted with this key, and CloudFront reads it
+          # through origin access control, so the distribution needs
+          # kms:Decrypt. Scoped to this account's distributions rather than to
+          # CloudFrontDistribution's ARN: the distribution's origin is
+          # WebUIBucket, which depends on this key, so naming the distribution
+          # here would be a dependency cycle. WebUIBucketPolicy still lets only
+          # this stack's distribution read the bucket.
+          - !If
+            - UseCloudFrontHosting
+            - Sid: Allow CloudFront to read the Web UI bucket
+              Effect: Allow
+              Principal:
+                Service: !Sub "cloudfront.${AWS::URLSuffix}"
+              Action: kms:Decrypt
+              Resource: "*"
+              Condition:
+                ArnLike:
+                  "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+            - !Ref AWS::NoValue
           - !If
             - IsS3VectorsVectorStore
             - Sid: Allow S3 Vectors indexing service to use the key
@@ -8491,10 +8541,20 @@ Resources:
             - W3045
     Properties:
       AccessControl: Private
+      # The deployment's key, like every other data bucket (#2626). Whoever
+      # reads the UI needs kms:Decrypt on it: the CloudFront distribution
+      # (a key-policy statement; for a supplied key, see
+      # CustomerManagedKmsKeyCloudFrontGrantCheck) or WebUIProxyRole. Whoever
+      # writes it needs kms:GenerateDataKey: UICodeBuildServiceRole and each
+      # feature stack's ui-deployer role. Objects written before the change keep
+      # SSE-S3 until the next UI build overwrites them, and stay readable.
+      # BucketKeyEnabled keeps the KMS request rate of UI traffic low.
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+            BucketKeyEnabled: true
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -8916,6 +8976,8 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           CONCURRENCY_TABLE: !Ref ConcurrencyTable
+      LoggingConfig:
+        LogGroup: !Ref InitializeConcurrencyTableLambdaLogGroup
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ConcurrencyTable
@@ -8928,6 +8990,24 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${InitializeConcurrencyTableLambdaLogGroup}"
+                - !GetAtt InitializeConcurrencyTableLambdaLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # InitializeConcurrencyTableLambda has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  InitializeConcurrencyTableLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   InitializeConcurrencyTableCustomResource:
     Type: AWS::CloudFormation::CustomResource
@@ -13055,6 +13135,8 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref AWS::StackName
+      LoggingConfig:
+        LogGroup: !Ref DashboardMergerFunctionLogGroup
       Policies:
         - Version: "2012-10-17"
           Statement:
@@ -13065,6 +13147,24 @@ Resources:
                 - cloudwatch:PutDashboard
                 - cloudwatch:DeleteDashboards
               Resource: "*"
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DashboardMergerFunctionLogGroup}"
+                - !GetAtt DashboardMergerFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # DashboardMergerFunction has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  DashboardMergerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   MergedDashboard:
     Type: Custom::DashboardMerger
@@ -16673,6 +16773,8 @@ Resources:
                 else:
                     cfnresponse.send(event, context, cfnresponse.FAILED, {},
                                      reason=f"Error configuring bucket notification: {str(e)}", physicalResourceId=physical_id(event))
+      LoggingConfig:
+        LogGroup: !Ref TestSetBucketNotificationFunctionLogGroup
       Policies:
         - Statement:
             - Effect: Allow
@@ -16680,6 +16782,24 @@ Resources:
                 - s3:PutBucketNotification
                 - s3:GetBucketNotification
               Resource: !GetAtt TestSetBucket.Arn
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestSetBucketNotificationFunctionLogGroup}"
+                - !GetAtt TestSetBucketNotificationFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # TestSetBucketNotificationFunction has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  TestSetBucketNotificationFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   TestSetBucketNotificationConfiguration:
     Type: Custom::S3BucketNotification
@@ -17647,6 +17767,10 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub "${WebUIBucket.Arn}/*"
+              # WebUIBucket is encrypted with the deployment's key (#2626).
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   UICodeBuildServiceRole:
     Type: AWS::IAM::Role
@@ -17696,6 +17820,15 @@ Resources:
                   - s3:DeleteObject
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
+              # WebUIBucket is encrypted with the deployment's key (#2626).
+              # GenerateDataKey for each upload; Decrypt because the CLI's
+              # multipart upload of a large asset needs it.
+              - Effect: Allow
+                Action:
+                  - kms:Encrypt
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
               - !If
                 - UseCloudFrontHosting
                 - Effect: Allow
@@ -18065,6 +18198,11 @@ Resources:
     Properties:
       ServiceToken: !GetAtt StartUICodeBuild.Arn
       BuildProjectName: !Ref UICodeBuildProject
+      # Orders the build after the supplied key's CloudFront grant check, so a
+      # refused key fails the stack operation before any UI object is written
+      # with it. A DependsOn cannot name a resource whose Condition is false.
+      # The handler does not read this property.
+      KmsKeyCloudFrontGrantCheck: !If [UseSuppliedKmsKey, !Ref CustomerManagedKmsKeyCloudFrontGrantCheck, ""]
       SettingsParameter: !Ref SettingsParameter
       # Force codebuild to rerun when source code changes (filename will change), and to correctly roll back to
       # previous version if build fails.

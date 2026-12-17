@@ -364,3 +364,232 @@ def test_only_a_missing_stack_reads_as_terraform(code, message):
     )
     assert sent["status"] == mod.FAILED
     assert "Could not read this stack's status" in sent["reason"]
+
+
+# ---------------------------------------------------------------------------
+# Custom::CustomerManagedKmsKeyCloudFrontGrantCheck (#2626): a supplied key must
+# let the Web UI's CloudFront distribution decrypt, or the UI answers 403.
+# ---------------------------------------------------------------------------
+DIST = f"arn:aws:cloudfront::{ACCOUNT}:distribution/E1ABCDEFGHIJKL"
+ROOT = {
+    "Sid": "Enable IAM User Permissions",
+    "Effect": "Allow",
+    "Principal": {"AWS": f"arn:aws:iam::{ACCOUNT}:root"},
+    "Action": "kms:*",
+    "Resource": "*",
+}
+
+
+def _cf(condition=None, **overrides):
+    s = {
+        "Sid": "cf",
+        "Effect": "Allow",
+        "Principal": {"Service": "cloudfront.amazonaws.com"},
+        "Action": "kms:Decrypt",
+        "Resource": "*",
+    }
+    if condition is not None:
+        s["Condition"] = condition
+    s.update(overrides)
+    return s
+
+
+def _verdict(*statements):
+    return mod.cloudfront_grant_verdict(
+        {"Version": "2012-10-17", "Statement": list(statements)}, KEY, DIST
+    )
+
+
+class TestCloudFrontGrantVerdict:
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            _cf({"StringEquals": {"AWS:SourceArn": DIST}}),
+            _cf({"ArnEquals": {"aws:sourcearn": [DIST, "arn:x"]}}),
+            _cf(
+                {
+                    "ArnLike": {
+                        "AWS:SourceArn": f"arn:aws:cloudfront::{ACCOUNT}:distribution/*"
+                    }
+                }
+            ),
+            _cf({"StringEquals": {"AWS:SourceAccount": ACCOUNT}}),
+            _cf({"StringEqualsIfExists": {"AWS:SourceArn": DIST}}),
+            _cf(None),
+            _cf(None, Action=["kms:Decrypt*", "kms:GenerateDataKey*"]),
+            _cf(None, Action="kms:*", Resource=KEY),
+            _cf(
+                None,
+                Principal={"Service": ["s3.amazonaws.com", "cloudfront.amazonaws.com"]},
+            ),
+            _cf({"StringEquals": {"AWS:SourceAccount": ACCOUNT}}, Principal="*"),
+        ],
+        ids=[
+            "exact",
+            "arn-equals-list",
+            "account-wildcard",
+            "source-account",
+            "if-exists",
+            "unconditional",
+            "action-wildcard",
+            "key-resource",
+            "service-list",
+            "star-principal",
+        ],
+    )
+    def test_a_grant_passes(self, statement):
+        status, reason = _verdict(ROOT, statement)
+        assert status == mod.SUCCESS and "grants CloudFront" in reason
+
+    @pytest.mark.parametrize(
+        "statements",
+        [
+            [ROOT],
+            [ROOT, _cf({"StringEquals": {"AWS:SourceArn": DIST + "X"}})],
+            [ROOT, _cf({"StringEquals": {"AWS:SourceAccount": "999988887777"}})],
+            [ROOT, _cf(None, Action="kms:Encrypt")],
+            [ROOT, _cf(None, Effect="Deny", Sid="deny")],
+            [ROOT, _cf(None, Resource=OTHER_KEY)],
+            [ROOT, _cf(None, Principal={"Service": "logs.amazonaws.com"})],
+            [ROOT, _cf(None, NotAction="kms:Decrypt")],
+        ],
+        ids=[
+            "root-only",
+            "other-distribution",
+            "other-account",
+            "wrong-action",
+            "deny-only",
+            "other-key",
+            "other-service",
+            "not-action-decrypt",
+        ],
+    )
+    def test_no_grant_is_refused_with_the_statement_to_add(self, statements):
+        status, reason = _verdict(*statements)
+        assert status == mod.FAILED
+        assert DIST in reason and "kms:Decrypt" in reason
+
+    def test_the_statement_to_add_is_one_this_check_accepts(self):
+        """The refusal tells the operator what to add; adding it must pass."""
+        added = mod.cloudfront_statement(DIST)
+        assert added["Principal"] == {"Service": "cloudfront.amazonaws.com"}
+        assert _verdict(ROOT, added)[0] == mod.SUCCESS
+
+    def test_an_unconditional_deny_wins_over_a_grant(self):
+        deny = _cf(None, Effect="Deny", Sid="no-cloudfront")
+        status, reason = _verdict(ROOT, _cf(None), deny)
+        assert status == mod.FAILED and "no-cloudfront" in reason
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            _cf({"Bool": {"aws:SecureTransport": "true"}}),
+            _cf({"StringEquals": {"kms:ViaService": "s3.us-east-1.amazonaws.com"}}),
+            _cf({"ForAnyValue:StringEquals": {"AWS:SourceArn": [DIST]}}),
+            _cf(None, NotPrincipal={"AWS": "arn:aws:iam::1:root"}, Principal=None),
+        ],
+        ids=["bool", "unmodelled-key", "set-operator", "not-principal"],
+    )
+    def test_an_unmodelled_statement_passes_with_a_note(self, statement):
+        """Refusing a key that does work would block a valid deployment."""
+        status, reason = _verdict(ROOT, statement)
+        assert status == mod.SUCCESS and "Could not confirm" in reason
+
+    def test_a_conditional_deny_is_not_read_as_a_refusal(self):
+        deny = _cf({"Bool": {"aws:SecureTransport": "false"}}, Effect="Deny")
+        assert _verdict(ROOT, _cf(None), deny)[0] == mod.SUCCESS
+
+    def test_china_partition_statement(self):
+        dist = "arn:aws-cn:cloudfront::111122223333:distribution/E1"
+        assert mod.cloudfront_statement(dist)["Principal"] == {
+            "Service": "cloudfront.amazonaws.com.cn"
+        }
+
+
+def _grant_event(request, dist=DIST):
+    return {
+        "RequestType": request,
+        "StackId": STACK_ID,
+        "ResourceProperties": {
+            "Check": mod.CLOUDFRONT_GRANT_CHECK,
+            "KeyArn": KEY,
+            "DistributionArn": dist,
+            "StackName": "idp",
+        },
+    }
+
+
+class TestDecideCloudFrontGrant:
+    def _policy(self, *statements):
+        return lambda arn: {"Statement": list(statements)}
+
+    def test_create_refuses_a_missing_grant(self):
+        status, _ = mod.decide_cloudfront_grant(
+            _grant_event("Create"), lambda s: "CREATE_IN_PROGRESS", self._policy(ROOT)
+        )
+        assert status == mod.FAILED
+
+    def test_update_checks_again(self):
+        status, _ = mod.decide_cloudfront_grant(
+            _grant_event("Update"), lambda s: "UPDATE_IN_PROGRESS", self._policy(ROOT)
+        )
+        assert status == mod.FAILED
+
+    def test_a_rollback_is_never_failed(self):
+        def boom(arn):
+            raise AssertionError("must not be read")
+
+        status, _ = mod.decide_cloudfront_grant(
+            _grant_event("Update"), lambda s: "UPDATE_ROLLBACK_IN_PROGRESS", boom
+        )
+        assert status == mod.SUCCESS
+
+    def test_delete_reads_nothing(self):
+        def boom(*_):
+            raise AssertionError("must not be read")
+
+        assert mod.decide_cloudfront_grant(_grant_event("Delete"), boom, boom)[0] == (
+            mod.SUCCESS
+        )
+
+    def test_an_unreadable_policy_passes_with_a_note(self):
+        def denied(arn):
+            raise ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "x"}},
+                "GetKeyPolicy",
+            )
+
+        status, reason = mod.decide_cloudfront_grant(
+            _grant_event("Create"), lambda s: "CREATE_IN_PROGRESS", denied
+        )
+        assert status == mod.SUCCESS and "AccessDeniedException" in reason
+
+
+def test_handler_reads_the_key_policy_through_the_kms_service_model():
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [ROOT]})
+    sent = _run_handler(
+        _grant_event("Create"),
+        [],
+        [
+            (
+                "get_key_policy",
+                {"Policy": policy},
+                {"KeyId": KEY, "PolicyName": "default"},
+            )
+        ],
+    )
+    assert sent["status"] == mod.FAILED
+    assert DIST in sent["reason"]
+    assert sent["physical"] == "idp-kms-key-cloudfront-grant-check"
+
+
+def test_api_gateway_hosting_has_nothing_to_check():
+    """WebUIHosting=APIGateway: DistributionArn is empty and no call is made."""
+
+    def boom(*_):
+        raise AssertionError("must not be read")
+
+    status, reason = mod.decide_cloudfront_grant(
+        _grant_event("Create", dist=""), boom, boom
+    )
+    assert status == mod.SUCCESS and "not served through CloudFront" in reason
