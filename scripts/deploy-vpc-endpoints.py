@@ -32,8 +32,8 @@ import time
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
 
-# The 16 Interface endpoint services for an IDP private deployment
-# (ApiGatewayVisibility=PRIVATE) — 14 required by the application plus
+# The 17 Interface endpoint services for an IDP private deployment
+# (ApiGatewayVisibility=PRIVATE) — 15 required by the application plus
 # ssmmessages/ec2messages, which are only needed for an SSM Session Manager
 # bastion. Maps CFN parameter name → AWS service suffix.
 #

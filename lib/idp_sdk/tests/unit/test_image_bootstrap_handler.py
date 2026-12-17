@@ -1205,6 +1205,78 @@ class TestRoundOneFixes:
         assert world.response["Status"] == "FAILED" and sleeps == []
 
 
+class TestRoundTwoFixes:
+    def _updates(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        v3 = world.layouts.publish("3", {"a": [layer(3)]})
+        world.run(event("Create", copy_props(v1)))
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+        return v1, v2, v3
+
+    def test_a_newer_update_with_the_same_status_is_told_apart(self, world):
+        """Both read UPDATE_IN_PROGRESS; the update's start time differs."""
+        v1, v2, v3 = self._updates(world)
+        times = iter(["2026-12-17T10:00:00", "2026-12-17T10:20:00"])
+        world.cfn.describe_stacks = lambda StackName: {
+            "Stacks": [
+                {"StackStatus": "UPDATE_IN_PROGRESS", "LastUpdatedTime": next(times)}
+            ]
+        }
+
+        world.run(event("Update", copy_props(v3), old=copy_props(v2), physical="p"))
+
+        assert "nothing deleted" in world.response["Reason"]
+        assert set(v1["digests"].values()) <= repo_digests(world)
+
+    def test_an_unreadable_status_before_the_collection_deletes_nothing(self, world):
+        v1, v2, v3 = self._updates(world)
+        answers = iter([{"Stacks": [{"StackStatus": "UPDATE_IN_PROGRESS"}]}])
+
+        def describe(StackName):
+            try:
+                return next(answers)
+            except StopIteration:
+                raise client_error(
+                    "DescribeStacks", "Throttling", "slow down"
+                ) from None
+
+        world.cfn.describe_stacks = describe
+
+        world.run(event("Update", copy_props(v3), old=copy_props(v2), physical="p"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert "unreadable before the collection" in world.response["Reason"]
+        assert set(v1["digests"].values()) <= repo_digests(world)
+
+    def test_access_denied_after_a_repository_change_is_retried(
+        self, world, monkeypatch
+    ):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        check = world.ecr.batch_check_layer_availability
+        denials = [1]
+
+        def denied_once(**kw):
+            if denials[0]:
+                denials[0] -= 1
+                raise client_error(
+                    "BatchCheckLayerAvailability", "AccessDeniedException", "no"
+                )
+            return check(**kw)
+
+        world.ecr.batch_check_layer_availability = denied_once
+        monkeypatch.setattr(
+            h.time, "sleep", lambda s: world.clock.__setitem__(0, world.clock[0] + s)
+        )
+        old = copy_props(v1, Mode="verify", RepositoryUri=EXTERNAL)
+
+        world.run(event("Update", copy_props(v1), old=old, physical="p"))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+
+
 class TestResponse:
     def test_the_response_carries_the_request_identity_and_the_log_stream(self, world):
         world.run(event("Create", copy_props()))

@@ -213,6 +213,17 @@ class Stack:
         self.region = region_of(event)
         self._read = False
         self._status: Optional[str] = None
+        self._updated = ""
+        self.unreadable = False
+
+    def operation(self) -> str:
+        """The stack operation in progress, as ``<status>@<last updated time>``.
+
+        Two forward updates both read ``UPDATE_IN_PROGRESS``; the time an update
+        started is what tells them apart.
+        """
+        status = self.status(required=False)
+        return f"{status}@{self._updated}" if status else ""
 
     def refresh(self) -> Optional[str]:
         """The status read again, best effort."""
@@ -233,6 +244,10 @@ class Stack:
             )
             stacks = response.get("Stacks") or []
             self._status = stacks[0].get("StackStatus") if stacks else None
+            self._updated = (
+                str(stacks[0].get("LastUpdatedTime") or "") if stacks else ""
+            )
+            self.unreadable = False
         except ClientError as error:
             message = str(error.response.get("Error", {}).get("Message", error))
             if "does not exist" in message:
@@ -244,6 +259,7 @@ class Stack:
             else:
                 LOG.warning("cannot read the stack status: %s", message)
                 self._status = None
+                self.unreadable = True
         except BotoCoreError as error:
             if required:
                 raise BootstrapError(
@@ -253,6 +269,7 @@ class Stack:
                 ) from None
             LOG.warning("cannot reach the CloudFormation API: %s", error)
             self._status = None
+            self.unreadable = True
         self._read = True
         return self._status
 
@@ -530,15 +547,17 @@ def copy(event: Dict[str, Any], context: Any, stack: Stack) -> Optional[Result]:
         return None
     digests = {r["digest"] for r in records}
     collected = "no previous generation"
-    began = (event.get(CONTINUATION_KEY) or {}).get("stackStatus") or stack.status(
-        required=False
-    )
+    state = event.get(CONTINUATION_KEY) or {}
+    began = state.get("stackOperation") or stack.operation()
     if event["RequestType"] == "Update":
-        now_status = stack.refresh()
-        if began and now_status and now_status != began:
+        stack.refresh()
+        now_operation = stack.operation()
+        if stack.unreadable:
+            collected = "stack status unreadable before the collection, nothing deleted"
+        elif began and now_operation and now_operation != began:
             # A newer operation owns the repository now; its generations are not
             # the ones this request knows about.
-            collected = f"stack moved from {began} to {now_status}, nothing deleted"
+            collected = f"stack moved from {began} to {now_operation}, nothing deleted"
         else:
             collected = collect_garbage(
                 copier, digests, event.get("OldResourceProperties"), stack.region
@@ -587,6 +606,7 @@ def start_continuation(event: Dict[str, Any], context: Any, stack: Stack) -> Non
     state["invocation"] = int(state.get("invocation", 1)) + 1
     state.setdefault("startedAt", chain_start(event))
     state.setdefault("stackStatus", stack.status(required=False))
+    state.setdefault("stackOperation", stack.operation())
     left = (
         chain_start(event) + chain_limit(event.get("ResourceProperties") or {}) - now()
     )
@@ -633,6 +653,12 @@ def check_continuation(event: Dict[str, Any], stack: Stack) -> None:
         raise BootstrapError(
             f"the stack moved from {began} to {status} while the copy was running; "
             "stopping"
+        )
+    operation = state.get("stackOperation")
+    if operation and stack.operation() and stack.operation() != operation:
+        raise BootstrapError(
+            f"a newer stack operation ({stack.operation()}) started while the copy "
+            "was running; stopping"
         )
 
 
@@ -693,7 +719,14 @@ def copy_or_verify(
             return copy(event, context, stack)
         except AccessDeniedError as error:
             waited = now() - started
-            if event.get("RequestType") != "Create" or waited >= IAM_RETRY_SECONDS:
+            # A Create, or an Update that changed the repository (and so the grant
+            # attached in the same update), may meet a grant still propagating.
+            props = event.get("ResourceProperties") or {}
+            old = event.get("OldResourceProperties") or {}
+            fresh_grant = event.get("RequestType") == "Create" or (
+                props.get("RepositoryUri") != old.get("RepositoryUri")
+            )
+            if not fresh_grant or waited >= IAM_RETRY_SECONDS:
                 raise
             LOG.warning("access denied after %d s, retrying: %s", waited, error)
             time.sleep(IAM_RETRY_INTERVAL)

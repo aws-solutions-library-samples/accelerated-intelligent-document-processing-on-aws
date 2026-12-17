@@ -61,6 +61,7 @@ Parameters:
   #   sqs, states, kms, logs,
   #   bedrock-runtime, ssm (Lambda→SSM Parameter Store calls),
   #   secretsmanager, lambda, events, athena,
+  #   cloudformation (the image bootstrap's preflight: stack status, ListImports),
   #   textract (OCR pattern — ocr/service.py calls Textract API),
   #   sts (BDA pattern — bda/bda_service.py and bda/blueprint_optimizer.py call STS for AssumeRole),
   #   monitoring (CloudWatch — workflow_tracker publishes metrics, dashboard_merger manages dashboards)
