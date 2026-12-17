@@ -17112,6 +17112,12 @@ Resources:
                   s3:prefix: config_revisions/*
         - S3ReadPolicy:
             BucketName: !Ref DiscoveryBucket
+        # A LambdaHook discovery model reads the sample document from S3: the
+        # Bedrock client stages it under temp/lambdahook/ (#2606).
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${DiscoveryBucket}/temp/lambdahook/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref DiscoveryTrackingTable
         - DynamoDBCrudPolicy:
@@ -17154,6 +17160,23 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - Effect: Allow
               Action:
                 - aws-marketplace:Subscribe

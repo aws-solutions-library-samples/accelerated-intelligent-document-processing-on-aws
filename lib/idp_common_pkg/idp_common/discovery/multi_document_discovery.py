@@ -200,6 +200,7 @@ class MultiDocumentDiscovery:
             max_workers=self.max_concurrent_clusters,
             system_prompt=self.config.get("system_prompt"),
             region=self.region,
+            model_lambda_hook_arn=self.config.get("model_lambda_hook_arn"),
         )
 
     # ---- Step 1: List Documents ----

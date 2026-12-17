@@ -201,7 +201,15 @@ class TestClassesDiscovery:
             assert service.region == "us-west-2"
 
             # Verify BedrockClient was initialized with correct region
-            mock_bedrock_client.assert_called_once_with(region="us-west-2")
+            # and with where a LambdaHook call stages the sample document
+            from idp_common.discovery.lambda_hook import (
+                discovery_lambda_hook_staging_bucket,
+            )
+
+            mock_bedrock_client.assert_called_once_with(
+                region="us-west-2",
+                lambda_hook_staging_bucket=discovery_lambda_hook_staging_bucket(),
+            )
 
     def test_init_target_version_missing_falls_back_to_active(self, mock_config):
         """A not-yet-created target version (e.g. a fresh 'quickstart') must not

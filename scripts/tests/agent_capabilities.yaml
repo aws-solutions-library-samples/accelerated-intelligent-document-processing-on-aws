@@ -354,10 +354,18 @@ roles:
       - {kind: read, bucket: DiscoveryBucket, key: /*,
          uses: "reads the uploaded document and its ground-truth file
            (classes_discovery.py, discovery_classes_with_document and _load_ground_truth)"}
+      - {kind: write, bucket: DiscoveryBucket, key: /temp/lambdahook/*,
+         uses: "stages the sample document for a LambdaHook model to read
+           (bedrock/client.py, _convert_documents_to_s3_refs; #2606)"}
       - {kind: write, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
       - {kind: delete, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
+    invoke:
+      - {resource: "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*",
+         uses: "LambdaHook inference for discovery.without_ground_truth, with_ground_truth and rules (#2606), whose function names must start with
+           GENAIIDP- (bedrock/client.py, _invoke_lambda_hook). The ARN is chosen by
+           configuration, not by a tool."}
   # The Discovery page's resolver: it presigns the browser's uploads into the
   # discovery bucket, runs auto_detect_sections over an uploaded document, and saves
   # profiles.
@@ -375,6 +383,11 @@ roles:
          uses: configuration profile saves cut a revision (#1778)}
       - {kind: delete, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
+    invoke:
+      - {resource: "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*",
+         uses: "LambdaHook inference for discovery.auto_split (#2606), whose function names must start with
+           GENAIIDP- (bedrock/client.py, _invoke_lambda_hook). The ARN is chosen by
+           configuration, not by a tool."}
   # The MCP handler's batch tools upload and read documents through idp_sdk; its S3
   # scope is the batch tools' and is declared as granted. It deletes nothing: the
   # reprocess tool invokes the reprocess resolver, which clears and queues a

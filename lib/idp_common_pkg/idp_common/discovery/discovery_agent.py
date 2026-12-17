@@ -373,6 +373,7 @@ class DiscoveryAgent:
         max_workers: int = 3,
         system_prompt: Optional[str] = None,
         region: Optional[str] = None,
+        model_lambda_hook_arn: Optional[str] = None,
     ):
         """
         Initialize the discovery agent.
@@ -386,11 +387,15 @@ class DiscoveryAgent:
             max_workers: Maximum parallel cluster analysis workers
             system_prompt: Optional custom system prompt (overrides template)
             region: AWS region for Strands BedrockModel
+            model_lambda_hook_arn: Lambda function the reflection call is sent
+                to when ``analysis_model_id`` is ``LambdaHook``. The per-cluster
+                Strands agent does not take a hook.
         """
         self.bedrock_client = bedrock_client
         self.max_sample_size = max_sample_size
         self.max_workers = max_workers
         self.custom_system_prompt = system_prompt
+        self.model_lambda_hook_arn = model_lambda_hook_arn or None
         self.region = region or (bedrock_client.region if bedrock_client else None)
         self.analysis_model_id = analysis_model_id or default_analysis_model_id(
             self.region
@@ -762,6 +767,7 @@ class DiscoveryAgent:
             # (model_config_limits.yaml); Bedrock's default-when-omitted truncates.
             max_tokens=None,
             context="discovery/reflection",
+            model_lambda_hook_arn=self.model_lambda_hook_arn,
         )
 
         return clean_report(self.bedrock_client.extract_text_from_response(response))

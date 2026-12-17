@@ -256,6 +256,7 @@ class LLMComparator(BaseComparator):
         system_prompt: Optional[str] = None,
         task_prompt: Optional[str] = None,
         threshold: Optional[float] = None,
+        model_lambda_hook_arn: Optional[str] = None,
         document_class: Optional[str] = None,
         attribute_name: Optional[str] = None,
         attribute_description: Optional[str] = None,
@@ -287,6 +288,10 @@ class LLMComparator(BaseComparator):
             system_prompt: Custom system prompt for LLM
             task_prompt: Custom task prompt template for LLM
             threshold: Minimum score to consider a match (0.0-1.0)
+            model_lambda_hook_arn: Lambda function the judge call is sent to
+                when ``model`` is ``LambdaHook``
+                (``evaluation.llm_method.model_lambda_hook_arn``). Ignored for any
+                other model, and left out of the request when empty.
             document_class: Document class name, for the prompt's
                 ``{DOCUMENT_CLASS}`` placeholder.
             attribute_name: Field name, for ``{ATTRIBUTE_NAME}``.
@@ -330,6 +335,8 @@ class LLMComparator(BaseComparator):
             self.llm_config["system_prompt"] = str(system_prompt)
         if task_prompt is not None:
             self.llm_config["task_prompt"] = str(task_prompt)
+        if model_lambda_hook_arn:
+            self.llm_config["model_lambda_hook_arn"] = str(model_lambda_hook_arn)
 
         self.threshold = to_float(threshold, 0.8)
 
@@ -498,6 +505,7 @@ def create_llm_comparator_from_config(config: dict) -> LLMComparator:
         system_prompt=config.get("system_prompt"),
         task_prompt=config.get("task_prompt"),
         threshold=config.get("threshold", 0.8),
+        model_lambda_hook_arn=config.get("model_lambda_hook_arn"),
     )
 
 
@@ -682,7 +690,14 @@ def compare_llm(
         # Log system prompt for debugging
         logger.debug(f"Calling Bedrock model: {model}")
 
-        # Call Bedrock model
+        # The hook ARN is passed only when one is configured, so a judge with no
+        # hook sends exactly the request it always did. The client uses it only
+        # when ``model`` is ``LambdaHook``.
+        hook_kwargs: Dict[str, Any] = {}
+        if config.get("model_lambda_hook_arn"):
+            hook_kwargs["model_lambda_hook_arn"] = config["model_lambda_hook_arn"]
+
+        # Call Bedrock model (or the configured LambdaHook)
         response = bedrock_invoker(
             model_id=model,
             system_prompt=system_prompt,
@@ -693,6 +708,7 @@ def compare_llm(
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
             context=EVALUATION_METERING_CONTEXT,
+            **hook_kwargs,
         )
         # Recorded before the response is parsed: the call is billed whether or
         # not its answer turns out to be usable.
