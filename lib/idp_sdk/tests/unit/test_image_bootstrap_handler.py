@@ -1250,6 +1250,50 @@ class TestRoundTwoFixes:
         assert "unreadable before the collection" in world.response["Reason"]
         assert set(v1["digests"].values()) <= repo_digests(world)
 
+    def test_a_stale_continuation_stops_before_uploading(self, world):
+        """A continuation from an earlier update meets a newer one with the same status."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        world.cfn.describe_stacks = lambda StackName: {
+            "Stacks": [
+                {
+                    "StackStatus": "UPDATE_IN_PROGRESS",
+                    "LastUpdatedTime": "2026-12-17T10:20:00",
+                }
+            ]
+        }
+        payload = event("Update", copy_props(v1), old=copy_props(v1), physical="p")
+        payload[h.CONTINUATION_KEY] = {
+            "invocation": 2,
+            "startedAt": world.clock[0],
+            "stackStatus": "UPDATE_IN_PROGRESS",
+            "stackOperation": "UPDATE_IN_PROGRESS@2026-12-17T10:00:00",
+        }
+
+        world.run(payload)
+
+        assert world.response["Status"] == "FAILED"
+        assert "a newer stack operation" in world.response["Reason"]
+        assert world.ecr.calls == []
+
+    def test_an_unreadable_status_at_the_start_deletes_nothing(self, world):
+        v1, v2, v3 = self._updates(world)
+        answers = iter([None, {"Stacks": [{"StackStatus": "UPDATE_IN_PROGRESS"}]}])
+
+        def describe(StackName):
+            answer = next(answers)
+            if answer is None:
+                raise client_error("DescribeStacks", "Throttling", "slow down")
+            return answer
+
+        world.cfn.describe_stacks = describe
+
+        world.run(event("Update", copy_props(v3), old=copy_props(v2), physical="p"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert "nothing deleted" in world.response["Reason"]
+        assert set(v1["digests"].values()) <= repo_digests(world)
+
     def test_access_denied_after_a_repository_change_is_retried(
         self, world, monkeypatch
     ):

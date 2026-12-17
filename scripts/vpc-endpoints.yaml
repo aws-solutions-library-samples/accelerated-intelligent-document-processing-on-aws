@@ -54,7 +54,7 @@ Parameters:
   # ──────────────────────────────────────────────────────────
   # Per-endpoint creation flags
   #
-  # REQUIRED by the IDP application (14 endpoints):
+  # REQUIRED by the IDP application:
   #   execute-api (the private API Gateway REST API the Web UI calls — and, when
   #     WebUIHosting=APIGateway, the UI itself; this is what a private deployment
   #     is unreachable without),

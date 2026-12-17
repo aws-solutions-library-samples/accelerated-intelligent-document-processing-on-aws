@@ -130,7 +130,7 @@ echo "   Subnets: $SUBNET_IDS" >&2
 
 # ──────────────────────────────────────────────────────────
 # Interface endpoint services
-#   15 required by the IDP application:
+#   Required by the IDP application:
 #     execute-api (the private API Gateway REST API the Web UI calls — and the
 #       UI itself when WebUIHosting=APIGateway; a PRIVATE deployment is
 #       unreachable without it),

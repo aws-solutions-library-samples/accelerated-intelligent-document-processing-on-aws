@@ -549,10 +549,11 @@ def copy(event: Dict[str, Any], context: Any, stack: Stack) -> Optional[Result]:
     collected = "no previous generation"
     state = event.get(CONTINUATION_KEY) or {}
     began = state.get("stackOperation") or stack.operation()
+    unreadable_at_start = not began and stack.unreadable
     if event["RequestType"] == "Update":
         stack.refresh()
         now_operation = stack.operation()
-        if stack.unreadable:
+        if stack.unreadable or unreadable_at_start:
             collected = "stack status unreadable before the collection, nothing deleted"
         elif began and now_operation and now_operation != began:
             # A newer operation owns the repository now; its generations are not
