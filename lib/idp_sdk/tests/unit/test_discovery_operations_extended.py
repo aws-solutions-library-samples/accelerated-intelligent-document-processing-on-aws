@@ -463,6 +463,8 @@ class TestRunWithStack:
             "input_prefix": "invoice.pdf",
             "region": aws_credentials,
             "version": None,
+            # This stack has no DiscoveryBucket, so there is nothing to stage in.
+            "lambda_hook_staging_bucket": None,
         }
 
     @mock_aws
