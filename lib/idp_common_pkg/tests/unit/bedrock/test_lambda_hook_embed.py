@@ -317,3 +317,22 @@ def test_a_reply_that_is_not_an_object_is_refused_once(reply, monkeypatch):
         )
     assert len(hook.payloads) == 1, "refused, not retried"
     assert not runtime.mock_calls
+
+
+@pytest.mark.parametrize("reply", [[[0.1, 0.2]], None, "oops"])
+def test_a_version_1_reply_that_is_not_an_object_costs_one_invocation(
+    reply, monkeypatch
+):
+    """The ladder returns a non-object reply for its caller to check rather than
+    crashing on it and retrying, on the version 1 Converse path too."""
+    client, hook, runtime, _ = _client(reply, monkeypatch)
+    result = client.invoke_model(
+        model_id="LambdaHook",
+        system_prompt="s",
+        content=[{"text": "x"}],
+        model_lambda_hook_arn=HOOK,
+        context="Extraction",
+    )
+    assert result["response"] == reply
+    assert len(hook.payloads) == 1
+    assert not runtime.mock_calls
