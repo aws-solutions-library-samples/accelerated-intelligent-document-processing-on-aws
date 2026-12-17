@@ -1024,7 +1024,7 @@
     "sourceHash": "f0f11bbb4834dfcd"
   },
   "capacityPlanning.blueprintMode.notSupported": {
-    "message": "<strong>⚠️ Le mode Plans n’est pas pris en charge.</strong> Ce profil de configuration traite les documents avec {service} (<code>use_aws_blueprints : true</code>). La planification de la capacité dimensionne uniquement les étapes du mode Pipeline (OCR, classification, extraction, évaluation de la confiance, synthèse); ses exigences de quotas ne s’appliquent donc pas à ce profil, et Calculer les exigences de capacité est désactivé.",
+    "message": "<strong>⚠️ Le mode Plans n’est pas pris en charge.</strong> Ce profil de configuration traite les documents avec {service} (<code>use_aws_blueprints: true</code>). La planification de la capacité dimensionne uniquement les étapes du mode Pipeline (OCR, classification, extraction, évaluation de la confiance, synthèse); ses exigences de quotas ne s’appliquent donc pas à ce profil, et Calculer les exigences de capacité est désactivé.",
     "sourceHash": "76c487c6e6d2d0a5"
   },
   "capacityPlanning.escalationRate.description": {

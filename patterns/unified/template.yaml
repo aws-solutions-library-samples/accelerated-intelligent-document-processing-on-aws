@@ -361,6 +361,12 @@ Conditions:
   # Region or account where Textract Insights does not answer gets an empty
   # project ARN from the custom resource rather than a failed deployment.
   ShouldCreateTextractInsightsOCRProject: !Equals [!Ref "AWS::Partition", "aws"]
+  # The three lending-package mode-comparison profiles name commercial model ids,
+  # which managed profiles keep as written (the region model swap covers the EU and
+  # Canada, not GovCloud), and Textract Insights is not offered outside `aws`. So
+  # they are deployed in the commercial partition only, as the lending preset itself
+  # is replaced by lending-package-sample-govcloud there.
+  DeployLendingComparisonProfiles: !Equals [!Ref "AWS::Partition", "aws"]
 
 Resources:
 
@@ -5129,9 +5135,18 @@ Resources:
         - DeployTestSetExtractBenchPro
         - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/extractbenchpro/config.yaml"
         - !Ref AWS::NoValue
-      lending-package-pipeline: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-pipeline/config.yaml"
-      lending-package-bda: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-bda/config.yaml"
-      lending-package-textract-insights: !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-textract-insights/config.yaml"
+      lending-package-pipeline: !If
+        - DeployLendingComparisonProfiles
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-pipeline/config.yaml"
+        - !Ref AWS::NoValue
+      lending-package-bda: !If
+        - DeployLendingComparisonProfiles
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-bda/config.yaml"
+        - !Ref AWS::NoValue
+      lending-package-textract-insights: !If
+        - DeployLendingComparisonProfiles
+        - !Sub "s3://${ConfigurationBucket}/config_library/managed_config/lending-package-textract-insights/config.yaml"
+        - !Ref AWS::NoValue
 
 
   ##########################################################################
