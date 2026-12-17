@@ -203,6 +203,32 @@ analysis and `DocumentVisualTool` to that cluster's members and to
 `max_sample_size` distinct documents (viewing one again is free). A request outside
 either bound returns a tool error the agent can read, rather than an image.
 
+### Every request the multi-document agent sends is held to the request size
+
+A repeated view is free against `max_sample_size` but not against the request: the
+agent's conversation is never trimmed (`NullConversationManager`), so every
+`get_document_image` call adds an image that every later request re-sends.
+`DiscoveryAgent._create_agent` therefore installs
+`idp_common.utils.agent_request_size.install_agent_request_size_guard`, the guard
+agentic extraction uses, on the agent's Bedrock client: each request over
+`image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES` is sent as a re-encoded copy, and
+`agent.messages` keeps its own bytes (see
+[the extraction README](../extraction/README.md#every-agent-model-call-is-held-to-the-request-size--idp_commonutilsagent_request_size)
+for the ladder and its costs). A request the last rung cannot fit raises
+`RequestImagePayloadTooLarge` before it is sent; `analyze_cluster` finds it on the
+cause chain (Strands wraps it in `EventLoopException`) and records the cluster as
+failed with a message naming the image count, the bytes, the budget and the
+configured `max_sample_size` (which bounds distinct documents, not repeated views,
+and the message says so), rather than the refusal's own text, whose remedy names
+the extraction stage's image settings. `DocumentVisualTool` compresses each document
+once and returns the same bytes object on every view, so the guard's ladder, which
+encodes each distinct object once per rung, re-encodes a repeatedly viewed document
+once rather than once per view
+([#2601](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2601)).
+
+Tests: `tests/unit/discovery/test_discovery_request_size.py`, which runs the real
+agent with only `converse_stream` scripted.
+
 ### Rules discovery saves only into a named profile
 
 `RulesDiscovery` with a configuration manager (that is, without `config=`) requires

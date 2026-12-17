@@ -18,6 +18,7 @@ The Utils module provides common utility functions used across the IDP pipeline.
 | `extract_structured_data_from_text(text)` | Extract JSON or YAML structured data from LLM response text |
 | `sanitize_event_for_logging(event)` | Deep-copy an event with denylisted keys redacted and long content-field strings truncated, for safe `logger` output. ⚠️ **Has vendored copies — see below** |
 | `scrub_jwts_in_string(text)` | Replace anything JWT-shaped in free-form text with `***REDACTED***` (not applied by `sanitize_event_for_logging`) |
+| `agent_request_size.install_agent_request_size_guard(agent)` | Hold every request a Strands agent's Bedrock model sends under `image.BEDROCK_REQUEST_MAX_IMAGE_ENCODED_BYTES`, re-encoding an over-budget request's outgoing copy and refusing one it cannot fit with `RequestImagePayloadTooLarge`. Installed by agentic extraction and multi-document discovery; see the [extraction README](../extraction/README.md#every-agent-model-call-is-held-to-the-request-size--idp_commonutilsagent_request_size) |
 
 ## Usage
 

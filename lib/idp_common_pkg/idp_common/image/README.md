@@ -251,10 +251,12 @@ Two limits of this uniform clamp, stated plainly:
 
 Two residual gaps this does not close:
 
-- **Tool-result growth mid-loop.** A small agentic request starts at 5 attached
-  images; an agent that calls `view_image` 16 times in one conversation reaches 21
-  blocks, at which point the attached images are retroactively over the cap. The
-  doubling covers one extra copy per page, not an arbitrary number.
+- **Tool-result growth mid-loop is covered at the call, not here.** A small agentic
+  request starts at 5 attached images; an agent that calls `view_image` 16 times in
+  one conversation reaches 21 blocks, at which point the attached images are
+  retroactively over the cap. The doubling covers one extra copy per page, not an
+  arbitrary number, so `idp_common.utils.agent_request_size` applies
+  `fit_images_in_request` to every request the agent sends (#2601).
 - **Resumed agentic runs.** Sharding is skipped entirely when the run carries an
   `existing_data_model` or a `checkpoint_buffer`, so the whole section goes to one
   agent even with `max_concurrent_batches > 1`. The load-time estimate cannot see
@@ -319,12 +321,16 @@ request** attaches: the whole section in Simple mode, and in Advanced mode the s
 planner's bound from `_agentic_images_per_request`, **not** doubled the way the
 many-image cap doubles it. The many-image cap doubles because clamping to 2,000 px
 costs little; re-encoding every page of every long section costs quality on requests
-that never reach the limit, and no accuracy A/B has been run for it. The residual is
-the same as the many-image cap's tool-result growth above: an agent whose
+that never reach the limit, and no accuracy A/B has been run for it. An agent whose
 `view_image` calls add pages to a long conversation can take a request over the
-budget after it was sized, and that request reaches Bedrock and is reported as
-`ExtractionInputTooLarge`. A load-time pool that cannot be brought under budget is
-logged, not refused, because the images may not be attached at all.
+budget after it was sized, so `idp_common.utils.agent_request_size` applies
+`fit_request_image_payload` to every request the agent sends, just before it is
+sent, and refuses one it cannot fit with the same `RequestImagePayloadTooLarge`
+(#2601). Within one call `reduce_image_payload` re-encodes each distinct image
+object once per rung, however many times the request carries it, because a
+conversation carries one page's bytes once per view of it. A load-time pool that
+cannot be brought under budget is logged, not refused, because the images may not
+be attached at all.
 
 ### Rendering filled-in PDF forms (#240, #1780)
 

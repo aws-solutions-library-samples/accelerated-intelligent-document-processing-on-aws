@@ -804,13 +804,21 @@ def reduce_image_payload(
     quality, scale = ladder[0]
     for quality, scale in ladder:
         current = []
+        # One re-encode per distinct image object per rung: an agent conversation
+        # carries the same page's bytes once per view_image call (#2601), and
+        # re-encoding each copy multiplied the cost of every rung by the copies.
+        # Keyed by identity, which is safe because ``originals`` keeps every key
+        # alive for the whole loop.
+        reencoded: dict = {}
         for data in originals:
-            candidate = _reencode_for_payload(data, quality, scale)
-            current.append(
-                candidate
-                if candidate is not None and len(candidate) < len(data)
-                else data
-            )
+            if id(data) not in reencoded:
+                candidate = _reencode_for_payload(data, quality, scale)
+                reencoded[id(data)] = (
+                    candidate
+                    if candidate is not None and len(candidate) < len(data)
+                    else data
+                )
+            current.append(reencoded[id(data)])
         sizes = [base64_encoded_size(len(data)) for data in current]
         total = _payload_measure(sizes, images_per_request) + fixed_encoded_bytes
         if total <= max_encoded_bytes:

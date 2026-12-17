@@ -135,6 +135,12 @@ def _is_content_filter_block(error: BaseException) -> bool:
     return is_content_filter_block(error)
 
 
+def _image_payload_too_large(error: BaseException) -> bool:
+    from idp_common.utils.bedrock_utils import find_request_image_payload_too_large
+
+    return find_request_image_payload_too_large(error) is not None
+
+
 def degrade_section_to_no_confidence(
     document: Document,
     section_id: str,
@@ -225,6 +231,18 @@ def degrade_section_to_no_confidence(
             f"{blocker[0].upper()}{blocker[1:]} the confidence model's "
             "reply, and a retry would send the same section to the same filter. "
             f"Review the section's pages, or {fix}."
+        )
+    elif _image_payload_too_large(error):
+        # #2601: a limit on the request's BYTES, which Bedrock and the request-size
+        # guard apply whatever the token count, so the larger-window advice below
+        # would send the reader to a model that is refused the same way.
+        remedy = (
+            "A confidence request's page images were over the size Amazon Bedrock "
+            "accepts for one request even after they were re-encoded smaller, and "
+            "that limit is on bytes, not tokens, so a confidence model with a "
+            "larger context window does not help. Lower "
+            "extraction.confidence.image.target_width / target_height, or process "
+            "smaller sections."
         )
     else:
         remedy = (

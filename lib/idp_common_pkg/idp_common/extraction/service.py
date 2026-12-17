@@ -7478,9 +7478,19 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 # and must not be remembered as a schema rejection.
                 from idp_common.utils.bedrock_utils import (
                     is_content_filter_block,
+                    is_image_request_rejection,
+                    is_input_token_overflow,
                 )
 
                 if is_content_filter_block(exc):
+                    raise
+                # Nor is a request Bedrock refused as too long (in tokens or in
+                # bytes, which it words the same way) or over its images: removing
+                # the output format leaves the same pages and text, so the retry
+                # is refused identically, at the cost of a second request, and it
+                # would be remembered as a schema rejection that never happened
+                # (#2601). Raised as it is, so the section's handler explains it.
+                if is_input_token_overflow(exc) or is_image_request_rejection(exc):
                     raise
                 message = str(exc.response.get("Error", {}).get("Message", ""))[:500]
                 logger.warning(
