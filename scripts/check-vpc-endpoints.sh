@@ -306,7 +306,7 @@ EGRESS_RULES=$(aws ec2 describe-security-groups $AWS_FLAGS \
   --query 'SecurityGroups[0].IpPermissionsEgress' \
   --output json 2>/dev/null) || EGRESS_RULES=""
 
-# "true" when an outbound rule admits TCP 443 to 0.0.0.0/0 or ::/0, "false" when none
+# "true" when an outbound rule admits TCP 443 to 0.0.0.0/0, "false" when none
 # does, "unknown" when the rules could not be read.
 LAMBDA_HTTPS_OUT=$(printf '%s' "$EGRESS_RULES" | python3 -c '
 import json, sys
@@ -316,9 +316,9 @@ def https(rule):
         return True
     return proto in ("tcp", "6") and rule.get("FromPort", 0) <= 443 <= rule.get("ToPort", 65535)
 rules = json.load(sys.stdin)
+# IPv4 only: the endpoints have IPv4 addresses, which ::/0 does not reach.
 def anywhere(rule):
-    return any(x.get("CidrIp") == "0.0.0.0/0" for x in rule.get("IpRanges", [])) or any(
-        x.get("CidrIpv6") == "::/0" for x in rule.get("Ipv6Ranges", []))
+    return any(x.get("CidrIp") == "0.0.0.0/0" for x in rule.get("IpRanges", []))
 print("true" if any(https(r) and anywhere(r) for r in rules) else "false")
 ' 2>/dev/null) || LAMBDA_HTTPS_OUT="unknown"
 
@@ -372,6 +372,7 @@ if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" && "$EGRESS_RULE" !=
   echo "      To give the group back its own outbound rules, add them, for example" >&2
   echo "        aws ec2 authorize-security-group-egress --group-id $LAMBDA_SG --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2
   echo "          --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'" >&2
+  echo "      (and 'IpProtocol=-1,Ipv6Ranges=[{CidrIpv6=::/0}]' if it had an IPv6 rule)," >&2
   echo "      then switch the stack to none (its other parameters keep their values):" >&2
   echo "        aws cloudformation deploy --stack-name $ENDPOINTS_STACK_NAME \\" >&2
   echo "          --template-file scripts/vpc-endpoints.yaml --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2

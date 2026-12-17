@@ -216,7 +216,7 @@ def endpoint_exists(ec2_client, vpc_id, region, service_suffix):
 
 
 def allows_https_out(ec2_client, group_id):
-    """Whether the group has an outbound rule admitting TCP 443 to 0.0.0.0/0 or ::/0.
+    """Whether the group has an outbound rule admitting TCP 443 to 0.0.0.0/0.
 
     Returns None when the rules cannot be read.
     """
@@ -231,9 +231,9 @@ def allows_https_out(ec2_client, group_id):
             proto in ("tcp", "6")
             and rule.get("FromPort", 0) <= 443 <= rule.get("ToPort", 65535)
         )
-        anywhere = any(
-            r.get("CidrIp") == "0.0.0.0/0" for r in rule.get("IpRanges", [])
-        ) or any(r.get("CidrIpv6") == "::/0" for r in rule.get("Ipv6Ranges", []))
+        # IPv4 only: the template's endpoints have IPv4 addresses, which a rule
+        # to ::/0 does not reach.
+        anywhere = any(r.get("CidrIp") == "0.0.0.0/0" for r in rule.get("IpRanges", []))
         if covers and anywhere:
             return True
     return False
@@ -316,6 +316,7 @@ def report_egress_rule(
         print(f"        aws ec2 authorize-security-group-egress --group-id {lambda_sg} "
               f"--region {region}{profile} \\")
         print("          --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'")
+        print("      (and 'IpProtocol=-1,Ipv6Ranges=[{CidrIpv6=::/0}]' if it had an IPv6 rule),")
         print("      then switch the stack to none (its other parameters keep their values):")
         print(deploy_cmd + "none")
     return egress_rule

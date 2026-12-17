@@ -503,8 +503,8 @@ Resources:
   # Egress rule on the Lambda SG allowing it to reach these VPC endpoints, only
   # when LambdaSecurityGroupEgressRule=https-to-endpoints. It is needed only when
   # the group has no outbound HTTPS rule of its own. Creating it is not additive:
-  # CloudFormation revokes the group's default allow-all outbound rules (IPv4 and
-  # IPv6) when it adds this rule, and deleting it leaves the group with whatever
+  # CloudFormation revokes the group's default allow-all outbound rules when it
+  # adds this rule (measured for IPv4; the IPv6 revoke is issued too), and deleting it leaves the group with whatever
   # else it has, which after that revoke can be nothing. The logical id and the
   # properties are unchanged, so a stack created before the parameter existed
   # keeps its rule untouched when updated with https-to-endpoints.

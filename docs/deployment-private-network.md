@@ -350,13 +350,16 @@ print which they chose and why, and both take `--lambda-egress-rule
 none|https-to-endpoints` to set it yourself:
 
 - **A new endpoints stack** gets `none` when the group already allows outbound HTTPS
-  to `0.0.0.0/0` or `::/0`, which the stack-created group and a group with the default rule both
+  to `0.0.0.0/0`, which the stack-created group and a group with the default rule both
   do, and `https-to-endpoints` when it does not (such a group has no default allow-all
-  rule for CloudFormation to revoke). When the group's rules cannot be read, it gets
+  rule for CloudFormation to revoke). The check is IPv4 only, because the endpoints have
+  IPv4 addresses, and it does not recognise narrower rules such as HTTPS to the VPC
+  CIDR, so a group that reaches the endpoints that way also gets the rule, which is
+  harmless there; pass `--lambda-egress-rule none` to leave it out. When the group's rules cannot be read, it gets
   `none`.
 - **An endpoints stack that already stores a value** keeps it.
 - **An endpoints stack created before the parameter existed** already owns the rule.
-  It gets `none` when the group also has an outbound HTTPS rule to `0.0.0.0/0` or `::/0` of its
+  It gets `none` when the group also has an outbound HTTPS rule to `0.0.0.0/0` of its
   own, so removing the stack's rule changes nothing the functions use, and
   `https-to-endpoints` otherwise, which keeps the rule exactly as it is: the resource
   keeps its logical id and properties, so the update leaves it in place.
