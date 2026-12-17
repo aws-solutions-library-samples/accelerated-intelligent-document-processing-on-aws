@@ -29,7 +29,7 @@ const messages = defineMessages<{
 }>({
   header: {
     id: 'configuration.workflow.header',
-    defaultMessage: 'What happens to a document in this profile',
+    defaultMessage: 'Document Flow when Processing',
     description: 'Heading of the Workflow tab of a configuration profile, above a diagram of the processing steps.',
   },
   description: {

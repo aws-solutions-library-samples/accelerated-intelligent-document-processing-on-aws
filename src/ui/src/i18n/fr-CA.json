@@ -3260,8 +3260,8 @@
     "sourceHash": "1bb2d3cd44099762"
   },
   "configuration.workflow.diagramLabel": {
-    "message": "Ce qui arrive à un document dans ce profil",
-    "sourceHash": "decac02336d32713"
+    "message": "Parcours du document pendant le traitement",
+    "sourceHash": "f3bfe81be84b7def"
   },
   "configuration.workflow.disabled": {
     "message": "Désactivé",
@@ -3328,8 +3328,8 @@
     "sourceHash": "485ffcd5678ed47a"
   },
   "configuration.workflow.header": {
-    "message": "Ce qui arrive à un document dans ce profil",
-    "sourceHash": "decac02336d32713"
+    "message": "Parcours du document pendant le traitement",
+    "sourceHash": "f3bfe81be84b7def"
   },
   "configuration.workflow.holdDetail": {
     "message": "Acheminement des révisions activé · file d’attente « Default » activée · hors Studio de test",

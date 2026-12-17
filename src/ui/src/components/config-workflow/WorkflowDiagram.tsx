@@ -25,7 +25,7 @@ const messages = defineMessages<{
 }>({
   diagramLabel: {
     id: 'configuration.workflow.diagramLabel',
-    defaultMessage: 'What happens to a document in this profile',
+    defaultMessage: 'Document Flow when Processing',
     description: 'Accessible name of the diagram on the Workflow tab of a configuration profile. Read by screen readers.',
   },
   forEachSection: {

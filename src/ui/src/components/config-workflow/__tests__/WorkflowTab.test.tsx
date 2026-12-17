@@ -38,7 +38,7 @@ describe('the Workflow tab', () => {
   it('draws the steps of the profile as buttons, each with its main setting', () => {
     renderTab({ onOpen: vi.fn() });
 
-    expect(screen.getByRole('heading', { name: 'What happens to a document in this profile' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Document Flow when Processing' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'OCR, Textract, LAYOUT' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Extraction, claude-sonnet-5' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Summarization/ })).toBeNull();

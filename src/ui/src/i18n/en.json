@@ -3260,7 +3260,7 @@
     "description": "Text under the heading of the Workflow tab."
   },
   "configuration.workflow.diagramLabel": {
-    "defaultMessage": "What happens to a document in this profile",
+    "defaultMessage": "Document Flow when Processing",
     "description": "Accessible name of the diagram on the Workflow tab of a configuration profile. Read by screen readers."
   },
   "configuration.workflow.disabled": {
@@ -3328,7 +3328,7 @@
     "description": "Label of the box around the steps on the Workflow tab that run once for each section of a document."
   },
   "configuration.workflow.header": {
-    "defaultMessage": "What happens to a document in this profile",
+    "defaultMessage": "Document Flow when Processing",
     "description": "Heading of the Workflow tab of a configuration profile, above a diagram of the processing steps."
   },
   "configuration.workflow.holdDetail": {
