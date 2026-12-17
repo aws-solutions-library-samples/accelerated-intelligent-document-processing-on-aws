@@ -5,11 +5,12 @@
 
 Background
 ----------
-The Web UI reads a number of settings as ``import.meta.env.VITE_*``. Vite
-substitutes those **textually at build time** (``npm run build``) and freezes the
-values into the JS bundle uploaded to ``WebUIBucket``. The values come from the
-``EnvironmentVariables`` of ``UICodeBuildProject`` in the main template, several
-of which derive from a CloudFormation *parameter*.
+The Web UI reads its stack values at load time from ``runtime-config.json``,
+which the UI build writes (``src/ui/scripts/write-runtime-config.mjs``) and
+uploads to ``WebUIBucket`` beside ``index.html``. The values come from the
+``VITE_*`` ``EnvironmentVariables`` of ``UICodeBuildProject`` in the main
+template, several of which derive from a CloudFormation *parameter*, so the file
+is only rewritten when the build runs.
 
 The load-bearing subtlety: mutating a CodeBuild project definition does **not**
 run a build. The only thing that runs one is the ``CodeBuildRun`` custom resource
@@ -20,8 +21,8 @@ stack update:
 
   1. correctly updates ``UICodeBuildProject``'s env var,
   2. produces no property diff on ``CodeBuildRun`` -> no Update event, no build,
-  3. leaves the previously-built bundle in place -> the change silently has no
-     effect in the UI.
+  3. leaves the previously-written runtime-config.json in place -> the change
+     silently has no effect in the UI.
 
 A fresh stack *create* always runs the build once, which is why this gate is
 invisible to create-only end-to-end testing.

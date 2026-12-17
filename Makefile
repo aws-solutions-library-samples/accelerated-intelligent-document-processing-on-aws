@@ -1912,7 +1912,7 @@ ui-build: ## Build UI for production (runs lint + typecheck + vite build)
 
 ui-build-only: ## Vite production build ONLY (no lint/typecheck) — for CI, where ui-lint already ran them
 	@echo "Building UI (vite only; lint+typecheck already done by ui-lint)"
-	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:only'
+	$(UI_DEPS_LOCK) '$(NPM_CI) && npm run build:checked'
 
 # $(NPM_CI), not a hardcoded `npm ci`. The literal here was not a decision: this
 # target landed ten days before NPM_CI existed, and the commit that introduced the

@@ -4,7 +4,7 @@
 //
 // Non-streaming chat delivery via polling — used when the Lambda Function URL
 // streaming endpoint is unavailable (e.g. AWS GovCloud, where Lambda Function
-// URLs do not exist, so VITE_STREAM_URL is empty).
+// URLs do not exist, so runtime config streamUrl is empty).
 //
 // The chat processors persist ONLY the final assistant message to the
 // ChatMessages table (there are no intermediate/streaming checkpoints), so this
