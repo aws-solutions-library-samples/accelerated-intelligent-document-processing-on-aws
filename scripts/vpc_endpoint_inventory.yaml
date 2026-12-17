@@ -17,8 +17,10 @@
 #       python3 scripts/vpc_endpoint_inventory.py --write-docs
 #   * The "needs egress" entries are the starting list for giving callers an
 #     egress path (python3 scripts/vpc_endpoint_inventory.py --needs-egress prints
-#     them). Direct boto3 callers are complete (the test enforces it); indirect
-#     callers through idp_common, and non-boto3 calls, are listed where known.
+#     them). Direct boto3 callers in the scanned code, including functions
+#     written inline in a template, are complete (the test enforces it); indirect
+#     callers through idp_common, code outside the scan's scope (other
+#     feature-platform extensions), and non-boto3 calls are listed where known.
 #
 # Fields of one entry:
 #
@@ -31,8 +33,9 @@
 #                  service name in function code must be listed by exactly one
 #                  entry, and every name listed must still be found in that code.
 #   purpose        What the service is used for, in one line.
-#   used_by        Repository paths (function directories or idp_common modules)
-#                  that call it. For a "needs egress" entry this list is complete
+#   used_by        Repository paths (function directories or idp_common modules),
+#                  or <template>#<LogicalId> for a function written inline, that
+#                  call it. For a "needs egress" entry this list is complete
 #                  for direct boto3 callers (the test enforces it); otherwise it is
 #                  a set of examples.
 #   used_by_note   Optional: callers this list cannot name (indirect callers,
@@ -529,7 +532,13 @@ entries:
       - src/lambda/review_queue_sweeper
       - nested/api-resolvers/src/lambda/bulk_review_worker
       - nested/api-resolvers/src/lambda/review_queues_resolver
-    used_by_note: The last four reach Cognito through the review_queues and notifications modules; they were found by searching imports of those modules, which the scan does not enforce.
+      - nested/api-resolvers/src/lambda/test_set_resolver
+      - nested/api-resolvers/src/lambda/bulk_review_resolver
+      - src/lambda/agent_processor
+      - src/lambda/agent_chat_processor
+      - src/lambda/chat_stream_processor
+      - template.yaml#WebUIClientOAuthUrlsFunction
+    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway.
     needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
 
   - name: marketplace-entitlement

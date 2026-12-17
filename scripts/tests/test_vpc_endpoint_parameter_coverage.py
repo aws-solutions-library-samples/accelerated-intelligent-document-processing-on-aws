@@ -40,11 +40,16 @@ helpers is correct rather than lossy: a caller whose old parameter file sets one
 from __future__ import annotations
 
 import ast
+import contextlib
 import re
+import runpy
 import sys
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 import pytest
+from botocore.exceptions import ClientError
 
 pytestmark = pytest.mark.unit
 
@@ -240,3 +245,127 @@ def test_the_deprecated_arm_is_not_vacuous() -> None:
         "the deprecation arm of this closure is untested. If the retired parameters "
         "were removed outright, delete that arm rather than leaving it unexercised."
     )
+
+
+# ── The deploy helper's update path, on stub clients ─────────────────────────
+#
+# An optional parameter defaults to "false", so an UPDATE that omits one an earlier
+# run enabled would delete that endpoint. These drive the helper's own --dry-run on
+# stub boto3 clients and read back the parameters it would send.
+
+
+def _stub_session(stack_params: dict[str, str] | None, existing: set[str]) -> type:
+    class _EC2:
+        def describe_vpcs(self, VpcIds: list[str]) -> dict[str, Any]:  # noqa: N803 - boto3 casing
+            return {"Vpcs": [{"CidrBlock": "10.0.0.0/16"}]}
+
+        def describe_vpc_endpoints(
+            self, Filters: list[dict[str, Any]]
+        ) -> dict[str, Any]:  # noqa: N803
+            name = next(f for f in Filters if f["Name"] == "service-name")["Values"][0]
+            short = name.split(".", 3)[3]
+            return {
+                "VpcEndpoints": [{"State": "available"}] if short in existing else []
+            }
+
+    class _CF:
+        def describe_stacks(self, StackName: str) -> dict[str, Any]:  # noqa: N803
+            if StackName.endswith("-VPCEndpoints"):
+                if stack_params is None:
+                    raise ClientError(
+                        {
+                            "Error": {
+                                "Code": "ValidationError",
+                                "Message": "Stack does not exist",
+                            }
+                        },
+                        "DescribeStacks",
+                    )
+                return {
+                    "Stacks": [
+                        {
+                            "StackStatus": "UPDATE_COMPLETE",
+                            "Parameters": [
+                                {"ParameterKey": k, "ParameterValue": v}
+                                for k, v in stack_params.items()
+                            ],
+                        }
+                    ]
+                }
+            return {
+                "Stacks": [
+                    {
+                        "Outputs": [
+                            {
+                                "OutputKey": "LambdaVpcSecurityGroupId",
+                                "OutputValue": "sg-1",
+                            }
+                        ],
+                        "Parameters": [],
+                    }
+                ]
+            }
+
+    class _Session:
+        region_name = "us-east-1"
+
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        def client(self, name: str, region_name: str | None = None) -> Any:
+            return _EC2() if name == "ec2" else _CF()
+
+    return _Session
+
+
+def _dry_run(
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    stack_params: dict[str, str] | None,
+    existing: set[str],
+) -> dict[str, str]:
+    argv = [
+        str(_PY_HELPER), "--vpc-id", "vpc-1", "--stack-name", "IDP",
+        "--subnet-ids", "subnet-a", "--region", "us-east-1", "--dry-run", *args,
+    ]  # fmt: skip
+    with (
+        contextlib.chdir(_REPO),
+        mock.patch.object(sys, "argv", argv),
+        mock.patch("boto3.Session", _stub_session(stack_params, existing)),
+    ):
+        with pytest.raises(SystemExit):
+            runpy.run_path(str(_PY_HELPER), run_name="__main__")
+    out = capsys.readouterr().out
+    return dict(re.findall(r"^   (Create\w+Endpoint)=(\S+)$", out, re.MULTILINE))
+
+
+def test_deploy_helper_keeps_an_optional_endpoint_an_earlier_run_enabled(
+    capsys,
+) -> None:
+    sent = _dry_run(
+        capsys,
+        [],
+        {"CreateSnsEndpoint": "true", "CreateGlueEndpoint": "false"},
+        {"sns"},
+    )
+    assert sent.get("CreateSnsEndpoint") == "<UsePreviousValue>", sent
+    assert sent.get("CreateGlueEndpoint") == "<UsePreviousValue>", sent
+
+
+def test_deploy_helper_enables_only_the_named_optional_endpoint(capsys) -> None:
+    """A stack that predates the optional parameters has no previous value for them."""
+    sent = _dry_run(
+        capsys, ["--optional-endpoints", "sns"], {"CreateSqsEndpoint": "true"}, set()
+    )
+    optional = {
+        k: v for k, v in sent.items() if k in _python_helper_map("OPTIONAL_ENDPOINTS")
+    }
+    assert optional == {"CreateSnsEndpoint": "true"}, sent
+
+
+def test_deploy_helper_does_not_enable_an_optional_endpoint_that_exists(capsys) -> None:
+    sent = _dry_run(capsys, ["--optional-endpoints", "sns,glue"], None, {"glue"})
+    optional = {
+        k: v for k, v in sent.items() if k in _python_helper_map("OPTIONAL_ENDPOINTS")
+    }
+    assert optional == {"CreateSnsEndpoint": "true"}, sent

@@ -225,12 +225,27 @@ SKIP_PARAMS=""
 SKIP_COUNT=0
 CREATE_COUNT=0
 
+# Does the endpoints stack already exist? If it does, an endpoint found in the VPC
+# may be one this stack created, and passing its parameter as "false" would make
+# CloudFormation DELETE it on the update. `aws cloudformation deploy` keeps the
+# previous value of every parameter not overridden, so on an update the command
+# names only the endpoints to switch on.
+ENDPOINTS_STACK_STATUS=$(aws cloudformation describe-stacks $AWS_FLAGS \
+  --stack-name "$ENDPOINTS_STACK_NAME" \
+  --query 'Stacks[0].StackStatus' --output text 2>/dev/null) || ENDPOINTS_STACK_STATUS=""
+ENDPOINTS_STACK_EXISTS=false
+if [[ -n "$ENDPOINTS_STACK_STATUS" && "$ENDPOINTS_STACK_STATUS" != "None" \
+      && "$ENDPOINTS_STACK_STATUS" != "ROLLBACK_COMPLETE" ]]; then
+  ENDPOINTS_STACK_EXISTS=true
+  echo "   Endpoints stack $ENDPOINTS_STACK_NAME exists ($ENDPOINTS_STACK_STATUS): existing parameter values are kept." >&2
+fi
+
 # Sort for deterministic output
 for PARAM in $(echo "${!ENDPOINTS[@]}" | tr ' ' '\n' | sort); do
   SERVICE="${ENDPOINTS[$PARAM]}"
   if endpoint_exists "$SERVICE"; then
     printf "   %-35s ✅ already exists — will skip\n" "com.amazonaws.<region>.$SERVICE" >&2
-    SKIP_PARAMS="$SKIP_PARAMS $PARAM=false"
+    $ENDPOINTS_STACK_EXISTS || SKIP_PARAMS="$SKIP_PARAMS $PARAM=false"
     ((SKIP_COUNT++)) || true
   else
     printf "   %-35s ➕ missing — will create\n" "com.amazonaws.<region>.$SERVICE" >&2
@@ -269,7 +284,7 @@ echo "📋 Run this command to deploy the missing endpoints:" >&2
 echo "" >&2
 
 PROFILE_FLAG=""
-[[ -n "$PROFILE" ]] && PROFILE_FLAG=" \\\n  --profile $PROFILE"
+[[ -n "$PROFILE" ]] && PROFILE_FLAG=$' \\\n  --profile '"$PROFILE"
 
 # The VPC's primary CIDR. vpc-endpoints.yaml declares VpcCidr with no Default — it
 # feeds the endpoint security group's ingress and egress rules — so a printed command
@@ -282,14 +297,15 @@ VPC_CIDR=$(aws ec2 describe-vpcs $AWS_FLAGS \
 [[ -z "$VPC_CIDR" || "$VPC_CIDR" == "None" ]] && VPC_CIDR="<vpc-primary-cidr>"
 
 # Build parameter-overrides string
-PARAM_OVERRIDES="IDPStackName=$IDP_STACK_NAME \\\n"
-PARAM_OVERRIDES+="    VpcId=$VPC_ID \\\n"
-PARAM_OVERRIDES+="    VpcCidr=$VPC_CIDR \\\n"
-PARAM_OVERRIDES+="    SubnetIds=$SUBNET_IDS \\\n"
-PARAM_OVERRIDES+="    LambdaSecurityGroupId=$LAMBDA_SG"
+CONT=$' \\\n    '
+PARAM_OVERRIDES="IDPStackName=$IDP_STACK_NAME${CONT}"
+PARAM_OVERRIDES+="VpcId=$VPC_ID${CONT}"
+PARAM_OVERRIDES+="VpcCidr=$VPC_CIDR${CONT}"
+PARAM_OVERRIDES+="SubnetIds=$SUBNET_IDS${CONT}"
+PARAM_OVERRIDES+="LambdaSecurityGroupId=$LAMBDA_SG"
 
 for PARAM in $SKIP_PARAMS $ENABLE_PARAMS; do
-  PARAM_OVERRIDES+=" \\\n    $PARAM"
+  PARAM_OVERRIDES+="${CONT}$PARAM"
 done
 
 cat <<EOF
@@ -297,9 +313,9 @@ aws cloudformation deploy \\
   --stack-name ${ENDPOINTS_STACK_NAME} \\
   --template-file scripts/vpc-endpoints.yaml \\
   --capabilities CAPABILITY_IAM \\
-  --region ${REGION}$(printf "%b" "$PROFILE_FLAG") \\
+  --region ${REGION}${PROFILE_FLAG} \\
   --parameter-overrides \\
-    $(printf "%b" "$PARAM_OVERRIDES")
+    ${PARAM_OVERRIDES}
 EOF
 
 # ──────────────────────────────────────────────────────────

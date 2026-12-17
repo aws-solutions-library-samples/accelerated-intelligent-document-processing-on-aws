@@ -339,12 +339,14 @@ def render_docs_block(entries: list[Entry]) -> str:
     lines = [
         BEGIN_MARKER,
         "",
-        "Every AWS service the solution's function code calls through boto3 is listed "
+        "Every AWS service the function code of the main stack, its nested stacks and "
+        "the feature platform's main-stack extensions calls through boto3 is listed "
         "in [`scripts/vpc_endpoint_inventory.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/vpc_endpoint_inventory.yaml), "
         "together with the other hosts it is known to call, and these tables are "
         "generated from it. A test fails when the code calls a boto3 service the "
         "inventory does not list; calls made through other SDKs or plain HTTPS are "
-        "listed by hand. The endpoint service name is "
+        "listed by hand, and other feature-platform extensions are not covered. "
+        "The endpoint service name is "
         "`com.amazonaws.<region>.<endpoint>`. Both endpoint tools offer the same "
         "endpoints: `scripts/vpc-endpoints.yaml` through a `Create<Service>Endpoint` "
         "parameter (its two helpers, `deploy-vpc-endpoints.py` and "
@@ -366,7 +368,7 @@ def render_docs_block(entries: list[Entry]) -> str:
     if not_offered:
         lines += [
             "",
-            "Endpoints that exist but that neither tool creates:",
+            "Services with an endpoint that neither tool creates:",
             "",
             "| Endpoint | Used for | Called from | Why neither tool creates it |",
             "|---|---|---|---|",

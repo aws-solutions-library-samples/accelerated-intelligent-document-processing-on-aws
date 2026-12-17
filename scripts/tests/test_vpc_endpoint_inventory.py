@@ -22,7 +22,9 @@ The scan, and what it does not see
 
 Scope is the deployed function code: ``src/lambda``, ``nested/*/src``,
 ``patterns/*/src``, ``lib/idp_common_pkg/idp_common`` and
-``feature-platform/main-stack-extensions``, tracked ``.py`` files only, with test code
+``feature-platform/main-stack-extensions``, tracked ``.py`` files, plus the Python
+functions written inline in any template ``scripts/discover_templates.sh cfn`` finds
+(``InlineCode`` or ``Code.ZipFile``, named ``<template>#<LogicalId>``), with test code
 (a ``tests``/``test`` directory, ``test_*.py``, ``*_test.py``, ``conftest.py``) outside
 it, because tests are not deployed. It records:
 
@@ -51,7 +53,8 @@ green run here:
   SDK, Strands models, the ``mlflow`` client, and plain HTTP calls (``urllib``,
   ``requests``) to non-AWS hosts. The inventory lists the ones known today by hand.
 * Indirect callers. An ``idp_common`` module that calls a service is named, not every
-  function that imports it.
+  function that imports it; the needs-egress entries list the indirect callers found
+  by searching imports and IAM grants, which this module does not enforce.
 * Code outside the scope above: other feature-platform extensions, container images
   built from other trees, CloudFormation custom resources implemented by AWS, and the
   services Lambda, CodeBuild and Step Functions reach on a function's behalf.
@@ -243,6 +246,54 @@ def _scanned_files() -> list[str]:
     return sorted(p for p in out.split("\0") if p and not _is_test_code(p))
 
 
+def _templates() -> list[str]:
+    out = subprocess.run(
+        ["bash", "scripts/discover_templates.sh", "cfn"],
+        cwd=_REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert out, "scripts/discover_templates.sh cfn found no templates"
+    return sorted(out)
+
+
+def _inline_functions() -> dict[str, str]:
+    """``<template>#<LogicalId>`` → Python source, for every function written inline.
+
+    ``InlineCode`` (``AWS::Serverless::Function``) and ``Code.ZipFile``
+    (``AWS::Lambda::Function``) on a Python runtime. A body given as ``!Sub`` is read
+    as its template string, which is still Python with ``${...}`` inside literals.
+    """
+    found: dict[str, str] = {}
+    for template in _templates():
+        doc = yaml.load(  # noqa: S506 - SafeLoader subclass
+            (_REPO / template).read_text(encoding="utf-8"), Loader=_CfnLoader
+        )
+        resources = doc.get("Resources") if isinstance(doc, dict) else None
+        if not isinstance(resources, dict):
+            continue
+        for logical_id, res in resources.items():
+            props = res.get("Properties") if isinstance(res, dict) else None
+            if not isinstance(props, dict):
+                continue
+            runtime = props.get("Runtime")
+            if not (isinstance(runtime, str) and runtime.startswith("python")):
+                continue
+            code = props.get("InlineCode")
+            if code is None and isinstance(props.get("Code"), dict):
+                code = props["Code"].get("ZipFile")
+            if isinstance(code, dict) and isinstance(code.get("Fn::Sub"), str):
+                code = code["Fn::Sub"]
+            if code is None:
+                continue
+            assert isinstance(code, str), (
+                f"{template}#{logical_id}: inline code the scan cannot read ({type(code)})"
+            )
+            found[f"{template}#{logical_id}"] = code
+    return found
+
+
 @pytest.fixture(scope="module")
 def scan() -> tuple[list[str], list[Call], list[Dynamic]]:
     known = _known_services()
@@ -251,6 +302,10 @@ def scan() -> tuple[list[str], list[Call], list[Dynamic]]:
     dynamic: list[Dynamic] = []
     for path in files:
         c, d = scan_source((_REPO / path).read_text(encoding="utf-8"), path, known)
+        calls += c
+        dynamic += d
+    for unit, code in _inline_functions().items():
+        c, d = scan_source(code, unit, known)
         calls += c
         dynamic += d
     return files, calls, dynamic
@@ -262,7 +317,12 @@ def entries() -> list[inventory.Entry]:
 
 
 def _unit(path: str) -> str:
-    """The function directory a file belongs to, or the file for library code."""
+    """The function directory a file belongs to, or the file for library code.
+
+    Inline template code is already named ``<template>#<LogicalId>``.
+    """
+    if "#" in path:
+        return path
     patterns = (
         r"src/lambda/[^/]+",
         r"(?:nested|patterns)/[^/]+/src/lambda/[^/]+",
@@ -289,6 +349,10 @@ def test_the_scan_reads_every_root(scan) -> None:
             f"the scan found no client call under {spec!r}; the pathspec or the scanner "
             "is broken, and every assertion below would pass vacuously for that tree"
         )
+    assert any("#" in c.path for c in calls), (
+        "the scan found no client call in inline template code; the template walk is "
+        "broken"
+    )
     assert any(c.path.endswith("check_feature_entitlement/index.py") for c in calls if c.service == "marketplace-entitlement"), (
         "the same-file wrapper route found nothing; _marketplace_client('marketplace-"
         "entitlement', ...) is the call it exists to see"
@@ -352,8 +416,13 @@ def test_needs_egress_entries_name_every_direct_caller(scan, entries) -> None:
 
 
 def test_used_by_paths_exist(entries) -> None:
+    """A path, or ``<template>#<LogicalId>`` for a function written inline."""
+    inline = set(_inline_functions())
     missing = sorted(
-        f"{e.name}: {p}" for e in entries for p in e.used_by if not (_REPO / p).exists()
+        f"{e.name}: {p}"
+        for e in entries
+        for p in e.used_by
+        if not ((_REPO / p).exists() if "#" not in p else p in inline)
     )
     assert not missing, "used_by names paths that do not exist:\n  " + "\n  ".join(
         missing
@@ -722,6 +791,105 @@ def test_create_script_skips_only_an_exact_existing_endpoint(tmp_path: Path) -> 
     assert "ssm" in created
     assert "sqs" not in created
     assert "SKIP  (exists) com.amazonaws.r.sqs" in result.stdout
+
+
+# ── scripts/check-vpc-endpoints.sh ───────────────────────────────────────────
+
+_CHECK_SCRIPT = _REPO / "scripts" / "check-vpc-endpoints.sh"
+
+_CHECK_STUB = """#!/bin/sh
+# Offline stand-in for the AWS CLI, for check-vpc-endpoints.sh.
+case "$*" in
+  *describe-stacks*StackStatus*)
+    if [ -n "$STUB_STACK_STATUS" ]; then echo "$STUB_STACK_STATUS"; else exit 255; fi ;;
+  *describe-stacks*LambdaVpcSecurityGroupId*) echo "sg-stub" ;;
+  *describe-stacks*LambdaSubnetIds*) echo "subnet-a,subnet-b" ;;
+  *describe-vpc-endpoints*)
+    for svc in $STUB_EXISTING; do
+      case "$*" in *"service-name,Values=com.amazonaws.r.$svc "*) echo 1; exit 0 ;; esac
+    done
+    echo 0 ;;
+  *describe-vpcs*) echo "10.0.0.0/16" ;;
+  *describe-security-groups*) echo "[]" ;;
+  *) echo "" ;;
+esac
+"""
+
+
+def _run_check_script(
+    tmp_path: Path, *args: str, existing: str, stack_status: str = ""
+) -> subprocess.CompletedProcess[str]:
+    stub = tmp_path / "aws"
+    stub.write_text(_CHECK_STUB, encoding="utf-8")
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}",
+        "STUB_EXISTING": existing,
+        "STUB_STACK_STATUS": stack_status,
+    }
+    return subprocess.run(
+        ["bash", str(_CHECK_SCRIPT), "--vpc-id", "vpc-1", "--stack-name", "idp",
+         "--region", "r", *args],
+        capture_output=True, text=True, env=env, check=False,
+    )  # fmt: skip
+
+
+def _overrides(result: subprocess.CompletedProcess[str]) -> list[str]:
+    """The printed command's parameter overrides, one per line as pasted."""
+    lines = result.stdout.splitlines()
+    start = lines.index("  --parameter-overrides \\") + 1
+    return [line.strip().rstrip(" \\") for line in lines[start:] if line.strip()]
+
+
+_ALL_DEFAULTS = " ".join(
+    service
+    for service in (
+        "execute-api sqs states kms logs monitoring bedrock-runtime ssm ssmmessages "
+        "ec2messages secretsmanager lambda events athena textract sts"
+    ).split()
+)
+
+
+def test_check_script_prints_a_command_that_pastes(tmp_path: Path) -> None:
+    result = _run_check_script(tmp_path, existing="sqs")
+    assert result.returncode == 0, result.stderr
+    overrides = _overrides(result)
+    assert overrides[0] == "IDPStackName=idp"
+    assert "CreateSqsEndpoint=false" in overrides
+    assert not any("\\n" in line for line in result.stdout.splitlines()), result.stdout
+
+
+def test_check_script_never_switches_off_an_endpoint_an_existing_stack_owns(
+    tmp_path: Path,
+) -> None:
+    """On an update, Create<X>Endpoint=false would delete the stack's own endpoint."""
+    result = _run_check_script(
+        tmp_path,
+        "--optional-endpoints",
+        "sns",
+        existing=_ALL_DEFAULTS,
+        stack_status="CREATE_COMPLETE",
+    )
+    assert result.returncode == 0, result.stderr
+    overrides = _overrides(result)
+    assert "CreateSnsEndpoint=true" in overrides
+    assert not [o for o in overrides if o.endswith("=false")], overrides
+
+
+def test_check_script_on_a_new_stack_skips_existing_endpoints(tmp_path: Path) -> None:
+    result = _run_check_script(
+        tmp_path, "--optional-endpoints", "sns", existing=_ALL_DEFAULTS
+    )
+    assert result.returncode == 0, result.stderr
+    overrides = _overrides(result)
+    assert "CreateSnsEndpoint=true" in overrides
+    assert "CreateExecuteApiEndpoint=false" in overrides
+
+
+def test_check_script_refuses_an_unknown_optional_endpoint(tmp_path: Path) -> None:
+    result = _run_check_script(tmp_path, "--optional-endpoints", "nope", existing="")
+    assert result.returncode != 0
+    assert "not an optional endpoint: nope" in result.stderr
 
 
 # ── The docs ─────────────────────────────────────────────────────────────────
