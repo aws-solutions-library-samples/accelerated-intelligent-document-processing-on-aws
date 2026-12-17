@@ -16,7 +16,7 @@ Skipping a step does not clear its output: the run does not produce it again.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from .steps import (
     ASSESSMENT,
@@ -275,6 +275,7 @@ def requeue_for_later_start(
     revision: Optional[int],
     source: Optional[str],
     mapping_prefix: Optional[str],
+    overrides: Optional[Mapping[str, Any]] = None,
     before_delete: Optional[Callable[[str], None]] = None,
 ) -> Any:
     """Clear a tracked document for a run from ``start`` and write its row.
@@ -282,9 +283,11 @@ def requeue_for_later_start(
     The outputs of ``start`` and later are cleared (:func:`clear_for_start`), on
     the document and in S3; the document is queued again (status ``QUEUED``, no
     start, completion or execution) under ``version`` at ``revision``, with
-    ``source`` and ``mapping_prefix`` saying where that came from. The review
-    results of its last processing are dropped (#1980): the results stay with
-    their review items. The tracking row is written from the document, and the
+    ``source`` and ``mapping_prefix`` saying where that came from, and with
+    ``overrides``, the settings a routing rule changed for the run (none for any
+    other run, which removes an earlier run's from the row). The review results of
+    its last processing are dropped (#1980): the results stay with their review
+    items. The tracking row is written from the document, and the
     attributes of what was cleared are removed from it. Earlier outputs (OCR,
     and the steps before ``start``) and the document's metering are kept, so the
     run that follows carries them.
@@ -314,6 +317,7 @@ def requeue_for_later_start(
     document.config_revision = revision
     document.config_source = source
     document.config_mapping_prefix = mapping_prefix
+    document.config_overrides = dict(overrides or {})
     had_results = bool(document.review_results)
     document.review_results = []
     document_service.update_document(document)

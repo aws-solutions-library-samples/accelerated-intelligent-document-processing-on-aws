@@ -419,3 +419,200 @@ class TestTheSender:
         )
 
         assert carried == [(history, KEY, [uri]) for uri in uris]
+
+
+# ----- overrides: settings changed for the run that follows -----------------
+
+LARGE_MODEL = "us.anthropic.claude-sonnet-4-6"
+ESCALATION = {"extraction.model": LARGE_MODEL, "summarization.enabled": False}
+
+
+def _escalation(profile="", overrides=None, start_at="extraction"):
+    return request_for(
+        start_at, profile, ARN, ESCALATION if overrides is None else overrides
+    )
+
+
+class TestTheRequestWithOverrides:
+    def test_it_carries_the_overrides_and_no_profile(self):
+        assert _escalation().model_dump() == {
+            "start_at": "extraction",
+            "profile": "",
+            "overrides": ESCALATION,
+            "run_kind": "routing_rerun",
+            "token": rerun_token(ARN),
+            "record": RECORD_ATTRIBUTE,
+        }
+
+    def test_it_is_read_back_from_the_output(self):
+        output = {OUTPUT_KEY: _escalation(profile="careful").model_dump()}
+
+        request = rerun_of(output)
+
+        assert (request.profile, request.overrides) == ("careful", ESCALATION)
+
+    def test_it_describes_itself_by_key(self):
+        assert _escalation().describe() == (
+            "from extraction with overrides of extraction.model, summarization.enabled"
+        )
+        assert _escalation(profile="careful", overrides={}).describe() == (
+            "from extraction under the profile 'careful'"
+        )
+        assert LARGE_MODEL not in _escalation(profile="careful").describe()
+
+
+class TestTheCheckWithOverrides:
+    def test_overrides_alone_keep_the_pinned_revision(self):
+        """No profile: nothing is read but the document's own revision."""
+        manager = _Manager(published={"tenant-a": 9})
+
+        why = rerun_check(_document(), manager)("extraction", "", ESCALATION)
+
+        assert why == ""
+        assert set(manager.config_reads) == {("tenant-a", 3)}
+
+    def test_overrides_a_save_would_refuse_are_refused(self):
+        check = rerun_check(_document(), _Manager())
+
+        why = check("extraction", "", {"classification.combined.llm.model": "m"})
+
+        assert why == (
+            "'classification.combined.llm.model' is a setting of classification, "
+            "which comes before extraction, so the run does not do it again; start "
+            "at classification or remove the override."
+        )
+
+    def test_a_value_out_of_range_is_refused(self):
+        why = rerun_check(_document(), _Manager())(
+            "extraction", "", {"extraction.temperature": 4}
+        )
+
+        assert why.startswith("The override 'extraction.temperature' is not valid")
+
+
+class TestTheSenderWithOverrides:
+    def test_overrides_alone_keep_the_profile_revision_and_source(self):
+        queue, history = _Queue(), _History()
+        documents = _rows()
+        manager = _Manager(published={"tenant-a": 9})
+
+        _sender(documents, queue, manager, history).send(
+            KEY, _escalation(), execution_arn=ARN, run_id="run-9", at_ms=STOP_MS
+        )
+
+        (updated,) = documents.updated
+        assert (updated.config_version, updated.config_revision) == ("tenant-a", 3)
+        assert updated.config_source == "metadata"
+        # The row records the overrides the run applies.
+        assert updated.config_overrides == ESCALATION
+        plan = queue.plan()
+        assert (plan.kind, plan.start, plan.overrides) == (
+            RunKind.ROUTING_RERUN,
+            "extraction",
+            ESCALATION,
+        )
+        (entry,) = history.entries
+        assert entry.details == {
+            "start_at": "extraction",
+            "from_profile": "tenant-a",
+            "overrides": ESCALATION,
+            "routed_by": ROUTED_BY,
+        }
+
+    def test_a_profile_and_overrides_run_under_the_profile_with_them(self):
+        queue, history = _Queue(), _History()
+        documents = _rows()
+
+        _sender(documents, queue, _Manager(published={"careful": 7}), history).send(
+            KEY, _escalation(profile="careful"), execution_arn=ARN
+        )
+
+        (updated,) = documents.updated
+        assert (updated.config_version, updated.config_revision) == ("careful", 7)
+        assert updated.config_source == "explicit-request"
+        assert updated.config_overrides == ESCALATION
+        assert queue.plan().overrides == ESCALATION
+        (entry,) = history.entries
+        assert (entry.details["to_profile"], entry.details["overrides"]) == (
+            "careful",
+            ESCALATION,
+        )
+
+    def test_a_profile_alone_writes_no_overrides(self):
+        """The row write removes overrides an earlier run left (``{}``)."""
+        queue, history = _Queue(), _History()
+        documents = _rows(config_overrides={"extraction.model": "old"})
+
+        _sender(documents, queue, _Manager(published={"careful": 7}), history).send(
+            KEY, _request(), execution_arn=ARN
+        )
+
+        (updated,) = documents.updated
+        assert updated.config_overrides == {}
+        assert queue.plan().overrides == {}
+        assert "overrides" not in history.entries[0].details
+
+    def test_overrides_that_do_not_apply_are_refused_and_change_nothing(self):
+        queue, history = _Queue(), _History()
+        documents = _rows()
+
+        with pytest.raises(RerunRefused) as refused:
+            _sender(documents, queue, _Manager(), history).send(
+                KEY,
+                _escalation(overrides={"extraction.system_prompt": "x"}),
+                execution_arn=ARN,
+            )
+
+        assert refused.value.code == "OVERRIDES_REFUSED"
+        assert "is not a setting an override can change" in refused.value.message
+        assert documents.updated == []
+        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+        assert queue.sent == [] and history.entries == []
+
+    def test_a_plan_that_cannot_be_encoded_is_refused_and_changes_nothing(
+        self, monkeypatch
+    ):
+        """A run from a step names no sections, so the plan stays small; a plan the
+        message attribute cannot carry is still refused rather than retried."""
+        from idp_common.run_plan.models import RunPlanError
+
+        def too_large(plan):
+            raise RunPlanError("The run plan is 5000 bytes; the limit is 4096 bytes")
+
+        # Patch the globals the sender class reads. Another suite may reload the
+        # module, and then `idp_common.run_plan.routing_rerun` names a newer module
+        # object than the one this file imported RoutingRerunSender from.
+        monkeypatch.setitem(RoutingRerunSender.send.__globals__, "encode", too_large)
+        queue = _Queue()
+        documents = _rows()
+
+        with pytest.raises(RerunRefused) as refused:
+            _sender(documents, queue, _Manager()).send(
+                KEY, _escalation(), execution_arn=ARN
+            )
+
+        assert refused.value.code == "PLAN_REFUSED"
+        assert "The run cannot be queued" in refused.value.message
+        assert documents.updated == [] and queue.sent == []
+        assert documents.removed == [(KEY, (RECORD_ATTRIBUTE,))]
+
+    def test_the_log_names_the_override_keys_only(self, caplog):
+        import logging
+
+        queue = _Queue()
+        documents = _rows()
+
+        with caplog.at_level(logging.INFO):
+            _sender(documents, queue, _Manager()).send(
+                KEY, _escalation(), execution_arn=ARN
+            )
+
+        logged = [record.getMessage() for record in caplog.records]
+        assert any(
+            m.startswith(
+                "event=routing_rerun_queued start_at=extraction to_profile=- "
+                "overrides=extraction.model,summarization.enabled "
+            )
+            for m in logged
+        )
+        assert not [m for m in logged if LARGE_MODEL in m]

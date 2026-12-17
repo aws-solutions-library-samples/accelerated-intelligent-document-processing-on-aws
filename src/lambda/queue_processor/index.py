@@ -1502,6 +1502,20 @@ def start_workflow(
     document.metering_baseline = cumulative_metering(document)
     document.metering = {}
 
+    # The settings a routing rule's run_from action changed for this run, from
+    # its plan, and none for a run whose plan carries none: overrides an earlier
+    # run left on the document's row do not reach this run, and the row write
+    # after the start removes them. Set only when there is something to say, so
+    # a document that never had any is serialized as before. The values are
+    # model ids and numbers; the log names the keys.
+    planned_overrides = dict(run_plan.overrides) if run_plan is not None else {}
+    if planned_overrides or getattr(document, "config_overrides", None):
+        document.config_overrides = planned_overrides
+        logger.info(
+            f"Run overrides for {document.id}: "
+            f"{','.join(sorted(planned_overrides)) or 'none'}"
+        )
+
     # Compress document for Step Functions to handle large documents
     working_bucket = os.environ.get("WORKING_BUCKET")
     if working_bucket:

@@ -16,14 +16,18 @@ without loading the review code.
 from __future__ import annotations
 
 import json
+import math
+import re
 from enum import Enum
-from typing import List, Literal
+from typing import Any, Dict, List, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
+    SerializerFunctionWrapHandler,
     ValidationError,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -48,6 +52,8 @@ from .steps import (
 )
 
 __all__ = [
+    "MAX_OVERRIDES",
+    "MAX_OVERRIDE_TEXT_BYTES",
     "MAX_RUN_PLAN_BYTES",
     "MAX_SECTIONS",
     "MAX_SECTION_ID_LENGTH",
@@ -69,6 +75,13 @@ RUN_PLAN_ATTRIBUTE = "RunPlan"
 MAX_RUN_PLAN_BYTES = 4096
 MAX_SECTIONS = 500
 MAX_SECTION_ID_LENGTH = 64
+#: A run changes at most this many settings (``idp_common.config.run_overrides``,
+#: which holds the allowlist, reads the limits from here).
+MAX_OVERRIDES = 20
+#: A text value of an override (a model id or ARN), in UTF-8 bytes.
+MAX_OVERRIDE_TEXT_BYTES = 256
+#: The form of an override key: dotted lower-case names.
+_OVERRIDE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,5}$")
 
 
 class RunKind(str, Enum):
@@ -141,6 +154,13 @@ class RunPlan(BaseModel):
     reviewed: bool = False
     #: The review cycle the run follows; review kinds only.
     cycle_id: str = ""
+    #: Settings a routing rule's ``run_from`` action changed for this run, by
+    #: dotted key; ``routing_rerun`` only. The queue processor puts them on the
+    #: document, and the step Lambdas apply them when they load the configuration.
+    #: The allowlist is checked where they are written (the save and the sender);
+    #: here only their form is. Left out of the encoded plan while empty, so a
+    #: plan without them carries the bytes it always did.
+    overrides: Dict[str, Any] = {}
 
     @field_validator("start")
     @classmethod
@@ -183,6 +203,38 @@ class RunPlan(BaseModel):
                 )
         return value
 
+    @field_validator("overrides")
+    @classmethod
+    def _bounded_overrides(cls, value: Dict[str, Any]) -> Dict[str, Any]:
+        if len(value) > MAX_OVERRIDES:
+            raise ValueError(
+                f"a plan carries at most {MAX_OVERRIDES} overrides, not {len(value)}"
+            )
+        for key, item in value.items():
+            if not _OVERRIDE_KEY_RE.match(key):
+                raise ValueError(f"'{key}' is not a setting key")
+            if isinstance(item, bool) or isinstance(item, int):
+                continue
+            if isinstance(item, float) and math.isfinite(item):
+                continue
+            if (
+                isinstance(item, str)
+                and len(item.encode("utf-8")) <= MAX_OVERRIDE_TEXT_BYTES
+            ):
+                continue
+            raise ValueError(
+                f"the override '{key}' is not a number, true or false, or a text "
+                f"of at most {MAX_OVERRIDE_TEXT_BYTES} bytes"
+            )
+        return value
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_overrides(self, handler: SerializerFunctionWrapHandler) -> Any:
+        data = handler(self)
+        if isinstance(data, dict) and not data.get("overrides"):
+            data.pop("overrides", None)
+        return data
+
     @model_validator(mode="after")
     def _consistent(self) -> "RunPlan":
         fixed = _FIXED_START.get(self.kind)
@@ -216,6 +268,11 @@ class RunPlan(BaseModel):
             )
         if self.cycle_id and self.kind not in REVIEW_KINDS:
             raise ValueError(f"a {self.kind.value} run does not follow a review cycle")
+        if self.overrides and self.kind != RunKind.ROUTING_RERUN:
+            raise ValueError(
+                f"only a {RunKind.ROUTING_RERUN.value} run carries overrides, not a "
+                f"{self.kind.value} run"
+            )
         if self.reviewed and self.start not in _STARTS_THAT_KEEP_A_REVIEW:
             raise ValueError(
                 f"a run that starts at '{self.start}' extracts or assesses again, "

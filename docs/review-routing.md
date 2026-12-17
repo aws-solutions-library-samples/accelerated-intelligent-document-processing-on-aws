@@ -92,8 +92,8 @@ says why (see [Logs and metrics](#logs-and-metrics)):
 A Default queue whose settings cannot be read for a moment (a throttled or timed-out
 read) is not taken for a queue that is off: the step is retried.
 
-The same conditions decide whether a routing rule can run a document again under
-another profile (see [Outcomes](#outcomes)).
+The same conditions decide whether a routing rule can run a document again (see
+[Outcomes](#outcomes)).
 
 ## The Review Routing switch
 
@@ -374,10 +374,11 @@ choice:
   [Review Queues](./review-queues.md#creating-a-queue)). A save is refused when a
   routing rule names a queue that does not exist.
 - **No review** (`actions: []`). Processing continues with summarization.
-- **Run again under another profile** (`actions: [{type: run_from, start_at:
-  <step>, profile: <name>}]`). The run ends at the Review Routing step, and the
-  document runs again from `start_at` under the profile `profile`. See
-  [Running a document again under another profile](#running-a-document-again-under-another-profile).
+- **Run again from a step** (`actions: [{type: run_from, start_at: <step>,
+  profile: <name>, overrides: {<setting>: <value>}}]`). The run ends at the Review
+  Routing step, and the document runs again from `start_at`. It runs under the
+  profile `profile`, with the settings in `overrides`, or both. See
+  [Running a document again](#running-a-document-again).
   The Routing Rules tab doesn't edit this action yet: write it in the configuration
   or in a DMN file. The tab keeps the action as written unless you change that
   outcome.
@@ -394,15 +395,16 @@ shows **Review queue** (with the routing rule under the queue's name) and **Rout
 reason**, and `review/status.json` carries `routed_by` (see
 [Review status for downstream consumers](./review-queues.md#review-status-for-downstream-consumers)).
 
-### Running a document again under another profile
+### Running a document again
 
-A `run_from` action suits a document the first profile handles poorly, such as a
-low-quality scan that a profile with a larger model reads better. The document
-keeps its id, its input file and its row in the document list.
+A `run_from` action suits a document the first run handles poorly, such as a
+low-quality scan that a larger model reads better. The action names another
+profile (`profile`), settings to change for the run (`overrides`), or both. The
+document keeps its id, its input file and its row in the document list.
 
 `start_at` is the step the document runs again from:
 
-| `start_at` | Kept from the first run | Done again under the new profile |
+| `start_at` | Kept from the first run | Done again |
 |---|---|---|
 | `classification` | OCR | Classification and the steps after it |
 | `extraction` | OCR, classification | Extraction and the steps after it |
@@ -414,28 +416,31 @@ OCR, classification and extraction.
 
 What happens:
 
-1. The Review Routing step checks that the document can run again there. The
+1. The Review Routing step checks that the document can run again there. A named
    profile must exist, process in the same mode (Pipeline or Blueprint) and have no
    preprocessing hook, which a later start would skip. The first run's output for
-   the earlier steps must be there.
+   the earlier steps must be there, and the overrides must pass the
+   [save checks](#limits).
 2. The run ends with status `QUEUED`. Summarization, evaluation, the postprocessing
    hook and the post-processing Lambda don't run on it.
-3. The run that follows starts from `start_at` under the new profile, at that
-   profile's published revision. Its outputs from `start_at` on replace the first
-   run's, and its Review Routing step routes the document with the new profile's
-   table.
+3. The run that follows starts from `start_at`. With a profile, it runs under that
+   profile at its published revision. Without one, it keeps the profile and
+   revision it ran under. Its outputs from `start_at` on replace the first run's,
+   and its Review Routing step routes the document with the table of the profile it
+   runs under.
 
 The document's token and page usage carries over, so the document's cost covers
-both runs. The usage report counts a run's own usage once. The document's
-history gets **Run again by a routing rule**, with the step, both profiles and the
-routing rule. The values the routing rule read are kept there, and stay out of the
-logs and the Step Functions execution history.
+both runs. The usage report counts a run's own usage once, by model, so the run
+that follows shows the model it ran. The document's history gets **Run again by a
+routing rule**, with the step, the profiles, the overrides and the routing rule.
+The values the routing rule read are kept there, and stay out of the logs and the
+Step Functions execution history.
 
 A document runs again once per chain. On the run that follows, a routing rule
 whose action is `run_from` is skipped, and evaluation goes on to the next routing
 rule. A default outcome whose action is `run_from` counts as no review there. The
 run after a completed review skips `run_from` outcomes too, so a reviewed document
-isn't extracted again under another profile.
+isn't extracted again.
 
 When the check in step 1 fails, the document goes to the Default queue, and the
 reviewer reads why (`rerun_unavailable`). This happens when the profile was deleted
@@ -444,6 +449,71 @@ moment between the end of the run and the start of the next one, the document
 ends as `FAILED` with the reason, and you can reprocess it.
 
 A document submitted by a Test Studio run isn't run again, as it isn't held either.
+
+#### Overriding settings for the run
+
+`overrides` changes settings for the run that follows, and for no other run. Model
+escalation is the usual case. Extraction runs on a small model, and a routing rule
+runs the document again from extraction on a larger one when fields have
+confidence alerts:
+
+```yaml
+- id: escalate-extraction
+  label: Extract again with a larger model
+  conditions:
+    - input: confidence_alert_count
+      test: "> 0"
+  actions:
+    - type: run_from
+      start_at: extraction
+      overrides:
+        extraction.model: us.anthropic.claude-sonnet-4-6
+```
+
+On the run that follows, this routing rule is skipped, so the built-in confidence
+rule after it holds the document for review if alerts remain.
+
+The settings you can override:
+
+| Settings | Step |
+|---|---|
+| `classification.combined.llm.model`, `.temperature`, `.top_p`, `.top_k`, `.max_tokens` | Classification |
+| `extraction.model`, `.temperature`, `.top_p`, `.top_k` | Extraction |
+| `extraction.confidence.model`, `.temperature`, `.top_p`, `.top_k` | Assessment |
+| `summarization.model`, `.temperature`, `.top_p`, `.top_k`, `.max_tokens` | Summarization |
+| `summarization.enabled` | Summarization |
+
+A value is checked as the profile's own setting is. A model is a model id the
+stack offers for that setting. `temperature` and `top_p` take 0 to 1, and `top_k`
+takes 0 or more. `max_tokens` takes a whole number above 0, and
+`summarization.enabled` takes `true` or `false`.
+
+An override changes a step at or after `start_at`, as the run doesn't do the
+earlier steps again. A save refuses `classification.combined.llm.model` on a run
+that starts at extraction.
+
+How the run uses them:
+
+- The steps apply the overrides when they load the configuration, after the
+  revision the document is pinned to. The stored profile doesn't change.
+- `summarization.enabled: false` makes the summarization step skip, as a profile
+  with summarization off does.
+- A later run uses the profile's settings. That includes a reprocess, and the run
+  that finishes a review of the run that follows.
+- The document's row records the overrides of its current run (`ConfigOverrides`),
+  and the run's record keeps them after a later run.
+- The logs name the keys of the overrides, not their values.
+
+Some settings decide whether an override has an effect:
+
+- The `classification.combined.llm` settings apply when the profile classifies
+  with the `combined` strategy. The `split_then_classify` strategy uses its own
+  models.
+- A class that names its own extraction model (`x-aws-idp-extraction-model`)
+  keeps it.
+- The `extraction.confidence` settings apply where confidence is scored in a
+  separate pass. With confidence mode `integrated`, the extraction model scores
+  it.
 
 ## The reason
 
@@ -552,7 +622,7 @@ The Review Routing step never drops a document that a routing rule sent to revie
 | The routing rule's queue has been deleted | The document goes to the Default queue | `queue_missing` |
 | The routing rule's queue is disabled | The document goes to the Default queue | `queue_disabled` |
 | The table or the document's results could not be evaluated | A document that has not been reviewed goes to the Default queue | `evaluation_error` |
-| A `run_from` outcome names a profile the document can't run again under | The document goes to the Default queue | `rerun_unavailable` |
+| A `run_from` outcome names a profile or overrides the document can't run again with | The document goes to the Default queue | `rerun_unavailable` |
 
 The reviewer sees why the document is in the Default queue. **Routing rules that
 use this queue** on a queue's page, and the confirmation dialog when you delete a
@@ -764,7 +834,9 @@ each row is a routing rule. The outputs are `outcome` (`queue`, `no_review` or
 `run_from`), `queue` (the queue id) and `reason` (the reason as written, with its
 placeholders), and an export writes these three. A table with a `run_from` action
 has two more outputs, `start_at` and `profile`, which are empty for the other
-outcomes. A disabled routing rule is kept
+outcomes. A table whose `run_from` action has overrides has a sixth output,
+`overrides`, with the overrides as a JSON object in a string. It's empty for the
+other outcomes. A disabled routing rule is kept
 in the file and marked. Exporting a table and importing the file gives the same
 routing rules, in the same order. `max_consecutive_placements` is not part of the
 table and is not in the file.
@@ -780,10 +852,12 @@ refuses, naming the construct:
 - a hit policy other than `FIRST`, or an aggregation;
 - an input expression that is not one of the [inputs](#inputs);
 - outputs other than `outcome`, `queue` and `reason` in that order, those three
-  then `start_at` and `profile`, or `outcome` and `queue` alone;
+  then `start_at` and `profile`, those five then `overrides`, or `outcome` and
+  `queue` alone;
 - an `outcome` other than `"queue"`, `"no_review"` and `"run_from"`, a `"run_from"`
   row with a queue or without the `start_at` and `profile` outputs, and a
-  `start_at` or `profile` on another outcome;
+  `start_at`, `profile` or `overrides` on another outcome;
+- an `overrides` entry that isn't a JSON object in a string;
 - a cell that is not one of the [tests](#tests) of this page;
 - a file with a DTD or an entity declaration, a file larger than 512 KB, or more
   routing rules than a table can hold.
@@ -806,6 +880,8 @@ Checked when a profile is saved:
 | Path | 128 bytes |
 | Test | 256 bytes |
 | Actions per outcome | 1, of type `review_queue` or `run_from` |
+| Overrides per `run_from` action | 20 |
+| A model id in an override | 256 bytes |
 | Reason, as written | 500 bytes |
 | Placeholders in a reason | 10 |
 | The `routing` section | 64 KB |
@@ -816,12 +892,24 @@ names no review queue is refused, since nobody would read it.
 
 A `run_from` action is refused when:
 
-- it names no profile, or names the profile it is saved in;
+- it names neither a profile nor overrides, or names the profile it is saved in;
 - the profile doesn't exist, or is outside your configuration scope;
 - the profile processes in the other mode, or has a preprocessing hook;
 - `start_at` isn't `classification`, `extraction`, `assessment` or
   `policy_rule_validation`, or isn't a step of this profile's mode;
-- it names a queue, or has `overrides`, which aren't supported yet.
+- it names a queue.
+
+Its `overrides` are refused when:
+
+- a key isn't one of the [settings you can override](#overriding-settings-for-the-run);
+- a key is a setting of a step before `start_at`;
+- a value has the wrong type, or is out of range for its setting;
+- a model reached end of life, or isn't one the stack offers for that setting;
+- the action has more than 20 of them.
+
+A save checks a model against the model list of the stack's configuration schema,
+the list the profile editor offers. On a stack whose schema has no list for the
+setting, the save checks the form of the model id.
 
 A `run_from` action works where the table is evaluated, so it needs the same
 conditions as a hold (see [When a document is held](#when-a-document-is-held)). A
@@ -946,6 +1034,17 @@ routing:
             - type: run_from         # End this run and run the document again
               start_at: extraction   # classification | extraction | assessment | policy_rule_validation
               profile: careful       # Another profile of the same processing mode
+        - id: escalate-extraction
+          label: Extract again with a larger model
+          enabled: true
+          conditions:
+            - input: confidence_alert_count
+              test: "> 0"
+          actions:
+            - type: run_from
+              start_at: extraction
+              overrides:             # Settings changed for the run that follows; up to 20
+                extraction.model: us.anthropic.claude-sonnet-4-6
         - id: builtin-extraction-failed
           label: Failed extractions
           enabled: true
@@ -1009,9 +1108,10 @@ event=routing_decision decision=hold reason=rule rule=approvals-high-value queue
 | `unplanned_finalize` | `continue` | The run follows a completed review and carries no run plan |
 | `placement_limit` | `continue` | The document reached **Maximum placements in a row** |
 | `evaluation_error` | `hold` or `continue` | The table or the document's results could not be evaluated |
-| `rerun_unavailable` | `hold` | A `run_from` outcome named a profile the document can't run again under |
+| `rerun_unavailable` | `hold` | A `run_from` outcome named a profile or overrides the document can't run again with |
 
-A `rerun` line also names the step and the profile (`start_at=`, `profile=`).
+A `rerun` line also names the step and the profile (`start_at=`, `profile=`). With
+overrides it names their keys (`overrides=`), not their values.
 
 `reason_source` says where a held document's reason for the reviewer came from:
 `admin` or `fallback`. The reason itself is never logged. A reason that could not
@@ -1021,7 +1121,7 @@ rule's id and the kind of error.
 | Metric | Meaning |
 |---|---|
 | `RoutingDecisions` (dimension `Decision`) | Decisions made, by decision: `hold`, `continue`, `rejected` or `rerun` |
-| `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it. The document ends as `FAILED` |
+| `RoutingRerunRefused` | The workflow tracker could not queue the run a `run_from` outcome asked for, because the profile changed after the Review Routing step checked it, or the overrides don't apply. The document ends as `FAILED` |
 | `RoutingStaleReference` | A routing rule referred to something that could not be read for the document (a class the profile no longer has, a policy rule result when policy rule validation left no summary, a section result that could not be read) |
 | `RoutingPlacementLimit` | A document reached the placement limit and continued without another review |
 | `RoutingReasonFallback` (dimension `Cause`) | A generated reason was used: `no_reason` when the routing rule has none, `render_error` when its reason could not be filled in |

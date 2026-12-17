@@ -31,6 +31,7 @@ from idp_common.models import (
     Page,
     Section,
     Status,
+    coerce_config_overrides,
     coerce_revision,
     deserialize_issue_list,
     serialize_issue_list,
@@ -822,6 +823,10 @@ class DocumentDynamoDBService:
             item["ConfigMappingPrefix"] = document.config_mapping_prefix
         if document.config_assignment_error:
             item["ConfigAssignmentError"] = document.config_assignment_error
+        if document.config_overrides:
+            item["ConfigOverrides"] = convert_floats_to_decimal(
+                dict(document.config_overrides)
+            )
         # Document-level processing issues, which only ingest writes today (#597):
         # the row is created before any section exists, so this is the one channel
         # an ingest-time warning has. The count is written beside it so the
@@ -915,6 +920,18 @@ class DocumentDynamoDBService:
             expression_values[":ConfigAssignmentError"] = (
                 document.config_assignment_error
             )
+
+        # The settings a routing rule changed for the run (run_from overrides).
+        # Three states: ``None`` writes nothing, a dict writes it, and ``{}``
+        # removes it, which is what a run that starts without them writes.
+        overrides_removed = False
+        if document.config_overrides is not None:
+            expression_names["#ConfigOverrides"] = "ConfigOverrides"
+            if document.config_overrides:
+                set_expressions.append("#ConfigOverrides = :ConfigOverrides")
+                expression_values[":ConfigOverrides"] = dict(document.config_overrides)
+            else:
+                overrides_removed = True
 
         # Both writers of this attribute go through the one mapping. This branch
         # is the one that matters most for a terminal-but-not-failed status:
@@ -1305,6 +1322,8 @@ class DocumentDynamoDBService:
             if document.hitl_status not in LEGACY_PENDING:
                 remove_expressions.append("HITLPendingReview")
         remove_expressions.extend(page_removals)
+        if overrides_removed:
+            remove_expressions.append("#ConfigOverrides")
         if remove_expressions:
             update_expression += " REMOVE " + ", ".join(remove_expressions)
 
@@ -1348,6 +1367,7 @@ class DocumentDynamoDBService:
             config_source=item.get("ConfigSource"),
             config_mapping_prefix=item.get("ConfigMappingPrefix"),
             config_assignment_error=item.get("ConfigAssignmentError"),
+            config_overrides=coerce_config_overrides(item.get("ConfigOverrides")),
         )
 
         # Convert status
@@ -2814,6 +2834,10 @@ class DocumentDynamoDBService:
             item["ConfigSource"] = document.config_source
         if document.config_mapping_prefix:
             item["ConfigMappingPrefix"] = document.config_mapping_prefix
+        # The settings a routing rule changed for this run, kept with the run
+        # after a later run removes them from the document's row.
+        if document.config_overrides:
+            item["ConfigOverrides"] = dict(document.config_overrides)
         if document.num_pages > 0:
             item["PageCount"] = document.num_pages
         # The run record keeps this run's own usage only, not the cumulative

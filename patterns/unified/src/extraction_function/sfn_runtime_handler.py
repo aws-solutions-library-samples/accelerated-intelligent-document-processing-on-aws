@@ -59,6 +59,8 @@ def _load(event):
         as_model=True,
         version=getattr(full_document, "config_version", None),
         revision=getattr(full_document, "config_revision", None),
+        # The settings a routing rule changed for this run, if any.
+        overrides=getattr(full_document, "config_overrides", None),
     )
     return working_bucket, full_document, config
 
