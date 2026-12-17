@@ -694,7 +694,17 @@ translator writes no `moved` blocks for that, because it does not know the plug-
 module's internal addresses beyond `stateful`, and with `--previous-manifest` it warns
 that each old address will be destroyed; `idp-cli deploy --terraform` then refuses the
 plan for every stateful one. Use a plug-in from the first deployment, or write the
-`moved` blocks yourself.
+`moved` blocks yourself. That refusal is `idp-cli`'s: a `terraform apply` from the
+deployer's own root configuration has no such guard, and the plan check to run there
+is in [Reviewing a plan before it is applied](../docs/terraform.md#reviewing-a-plan-before-it-is-applied).
+
+Regenerating a plug-in module for a later release follows the same `moved`-block
+rules as the published module, with one difference in what to pass:
+`--previous-manifest` and `--previous-module` must name the deployer's own last
+plug-in-generated module, not the published release's. The published manifest
+records the hand-mapped addresses, so against it every claimed resource reads as
+removed. The recipe is in
+[Generating the module with your own approved modules](../docs/terraform.md#generating-the-module-with-your-own-approved-modules).
 
 `examples/s3_bucket_plugin/` is a working example: `plugin.py` claims
 `AWS::S3::Bucket`, and `module/` is a minimal bucket module that takes each bucket

@@ -412,6 +412,32 @@ python3 -m idp_tf.cli <published idp-main.yaml> \
     --out ./idp-module
 ```
 
+For every release after the first, regenerate from your **own** previous module, so
+the translator writes the `moved` blocks your state needs. Keep the module you
+generated last time (here `./idp-module-previous`, the directory or the zip you
+deployed) and pass both its manifest and the module itself:
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli <published idp-main.yaml> \
+    --nested-cache ./nested-templates \
+    --label-template <published idp-main.yaml> --version <version> \
+    --plugin /path/to/your_plugin.py \
+    --previous-manifest ./idp-module-previous/idp-terraform.json \
+    --previous-module ./idp-module-previous \
+    --out ./idp-module
+```
+
+Pass the manifest your plug-in run produced, not the published release's
+`idp-terraform.json`: the published one records the hand-mapped addresses
+(`aws_s3_bucket.input_bucket`) rather than your module calls, so against it the
+translator warns that each claimed resource will be destroyed and writes no `moved`
+block for it. Without `--previous-manifest`, nothing carries `renames.yaml` or an
+earlier release's moves forward, so a resource a release renames is planned as a
+delete and a create; without `--previous-module`, a nested stack whose `count`
+changed gets no `moved` block (see
+[the translator's documentation](../terraform/README.md#moved-blocks-and-the-rename-table)).
+
 Then deploy `./idp-module` like the published module: point your root configuration's
 `source` at it, or package it as in
 [Publishing the module to a private registry](#publishing-the-module-to-a-private-registry).
@@ -422,9 +448,18 @@ what is checked are described in
 Two limits apply. The module's own custom-resource bridge, including its S3 bucket, is
 written by the translator rather than translated from a template, so a plug-in does
 not replace it. And switching an existing deployment to a plug-in changes the
-Terraform address of every resource the plug-in handles, so `idp-cli deploy
---terraform` refuses the plan for every one that holds data; use a plug-in from the
-first deployment, or write `moved` blocks for those resources yourself.
+Terraform address of every resource the plug-in handles, and the translator writes no
+`moved` blocks for that; use a plug-in from the first deployment, or write `moved`
+blocks for those resources yourself.
+
+⚠️ **The check that refuses a plan which deletes or replaces data runs only inside
+`idp-cli deploy --terraform`.** It reads `statefulAddresses` and `retainedAddresses`
+from the module's `idp-terraform.json` and stops before applying. A plain `terraform
+apply` from your own root configuration, which is where a plug-in module is usually
+deployed, runs no such check: Terraform applies the plan it shows. Before applying a
+regenerated plug-in module from your own configuration, run the `jq` check in
+[Reviewing a plan before it is applied](#reviewing-a-plan-before-it-is-applied) over
+the saved plan, which prints every protected resource the plan would delete.
 
 ## Deploying
 
