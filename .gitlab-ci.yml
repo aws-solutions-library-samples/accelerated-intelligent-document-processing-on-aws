@@ -2437,8 +2437,9 @@ ux_test_build:
   script:
     - python3 scripts/ux_runner/ui_change.py --target-branch "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-develop}" --out ui-change.json
     # The env file is written before npm ci and the build, from the one variable
-    # this job needs. It holds no credential: the review stack's UI configuration, which the build
-    # inlines into the bundle anyway, and its bucket names. npm ci then runs every
+    # this job needs. It holds no credential: the review stack's UI configuration,
+    # which the build writes into build/runtime-config.json for the UI to read, and
+    # its bucket names. npm ci then runs every
     # src/ui dependency's lifecycle scripts, a malicious version the lockfile
     # already resolves included, since its integrity hashes check only that a
     # package is the one recorded; and the build runs vite with the MR's config.
@@ -2459,7 +2460,7 @@ ux_test_build:
         exit 0
       fi
       printf '%s' "$UX_TEST_UI_ENV" | base64 -d > src/ui/.env.production.local
-      (cd src/ui && without_job_secrets npm ci --prefer-offline --no-audit && without_job_secrets npm run build:only)
+      (cd src/ui && without_job_secrets npm ci --prefer-offline --no-audit && without_job_secrets npm run build:only && without_job_secrets npm run runtime-config:local -- build/runtime-config.json)
   artifacts:
     paths:
       - src/ui/build/

@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BOOLEAN_FIELDS, STRING_FIELDS, runtimeConfigFromEnv } from '../../scripts/write-runtime-config.mjs';
+import { BOOLEAN_FIELDS, STRING_FIELDS, URL_FIELDS, runtimeConfigFromEnv } from '../../scripts/write-runtime-config.mjs';
 import type * as RuntimeConfigModule from '../runtime-config';
 import { RUNTIME_CONFIG_KEYS, RuntimeConfigError, validateRuntimeConfig, type RuntimeConfig } from '../runtime-config';
 
@@ -196,7 +196,7 @@ describe('loadRuntimeConfig and getRuntimeConfig', () => {
   it('reads the same environment variables as the CodeBuild writer', () => {
     const env: Record<string, string> = {};
     for (const [field, name] of Object.entries(STRING_FIELDS))
-      env[name] = field === 'apiBaseUrl' ? 'https://api.example.com/api' : `value-of-${name}`;
+      env[name] = URL_FIELDS.includes(field) ? `https://${field.toLowerCase()}.example.com/` : `value-of-${name}`;
     for (const [name, fallback] of Object.values(BOOLEAN_FIELDS)) env[name] = String(!fallback);
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
     expect(rc.getRuntimeConfig()).toEqual(runtimeConfigFromEnv(env));
@@ -245,6 +245,15 @@ describe('write-runtime-config.mjs', () => {
     expect(() => runtimeConfigFromEnv({ ...codeBuildEnv(), VITE_ENABLE_QUICK_START_WIDGET: 'yes' })).toThrow(
       /VITE_ENABLE_QUICK_START_WIDGET/,
     );
+  });
+
+  it.each([
+    ['VITE_API_BASE_URL', '/api'],
+    ['VITE_STREAM_URL', 'not a url'],
+    ['VITE_CLOUDFRONT_DOMAIN', 'd111111abcdef8.cloudfront.net'],
+  ])('refuses %s = %j, which the browser would refuse', (name, value) => {
+    const env = { ...codeBuildEnv(), [name]: value };
+    expect(() => runtimeConfigFromEnv(env)).toThrow(new RegExp(name));
   });
 });
 

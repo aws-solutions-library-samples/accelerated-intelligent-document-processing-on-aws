@@ -37,6 +37,18 @@ export const BOOLEAN_FIELDS = {
 /** Fields the browser refuses when empty; the writer refuses them first, so the build fails. */
 export const REQUIRED_FIELDS = ['settingsParameter', 'region', 'userPoolId', 'userPoolClientId', 'identityPoolId', 'apiBaseUrl'];
 
+/** Fields that hold a URL; only `apiBaseUrl` may not be empty. */
+export const URL_FIELDS = ['apiBaseUrl', 'streamUrl', 'cloudFrontDomain'];
+
+const isAbsoluteHttpUrl = (value) => {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
 const toBool = (value, fallback) => {
   if (value === undefined || value === '') return fallback;
   if (value === 'true') return true;
@@ -57,6 +69,12 @@ export const runtimeConfigFromEnv = (env) => {
   }
   const missing = REQUIRED_FIELDS.filter((field) => !config[field]).map((field) => STRING_FIELDS[field]);
   if (missing.length) throw new Error(`not set: ${missing.join(', ')}`);
+  // The same URL rule the browser applies, so a bad value fails the build instead.
+  for (const field of URL_FIELDS) {
+    const value = config[field];
+    if (value === '' && field !== 'apiBaseUrl') continue;
+    if (!isAbsoluteHttpUrl(value)) throw new Error(`${STRING_FIELDS[field]}: not an absolute http or https URL: ${JSON.stringify(value)}`);
+  }
   return config;
 };
 

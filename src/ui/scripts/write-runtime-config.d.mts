@@ -10,3 +10,5 @@ export const BOOLEAN_FIELDS: Readonly<Record<string, readonly [string, boolean]>
 export const REQUIRED_FIELDS: readonly string[];
 /** The runtime config for `env`; throws on a missing required value or a non-boolean flag. */
 export function runtimeConfigFromEnv(env: Readonly<Record<string, string | undefined>>): Record<string, unknown>;
+/** Fields that hold a URL; only `apiBaseUrl` may not be empty. */
+export const URL_FIELDS: readonly string[];

@@ -843,15 +843,16 @@ mapping:
 - A single mapping with base path **`api`** (app at `https://idp.example.gov/api/`) loads the
   SPA and its assets, **but OAuth returns to `https://idp.example.gov/` (root), which that
   mapping does not serve → `Forbidden`.**
-- A single **empty** base path mapping serves the shell at the root (good for the OAuth return)
-  **but the SPA's `/api/assets/...` requests then fail to resolve.**
+- A single **empty** base path mapping answers the OAuth return at the root, with the stage
+  root's redirect to `/api/index.html`, **but that redirect and the SPA's `/api/...` requests
+  then fail to resolve.**
 
 To satisfy both, create **two base path mappings to the same `api` stage**:
 
 | Base path | Serves |
 |---|---|
-| *(empty)* | the app shell at `https://idp.example.gov/` — the OAuth redirect target |
-| `api` | the SPA assets at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
+| *(empty)* | `https://idp.example.gov/`, the OAuth redirect target, which redirects to `/api/index.html` with the query string kept |
+| `api` | the SPA (`index.html`, its assets and `runtime-config.json`) at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
 
 > The `api` mapping is **load-bearing for data operations**, not only for assets: the bundle's
 > API base is `https://idp.example.gov/api` (see below). A deployment that maps only the root
