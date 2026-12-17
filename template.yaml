@@ -2103,6 +2103,12 @@ Resources:
         import cfnresponse
         import time
         import json
+        import logging
+        import os
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
             # id on an Update reads as a replacement, and CloudFormation then sends a
@@ -2113,7 +2119,7 @@ Resources:
             return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
 
         def handler(event, context):
-            print(json.dumps(event))
+            logger.info(json.dumps(event))
             input = event['ResourceProperties'].get('InputString', '')
             max_length = int(event['ResourceProperties'].get('MaxLength', 0))
             status = cfnresponse.SUCCESS
@@ -2123,11 +2129,11 @@ Resources:
                 status = cfnresponse.FAILED
                 reason = f"Stack Name ({input}) length ({len(input)}) too long - max length {max_length} - FAILED"
             else:
-              print(f"Request type is {event['RequestType']} - skipping")
+              logger.info(f"Request type is {event['RequestType']} - skipping")
             cfnresponse.send(event, context, status, {}, reason=reason, physicalResourceId=physical_id(event))
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup:
           Ref: StacknameCheckFunctionLogGroup
@@ -2553,7 +2559,7 @@ Resources:
         import logging
 
         logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
@@ -2636,7 +2642,7 @@ Resources:
 
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
           S3_ENDPOINT_URL: !If
             - HasS3VpcEndpointAndVpc
             - !Sub
@@ -3721,7 +3727,7 @@ Resources:
       CodeUri: src/lambda/read_previous_idp_pattern
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref ReadPreviousIDPPatternFunctionLogGroup
       Policies:
@@ -4244,7 +4250,7 @@ Resources:
       CodeUri: src/lambda/customer_managed_kms_key_check
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref CustomerManagedKmsKeyCheckFunctionLogGroup
       Policies:
@@ -5017,6 +5023,9 @@ Resources:
         ]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 900
       MemorySize: 512
       VpcConfig:
@@ -5031,9 +5040,10 @@ Resources:
         import cfnresponse
         import json
         import logging
+        import os
 
         logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
@@ -9220,6 +9230,9 @@ Resources:
         ]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       VpcConfig:
         !If
@@ -14411,6 +14424,7 @@ Resources:
         LogGroup: !Ref CalculateCapacityFunctionLogGroup
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           # Required: DynamoDB table for tracking and metering data
           TRACKING_TABLE: !Ref TrackingTable
           METERING_TABLE_NAME: !Ref TrackingTable
@@ -14562,6 +14576,7 @@ Resources:
         LogGroup: !Ref CalculateCapacityResolverFunctionLogGroup
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           CALCULATE_CAPACITY_FUNCTION_NAME: !Ref CalculateCapacityFunction
       Policies:
         - Statement:
@@ -15363,14 +15378,23 @@ Resources:
       Description: !Sub "Registers API Gateway Web UI OAuth callback/logout URLs on the Cognito client for ${AWS::StackName}"
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       MemorySize: 128
       Role: !GetAtt WebUIClientOAuthUrlsRole.Arn
       LoggingConfig:
         LogGroup: !Ref WebUIClientOAuthUrlsLogGroup
       InlineCode: |
+        import logging
+        import os
+
         import boto3
         import cfnresponse
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         PLACEHOLDER = "https://localhost/apigw-placeholder"
         cognito = boto3.client("cognito-idp")
@@ -15446,7 +15470,7 @@ Resources:
                 if event["RequestType"] == "Delete":
                     cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
                 else:
-                    print(f"Error: {e}")
+                    logger.error(f"Error: {e}")
                     cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)}, physicalResourceId=physical_id(event))
 
   WebUIClientOAuthUrlsLogGroup:
@@ -15504,6 +15528,9 @@ Resources:
       Description: Resolves OIDC client secret from Secrets Manager for Cognito IdP configuration
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
@@ -15524,8 +15551,15 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ResolveOIDCClientSecretFunctionLogGroup}"
                 - !GetAtt ResolveOIDCClientSecretFunctionLogGroup.Arn
       InlineCode: |
+        import logging
+        import os
+
         import cfnresponse
         import boto3
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
             # id on an Update reads as a replacement, and CloudFormation then sends a
@@ -15771,13 +15805,22 @@ Resources:
       Description: Converts Stackname to lowercase and adds unique timestamp
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
         LogGroup: !Ref GetDomainLambdaLogGroup
       InlineCode: |
+        import logging
+        import os
         import cfnresponse
         import time
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
             # id on an Update reads as a replacement, and CloudFormation then sends a
@@ -16138,11 +16181,15 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           ALLOWED_SIGNUP_EMAIL_DOMAINS: !Ref AllowedSignUpEmailDomain
       InlineCode: |
-        import os
-        import boto3
         import json
+        import logging
+        import os
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def lambda_handler(event, context):
-            print(json.dumps(event))
+            logger.info(json.dumps(event))
             allowed_domains = [
                 domain.strip() 
                 for domain in os.environ.get('ALLOWED_SIGNUP_EMAIL_DOMAINS', '').split(',')
@@ -16544,6 +16591,9 @@ Resources:
         ]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       # Long enough for the OperationAborted retry ladder below (~5 min of
       # backoff) plus overhead. S3 serializes conflicting bucket-config writes,
       # and a rollback fires several of them at once.
@@ -16560,12 +16610,13 @@ Resources:
         import cfnresponse
         import json
         import logging
+        import os
         import time
 
         from botocore.exceptions import ClientError
 
         logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         # S3 allows only ONE conditional bucket-config operation at a time. A
         # CloudFormation rollback/delete tears down TestSetBucketPolicy,
@@ -18046,6 +18097,9 @@ Resources:
         ]
       Role: !GetAtt StartUICodeBuildExecutionRole.Arn
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       MemorySize: 128
       Handler: index.handler
@@ -18158,6 +18212,7 @@ Resources:
         - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           USER_POOL_ID: !Ref UserPool
           ADMIN_GROUP: !Ref AdminGroup
           AUTHOR_GROUP: !Ref AuthorGroup
@@ -18233,6 +18288,7 @@ Resources:
       Timeout: 30
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           USER_POOL_ID: !Ref UserPool
           ADMIN_GROUP: !Ref AdminGroup
           AUTHOR_GROUP: !Ref AuthorGroup
@@ -18303,6 +18359,7 @@ Resources:
         - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTable
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket

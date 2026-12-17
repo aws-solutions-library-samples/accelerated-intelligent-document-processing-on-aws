@@ -440,10 +440,13 @@ Resources:
     # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
     # checkov:skip=CKV_AWS_117: "Calls no service; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Concurrency follows the case steps that call it"
-    # checkov:skip=CKV_AWS_173: "No environment variables"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       Description: Workflows DMN engine (Apache KIE Drools DMN)
       Runtime: java21
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Handler: com.amazon.idp.workflows.dmn.Handler::handleRequest
       Architectures:
         - !Ref LambdaArchitecture
@@ -460,14 +463,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DmnEngineFunctionLogGroup
 
-  # A new version, with a new SnapStart snapshot, whenever the jar or the tracing
-  # setting changes: the description carries both, so changing either replaces the
-  # version (a version keeps the tracing mode it was published with).
+  # A new version, with a new SnapStart snapshot, whenever the jar, the tracing
+  # setting or the log level changes: the description carries all three, so
+  # changing any of them replaces the version (a version keeps the tracing mode
+  # and the environment it was published with).
   DmnEngineFunctionVersion:
     Type: AWS::Lambda::Version
     Properties:
       FunctionName: !Ref DmnEngineFunction
-      Description: !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}"
+      Description: !Sub "dmn-engine ${DmnEngineBuildHash}, tracing ${EnableXRayTracing}, log level ${LogLevel}"
 
   DmnEngineFunctionAlias:
     Type: AWS::Lambda::Alias

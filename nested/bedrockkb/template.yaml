@@ -764,6 +764,7 @@ Resources:
       CodeUri: ./src/opensearch_index_custom_resource
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           POWERTOOLS_SERVICE_NAME: InfraSetupLambda
           POWERTOOLS_METRICS_NAMESPACE: InfraSetupLambda-NameSpace
           POWERTOOLS_LOG_LEVEL: !Ref LogLevel

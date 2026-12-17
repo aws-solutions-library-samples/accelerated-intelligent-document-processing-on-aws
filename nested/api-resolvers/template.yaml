@@ -2806,6 +2806,7 @@ Resources:
         - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           SETTINGS_PARAMETER: !Ref SettingsParameterName
           # The resolver rejects any executionArn that does not name this state
           # machine, so a caller cannot read a sibling deployment's executions

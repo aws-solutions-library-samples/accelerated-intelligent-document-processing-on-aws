@@ -3,13 +3,14 @@
 
 import json
 import logging
+import os
 
 import boto3
 import cfnresponse
 from log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def handler(event, context):

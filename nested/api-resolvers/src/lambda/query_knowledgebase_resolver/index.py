@@ -31,7 +31,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.getLevelName(os.environ.get("LOG_LEVEL", "INFO")))
 # Get LOG_LEVEL from environment variable with INFO as default
 
-print("Boto3 version: ", boto3.__version__)
+logger.info("Boto3 version: %s", boto3.__version__)
 
 # Try environment variable first (backward compatibility), then Settings
 KB_ID = os.environ.get("KB_ID")
