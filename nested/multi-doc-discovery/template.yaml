@@ -451,10 +451,11 @@ Resources:
           - id: W11
             reason: "CloudWatch Logs require wildcard for log group creation"
     Properties:
-      ManagedPolicyArns: !If
-        - DeployInVPC
-        - - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-        - !Ref AWS::NoValue
+      ManagedPolicyArns:
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Path: /
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:

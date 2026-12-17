@@ -18129,10 +18129,11 @@ Resources:
             reason: "Role requires * resource access for CloudWatch Logs and CloudFormation custom resource operations"
     # checkov:skip=CKV_AWS_111: "Write access required for CloudWatch Logs and CloudFormation custom resource operations"
     Properties:
-      ManagedPolicyArns: !If
-        - DeployInVPC
-        - - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-        - !Ref AWS::NoValue
+      ManagedPolicyArns:
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:

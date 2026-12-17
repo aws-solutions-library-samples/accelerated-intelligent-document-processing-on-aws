@@ -676,17 +676,34 @@ Things to know before relying on it:
   `cloudformation` (stack lookups and the customer-managed key check), `codebuild` and
   `ecr.api` (the deploy-time builds), `servicequotas` (the capacity view),
   `bedrock-data-automation` (the deploy-time OCR project), and `bedrock-agent` and
-  `s3vectors` for the default knowledge base.
+  `s3vectors` for the default knowledge base. The `s3vectors` endpoint service was
+  confirmed in us-west-2 only. Where it does not exist, the knowledge base cannot be
+  created from Lambda subnets without a NAT route (its S3 Vectors function is not one
+  `EgressSubnetIds` moves), so set `DocumentKnowledgeBase=DISABLED`.
+- **Endpoints are not enough on their own.** The functions in the
+  [egress table](#endpoint-inventory) call services no endpoint serves: Cognito (the
+  IdP group mapping on every federated sign-in, user management and sync, review
+  notifications and the review resolvers, and the deploy-time OAuth URL registration
+  when the Web UI is hosted on API Gateway), AWS Marketplace (feature entitlement), and
+  the knowledge base's OpenSearch Serverless collection at deploy time. In a VPC whose
+  Lambda subnets have no NAT route, set
+  [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint).
 - ⚠️ **Updating a stack that already uses `DeployInVPC=true` moves the functions that
   used to run outside the VPC.** If its subnets have no NAT route, check the endpoint
-  inventory against the features you use before the update; a deploy-time function
-  that cannot reach its service makes the update fail and roll back.
+  inventory against the features you use, and set `EgressSubnetIds`, before the
+  update. A custom resource whose function cannot reach its service may send no
+  response at all, and CloudFormation then waits up to an hour for it before failing
+  the update, and can wait again during the rollback.
 - **Network-interface permissions.** A function whose role AWS SAM generates gets the
   `AWSLambdaVPCAccessExecutionRole` managed policy from SAM. SAM adds it whenever the
   function has a `VpcConfig`, even one that resolves to nothing, so these roles carry
-  it on every stack, also with `DeployInVPC=false`. A function with its own role gets
-  the same policy under `!If [DeployInVPC, ...]`, so with `DeployInVPC=false` that
-  role is unchanged.
+  it on every stack, also with `DeployInVPC=false`: the EC2 network-interface actions
+  (`ec2:CreateNetworkInterface`, `DescribeNetworkInterfaces`, `DescribeSubnets`,
+  `DeleteNetworkInterface`, `AssignPrivateIpAddresses`, `UnassignPrivateIpAddresses`)
+  on `*`, which a stack outside a VPC never uses. This is accepted: removing it would
+  mean giving every function its own role. A function with its own role gets the same
+  policy under `!If [DeployInVPC, ...]`, so with `DeployInVPC=false` that role carries
+  no network-interface grant.
 - **Deleting the stack takes longer.** When a function in a VPC is deleted, Lambda
   releases its network interfaces afterwards, and CloudFormation cannot delete the
   subnets or security groups they sit in until it has. In the live test of this

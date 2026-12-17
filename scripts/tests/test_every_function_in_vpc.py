@@ -217,6 +217,11 @@ def test_function_attaches_with_deploy_in_vpc(template: str, logical_id: str) ->
         groups = config.get("SecurityGroupIds")
         assert subnets and NO_VALUE not in subnets, (template, logical_id, config)
         assert isinstance(groups, list) and groups, (template, logical_id, config)
+        group_values = [v for g in groups for v in _branches(g, {VPC_CONDITION: True})]
+        assert group_values and NO_VALUE not in group_values, (
+            f"{template}#{logical_id}: with DeployInVPC true a security group of its "
+            f"VpcConfig can be absent: {config}"
+        )
 
 
 @pytest.mark.parametrize("template,logical_id", ALL_FUNCTIONS, ids=lambda v: str(v))
