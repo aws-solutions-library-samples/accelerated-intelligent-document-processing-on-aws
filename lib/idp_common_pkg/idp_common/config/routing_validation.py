@@ -36,7 +36,9 @@ from idp_common.config.routing_models import (
     RUN_FROM_STARTS,
     STAGE_AFTER_POLICY_RULE_VALIDATION,
     STAGE_POST_CLASSIFICATION,
+    STAGE_POST_EXTRACTION,
     STAGE_POST_OCR,
+    STAGE_POST_RULE_VALIDATION,
     STAGES,
     RoutingAction,
     RoutingCondition,
@@ -50,6 +52,12 @@ from idp_common.config.routing_reason import (
     Placeholder,
     ReasonSyntaxError,
     parse_reason,
+)
+from idp_common.run_plan.steps import (
+    CLASSIFICATION,
+    EXTRACTION,
+    POLICY_RULE_VALIDATION,
+    SUMMARIZATION,
 )
 
 logger = logging.getLogger(__name__)
@@ -655,19 +663,15 @@ def _check_actions(
     """Refuse actions a run could not carry out. ``rule`` is empty for the
     default outcome.
 
-    At a hook stage an outcome runs the document again or does nothing: the
-    document is not held in a review queue in the middle of the pipeline.
+    At a hook stage an outcome runs the document again, overrides settings of the
+    steps still to run, or does nothing: the document is not held in a review
+    queue in the middle of the pipeline. At the Review Routing step it holds the
+    document, runs it again or does nothing: the step after it is summarization,
+    which a table at ``post_rule_validation`` can override.
     """
     scope = "" if rule else "default outcome"
     for number, action in enumerate(actions, start=1):
         where = ", ".join(part for part in (scope, f"action {number}") if part)
-        if action.type == ACTION_OVERRIDE:
-            _refuse(
-                table.id,
-                f"the {ACTION_OVERRIDE} action is not supported yet",
-                rule=rule,
-                where=where,
-            )
         if action.type not in ACTION_TYPES:
             _refuse(
                 table.id,
@@ -682,7 +686,17 @@ def _check_actions(
                 f"a {ACTION_REVIEW_QUEUE} action holds the document for review, "
                 f"which only a table at the Review Routing step "
                 f"({STAGE_AFTER_POLICY_RULE_VALIDATION}) does; at {table.stage} "
-                f"use {ACTION_RUN_FROM}, or no action",
+                f"use {ACTION_RUN_FROM}, {ACTION_OVERRIDE}, or no action",
+                rule=rule,
+                where=where,
+            )
+        if action.type == ACTION_OVERRIDE and table.stage not in HOOK_STAGES:
+            _refuse(
+                table.id,
+                f"an {ACTION_OVERRIDE} action changes settings of the steps still "
+                f"to run, which a table at a hook stage does; to override "
+                f"summarization, put the table at {STAGE_POST_RULE_VALIDATION}, "
+                f"which runs just before the Review Routing step",
                 rule=rule,
                 where=where,
             )
@@ -694,6 +708,11 @@ def _check_actions(
             where=scope,
         )
     if not actions:
+        return
+    if actions[0].type == ACTION_OVERRIDE:
+        _check_override(
+            table, actions[0], rule=rule, scope=scope, model_choices=model_choices
+        )
         return
     if actions[0].type == ACTION_RUN_FROM:
         _check_run_from(
@@ -711,7 +730,8 @@ def _check_actions(
         _refuse(
             table.id,
             f"start_at, profile and overrides belong to a {ACTION_RUN_FROM} "
-            f"action; a {ACTION_REVIEW_QUEUE} action takes a queue only",
+            f"or {ACTION_OVERRIDE} action; a {ACTION_REVIEW_QUEUE} action takes a "
+            f"queue only",
             rule=rule,
             where=scope,
         )
@@ -844,6 +864,64 @@ def _check_run_from(
             f"the profile '{action.profile}' has a preprocessing hook, which a "
             f"run starting at {action.start_at} would skip"
         )
+
+
+def _check_override(
+    table: RoutingTable,
+    action: RoutingAction,
+    *,
+    rule: str,
+    scope: str,
+    model_choices: Optional[ModelChoices] = None,
+) -> None:
+    """Refuse an override action a run could not carry out.
+
+    Checked: no queue, start step or profile; at least one setting; and the
+    settings as ``run_overrides.override_problem`` checks them, from the first
+    step still to run after the table's stage (:func:`override_start`), with
+    ``model_choices``.
+    """
+    from idp_common.config.run_overrides import override_problem
+
+    def refuse(problem: str) -> NoReturn:
+        _refuse(table.id, problem, rule=rule, where=scope)
+
+    if action.queue or action.start_at or action.profile:
+        refuse(
+            f"an {ACTION_OVERRIDE} action takes overrides only; a queue belongs to "
+            f"a {ACTION_REVIEW_QUEUE} action, and start_at and profile to a "
+            f"{ACTION_RUN_FROM} action"
+        )
+    if not action.overrides:
+        refuse(f"the {ACTION_OVERRIDE} action names no setting to change")
+    problem = override_problem(
+        action.overrides,
+        override_start(table.stage),
+        model_choices=model_choices,
+        stage=table.stage,
+    )
+    if problem:
+        refuse(problem)
+
+
+#: The first step still to run after each hook stage. Extraction and assessment
+#: are done by ``post_extraction``, and policy rule validation has no setting an
+#: override changes, so from there on only summarization is left.
+_OVERRIDE_STARTS = {
+    STAGE_POST_OCR: CLASSIFICATION,
+    STAGE_POST_CLASSIFICATION: EXTRACTION,
+    STAGE_POST_EXTRACTION: POLICY_RULE_VALIDATION,
+    STAGE_POST_RULE_VALIDATION: SUMMARIZATION,
+}
+
+
+def override_start(stage: str) -> str:
+    """The first step still to run after a hook stage: an override action there
+    changes settings of that step and later ones.
+
+    ``""`` for a stage that is not a hook stage, where an override is refused.
+    """
+    return _OVERRIDE_STARTS.get(stage, "")
 
 
 def run_from_starts(stage: str) -> tuple[str, ...]:
@@ -1139,9 +1217,11 @@ def validate_routing(
     queue. A disabled queue is accepted: the runtime falls back to the Default
     queue. A reason is checked for its size, its placeholders, and that its
     outcome names a review queue for a reviewer to read it in. A ``run_from``
-    action is checked as ``_check_run_from`` says. A table at a hook stage
-    holds no ``review_queue`` action. A disabled table is checked like any
-    other, so turning it on later needs no other change.
+    action is checked as ``_check_run_from`` says, and an ``override`` action as
+    ``_check_override`` says. A table at a hook stage holds no ``review_queue``
+    action, and a table at the Review Routing step no ``override`` action. A
+    disabled table is checked like any other, so turning it on later needs no
+    other change.
 
     Args:
         config: The full ``IDPConfig`` about to be saved.

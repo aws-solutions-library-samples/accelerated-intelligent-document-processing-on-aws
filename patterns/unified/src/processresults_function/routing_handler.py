@@ -14,7 +14,10 @@ Returns: ``{document, decision, reason, queue, cycle_id, rule_id}``, and for
 state machine puts in the execution output for the workflow tracker
 (``idp_common.run_plan.routing_rerun``). The routing record of a rerun holds the
 values the routing rule read, so it goes onto the document's tracking row, not
-into the answer: nothing in the answer is a value read from the document.
+into the answer: nothing in the answer is a value read from the document. When the
+run's overrides turn summarization off (``summarization.enabled: false``), the
+answer also has ``skip_summarization: true``, and ``CheckSummarizationSkipped``
+skips the step as it skips one a run plan skips.
 
 **At a hook point.** An event with ``hook_stage`` evaluates the tables of that
 stage instead (``routing_step.decide_at_hook``). The pipeline-hooks dispatcher
@@ -23,8 +26,11 @@ sends one for each table it runs among a point's Lambda hooks, with
 and the state after the section map sends one for the ``post_extraction``
 tables, with the run's ``$.HookResults``. It answers
 ``{decision, reason, rule_id, table_id, stage}``: ``continue``, or ``rerun`` with
-``rerun`` and ``document`` as above. A table that cannot be evaluated raises,
-which stops the document.
+``rerun`` and ``document`` as above. A ``continue`` whose ``override`` outcomes
+changed the settings of later steps also carries ``document``, saved with them
+(``config_overrides``), and ``override_keys``, their keys without values; the
+document history gets an ``overridden_by_routing`` entry for each outcome. A table
+that cannot be evaluated raises, which stops the document.
 """
 
 import json
@@ -34,10 +40,18 @@ import time
 
 from idp_common import utils
 from idp_common.config import get_config
+from idp_common.config.run_overrides import skips_summarization
 from idp_common.docs_service import create_document_service
+from idp_common.document_history import history_store_from_env
 from idp_common.models import Document
 from idp_common.review_queues.hook_results import HookResults
-from idp_common.review_queues.routing_step import RERUN, decide, decide_at_hook
+from idp_common.review_queues.routing_step import (
+    CONTINUE,
+    RERUN,
+    decide,
+    decide_at_hook,
+    override_history_entries,
+)
 from idp_common.review_queues.store import create_review_store
 from idp_common.run_plan.routing_rerun import (
     OUTPUT_KEY,
@@ -53,6 +67,10 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 # Review queues (idp_common.review_queues): None when HITL_TABLE_NAME is unset
 # (headless), which keeps every profile on the legacy HITL flow.
 _REVIEW_STORE = create_review_store()
+
+# The document history (``overridden_by_routing``): None when neither
+# DOCUMENT_HISTORY_TABLE nor TRACKING_TABLE is set, which records nothing.
+_HISTORY_STORE = history_store_from_env()
 
 #: The name this step's Lambda usage is metered under.
 METERING_CONTEXT = "Routing"
@@ -85,11 +103,22 @@ def _rerun_check(document):
 
 
 def _loggable(response):
-    """The answer as it is logged: a rerun's overrides by key, without values."""
-    rerun = response.get(OUTPUT_KEY)
-    if not isinstance(rerun, dict) or not rerun.get("overrides"):
-        return response
-    return {**response, OUTPUT_KEY: {**rerun, "overrides": sorted(rerun["overrides"])}}
+    """The answer as it is logged: overrides by key, without values.
+
+    A rerun's, and those an inline document carries (``config_overrides``): a
+    compressed document is a reference that carries none.
+    """
+    logged = dict(response)
+    rerun = logged.get(OUTPUT_KEY)
+    if isinstance(rerun, dict) and rerun.get("overrides"):
+        logged[OUTPUT_KEY] = {**rerun, "overrides": sorted(rerun["overrides"])}
+    doc = logged.get("document")
+    if isinstance(doc, dict) and isinstance(doc.get("config_overrides"), dict):
+        logged["document"] = {
+            **doc,
+            "config_overrides": sorted(doc["config_overrides"]),
+        }
+    return logged
 
 
 def handler(event, context):
@@ -153,6 +182,10 @@ def _handle(event, context):
         "cycle_id": decision.cycle_id,
         "rule_id": decision.rule_id,
     }
+    if skips_summarization(getattr(document, "config_overrides", None)):
+        # The run's settings turn summarization off, from its plan or from an
+        # override outcome at a hook point.
+        response["skip_summarization"] = True
     if decision.decision == RERUN:
         request = request_for(
             decision.start_at, decision.profile, execution_arn, decision.overrides
@@ -233,5 +266,18 @@ def _handle_at_hook(event, context):
         response["document"] = document.serialize_document(
             working_bucket, "routing", logger
         )
+    elif decision.decision == CONTINUE and decision.overrides:
+        # An override outcome changed the settings of the steps still to run:
+        # the next state takes this document, which carries them. The answer
+        # names their keys; the values stay in the document.
+        response["document"] = document.serialize_document(
+            working_bucket, "routing", logger
+        )
+        response["override_keys"] = sorted(decision.overrides)
+        if _HISTORY_STORE is not None:
+            for entry in override_history_entries(
+                document, decision, execution_arn=execution_arn
+            ):
+                _HISTORY_STORE.record(entry)
     logger.info(f"Response: {json.dumps(_loggable(response), default=str)}")
     return response

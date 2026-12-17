@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Settings a routing rule's ``run_from`` action changes for the run it asks for.
+"""Settings a routing rule changes for a run: the run it asks for, or this one.
 
 A ``run_from`` action can carry ``overrides``: dotted configuration keys, and the
 values the run that follows uses in place of its profile's. Model escalation is
@@ -13,6 +13,18 @@ the document again from extraction on a larger one::
         start_at: extraction
         overrides:
           extraction.model: us.anthropic.claude-sonnet-5
+
+An ``override`` action, in a table at a hook point, changes the same settings for
+the steps still to run in this run, and runs nothing again::
+
+    actions:
+      - type: override
+        overrides:
+          summarization.enabled: false
+
+Either way the overrides reach the steps on the document (``config_overrides``):
+the queue processor sets a run's from its plan, and the routing step merges an
+``override`` action's over them, key by key.
 
 :data:`OVERRIDE_KEYS` is the allowlist, with the step each key belongs to. Its
 readers:
@@ -64,8 +76,10 @@ __all__ = [
     "apply_overrides",
     "key_names",
     "override_key",
+    "merged",
     "override_problem",
     "schema_model_choices",
+    "skips_summarization",
 ]
 
 #: A model id or ARN, in UTF-8 bytes. The run plan that carries the overrides
@@ -210,11 +224,21 @@ def _value_problem(entry: OverrideKey, value: Any) -> str:
     return ""
 
 
+def _steps_from(start: int) -> list[str]:
+    """The steps with a setting on the allowlist, from position ``start`` on."""
+    steps: list[str] = []
+    for entry in OVERRIDE_KEYS:
+        if position(entry.step) >= start and entry.step not in steps:
+            steps.append(entry.step)
+    return steps
+
+
 def override_problem(
     overrides: Any,
     start_at: str,
     *,
     model_choices: Optional[ModelChoices] = None,
+    stage: Optional[str] = None,
 ) -> str:
     """Why ``overrides`` cannot apply to a run from ``start_at``; ``""`` if they can.
 
@@ -225,8 +249,13 @@ def override_problem(
     refused when it reached end of life, and, with ``model_choices``, when the
     stack does not offer it for that setting.
 
+    ``stage`` is given for an ``override`` action, whose table runs at that hook
+    stage: ``start_at`` is then the first step still to run there, and a key of an
+    earlier step is refused as a step that has run.
+
     The answer is a sentence fragment that starts in lower case, for the caller
-    to place.
+    to place. It names keys and never a value, except a model the stack does not
+    offer, which ``model_choices`` alone checks.
     """
     if not isinstance(overrides, Mapping):
         return "overrides map setting keys to values"
@@ -244,6 +273,13 @@ def override_problem(
             return (
                 f"'{key}' is not a setting an override can change; the settings "
                 f"are {', '.join(item.key for item in OVERRIDE_KEYS)}"
+            )
+        if start is not None and position(entry.step) < start and stage:
+            return (
+                f"'{key}' is a setting of {entry.step}, which has run by {stage}; "
+                f"an override there changes "
+                f"{', '.join(_steps_from(start)) or 'no step'}, and a run_from "
+                f"action can run {entry.step} again"
             )
         if start is not None and position(entry.step) < start:
             return (
@@ -312,6 +348,23 @@ def apply_overrides(config: Any, overrides: Optional[Mapping[str, Any]]) -> Any:
             f"The overrides {key_names(overrides)} do not apply to the "
             f"configuration: {details}"
         ) from None
+
+
+def merged(
+    earlier: Optional[Mapping[str, Any]], later: Optional[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """``later`` over ``earlier``, key by key: the overrides a run applies after an
+    ``override`` action. Neither input is changed."""
+    return {**dict(earlier or {}), **dict(later or {})}
+
+
+def skips_summarization(overrides: Optional[Mapping[str, Any]]) -> bool:
+    """Whether ``overrides`` turn summarization off for the run.
+
+    The state machine then skips the step, as it skips a step a run plan skips,
+    and the summarization hook does not fire.
+    """
+    return (overrides or {}).get("summarization.enabled") is False
 
 
 def schema_model_choices(schema: Any, key: str) -> Optional[list[str]]:

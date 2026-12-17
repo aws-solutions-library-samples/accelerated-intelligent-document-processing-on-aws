@@ -667,3 +667,368 @@ class TestAPoorScanAfterOcr:
 
         assert client.names() == ["arn:ocr-scorer", ROUTING_ARN, "arn:later-hook"]
         assert "routing" not in out
+
+
+_WORKING = "work-bucket"
+
+
+def _overridden(event):
+    """The Review Routing function's answer to an override outcome: continue, with
+    the document saved again (it carries the overrides) and their keys."""
+    return {
+        "decision": "continue",
+        "reason": "rule",
+        "rule_id": "long",
+        "table_id": "escalate",
+        "stage": "post_classification",
+        "override_keys": ["extraction.model"],
+        "document": {
+            "document_id": "scan.pdf",
+            "s3_uri": f"s3://{_WORKING}/compressed_documents/scan.pdf/2_routing_state.json",
+            "num_pages": 3,
+            "status": "CLASSIFYING",
+            "sections": ["1"],
+            "config_version": "fast",
+            "config_revision": 2,
+            "compressed": True,
+        },
+    }
+
+
+class TestAnOverride:
+    """A table whose override outcome changed later steps hands back the document
+    that carries them, and the point goes on with it."""
+
+    @pytest.fixture(autouse=True)
+    def working_bucket(self, monkeypatch, mod):
+        monkeypatch.setattr(mod, "_WORKING_BUCKET", _WORKING)
+
+    def _payload(self):
+        return _row(
+            hooks=[_hook("later", 30)],
+            tables=[_table("escalate", stage="post_classification", order=20)],
+            section="classification",
+        )
+
+    def test_the_later_entries_and_the_next_step_get_its_document(
+        self, monkeypatch, mod
+    ):
+        client, _ = _wire(
+            monkeypatch,
+            mod,
+            self._payload(),
+            {ROUTING_ARN: _overridden, "arn:later": _echo({})},
+        )
+
+        out = _dispatch(mod, point="postClassification")
+
+        assert client.names() == [ROUTING_ARN, "arn:later"]
+        expected = _overridden({})["document"]
+        assert client.calls[1][1]["document"] == expected
+        assert out["document"] == expected
+        assert out["documentUpdatedBy"] == ["routing-table:escalate"]
+        assert "routing" not in out
+        (entry, _later) = out["results"]
+        assert entry["documentUpdated"] is True
+        assert entry["result"] == {
+            "decision": "continue",
+            "reason": "rule",
+            "rule_id": "long",
+            "override_keys": ["extraction.model"],
+        }
+
+    def test_the_runs_fields_are_held_on_it(self, monkeypatch, mod):
+        """The state machine's control fields and the profile pin are the run's."""
+        _wire(
+            monkeypatch,
+            mod,
+            self._payload(),
+            {ROUTING_ARN: _overridden, "arn:later": _echo({})},
+        )
+        inbound = {**_DOC, "config_revision": 2, "use_bda": False}
+
+        out = _dispatch(mod, point="postClassification", document=inbound)
+
+        assert out["document"]["use_bda"] is False
+        assert out["document"]["config_version"] == "fast"
+
+    @pytest.mark.parametrize(
+        "change, why",
+        [
+            ({"document_id": "other.pdf"}, "document identity changed"),
+            ({"s3_uri": f"s3://{_WORKING}/scan.pdf/sections/1/result.json"}, "outside"),
+            (
+                {"s3_uri": "s3://elsewhere/compressed_documents/x"},
+                "not the working bucket",
+            ),
+        ],
+    )
+    def test_a_document_it_cannot_take_fails_closed(
+        self, monkeypatch, mod, change, why
+    ):
+        def answer(event):
+            body = _overridden(event)
+            body["document"] = {**body["document"], **change}
+            return body
+
+        client, _ = _wire(
+            monkeypatch,
+            mod,
+            self._payload(),
+            {ROUTING_ARN: answer, "arn:later": _echo({})},
+        )
+
+        with pytest.raises(mod.HookFatalError, match=f"refused: .*{why}"):
+            _dispatch(mod, point="postClassification")
+        assert client.names() == [ROUTING_ARN]
+
+    def test_a_continue_without_a_document_leaves_it_as_it_was(self, monkeypatch, mod):
+        _wire(
+            monkeypatch,
+            mod,
+            self._payload(),
+            {ROUTING_ARN: _continue, "arn:later": _echo({})},
+        )
+
+        out = _dispatch(mod, point="postClassification")
+
+        assert out["document"] == _DOC
+        assert out["documentUpdatedBy"] == []
+        assert "override_keys" not in out["results"][0]["result"]
+
+    def test_a_second_table_reads_the_first_ones_document(self, monkeypatch, mod):
+        """The merge is the Review Routing function's: it reads the document it is
+        given, so the second override merges over the first."""
+        payload = _row(
+            tables=[
+                _table("first", stage="post_classification", order=10),
+                _table("second", stage="post_classification", order=20),
+            ],
+            section="classification",
+        )
+        client, _ = _wire(monkeypatch, mod, payload, {ROUTING_ARN: _overridden})
+
+        _dispatch(mod, point="postClassification")
+
+        (first, second) = [event for _, event in client.calls]
+        assert first["document"] == _DOC
+        assert second["document"] == _overridden({})["document"]
+
+
+class TestAnOverrideEndToEnd:
+    """The real dispatcher, Review Routing handler and step handlers, with the
+    configuration table stubbed: the acceptance cases of the override action."""
+
+    SMALL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    LARGE = "us.anthropic.claude-sonnet-4-6"
+
+    def _profile(self, stage, overrides):
+        from idp_common.config.models import IDPConfig
+
+        return IDPConfig.model_validate(
+            {
+                "extraction": {"model": self.SMALL},
+                "summarization": {"model": self.SMALL},
+                "routing": {
+                    "tables": [
+                        {"id": "review-routing", "rules": []},
+                        {
+                            "id": "escalate",
+                            "stage": stage,
+                            "rules": [
+                                {
+                                    "id": "long",
+                                    "conditions": [
+                                        {"input": "page_count", "test": "> 2"}
+                                    ],
+                                    "actions": [
+                                        {"type": "override", "overrides": overrides}
+                                    ],
+                                }
+                            ],
+                        },
+                    ]
+                },
+            }
+        )
+
+    @pytest.fixture
+    def stack(self, review_env, monkeypatch):
+        """The routing handler and a configuration loader that reads ``profile``."""
+        from unittest.mock import MagicMock
+
+        from tests.unit.lambdas._goldens import load_handler
+
+        holder = {}
+
+        class _Manager:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def get_merged_configuration(self, version=None, revision=None):
+                return holder["profile"]
+
+        monkeypatch.setattr("idp_common.config.ConfigurationManager", _Manager)
+        monkeypatch.setattr(
+            "idp_common.config.configuration_manager.ConfigurationManager",
+            lambda *a, **k: MagicMock(),
+        )
+        monkeypatch.setenv("WORKING_BUCKET", "")
+        handler = load_handler(
+            "routing_handler_override", "processresults_function/routing_handler.py"
+        )
+        history = MagicMock()
+        monkeypatch.setattr(handler, "create_document_service", lambda: MagicMock())
+        monkeypatch.setattr(handler, "_REVIEW_STORE", review_env.store)
+        monkeypatch.setattr(handler, "_HISTORY_STORE", history)
+        return handler, holder, history
+
+    def _dispatch_to(self, monkeypatch, mod, handler, point, section, inbound):
+        from tests.unit.lambdas._review_env import LAMBDA_CONTEXT
+
+        payload = _row(
+            tables=[_table("escalate", stage=_STAGE_OF[point])], section=section
+        )
+        _wire(
+            monkeypatch,
+            mod,
+            payload,
+            {
+                ROUTING_ARN: lambda event: json.loads(
+                    json.dumps(handler.handler(event, LAMBDA_CONTEXT), default=str)
+                )
+            },
+        )
+        return mod.lambda_handler(
+            {
+                "hookPoint": point,
+                "executionArn": "arn:aws:states:us-east-1:111122223333:execution:sm:r1",
+                "executionInput": {"runPlan": {"kind": "reprocess"}},
+                "document": inbound,
+                "hookResults": {},
+            },
+            None,
+        )
+
+    def _document(self, **fields):
+        from idp_common.models import Document, Section, Status
+
+        document = Document(
+            id="doc.pdf",
+            input_bucket="in",
+            input_key="doc.pdf",
+            output_bucket="out",
+            status=Status.CLASSIFYING,
+            num_pages=3,
+            pages={},
+            sections=[
+                Section(section_id="1", classification="Invoice", page_ids=["1"])
+            ],
+            config_version="lending",
+            config_revision=4,
+        )
+        for name, value in fields.items():
+            setattr(document, name, value)
+        return document
+
+    def test_after_classification_extraction_runs_on_the_overridden_model(
+        self, monkeypatch, mod, stack
+    ):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from tests.unit._handler_loading import load_with_xray_stubbed
+
+        handler, holder, history = stack
+        holder["profile"] = self._profile(
+            "post_classification", {"extraction.model": self.LARGE}
+        )
+        out = self._dispatch_to(
+            monkeypatch,
+            mod,
+            handler,
+            "postClassification",
+            "classification",
+            self._document().to_dict(),
+        )
+        assert out["results"][0]["result"]["override_keys"] == ["extraction.model"]
+        ((entry,), _) = history.record.call_args
+        assert entry.event == "overridden_by_routing"
+
+        # ApplyPostClassificationHookDocument hands this document to the section map.
+        extraction = load_with_xray_stubbed(
+            "extraction_index_in_run_override",
+            os.path.join(LAMBDA_DIR, "..", "extraction_function", "index.py"),
+        )
+        built = []
+
+        class _Stop(Exception):
+            pass
+
+        def service(**kwargs):
+            built.append(kwargs["config"])
+            stub = MagicMock()
+            stub.process_document_section.side_effect = _Stop()
+            return stub
+
+        monkeypatch.setattr(
+            extraction, "extraction", SimpleNamespace(ExtractionService=service)
+        )
+        monkeypatch.setattr(
+            extraction, "create_document_service", lambda *a, **k: MagicMock()
+        )
+        context = SimpleNamespace(
+            function_name="step",
+            memory_limit_in_mb=1024,
+            invoked_function_arn="arn:aws:lambda:us-east-1:123456789012:function:step",
+            aws_request_id="req-1",
+            get_remaining_time_in_millis=lambda: 300_000,
+        )
+        with pytest.raises(_Stop):
+            extraction.handler(
+                {"document": out["document"], "section_id": "1"}, context
+            )
+
+        (config,) = built
+        assert config.extraction.model == self.LARGE
+
+    def test_summarization_turned_off_after_policy_rule_validation_is_skipped(
+        self, monkeypatch, mod, stack
+    ):
+        from tests.unit.lambdas._review_env import LAMBDA_CONTEXT
+
+        handler, holder, _ = stack
+        holder["profile"] = self._profile(
+            "post_rule_validation", {"summarization.enabled": False}
+        )
+        out = self._dispatch_to(
+            monkeypatch,
+            mod,
+            handler,
+            "postRuleValidation",
+            "rule_validation",
+            self._document().to_dict(),
+        )
+
+        # ApplyPostRuleValidationHookDocument hands it to RoutingStep, whose answer
+        # CheckSummarizationSkipped reads.
+        answer = handler.handler(
+            {
+                "execution_arn": "arn:aws:states:us-east-1:111122223333:execution:sm:r1",
+                "document": out["document"],
+                "execution_input": {
+                    "runPlan": {"kind": "reprocess", "mode": "pipeline"}
+                },
+            },
+            LAMBDA_CONTEXT,
+        )
+
+        assert answer["decision"] == "continue"
+        assert answer["skip_summarization"] is True
+
+
+_STAGE_OF = {
+    "postOcr": "post_ocr",
+    "postClassification": "post_classification",
+    "postRuleValidation": "post_rule_validation",
+}

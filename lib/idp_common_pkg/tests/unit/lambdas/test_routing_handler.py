@@ -17,6 +17,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from idp_common.config.models import IDPConfig
+from idp_common.config.routing_models import RoutingAction
 from idp_common.models import Document
 from idp_common.review_queues.routing_step import RoutingDecision
 from idp_common.review_queues.statuses import QueueItemState
@@ -670,15 +671,17 @@ class TestAtAHookPoint:
             lambda *a, **k: MagicMock(),
         )
 
-    def _call(self, review_env, event, *, cfg=None, documents=None, check=""):
+    def _call(self, review_env, event, *, cfg=None, documents=None, check="", **swaps):
         documents = documents or MagicMock()
-        with swapped(
-            routing_index,
+        attributes = dict(
             get_config=lambda **kwargs: cfg or _post_ocr_config(),
             create_document_service=lambda *a, **kw: documents,
             _REVIEW_STORE=review_env.store,
+            _HISTORY_STORE=None,
             rerun_check=lambda document, manager: lambda start_at, profile, _: check,
-        ):
+        )
+        attributes.update(swaps)
+        with swapped(routing_index, **attributes):
             return routing_index.handler(event, LAMBDA_CONTEXT), documents
 
     def test_a_poor_scan_answers_rerun_and_the_record_goes_to_the_row(
@@ -801,3 +804,84 @@ class TestAtAHookPoint:
         )
         assert '"overrides": ["extraction.temperature"]' in logged
         assert "0.35" not in logged
+
+    def _override_config(self, overrides):
+        cfg = _post_ocr_config()
+        cfg.routing.tables[1].rules[0].actions[0] = RoutingAction(
+            type="override", overrides=overrides
+        )
+        return cfg
+
+    def test_an_override_continues_with_the_document_that_carries_it(
+        self, review_env, caplog
+    ):
+        caplog.set_level(logging.INFO)
+        history = MagicMock()
+        cfg = self._override_config({"extraction.model": _OVERRIDE_MODEL})
+
+        response, documents = self._call(
+            review_env, _hook_event(document()), cfg=cfg, _HISTORY_STORE=history
+        )
+
+        assert set(response) == HOOK_RESPONSE_KEYS | {"document", "override_keys"}
+        assert response["decision"] == "continue"
+        assert response["override_keys"] == ["extraction.model"]
+        carried = Document.load_document(response["document"], None)
+        assert carried.config_overrides == {"extraction.model": _OVERRIDE_MODEL}
+        # The values are in the document only: not in the answer's other keys,
+        # nor in the log, nor on the row as a rerun record.
+        answer = {k: v for k, v in response.items() if k != "document"}
+        assert _OVERRIDE_MODEL not in json.dumps(answer)
+        assert _OVERRIDE_MODEL not in caplog.text
+        documents.update_review_attributes.assert_not_called()
+        ((entry,), _kwargs) = history.record.call_args
+        assert entry.event == "overridden_by_routing"
+        assert entry.details["override_keys"] == ["extraction.model"]
+
+    def test_an_override_without_a_history_store_still_continues(self, review_env):
+        cfg = self._override_config({"summarization.enabled": False})
+
+        response, _ = self._call(review_env, _hook_event(document()), cfg=cfg)
+
+        assert response["override_keys"] == ["summarization.enabled"]
+
+
+_OVERRIDE_MODEL = "us.anthropic.claude-sonnet-4-6"
+
+
+class TestSkippingSummarization:
+    """The Review Routing step tells the state machine to skip summarization when
+    the run's overrides turn it off."""
+
+    @pytest.mark.parametrize(
+        "overrides, skips",
+        [
+            ({"summarization.enabled": False}, True),
+            ({"summarization.enabled": True}, False),
+            ({"extraction.model": _OVERRIDE_MODEL}, False),
+            (None, False),
+        ],
+    )
+    def test_the_answer_says_so(self, review_env, overrides, skips):
+        doc = document(section(review_env, "1"))
+        doc.config_overrides = overrides
+
+        response, _ = _run(review_env, doc, {"runPlan": PLAN})
+
+        assert response.get("skip_summarization", False) is skips
+        assert ("skip_summarization" in response) is skips
+
+    def test_the_log_names_the_documents_override_keys_only(self, review_env, caplog):
+        caplog.set_level(logging.INFO)
+        doc = document(section(review_env, "1"))
+        doc.config_overrides = {"summarization.model": _OVERRIDE_MODEL}
+
+        _run(review_env, doc, {"runPlan": PLAN})
+
+        logged = next(
+            r.getMessage()
+            for r in caplog.records
+            if r.getMessage().startswith("Response")
+        )
+        assert '"config_overrides": ["summarization.model"]' in logged
+        assert _OVERRIDE_MODEL not in caplog.text

@@ -799,7 +799,8 @@ class TestRunFrom:
         decision.rules[1].output_entries[4] = '"careful"'
 
         with pytest.raises(
-            DmnImportError, match='outputs are for a "run_from" outcome only'
+            DmnImportError,
+            match='outputs are for a "run_from" or an "override" outcome only',
         ):
             from_decision_table(decision)
 
@@ -903,7 +904,8 @@ class TestRunFromOverrides:
         decision.rules[1].output_entries[5] = '"{\\"extraction.model\\":\\"m\\"}"'
 
         with pytest.raises(
-            DmnImportError, match='outputs are for a "run_from" outcome only'
+            DmnImportError,
+            match='outputs are for a "run_from" or an "override" outcome only',
         ):
             from_decision_table(decision)
 
@@ -915,6 +917,112 @@ class TestRunFromOverrides:
         table = from_decision_table(decision)
 
         assert table.rules[0].actions[0].overrides == {"ocr.model_id": "m"}
+
+
+def _override_table() -> RoutingConfig:
+    """A table after classification whose first rule overrides later steps, with a
+    no-action rule after it and a default outcome that overrides too."""
+    return RoutingConfig(
+        tables=[
+            RoutingTable(
+                id="escalate",
+                stage="post_classification",
+                rules=[
+                    RoutingRule(
+                        id="long",
+                        conditions=[RoutingCondition(input="page_count", test="> 20")],
+                        actions=[
+                            RoutingAction(type="override", overrides=dict(_ESCALATION))
+                        ],
+                    ),
+                    RoutingRule(
+                        id="short",
+                        conditions=[RoutingCondition(input="page_count", test="< 3")],
+                    ),
+                ],
+                default_outcome=RoutingDefaultOutcome(
+                    actions=[
+                        RoutingAction(
+                            type="override", overrides={"summarization.enabled": False}
+                        )
+                    ]
+                ),
+            )
+        ]
+    )
+
+
+class TestOverride:
+    """An override outcome: the kind ``override`` and the ``overrides`` output."""
+
+    def test_a_table_with_an_override_has_the_six_outputs(self):
+        decision = to_decision_table(_override_table().tables[0])
+
+        assert [output.name for output in decision.outputs] == [
+            "outcome",
+            "queue",
+            "reason",
+            "start_at",
+            "profile",
+            "overrides",
+        ]
+        written = decision.rules[0].output_entries
+        assert written[:5] == ['"override"', '""', '""', '""', '""']
+        assert sfeel.parse_literal(written[5]) == (
+            '{"extraction.model":"us.anthropic.claude-sonnet-4-6",'
+            '"extraction.temperature":0.25,"summarization.enabled":false,'
+            '"summarization.max_tokens":2048}'
+        )
+        assert decision.rules[1].output_entries[0] == '"no_review"'
+        assert decision.rules[1].output_entries[5] == '""'
+        assert decision.outputs[0].default == '"override"'
+
+    def test_evaluation_answers_the_kind_and_the_overrides(self):
+        from idp_common.review_queues.routing_dmn import KIND_OVERRIDE, overrides_of
+
+        decision = to_decision_table(_override_table().tables[0])
+
+        matched = evaluate(decision, {"page_count": 30})
+        none = evaluate(decision, {"page_count": 2})
+        fallback = evaluate(decision, {"page_count": 10})
+
+        assert matched.outputs["outcome"] == KIND_OVERRIDE
+        assert overrides_of(matched.outputs["overrides"]) == _ESCALATION
+        assert none.outputs["outcome"] == KIND_NO_REVIEW
+        assert overrides_of(fallback.outputs["overrides"]) == {
+            "summarization.enabled": False
+        }
+
+    @pytest.mark.parametrize("dmn_version", ["1.5", "1.3"])
+    def test_it_round_trips(self, dmn_version):
+        routing = _override_table()
+
+        back = import_xml(export_xml(routing, dmn_version=dmn_version))
+
+        assert back.tables == routing.tables
+        assert back.tables[0].rules[0].actions[0].type == "override"
+
+    def test_an_override_needs_the_overrides_output(self):
+        decision = to_decision_table(_override_table().tables[0])
+        decision.outputs = decision.outputs[:5]
+        for rule in decision.rules:
+            rule.output_entries = rule.output_entries[:5]
+        decision.outputs[0].default = '"no_review"'
+
+        with pytest.raises(DmnImportError, match="needs the 'overrides' output"):
+            from_decision_table(decision)
+
+    @pytest.mark.parametrize(
+        "column, entry", [(1, '"default"'), (3, '"extraction"'), (4, '"p"')]
+    )
+    def test_an_override_names_no_queue_start_or_profile(self, column, entry):
+        decision = to_decision_table(_override_table().tables[0])
+        decision.rules[0].output_entries[column] = entry
+
+        with pytest.raises(
+            DmnImportError, match="names no queue, start step or profile"
+        ):
+            from_decision_table(decision)
 
 
 def _decision(**changes) -> DecisionTable:
@@ -1122,7 +1230,7 @@ class TestRoutingRefusals:
         assert error.construct == "outputEntry"
         assert str(error) == (
             "Rule 'DecisionRule_0bqji8h': the outcome output must be \"queue\", "
-            '"no_review" or "run_from"'
+            '"no_review", "run_from" or "override"'
         )
 
     def test_a_default_outcome_that_is_neither(self):

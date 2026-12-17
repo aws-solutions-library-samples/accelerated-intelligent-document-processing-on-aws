@@ -114,8 +114,11 @@ whatever the hooks around it declare, and a policy check counts it as a gate.
 A table that answers `rerun` ends the point there: later entries do not run,
 and the result carries `routing` (the decision, the document and the `rerun`
 request), which the state machine's Check<Point>Routing Choice reads to end
-the run as the Review Routing step's `rerun` does. A point with no enabled
-table invokes nothing new.
+the run as the Review Routing step's `rerun` does. A table whose `override`
+outcome changed the settings of the steps still to run answers `continue` with
+the document that carries them: it becomes the document the later entries and
+the next step see, as a hook's `updatedDocument` does, and the result records
+the keys it changed. A point with no enabled table invokes nothing new.
 """
 
 from __future__ import annotations
@@ -1122,12 +1125,22 @@ def _resolve_updated_document(
         if reason or resolved is None:
             return None, reason or "could not process inline document"
 
+    _carry_run_fields(resolved, previous, hook["featureId"])
+    return resolved, None
+
+
+def _carry_run_fields(resolved: Dict[str, Any], previous: Any, feature_id: str) -> None:
+    """Hold the run's own fields on a document a hook or a table handed back.
+
+    In place: the profile and revision, the review result references, the
+    state machine's control fields and the wrapper fields it reads.
+    """
     # The profile and revision decide the configuration for the REST of the run,
     # so a hook must not drop or repoint either. Restore the inbound values rather
     # than rejecting the whole update, since the hook's real intent is the
     # document content. A compressed reference points at a body the hook wrote,
     # so Document.decompress takes both from this wrapper.
-    _hold_config_pin(resolved, previous, hook["featureId"])
+    _hold_config_pin(resolved, previous, feature_id)
 
     # Carry forward the state machine's routing control fields, which are not
     # Document model fields and so are dropped by any hook that round-trips the
@@ -1156,9 +1169,33 @@ def _resolve_updated_document(
                 logger.info(
                     "Back-filling %r on the document returned by hook %s",
                     field,
-                    hook["featureId"],
+                    feature_id,
                 )
                 resolved[field] = previous[field]
+
+
+def _routing_document(
+    candidate: Any, previous: Any, table: Dict[str, Any]
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """The document a table's ``continue`` answer hands back, held to the run.
+
+    The Review Routing function returns one when an ``override`` outcome changed
+    the settings of the steps still to run: it carries them in its body
+    (``config_overrides``). It is checked as a hook's ``updatedDocument`` is: the
+    same document, and a compressed reference under the working bucket's prefix.
+    Returns ``(document, None)``, or ``(None, reason)`` when it is refused.
+    """
+    if not isinstance(candidate, dict) or not candidate:
+        return None, f"the document is not an object ({type(candidate).__name__})"
+    reason = _identity_matches(previous, candidate)
+    if reason:
+        return None, reason
+    if candidate.get("compressed") is True:
+        reason = _validate_compressed_ref(candidate)
+        if reason:
+            return None, reason
+    resolved = copy.deepcopy(candidate)
+    _carry_run_fields(resolved, previous, table["featureId"])
     return resolved, None
 
 
@@ -1505,19 +1542,44 @@ def lambda_handler(event: Dict[str, Any], _ctx: Any) -> Dict[str, Any]:
                 current_document,
                 _prior_hook_results(event.get("hookResults"), str(point), results),
             )
-            results.append(
-                {
-                    "featureId": h["featureId"],
-                    "routingTable": h["tableId"],
-                    "ok": True,
-                    # The decision only: never a value the table read.
-                    "result": {
-                        "decision": answer["decision"],
-                        "reason": answer.get("reason"),
-                        "rule_id": answer.get("rule_id"),
-                    },
-                }
-            )
+            decided: Dict[str, Any] = {
+                "decision": answer["decision"],
+                "reason": answer.get("reason"),
+                "rule_id": answer.get("rule_id"),
+            }
+            entry: Dict[str, Any] = {
+                "featureId": h["featureId"],
+                "routingTable": h["tableId"],
+                "ok": True,
+                # The decision only: never a value the table read or set.
+                "result": decided,
+            }
+            results.append(entry)
+            if answer["decision"] == "continue" and answer.get("document") is not None:
+                # An override outcome: the settings of the steps still to run
+                # changed, and the document that carries them goes on. Its keys
+                # are recorded; the values stay in the document.
+                updated, reason = _routing_document(
+                    answer["document"], current_document, h
+                )
+                if updated is None:
+                    raise _table_failure(
+                        h, str(point), f"the document it returned is refused: {reason}"
+                    )
+                keys = answer.get("override_keys")
+                decided["override_keys"] = (
+                    [str(key) for key in keys] if isinstance(keys, list) else []
+                )
+                current_document = updated
+                updated_by.append(h["featureId"])
+                entry["documentUpdated"] = True
+                logger.info(
+                    "Routing table %s at %s changed settings of later steps: %s",
+                    h["tableId"],
+                    point,
+                    ",".join(decided["override_keys"]) or "-",
+                )
+                continue
             if answer["decision"] == "rerun":
                 if not isinstance(answer.get("document"), dict) or not isinstance(
                     answer.get("rerun"), dict
