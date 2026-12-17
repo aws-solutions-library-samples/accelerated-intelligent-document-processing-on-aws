@@ -1370,8 +1370,8 @@ settings, bucket names, feature flags) beyond the ones shown above.
 
 A deployed UI reads these values from `runtime-config.json` (see below) rather than
 from `.env`. The development server has no such file, so the UI falls back to
-`.env`; that fallback exists only in development, and a production build never
-reads `.env`.
+`.env`; that fallback exists only in development, and a production build contains
+no value from `.env` or from its build environment (`make ui-build-only` checks this).
 
 ## Configuration Options
 
