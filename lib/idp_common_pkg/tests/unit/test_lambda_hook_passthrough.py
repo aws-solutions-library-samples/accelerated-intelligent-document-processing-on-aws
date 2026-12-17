@@ -256,6 +256,41 @@ class TestZ3RuleTranslator:
         assert kwargs["content"] == [{"text": "PROMPT"}]
         assert kwargs["context"] == context
 
+    def test_the_shared_client_is_built_once_for_the_translators_region(self):
+        translator = self._translator(LAMBDA_HOOK_MODEL_ID, ARN)
+        translator.region = "eu-central-1"
+        with patch("idp_common.bedrock.client.BedrockClient") as client_cls:
+            first = translator._bedrock_client_for_hook()
+            second = translator._bedrock_client_for_hook()
+
+        assert first is second is client_cls.return_value
+        client_cls.assert_called_once_with(region="eu-central-1")
+
+    def test_a_failed_hook_call_is_a_translation_error(self):
+        from idp_common.rule_validation.z3.exceptions import TranslationError
+
+        translator = self._translator(LAMBDA_HOOK_MODEL_ID, ARN)
+        translator._shared_bedrock_client = MagicMock()
+        translator._shared_bedrock_client.invoke_model.side_effect = RuntimeError(
+            "hook down"
+        )
+
+        with pytest.raises(TranslationError, match="LambdaHook invocation failed"):
+            translator._invoke_bedrock("PROMPT", rule_id="r1")
+        translator.bedrock_client.invoke_model.assert_not_called()
+
+    def test_a_hook_reply_with_no_text_is_refused(self):
+        from idp_common.rule_validation.z3.exceptions import TranslationError
+
+        translator = self._translator(LAMBDA_HOOK_MODEL_ID, ARN)
+        shared = MagicMock()
+        shared.invoke_model.return_value = _converse("")
+        shared.extract_text_from_response.return_value = ""
+        translator._shared_bedrock_client = shared
+
+        with pytest.raises(TranslationError, match="contained no text"):
+            translator._invoke_bedrock("PROMPT", rule_id="r1")
+
     def test_a_bedrock_model_keeps_its_invoke_model_request(self):
         translator = self._translator("us.anthropic.claude-sonnet-4-6")
         translator._shared_bedrock_client = MagicMock()

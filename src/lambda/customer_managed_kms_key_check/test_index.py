@@ -495,6 +495,57 @@ class TestCloudFrontGrantVerdict:
         status, reason = _verdict(ROOT, statement)
         assert status == mod.SUCCESS and "Could not confirm" in reason
 
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            _cf(None, Principal={"AWS": "*"}),
+            _cf({"StringEqualsIgnoreCase": {"AWS:SourceArn": DIST.upper()}}),
+            _cf({"StringNotEquals": {"AWS:SourceAccount": "999988887777"}}),
+            _cf({"ArnNotLike": {"AWS:SourceArn": "arn:aws:cloudfront::9:*"}}),
+            _cf(None, NotResource=OTHER_KEY, Resource=None),
+        ],
+        ids=[
+            "aws-star-principal",
+            "ignore-case",
+            "not-equals-other-account",
+            "not-like-other-account",
+            "not-resource-other-key",
+        ],
+    )
+    def test_more_grant_shapes_pass(self, statement):
+        status, reason = _verdict(ROOT, statement)
+        assert status == mod.SUCCESS and "grants CloudFront" in reason
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            _cf(None, Principal="arn:aws:iam::111122223333:root"),
+            _cf(None, NotResource=KEY, Resource=None),
+            _cf({"StringNotEquals": {"AWS:SourceArn": DIST}}),
+            _cf({"StringNotLike": {"AWS:SourceArn": "arn:aws:cloudfront::*"}}),
+        ],
+        ids=[
+            "string-principal",
+            "not-resource-this-key",
+            "not-equals-this-distribution",
+            "not-like-this-distribution",
+        ],
+    )
+    def test_more_non_grants_are_refused(self, statement):
+        assert _verdict(ROOT, statement)[0] == mod.FAILED
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            _cf(None, Condition=["not", "a", "map"]),
+            _cf({"NumericLessThan": {"AWS:SourceAccount": "1"}}),
+        ],
+        ids=["condition-not-a-map", "unmodelled-operator"],
+    )
+    def test_an_unreadable_condition_passes_with_a_note(self, statement):
+        status, reason = _verdict(ROOT, statement)
+        assert status == mod.SUCCESS and "Could not confirm" in reason
+
     def test_a_conditional_deny_is_not_read_as_a_refusal(self):
         deny = _cf({"Bool": {"aws:SecureTransport": "false"}}, Effect="Deny")
         assert _verdict(ROOT, _cf(None), deny)[0] == mod.SUCCESS
@@ -543,6 +594,23 @@ class TestDecideCloudFrontGrant:
             _grant_event("Update"), lambda s: "UPDATE_ROLLBACK_IN_PROGRESS", boom
         )
         assert status == mod.SUCCESS
+
+    def test_a_missing_key_arn_is_refused(self):
+        event = _grant_event("Create")
+        event["ResourceProperties"]["KeyArn"] = ""
+        status, reason = mod.decide_cloudfront_grant(
+            event, lambda s: "CREATE_IN_PROGRESS", self._policy(ROOT)
+        )
+        assert status == mod.FAILED and "KeyArn" in reason
+
+    def test_an_update_still_checks_when_the_stack_status_cannot_be_read(self):
+        def unreadable(stack_id):
+            raise RuntimeError("throttled")
+
+        status, _ = mod.decide_cloudfront_grant(
+            _grant_event("Update"), unreadable, self._policy(ROOT)
+        )
+        assert status == mod.FAILED
 
     def test_delete_reads_nothing(self):
         def boom(*_):

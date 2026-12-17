@@ -191,6 +191,7 @@
         "idp_common/discovery/discovered_text.py": 96.3,
         "idp_common/discovery/discovery_agent.py": 55.42,
         "idp_common/discovery/embedding_service.py": 65.13,
+        "idp_common/discovery/lambda_hook.py": 100.0,
         "idp_common/discovery/models.py": 100.0,
         "idp_common/discovery/multi_document_discovery.py": 28.75,
         "idp_common/discovery/prompts/__init__.py": 100.0,
