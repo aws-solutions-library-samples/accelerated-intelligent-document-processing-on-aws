@@ -2760,6 +2760,7 @@ Resources:
         pVectorStoreType: !Ref KnowledgeBaseVectorStore
         pEmbedModel: !Ref KnowledgeBaseEmbeddingModel
         LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
 
 

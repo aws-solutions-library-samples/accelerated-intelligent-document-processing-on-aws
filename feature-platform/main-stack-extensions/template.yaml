@@ -302,13 +302,9 @@ Parameters:
     Type: Number
     Default: 30
     Description: >-
-      Number of days to retain CloudWatch logs for the UI-facing resolver
-      Lambdas. Forwarded from the main stack's LogRetentionDays. Applies only
-      to the six request-serving resolvers: the install-hook Lambdas
-      (RegisterFeature, RegisterFeatureHooks, ApplyFeatureConfigPreset) run
-      only during a feature stack operation, so they keep Lambda's
-      auto-created log group and its indefinite retention deliberately —
-      see scripts/tests/test_lambda_log_groups.py.
+      Number of days to retain this stack's CloudWatch log groups, the
+      install-hook Lambdas' included. Forwarded from the main stack's
+      LogRetentionDays.
     AllowedValues:
       [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
 
@@ -711,6 +707,18 @@ Resources:
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           CATALOG_KEY: !Ref CatalogKey
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref RegisterFeatureFunctionLogGroup
+
+  # The install hooks run only during a feature stack's operation. They get their
+  # own group, like the resolvers, so that every log group the main deployment
+  # owns uses its key and its retention (#2626).
+  RegisterFeatureFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/RegisterFeatureFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   GetFeatureLaunchUrlFunction:
     Type: AWS::Serverless::Function
@@ -897,6 +905,16 @@ Resources:
         Variables:
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref RegisterFeatureHooksFunctionLogGroup
+
+  RegisterFeatureHooksFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasConfigurationTable
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/RegisterFeatureHooksFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   # applyFeatureConfigPreset / removeFeatureConfigPreset resolver. Writes a
   # feature's bundled config preset (manifest `configPreset.path`, uploaded
@@ -937,6 +955,16 @@ Resources:
           # SDK hit before it exported this variable.
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref ApplyFeatureConfigPresetFunctionLogGroup
+
+  ApplyFeatureConfigPresetFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasConfigurationTable
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/ApplyFeatureConfigPresetFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   ###########################################################################
   # WebUIBucket prefix-scoped policy

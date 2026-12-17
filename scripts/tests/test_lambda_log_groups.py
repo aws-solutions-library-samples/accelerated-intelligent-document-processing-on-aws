@@ -161,26 +161,12 @@ FUNCTION_TYPES = {"AWS::Serverless::Function", "AWS::Lambda::Function"}
 # test_exemptions_are_really_custom_resource_only re-derives the property from
 # the template and fails if an entry is not actually custom-resource-only.
 CUSTOM_RESOURCE_ONLY: dict[str, set[str]] = {
-    # template.yaml has no entry: its three custom-resource handlers that used
-    # the exemption now have their own log group, so they are encrypted with the
-    # deployment's key and keep the stack's retention (#2626). The exemption is
-    # still sound for the class; that stack's key-coverage rule is stricter.
-    "nested/bedrockkb/template.yaml": {
-        # Every Lambda in this stack is a ServiceToken handler.
-        "GetAdjustedStackNameFunction",
-        "GetSeedUrlsFunction",
-        "S3VectorManagerFunction",
-        "CreateOSSIndexLambdaFunction",
-        "StartIngestionJobFunction",
-    },
-    "feature-platform/main-stack-extensions/template.yaml": {
-        # Install-hook trio. Not ServiceToken handlers in THIS template — their
-        # ARNs are Exported and invoked by a feature stack's own custom resource
-        # at install time, so they run only during a feature stack operation.
-        "RegisterFeatureFunction",
-        "RegisterFeatureHooksFunction",
-        "ApplyFeatureConfigPresetFunction",
-    },
+    # No template has an entry today. The main template's custom-resource
+    # handlers, the nested/bedrockkb handlers and the main-stack-extensions
+    # install hooks used to; each now has a log group of its own, encrypted with
+    # the deployment's key and keeping the stack's retention, because #2626
+    # requires that of every log group the main deployment owns. The exemption
+    # stays available for the class, for a stack outside the main deployment.
 }
 
 

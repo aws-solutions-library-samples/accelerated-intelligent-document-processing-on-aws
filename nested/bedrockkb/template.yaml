@@ -21,7 +21,18 @@ Parameters:
 
   pCustomerManagedEncryptionKeyArn:
     Type: String
-    Description: Enter the ARN of the customer managed key.
+    Description: >-
+      Enter the ARN of the customer managed key. Also encrypts this stack's log
+      groups.
+
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    Description: >-
+      Number of days to retain this stack's CloudWatch log groups. Forwarded from
+      the main stack's LogRetentionDays.
+    AllowedValues:
+      [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
 
   pVectorStoreType:
     Type: String
@@ -339,6 +350,27 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref GetAdjustedStackNameFunctionLogGroup
+      Policies:
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetAdjustedStackNameFunctionLogGroup}"
+                - !GetAtt GetAdjustedStackNameFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  GetAdjustedStackNameFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   AdjustedStackName:
     Type: Custom::GetLowercase
@@ -411,6 +443,27 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref GetSeedUrlsFunctionLogGroup
+      Policies:
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetSeedUrlsFunctionLogGroup}"
+                - !GetAtt GetSeedUrlsFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  GetSeedUrlsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   GetSeedUrls:
     Type: Custom::GetSeedUrls
@@ -455,6 +508,17 @@ Resources:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+        # Lambda delivers an invocation's last log lines after the stack delete
+        # has removed this group; denying the create keeps it deleted (#1754).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${S3VectorManagerFunctionLogGroup}"
+                  - !GetAtt S3VectorManagerFunctionLogGroup.Arn
         - PolicyName: S3VectorsAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -561,6 +625,19 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref S3VectorManagerFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  S3VectorManagerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseS3Vectors
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   # iam:PassRole for the one role the handler passes: the knowledge base's
   # service role, handed to Bedrock by CreateKnowledgeBase. A standalone policy
@@ -683,6 +760,17 @@ Resources:
           - sts:AssumeRole
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+      # Lambda delivers an invocation's last log lines after the stack delete
+      # has removed this group; denying the create keeps it deleted (#1754).
+      - PolicyName: KeepLogGroupDeleted
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CreateOSSIndexLambdaFunctionLogGroup}"
+                - !GetAtt CreateOSSIndexLambdaFunctionLogGroup.Arn
       - PolicyName: OSSLambdaRoleDefaultPolicy # Reference: https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsx-ray.html
         PolicyDocument:
           Version: '2012-10-17'
@@ -768,6 +856,19 @@ Resources:
           POWERTOOLS_SERVICE_NAME: InfraSetupLambda
           POWERTOOLS_METRICS_NAMESPACE: InfraSetupLambda-NameSpace
           POWERTOOLS_LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref CreateOSSIndexLambdaFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  CreateOSSIndexLambdaFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseOpenSearchServerless
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   InvokeCreateOSSIndexLambdaFunction:
     Type: Custom::InvokeCreateOSSIndexLambdaFunction
@@ -1071,6 +1172,17 @@ Resources:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+        # Lambda delivers an invocation's last log lines after the stack delete
+        # has removed this group; denying the create keeps it deleted (#1754).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StartIngestionJobFunctionLogGroup}"
+                  - !GetAtt StartIngestionJobFunctionLogGroup.Arn
         - PolicyDocument:
             Version: 2012-10-17
             Statement:
@@ -1114,6 +1226,18 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref StartIngestionJobFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  StartIngestionJobFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   StartWebIngestionJob:
     Type: AWS::CloudFormation::CustomResource

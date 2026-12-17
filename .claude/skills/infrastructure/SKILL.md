@@ -185,12 +185,15 @@ entirely and keep Lambda's auto-created one. Those are very low volume and log
 nothing but stack operations, so indefinite retention is an accepted cost rather
 than an oversight. Every other Lambda needs a log group with `RetentionInDays`.
 
-The parent `template.yaml` does not use the exemption. Every log group that stack
-owns must use the deployment's KMS key, so its custom-resource handlers
-(`InitializeConcurrencyTableLambda`, `DashboardMergerFunction`,
-`TestSetBucketNotificationFunction` among them) each declare a log group with
+No stack of the main deployment uses the exemption. Every log group the main
+stack and its nested stacks own must use the deployment's KMS key, so their
+custom-resource handlers and install hooks (`InitializeConcurrencyTableLambda`,
+`DashboardMergerFunction`, every `nested/bedrockkb` handler and the
+feature-platform install hooks among them) each declare a log group with
 `KmsKeyId` and `RetentionInDays: !Ref LogRetentionDays`, and
-`test_lambda_log_groups.py` lists no exempt function for that template. The only
+`test_lambda_log_groups.py` lists no exempt function for any of them.
+`test_log_group_encryption.py` derives the nested stacks `template.yaml`
+instantiates and fails if one is outside its rules. The only
 unencrypted groups there belong to the two handlers the key itself waits for,
 `CUSTOM_RESOURCE_ONLY_EXEMPT` in `scripts/tests/test_log_group_encryption.py`.
 

@@ -218,10 +218,15 @@ correct the key and apply again. See [Terraform](./terraform.md).
 ## Exceptions
 
 Every S3 bucket and CloudWatch log group the main stack and its nested stacks own
-is encrypted with the deployment's key except the ones below.
+is encrypted with the deployment's key except the ones below. That includes the
+nested stacks a deployment creates only when an option is on: the document
+knowledge base (`DOCUMENTKB`) and the Feature Platform (`FeaturePlatformStack`),
+whose functions, the install hooks included, each log to a group the stack creates
+with the key and `LogRetentionDays`.
 `scripts/tests/test_bucket_encryption.py` and
 `scripts/tests/test_log_group_encryption.py` fail when a bucket or log group is
-added without the key and is not one of them.
+added without the key and is not one of them, and the second also fails when the
+main template gains a nested stack the gate does not cover.
 
 | Resource | Encryption | Why |
 |---|---|---|
@@ -243,14 +248,21 @@ is replaced and no data is re-encrypted.
 - The web UI bucket's default encryption changes to SSE-KMS. Objects already in it
   keep S3-managed encryption, which stays readable, until the next UI build
   overwrites them; the update runs that build.
-- Three functions that used Lambda's automatically created
+- Functions that used Lambda's automatically created
   `/aws/lambda/<function name>` log group now log to a log group the stack creates,
   with the key and the stack's `LogRetentionDays`. Their earlier
   `/aws/lambda/<function name>` groups are not deleted by the update and keep no
   retention; delete them by hand if you do not need their logs. They are the
-  groups of the functions whose logical ids are `InitializeConcurrencyTableLambda`,
-  `DashboardMergerFunction` and `TestSetBucketNotificationFunction`, named
-  `/aws/lambda/` followed by the function's name.
+  groups of these functions, named `/aws/lambda/` followed by the function's name:
+  - in the main stack, `InitializeConcurrencyTableLambda`,
+    `DashboardMergerFunction` and `TestSetBucketNotificationFunction`;
+  - in the document knowledge base stack (`DOCUMENTKB`), when it is deployed,
+    `GetAdjustedStackNameFunction`, `GetSeedUrlsFunction`,
+    `StartIngestionJobFunction`, and `CreateOSSIndexLambdaFunction` or
+    `S3VectorManagerFunction` depending on the vector store;
+  - in the Feature Platform stack (`FeaturePlatformStack`), when it is deployed,
+    the install hooks `RegisterFeatureFunction`, `RegisterFeatureHooksFunction`
+    and `ApplyFeatureConfigPresetFunction`.
 - **A stack created with a supplied key and `WebUIHosting` set to `CloudFront`
   needs the CloudFront statement above in the key policy before the update.**
   Without it `CustomerManagedKmsKeyCloudFrontGrantCheck` fails the update, which

@@ -149,6 +149,22 @@ CMK_TEMPLATES = [
     "nested/multi-doc-discovery/template.yaml",
     # Takes the main stack's key ARN as a mandatory parameter.
     "nested/workflows/template.yaml",
+    # The document knowledge base. Takes the key as the mandatory
+    # pCustomerManagedEncryptionKeyArn and the retention as LogRetentionDays, both
+    # passed by template.yaml; its custom-resource handlers have their own groups
+    # (#2626).
+    "nested/bedrockkb/template.yaml",
+]
+
+# Nested stacks of the main deployment whose key parameter is OPTIONAL
+# (`Default: ''`), so rule 1's unconditional form does not apply and rules 4 and
+# 5 cover their encryption instead. Rule 2 (retention from the stack parameter)
+# is applied to them as well, because they are part of the main deployment and
+# #2626 requires every log group it owns to keep the stack's retention.
+# `test_every_main_deployment_nested_stack_is_covered` derives the nested stacks
+# template.yaml instantiates and fails if one is in neither list.
+MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES = [
+    "feature-platform/main-stack-extensions/template.yaml",
 ]
 
 # Log groups exempt from rule 1, each with its own reason. Every one belongs to a
@@ -817,7 +833,9 @@ def _owning_function(doc: dict, log_group_lid: str) -> str | None:
 # Rule 2 — retention comes from a parameter
 # ---------------------------------------------------------------------------
 @pytest.mark.unit
-@pytest.mark.parametrize("rel_path", CMK_TEMPLATES)
+@pytest.mark.parametrize(
+    "rel_path", CMK_TEMPLATES + MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES
+)
 def test_every_log_group_takes_retention_from_a_parameter(rel_path: str) -> None:
     """One group hardcoding retention makes `LogRetentionDays` a partial control.
 
@@ -1017,6 +1035,66 @@ def _nested_stack_instantiations(
             continue
         found.append((lid, (properties.get("Parameters") or {}).get(KEY_PARAMETER)))
     return found
+
+
+def _main_deployment_nested_templates() -> list[str]:
+    """Source template of every nested stack `template.yaml` instantiates.
+
+    Followed transitively, so a nested stack of a nested stack is included.
+    `TemplateURL` names `<dir>/.aws-sam/packaged.yaml`, so the source is
+    `<dir>/template.yaml`.
+    """
+    found: list[str] = []
+    todo = ["template.yaml"]
+    while todo:
+        parent = todo.pop()
+        base = Path(parent).parent
+        for body in (_load(parent).get("Resources") or {}).values():
+            if not isinstance(body, dict):
+                continue
+            if body.get("Type") != "AWS::CloudFormation::Stack":
+                continue
+            url = (body.get("Properties") or {}).get("TemplateURL")
+            if not isinstance(url, str) or "/.aws-sam/" not in url:
+                continue
+            directory = url.removeprefix("./").split("/.aws-sam/")[0]
+            rel = str(base / directory / "template.yaml")
+            if rel not in found:
+                found.append(rel)
+                todo.append(rel)
+    return sorted(found)
+
+
+@pytest.mark.unit
+def test_every_main_deployment_nested_stack_is_covered() -> None:
+    """Universe closure: every nested stack of the main deployment is gated.
+
+    #2626 requires every log group the main deployment owns to use its key and its
+    retention. A nested stack in neither list escapes rules 1 and 2 with the gate
+    green, which is how `nested/bedrockkb` and the main-stack-extensions install
+    hooks kept unencrypted, never-expiring groups while the documentation said
+    every group was covered.
+    """
+    nested = _main_deployment_nested_templates()
+    assert nested, "template.yaml instantiates no nested stack; the walk reads nothing"
+    covered = set(CMK_TEMPLATES) | set(MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES)
+    missing = sorted(set(nested) - covered)
+    assert not missing, (
+        f"nested stack template(s) of the main deployment in neither CMK_TEMPLATES "
+        f"nor MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES: {missing}. Pass the key and "
+        f"LogRetentionDays into the stack, give each function a log group using "
+        f"them, and add the template to the list its key parameter belongs in."
+    )
+    stray = sorted(set(MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES) - set(nested))
+    assert not stray, (
+        f"MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES names {stray}, which template.yaml "
+        f"does not instantiate; drop the entry"
+    )
+    for rel in MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES:
+        assert rel in OPTIONAL_KEY_TEMPLATES, (
+            f"{rel} is listed as an optional-key nested stack, but its key "
+            f"parameter is not optional, so rule 1 applies: move it to CMK_TEMPLATES"
+        )
 
 
 def _getatt_target(node: Any) -> str | None:
