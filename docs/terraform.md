@@ -49,7 +49,15 @@ the module before this change created some of their resource types through `awsc
 (see [Upgrading from a module that used awscc](#upgrading-from-a-module-that-used-awscc)).
 
 The exact version constraints are in the module's `versions.tf`. The module requires
-Terraform 1.7 or later, or OpenTofu 1.7 or later.
+Terraform 1.7 or later, or OpenTofu 1.10 or later. OpenTofu before 1.10 cannot read
+the `removed` blocks a release writes when it renames a custom resource (see
+[What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)).
+The module's `required_version` still says `>= 1.7.0`, because Terraform and OpenTofu
+read the same constraint and Terraform 1.7 is supported, so `idp-cli deploy
+--terraform` checks the OpenTofu version itself and refuses one before 1.10 before it
+runs `init`. From your own root configuration, an older OpenTofu fails at `init` with
+`Blocks of type "lifecycle" are not expected here` once the module holds such a
+block, and changes nothing.
 
 CloudFormation custom resources, which run a Lambda function during a stack operation,
 are reproduced by a small bridge Lambda function that the module creates. It calls each
@@ -78,7 +86,7 @@ You need the following before you deploy:
   reads it with the caller's credentials. A deploying role that is
   scoped rather than administrator-level is described under
   [Deploying with a scoped role](#deploying-with-a-scoped-role).
-- Terraform 1.7 or later, or OpenTofu 1.7 or later, on your path.
+- Terraform 1.7 or later, or OpenTofu 1.10 or later, on your path.
 - Access to the Amazon Bedrock models the solution uses, in the Region you deploy to.
   The models the shipped configuration defaults call are listed in the
   [README](../README.md), under the request-access note; the authoritative set is
@@ -404,8 +412,9 @@ terraform {
   }
 
   # Recommended for any deployment you keep. Replace with your own backend.
-  # use_lockfile needs Terraform or OpenTofu 1.10 or later; on 1.7 to 1.9,
-  # replace it with dynamodb_table = "<lock table>".
+  # use_lockfile needs Terraform 1.10 or later (every OpenTofu release the
+  # module supports has it); on Terraform 1.7 to 1.9, replace it with
+  # dynamodb_table = "<lock table>".
   # backend "s3" {
   #   bucket       = "<state bucket>"
   #   key          = "idp/terraform.tfstate"
@@ -441,7 +450,7 @@ terraform apply idp.tfplan
 The module's version constraints on the providers apply in addition to yours, so the
 constraints above only need to be compatible with them. The S3 backend's
 `use_lockfile` setting is newer than the module's Terraform floor: it needs Terraform
-or OpenTofu 1.10 or later, and an older release refuses the backend block. On 1.7 to
+1.10 or later, and an older release refuses the backend block. On Terraform 1.7 to
 1.9, lock the state with a DynamoDB table (`dynamodb_table`) instead.
 
 The module's outputs keep the CloudFormation output names (`module.idp.ApplicationWebURL`,
@@ -516,10 +525,12 @@ terraform init
 terraform plan -out=idp.tfplan
 terraform show -json idp.tfplan > idp-plan.json
 
-# Every planned deletion or replacement of a resource that holds data or that
-# CloudFormation would retain, which is what idp-cli's own check refuses:
+# Every planned deletion or replacement of a resource that holds data, that
+# CloudFormation would retain, or that the module forgets (a renamed custom
+# resource), which is what idp-cli's own check refuses:
 jq -r --slurpfile m .terraform/modules/idp/idp-terraform.json '
-  ($m[0].statefulAddresses + $m[0].retainedAddresses) as $protected
+  ($m[0].statefulAddresses + $m[0].retainedAddresses
+    + ($m[0].forgottenAddresses // [])) as $protected
   | .resource_changes[]
   | select(.change.actions | index("delete"))
   | select((.address | gsub("\\[[^]]*\\]"; "") | ltrimstr("module.idp."))
@@ -691,15 +702,17 @@ services that use them, as for a CloudFormation deployment, so the [prerequisite
 
 It then runs, in that directory:
 
-1. `terraform init`, with `-upgrade` only when the module differs from the one the
+1. A check of the binary: OpenTofu before 1.10 is refused, naming the reason, and
+   nothing runs. Terraform's version is left to the module's `required_version`.
+2. `terraform init`, with `-upgrade` only when the module differs from the one the
    directory was last initialised with. The module is compared by the sha256 of its
    zip, not by its `source`, which is always `./.idp-module`. A new module can raise a
    provider's minimum version, and `init` without `-upgrade` then fails against the
    existing `.terraform.lock.hcl`. Otherwise the providers stay at the versions
    recorded there instead of moving to the newest release the module allows on every
    deploy.
-2. `terraform plan -out=<file>`, then `terraform show -json` on that plan.
-3. A check of the plan. If any change deletes or replaces a resource that holds data
+3. `terraform plan -out=<file>`, then `terraform show -json` on that plan.
+4. A check of the plan. If any change deletes or replaces a resource that holds data
    or that CloudFormation would have retained, the command stops, lists those
    addresses, and applies nothing. The module's `idp-terraform.json` lists both,
    for the installed module and the new one: `statefulAddresses` is every bucket,
@@ -709,13 +722,16 @@ It then runs, in that directory:
    `statefulAddresses` also lists the two resources a deploy-time custom resource
    writes part of, the settings parameter and the Cognito app client: replacing the
    client would change the client id the Web UI is built with.
+   `forgottenAddresses` lists the renamed custom resources the module forgets
+   (see [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)),
+   whatever their type: deleting one would run the old release's Delete handler.
    The check is stricter than CloudFormation in one case: a parameter change that
    turns off a feature deletes that feature's tables or buckets under
    CloudFormation, and is refused here until you confirm it.
    `--terraform-allow-replace-stateful` applies such a plan anyway.
-4. `terraform apply` of exactly that saved plan. The plan file is removed afterwards,
+5. `terraform apply` of exactly that saved plan. The plan file is removed afterwards,
    because it holds your settings too.
-5. After an upgrade from a module before 0.6.16 onto 0.6.16 or later, one more
+6. After an upgrade from a module before 0.6.16 onto 0.6.16 or later, one more
    `terraform plan`. If it would create an `aws_iam_role_policy`, the command warns,
    naming each one, and tells you to run the same deploy again: such an upgrade can
    finish with a role missing one of its inline policies (see
@@ -795,7 +811,7 @@ them when they are missing:
 on every deploy with `--terraform-state s3`.
 
 The lock is the DynamoDB table rather than the S3 backend's own `use_lockfile`,
-because `use_lockfile` needs Terraform or OpenTofu 1.10 and the module supports 1.7
+because `use_lockfile` needs Terraform 1.10 and the module supports Terraform 1.7
 and later; two operators whose binaries locked in different ways would not exclude each
 other, so every deploy uses the table. Terraform 1.11 and later print a deprecation
 warning for `dynamodb_table`; the lock still works.
@@ -1305,7 +1321,7 @@ it, the root configuration needs no `awscc` provider.
 
 ### What keeps an upgrade from replacing a resource
 
-Three things in the module do what CloudFormation does implicitly on an update:
+Four things in the module do what CloudFormation does implicitly on an update:
 
 - **`moved` blocks.** When a release renames a resource or moves it between nested
   stacks, its Terraform address changes, and without help Terraform would destroy
@@ -1321,6 +1337,19 @@ Three things in the module do what CloudFormation does implicitly on an update:
   the instance key it no longer has to the one it has, so the move lands on that
   instance instead of destroying it and creating another under the same name.
   Terraform applies them as part of the plan; there is nothing to run.
+- **`removed` blocks for a renamed custom resource.** When a release renames a
+  custom resource because its old Delete handler would destroy what the new one
+  takes over, a `moved` block would be wrong: the new resource would receive an
+  Update instead of the Create it needs. The module instead carries a `removed`
+  block for the old resource, with `lifecycle { destroy = false }`, in the
+  `removed.tf` of the module that held it. Terraform then drops the old resource
+  from the state without invoking its handler, and creates the new one. Do not
+  delete the `lifecycle` block: without it Terraform reads `removed` as a destroy
+  and sends the old handler its Delete. Like the `moved` blocks, every later release
+  carries these, so an upgrade that skips releases is covered, and a block naming a
+  resource the deployment never had changes nothing. The manifest lists them as
+  `forgottenAddresses`, and `idp-cli` refuses a plan that would delete one. This needs
+  OpenTofu 1.10 or later.
 - **Generated names are kept.** A name the module chose (a table's, a bucket's
   prefix, a role's) is kept for the life of the resource, as CloudFormation keeps a
   name it generated, so a later release that would derive it differently does not

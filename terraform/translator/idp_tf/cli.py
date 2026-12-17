@@ -248,7 +248,9 @@ HEADER = re.compile(
 #: IAM role's resource entry, and labels inline policies by name.
 #: Version 4 adds ``adoptions``, the awscc resources an upgrade adopts as
 #: hashicorp/aws ones (:func:`tree_adoptions`).
-MANIFEST_FORMAT_VERSION = 4
+#: Version 5 adds ``forgottenAddresses``, the renamed custom resources the
+#: module forgets rather than moves (:func:`moved.plan_forgets`).
+MANIFEST_FORMAT_VERSION = 5
 
 
 def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[dict]:
@@ -577,7 +579,10 @@ def main(argv: list[str] | None = None) -> int:
         move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
         moves, dropped = moved.carry_history(previous, move.moves, live)
-        warnings = move.warnings + dropped
+        forget = moved.plan_forgets(previous, resources, renames)
+        errors.extend(forget.errors)
+        errors.extend(moved.forget_conflicts(forget.addresses, moves))
+        warnings = move.warnings + dropped + forget.warnings
         if args.survey:
             errors = collect_errors(tr) + errors
             for e in errors:
@@ -595,6 +600,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if placed.get(()):
             files["moved.tf"] = moved.moved_tf(placed[()])
+        forgets = moved.place_forgets(forget.addresses, called_modules(tr))
+        if forgets.get(()):
+            files["removed.tf"] = moved.removed_tf(forgets[()])
         if args.label_template:
             if not args.version:
                 ap.error("--label-template needs --version")
@@ -605,6 +613,17 @@ def main(argv: list[str] | None = None) -> int:
             if path:
                 where = args.out.joinpath(*[p for n in path for p in ("modules", n)])
                 (where / "moved.tf").write_text(format_hcl(moved.moved_tf(block)))
+        for path, addresses in forgets.items():
+            if path:
+                where = args.out.joinpath(*[p for n in path for p in ("modules", n)])
+                (where / "removed.tf").write_text(
+                    format_hcl(moved.removed_tf(addresses))
+                )
+        # A bare `removed` block destroys on Terraform; none may leave here,
+        # whoever wrote it.
+        bare = moved.tree_removed_errors(args.out)
+        if bare:
+            raise TranslationError("\n".join(bare))
         # Read by idp-cli: how CloudFormation parameter names map to variables,
         # which resources a delete keeps (CloudFormation DeletionPolicy), which a
         # plan may not delete or replace, and, for the next release's
@@ -632,6 +651,10 @@ def main(argv: list[str] | None = None) -> int:
                         for e in edges
                     ],
                     "moves": [{"from": a, "to": b} for a, b in moves],
+                    # Renamed custom resources the module forgets (a `removed`
+                    # block with destroy = false); written again by every later
+                    # release, and a plan deleting one is refused by idp-cli.
+                    "forgottenAddresses": forget.addresses,
                     "adoptions": tree_adoptions(tr),
                     # Whether the module creates anything through awscc (and so
                     # needs that provider and the Cloud Control API); idp-cli
@@ -651,6 +674,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: {w}")
     if moves:
         print(f"{len(moves)} moved block(s)")
+    if forget.addresses:
+        print(f"{len(forget.addresses)} removed block(s)")
     for e in edges:
         print(f"custom-output edge: {e.describe()}")
     return 0

@@ -807,15 +807,19 @@ cfn-lint-warnings: ## Same as cfn-lint but lists every advisory warning (W*/I*) 
 # so offline on fixtures with local state holding only terraform_data resources
 # and the module's own variables and rules. See scripts/terraform_check.py.
 #
-# Pinned for the reason CFN_LINT_VERSION is. The floor is the oldest release the
-# generated versions.tf admits (`required_version = ">= 1.7.0"`), the other is the
-# latest stable when last bumped; both CI configs pass the same four versions and
+# Pinned for the reason CFN_LINT_VERSION is. Each floor is the oldest release the
+# module supports: for Terraform what the generated versions.tf admits
+# (`required_version = ">= 1.7.0"`); for OpenTofu 1.10, the first release that
+# parses `removed { lifecycle { destroy = false } }` (a renamed custom resource's
+# block), which idp-cli enforces (OPENTOFU_MIN_VERSION in
+# lib/idp_sdk/idp_sdk/_core/terraform_deploy.py). The other pin is the latest
+# stable when last bumped; both CI configs pass the same four versions and
 # scripts/tests/test_ci_gate_parity.py fails if any of them drift. A new version
 # also needs its archive hashes in scripts/terraform_binaries.lock.json:
 #   python3 scripts/terraform_check.py --update-lock terraform@<v>
 TERRAFORM_FLOOR_VERSION := 1.7.5
 TERRAFORM_LATEST_VERSION := 1.17.1
-OPENTOFU_FLOOR_VERSION := 1.7.10
+OPENTOFU_FLOOR_VERSION := 1.10.10
 OPENTOFU_LATEST_VERSION := 1.13.9
 TERRAFORM_CHECK_BINARIES ?= terraform@$(TERRAFORM_FLOOR_VERSION) terraform@$(TERRAFORM_LATEST_VERSION) tofu@$(OPENTOFU_FLOOR_VERSION) tofu@$(OPENTOFU_LATEST_VERSION)
 # Provider versions are pinned in scripts/terraform_binaries.lock.json, beside the
@@ -842,10 +846,14 @@ terraform-check: ## Translate template.yaml to Terraform offline, then init + va
 # quietly emptying the suite. Whole files rather than selected tests, so a new
 # binary test added to one of them is covered without being listed. The cache path
 # is passed absolute because the translator suite runs from its own directory.
+# tests/test_forget_old.py applies a translated custom-resource rename with every
+# binary in TERRAFORM_CHECK_BINARIES, which is passed so it follows an override.
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
-	tests/test_offline_templates.py tests/test_upgrade_safety.py
+	tests/test_offline_templates.py tests/test_upgrade_safety.py \
+	tests/test_forget_old.py
 TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py
 TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
+	TERRAFORM_CHECK_BINARIES="$(TERRAFORM_CHECK_BINARIES)" \
 	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \
 	IDP_TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))"
 
