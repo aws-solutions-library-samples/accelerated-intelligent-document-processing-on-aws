@@ -18114,14 +18114,30 @@ Resources:
                 # itself with it. Nothing is deleted, and features/ (the
                 # extensions' bundles) is not touched. A failure is reported and
                 # does not fail the build: the object stays readable as it was.
+                # This runs once per key. Every later build writes its assets under
+                # the key, so after a pass in which every copy succeeded a marker
+                # object records it and later builds skip the walk, which would
+                # otherwise grow with every build. A pass with a failure writes no
+                # marker, so the next build retries.
                 - |
-                  aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix assets/ --query 'Contents[].Key' --output text | tr '\t' '\n' | while read -r asset; do
-                    if [ -z "$asset" ] || [ "$asset" = "None" ]; then continue; fi
-                    set -- $(aws s3api head-object --bucket "$WEBAPP_BUCKET" --key "$asset" --query '[ServerSideEncryption,SSEKMSKeyId]' --output text)
-                    if [ "$1" = "aws:kms" ] && [ "$2" = "$WEBAPP_KMS_KEY_ARN" ]; then continue; fi
-                    echo "Re-encrypting $asset with the deployment key"
-                    aws s3api copy-object --bucket "$WEBAPP_BUCKET" --key "$asset" --copy-source "$WEBAPP_BUCKET/$asset" --metadata-directive COPY --server-side-encryption aws:kms --ssekms-key-id "$WEBAPP_KMS_KEY_ARN" --bucket-key-enabled > /dev/null || echo "WARNING: could not re-encrypt $asset"
-                  done
+                  MARKER="assets/.encrypted-with-${WEBAPP_KMS_KEY_ARN##*/}"
+                  if [ "$(aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix "$MARKER" --query 'KeyCount' --output text)" = "1" ]; then
+                    echo "Earlier builds' assets are already under the deployment key"
+                  else
+                    FAILED=$(mktemp)
+                    aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix assets/ --query 'Contents[].Key' --output text | tr '\t' '\n' | while read -r asset; do
+                      if [ -z "$asset" ] || [ "$asset" = "None" ]; then continue; fi
+                      set -- $(aws s3api head-object --bucket "$WEBAPP_BUCKET" --key "$asset" --query '[ServerSideEncryption,SSEKMSKeyId]' --output text)
+                      if [ "$1" = "aws:kms" ] && [ "$2" = "$WEBAPP_KMS_KEY_ARN" ]; then continue; fi
+                      echo "Re-encrypting $asset with the deployment key"
+                      aws s3api copy-object --bucket "$WEBAPP_BUCKET" --key "$asset" --copy-source "$WEBAPP_BUCKET/$asset" --metadata-directive COPY --server-side-encryption aws:kms --ssekms-key-id "$WEBAPP_KMS_KEY_ARN" --bucket-key-enabled > /dev/null || { echo "WARNING: could not re-encrypt $asset"; echo "$asset" >> "$FAILED"; }
+                    done
+                    if [ -s "$FAILED" ]; then
+                      echo "WARNING: not every asset was re-encrypted; the next build tries again"
+                    else
+                      aws s3api put-object --bucket "$WEBAPP_BUCKET" --key "$MARKER" --server-side-encryption aws:kms --ssekms-key-id "$WEBAPP_KMS_KEY_ARN" --bucket-key-enabled --cache-control no-store --content-type text/plain > /dev/null || echo "WARNING: could not write $MARKER"
+                    fi
+                  fi
                 - |
                   if [ "$WEB_UI_HOSTING" = "CloudFront" ]; then
                     echo "Invalidating CloudFront Distribution"

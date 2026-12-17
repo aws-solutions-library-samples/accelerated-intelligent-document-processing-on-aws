@@ -57,15 +57,30 @@ if args[:2] == ["s3", "cp"] and "--recursive" in args:
             state["objects"][prefix + rel] = {"sse": "aws:kms", "kid": os.environ["DEFAULT_KEY"]}
 elif args[:2] == ["s3api", "list-objects-v2"]:
     keys = [k for k in state["objects"] if k.startswith(opt("--prefix"))]
-    print("\t".join(keys) if keys else "None")
+    if opt("--query") == "KeyCount":
+        print(len(keys))
+    else:
+        print("\t".join(keys) if keys else "None")
 elif args[:2] == ["s3api", "head-object"]:
     o = state["objects"][opt("--key")]
     print(f"{o['sse']}\t{o['kid'] or 'None'}")
 elif args[:2] == ["s3api", "copy-object"]:
     key = opt("--key")
+    if key in os.environ.get("FAKE_FAIL_COPY", "").split(","):
+        save()
+        sys.stderr.write("An error occurred (AccessDenied) when calling CopyObject\n")
+        sys.exit(254)
     assert opt("--copy-source") == f"{opt('--bucket')}/{key}"
     assert opt("--metadata-directive") == "COPY"
     state["objects"][key] = {"sse": opt("--server-side-encryption"), "kid": opt("--ssekms-key-id")}
+    print("{}")
+elif args[:2] == ["s3api", "put-object"]:
+    assert "--body" not in args
+    state["objects"][opt("--key")] = {
+        "sse": opt("--server-side-encryption"),
+        "kid": opt("--ssekms-key-id"),
+        "cache": opt("--cache-control"),
+    }
     print("{}")
 elif args[:2] == ["cloudfront", "create-invalidation"]:
     pass
@@ -85,7 +100,7 @@ def _post_build() -> list[str]:
     return yaml.safe_load(spec)["phases"]["post_build"]["commands"]
 
 
-def _run(tmp_path: Path, objects: dict) -> dict:
+def _run(tmp_path: Path, objects: dict, fail_copy: str = "") -> dict:
     (tmp_path / "build" / "assets").mkdir(parents=True)
     (tmp_path / "build" / "index.html").write_text("<html></html>")
     (tmp_path / "build" / "assets" / "index-NEW.js").write_text("new")
@@ -109,6 +124,7 @@ def _run(tmp_path: Path, objects: dict) -> dict:
             "WEB_UI_HOSTING": "CloudFront",
             "CLOUDFRONT_DISTRIBUTION_ID": "E123",
             "FAKE_S3_STATE": str(state),
+            "FAKE_FAIL_COPY": fail_copy,
         },
         capture_output=True,
         text=True,
@@ -138,7 +154,10 @@ def test_earlier_assets_end_under_the_key_and_still_exist(tmp_path):
         assert key in objects, f"{key} was removed; an open tab still loads it"
     for key, obj in objects.items():
         if key.startswith("assets/") or key == "index.html":
-            assert obj == {"sse": "aws:kms", "kid": KEY}, key
+            assert {k: obj[k] for k in ("sse", "kid")} == {
+                "sse": "aws:kms",
+                "kid": KEY,
+            }, key
     assert (
         objects["features/sample/ui-bundle.js"]
         == UPGRADED["features/sample/ui-bundle.js"]
@@ -188,3 +207,43 @@ def test_the_build_role_can_read_and_list_assets_only():
     assert reads, "the UI build role cannot read the assets it re-encrypts"
     for st in reads:
         assert "${WebUIBucket}/assets/*" in str(st["Resource"]), st
+
+
+MARKER = "assets/.encrypted-with-" + KEY.rsplit("/", 1)[1]
+
+
+def _calls(state, op):
+    return [c for c in state["calls"] if c[:2] == ["s3api", op]]
+
+
+def test_a_clean_pass_writes_a_marker_under_the_key(tmp_path):
+    state = _run(tmp_path, json.loads(json.dumps(UPGRADED)))
+    assert state["objects"][MARKER] == {
+        "sse": "aws:kms",
+        "kid": KEY,
+        "cache": "no-store",
+    }
+
+
+def test_a_second_build_makes_no_head_object_calls(tmp_path):
+    """The walk runs once per key; later builds pay one list call, not one
+    head-object per asset ever written."""
+    first = _run(tmp_path / "a", json.loads(json.dumps(UPGRADED)))
+    assert _calls(first, "head-object"), "the first build walked nothing"
+    second = _run(tmp_path / "b", first["objects"])
+    assert _calls(second, "head-object") == []
+    assert _calls(second, "copy-object") == []
+
+
+def test_a_failed_copy_leaves_no_marker_and_the_next_build_retries(tmp_path):
+    first = _run(
+        tmp_path / "a",
+        json.loads(json.dumps(UPGRADED)),
+        fail_copy="assets/fr-CA-OTHERKEY.js",
+    )
+    assert MARKER not in first["objects"]
+    assert first["objects"]["assets/index-OLD.js"]["sse"] == "aws:kms"
+    second = _run(tmp_path / "b", first["objects"])
+    retried = [c[c.index("--key") + 1] for c in _calls(second, "copy-object")]
+    assert retried == ["assets/fr-CA-OTHERKEY.js"]
+    assert MARKER in second["objects"]

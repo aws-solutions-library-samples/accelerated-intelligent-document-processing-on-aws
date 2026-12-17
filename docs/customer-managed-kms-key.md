@@ -259,7 +259,9 @@ is replaced and no data is re-encrypted.
   example `assets/index-<hash>.js`) have names the new build does not reuse, so
   the build copies each one that is not under the deployment's key onto itself
   with the key. It deletes none of them, because a browser tab opened before the
-  update still loads them. Each SSE-S3 original remains as a noncurrent version
+  update still loads them. Once a build has done this with every copy succeeding,
+  it writes the marker object `assets/.encrypted-with-<key id>` and later builds
+  skip the check; delete the marker to make the next build check again. Each SSE-S3 original remains as a noncurrent version
   until the bucket's lifecycle rule expires it, 30 days after the update; delete
   those versions sooner if you need every stored version under the key.
   Extension bundles under `features/` keep S3-managed encryption, which stays
