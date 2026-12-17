@@ -300,7 +300,7 @@ python scripts/deploy-vpc-endpoints.py \
 
 The script:
 
-1. Reads `LambdaSubnetIds` and `LambdaVpcSecurityGroupId` from the IDP stack outputs
+1. Reads `LambdaSubnetIds` and `LambdaVpcSecurityGroupId` from the IDP stack outputs (the output is the Lambda security group the functions use, which is the `LambdaSecurityGroupId` you supplied)
 2. Detects which endpoints already exist in the VPC and skips them (avoids `conflicting DNS domain`)
 3. Creates a shared endpoint SG that allows **443 from the Lambda SG**
 4. **Adds egress from the Lambda SG to the VPC endpoints SG** — required when the Lambda SG has restricted egress (no default `0.0.0.0/0` rule)
@@ -345,7 +345,13 @@ app bucket is additionally pinned to the VPCE via an `aws:sourceVpce` condition 
 
 ## Security group matrix
 
-The Lambdas attach to `LambdaSecurityGroupId`, which you supply; in PRIVATE mode some of them attach instead to `<StackName>-lambda-sg`, which the stack creates with outbound 443 only. The service endpoints in
+Every VPC-resident Lambda attaches to `LambdaSecurityGroupId`, which you supply, so the egress you set on it is the egress every function has. That includes the API resolver functions and `CircuitBreakerManagerFunction`, and the `LambdaVpcSecurityGroupId` stack output returns that same group, which is what `deploy-vpc-endpoints.py` and `check-vpc-endpoints.sh` read.
+
+The template also declares a fallback group, `<StackName>-lambda-sg`, created only in PRIVATE mode when no `LambdaSecurityGroupId` is supplied. The stack's parameter rules require `LambdaSecurityGroupId` whenever `DeployInVPC=true`, and PRIVATE mode requires `DeployInVPC=true`, so a deployment that passes those rules never creates it. Its egress is outbound 443 to `0.0.0.0/0` rather than the endpoint security group and the S3 and DynamoDB gateway prefix lists, because the stack knows neither of those: the endpoint security group is created afterwards by `scripts/vpc-endpoints.yaml`, from this stack's output, and the gateway endpoints are yours. Narrow egress belongs on the group you supply.
+
+> **Upgrading a PRIVATE stack from 0.6.18 or earlier:** the update moves the API resolver functions and `CircuitBreakerManagerFunction` onto your `LambdaSecurityGroupId` and deletes `<StackName>-lambda-sg`. Make sure the endpoint security group admits your group on 443 (re-run `deploy-vpc-endpoints.py`, which now reads your group from the output). If a rule in another security group still references `<StackName>-lambda-sg`, CloudFormation cannot delete it; remove that rule and the group afterwards.
+
+The service endpoints in
 `scripts/vpc-endpoints.yaml` use a shared endpoint SG with ingress 443 from the Lambda SG. The
 **execute-api** endpoint you supply must allow ingress 443 from both the Lambdas and the
 browser's source network:

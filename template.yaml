@@ -1697,6 +1697,17 @@ Conditions:
   # scripts/tests/test_xray_tracing.py, along with the rest of this.
   EnableXRayTracingCondition: !Equals [ !Ref EnableXRayTracing, "true" ]
   UsePrivateApi: !Equals [ !Ref ApiGatewayVisibility, "PRIVATE" ]
+  # One Lambda security group per stack. The deployer's LambdaSecurityGroupId is
+  # used whenever DeployInVPC=true and it is set; LambdaVpcSecurityGroup is
+  # created, and used, only in PRIVATE mode when no group was supplied. Every
+  # reference to either group selects between them with these two conditions,
+  # checked at each site by scripts/tests/test_lambda_security_group_selection.py.
+  UseSuppliedLambdaSecurityGroup: !And
+    - !Condition DeployInVPC
+    - !Not [ !Equals [ !Ref LambdaSecurityGroupId, "" ] ]
+  CreateLambdaVpcSecurityGroup: !And
+    - !Condition UsePrivateApi
+    - !Not [ !Condition UseSuppliedLambdaSecurityGroup ]
   HasArtifactsBucketKmsKey: !Not [ !Equals [ !Ref ArtifactsBucketKmsKeyArn, "" ] ]
   # CustomerManagedKmsKeyArn: a supplied key replaces CustomerManagedEncryptionKey.
   UseSuppliedKmsKey: !Not [ !Equals [ !Ref CustomerManagedKmsKeyArn, "" ] ]
@@ -3999,7 +4010,10 @@ Resources:
           - ""
         LambdaSecurityGroupId: !If
           - UsePrivateApi
-          - !Ref LambdaVpcSecurityGroup
+          - !If
+            - UseSuppliedLambdaSecurityGroup
+            - !Ref LambdaSecurityGroupId
+            - !Ref LambdaVpcSecurityGroup
           - ""
 
         # Circuit Breaker wiring — feature-flagged; params empty when disabled
@@ -11706,7 +11720,10 @@ Resources:
       VpcConfig: !If
         - UsePrivateApi
         - SecurityGroupIds:
-            - !Ref LambdaVpcSecurityGroup
+            - !If
+              - UseSuppliedLambdaSecurityGroup
+              - !Ref LambdaSecurityGroupId
+              - !Ref LambdaVpcSecurityGroup
           SubnetIds: !Ref LambdaSubnetIds
         - !If
           - DeployInVPC
@@ -16182,13 +16199,17 @@ Resources:
       SourceArn: !GetAtt UserPool.Arn
 
   ##########################################################################
-  # Lambda Security Group (conditional on UsePrivateApi)
-  # Used by Lambda functions in VPC to reach the private REST API + AWS service endpoints
+  # Lambda Security Group (condition CreateLambdaVpcSecurityGroup)
+  # The fallback for PRIVATE mode when the deployer supplies no
+  # LambdaSecurityGroupId. A supplied group always wins, so this group never
+  # widens the egress a deployer chose. Its egress stays 443 to 0.0.0.0/0
+  # rather than the endpoint SG and gateway prefix lists: see
+  # docs/deployment-private-network.md, "Security group matrix".
   ##########################################################################
 
   LambdaVpcSecurityGroup:
     Type: AWS::EC2::SecurityGroup
-    Condition: UsePrivateApi
+    Condition: CreateLambdaVpcSecurityGroup
     Properties:
       GroupDescription: !Sub "Security group for ${AWS::StackName} Lambda functions in VPC (private REST API mode)"
       # ApiGatewayVisibility=PRIVATE always requires DeployInVPC=true (the
@@ -19292,11 +19313,15 @@ Outputs:
   LambdaVpcSecurityGroupId:
     Condition: UsePrivateApi
     Description: >-
-      Security Group ID for Lambda functions in private REST API mode.
-      The networking team must allow inbound HTTPS (port 443) from this
-      security group on all VPC Interface Endpoints they create for this stack.
-      See scripts/vpc-endpoints.yaml for the endpoint template.
-    Value: !GetAtt LambdaVpcSecurityGroup.GroupId
+      Security Group ID for Lambda functions in private REST API mode: the
+      supplied LambdaSecurityGroupId when one is set, otherwise the group the
+      stack created. The networking team must allow inbound HTTPS (port 443)
+      from this security group on all VPC Interface Endpoints they create for
+      this stack. See scripts/vpc-endpoints.yaml for the endpoint template.
+    Value: !If
+      - UseSuppliedLambdaSecurityGroup
+      - !Ref LambdaSecurityGroupId
+      - !GetAtt LambdaVpcSecurityGroup.GroupId
   TrackingTableName:
     Description: >-
       Name of the DynamoDB document tracking table. A plain Output with no
