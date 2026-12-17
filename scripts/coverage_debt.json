@@ -485,6 +485,7 @@
         "scripts/hooks/check_shared_branch.py": 95.46,
         "scripts/hooks/check_worktree_reach.py": 24.8,
         "scripts/image_inventory.py": 79.25,
+        "scripts/images_smoke.py": 59.22,
         "scripts/inbox_live_check.py": 94.59,
         "scripts/malware_gate_burst.py": 97.71,
         "scripts/migrate_metering_hour_partition.py": 0.0,

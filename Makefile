@@ -1308,7 +1308,8 @@ dmn-engine-test: ## Build and test the workflows DMN engine (Maven + JDK 21, or 
 # idp_common layer, python-lwa, java) twice into different directories, the second
 # with every cache bypassed, and fails unless the two images.json files are
 # byte-identical, every Python image carries unchecked-hash bytecode for every .py,
-# and no file is left owned by another user. Needs network access for the base
+# no layer holds a path of this machine, every locked pin is installed, and no file
+# is left owned by another user. Needs network access for the base
 # images and the package index. Without Docker it prints SKIPPED and exits 0, unless
 # IMAGES_SMOKE_REQUIRE_DOCKER=1, which both CIs set. See scripts/images_smoke.py.
 .PHONY: images-smoke

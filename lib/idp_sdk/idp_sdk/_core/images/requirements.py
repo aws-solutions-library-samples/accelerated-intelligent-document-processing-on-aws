@@ -51,6 +51,10 @@ class RequirementSet:
         return not self.third_party and not self.first_party
 
 
+def _normalize(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def first_party_packages(source_dir: Path) -> dict[str, str]:
     """``{directory name: distribution name}`` for every ``lib/*/pyproject.toml``."""
     found: dict[str, str] = {}
@@ -102,11 +106,18 @@ def read_requirements(source_dir: Path, function_dir: str) -> RequirementSet:
             )
             first[leaf] = FirstParty(f"lib/{leaf}", packages[leaf], merged)
             continue
-        if " @ " in line or "://" in line:
+        if "@" in line or "://" in line or "file:" in line:
             raise RequirementsError(
                 f"{where}:{number}: {line!r} is a direct reference (a URL or a "
                 "file); an image's third-party requirements resolve from the "
                 "configured index only, and a lib/ package is named by its path"
+            )
+        name = re.split(r"[\[<>=!~; ]", line, maxsplit=1)[0]
+        if _normalize(name) in {_normalize(d) for d in packages.values()}:
+            raise RequirementsError(
+                f"{where}:{number}: {line!r} names the first-party package {name!r} "
+                "by name, which an index would resolve to whatever it serves under "
+                "that name; name it by its path (../../lib/<package>[extras])"
             )
         third.append(line)
     return RequirementSet(tuple(third), tuple(first[k] for k in sorted(first)))

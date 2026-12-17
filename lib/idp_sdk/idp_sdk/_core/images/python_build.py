@@ -54,7 +54,9 @@ PYTHON_PLATFORM = "aarch64-manylinux_2_34"
 TASK_ROOT = "/var/task"
 
 #: Bumped when anything in this module changes what an install or a compile writes.
-INSTALL_RECIPE_VERSION = 1
+INSTALL_RECIPE_VERSION = 2
+#: The pinned build backend of every first-party wheel, relative to the checkout.
+BUILD_CONSTRAINTS = Path("images") / "build-constraints.txt"
 #: How many processes compile one tree. A constant, so every host splits the same way.
 BYTECODE_SHARES = 4
 
@@ -139,7 +141,12 @@ def build_wheel(
     the wheel, not of the archive, which is what every later cache key uses.
     """
     root = Path(source_dir) / directory
-    key = key_of("wheel", tree_hash(root, source_files(root)))
+    constraints = Path(source_dir) / BUILD_CONSTRAINTS
+    if not constraints.is_file():
+        raise BuildError(
+            f"{constraints} does not exist; it pins the wheel build backend"
+        )
+    key = key_of("wheel", tree_hash(root, source_files(root)), sha256_file(constraints))
     with key_lock(f"wheel:{key}"):
         cached = sorted((out / key).glob("*.whl")) if (out / key).is_dir() else []
         if len(cached) == 1:
@@ -161,6 +168,9 @@ def build_wheel(
                 "--no-config",
                 "--out-dir",
                 str(staging / "dist"),
+                "--build-constraints",
+                str(constraints),
+                "--require-hashes",
                 str(copy),
             ],
             f"building the {directory} wheel",
@@ -203,12 +213,44 @@ def _blocks(text: str) -> list[list[str]]:
     return blocks
 
 
+def normalize_name(name: str) -> str:
+    """A distribution name as PEP 503 compares it."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _refuse_first_party_pins(lock_text: str, first_party_names: set[str]) -> None:
+    """Fail when the resolver pinned a first-party name from an index.
+
+    A first-party package is installed only from a wheel built from the checkout.
+    When it is resolved from an index instead (a ``lib/`` package whose own
+    requirements name another by bare name, or a bare name in a requirements file),
+    what is pinned is whatever an index serves under that name, which on public PyPI
+    belongs to an unrelated party (docs/dependency-confusion.md).
+    """
+    pinned = []
+    for block in _blocks(lock_text):
+        line = block[0].strip()
+        if "@ file:" in line:
+            continue
+        name = re.split(r"[\[<>=!~; @]", line, maxsplit=1)[0]
+        if normalize_name(name) in first_party_names:
+            pinned.append(line.split(" ", 1)[0].rstrip("\\"))
+    if pinned:
+        raise BuildError(
+            "these first-party packages were resolved from the package index rather "
+            f"than built from the checkout: {pinned}. Name each one in the "
+            "requirements file by its path (../../lib/<package>[extras]), so it is "
+            "built from lib/ (see docs/dependency-confusion.md)"
+        )
+
+
 def compile_lock(
     requirements: RequirementSet,
     wheels: dict[str, Wheel],
     settings: MirrorSettings,
     cache: Path,
     runner: Runner,
+    first_party_names: set[str] | None = None,
 ) -> Lock:
     """Resolve one requirement set for the target platform, with hashes.
 
@@ -219,6 +261,8 @@ def compile_lock(
     shared step (:func:`install_first_party`).
     """
     first = tuple(requirements.first_party)
+    first_party_names = {normalize_name(n) for n in (first_party_names or set())}
+    first_party_names |= {normalize_name(p.distribution) for p in first}
     lines = list(requirements.third_party)
     for package in first:
         wheel = wheels[package.directory]
@@ -263,6 +307,7 @@ def compile_lock(
                 ],
                 "resolving dependencies for linux/aarch64 (uv pip compile)",
             )
+            _refuse_first_party_pins(raw.read_text(encoding="utf-8"), first_party_names)
             kept = [
                 b
                 for b in _blocks(raw.read_text(encoding="utf-8"))
@@ -482,7 +527,8 @@ def install_first_party(
 def source_files(root: Path) -> list[str]:
     """Files under ``root`` that git tracks or would track (untracked, not ignored).
 
-    Outside a git checkout (a source archive), every file under ``root``.
+    Outside a git checkout (a source archive), or in a tree that an enclosing
+    repository ignores (git then answers with nothing), every file under ``root``.
     """
     try:
         listed = subprocess.run(
@@ -501,11 +547,25 @@ def source_files(root: Path) -> list[str]:
             text=True,
             check=True,
         ).stdout.split("\0")
-        return sorted({n for n in listed if n and (root / n).is_file()})
+        found = sorted({n for n in listed if n and (root / n).is_file()})
+        if found or not ignored_by_git(root):
+            return found
     except (OSError, subprocess.CalledProcessError):
-        return sorted(
-            p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+        pass
+    return sorted(
+        p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+    )
+
+
+def ignored_by_git(path: Path) -> bool:
+    """Whether an enclosing repository ignores ``path``, so git knows nothing in it."""
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", "-q", "."], cwd=path, capture_output=True
         )
+    except OSError:
+        return False
+    return result.returncode == 0
 
 
 def code_files(source_dir: Path, function_dir: str) -> list[str]:

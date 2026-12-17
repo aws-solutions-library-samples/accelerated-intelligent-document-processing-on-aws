@@ -79,6 +79,7 @@ def source(tmp_path):
     root = tmp_path / "src"
     (root / "images").mkdir(parents=True)
     shutil.copy(LOCK, root / "images" / "base-images.lock.json")
+    shutil.copy(LOCK.with_name("build-constraints.txt"), root / "images")
     package = root / "lib" / "idp_common_pkg"
     package.mkdir(parents=True)
     (package / "pyproject.toml").write_text('[project]\nname = "idp_common"\n')
@@ -489,6 +490,69 @@ def test_ambient_uv_and_pip_settings_do_not_reach_the_tools(
     env = Runner().env()
     assert "UV_PRERELEASE" not in env and "PIP_INDEX_URL" not in env
     assert env["UV_CACHE_DIR"] == str(tmp_path / "uv-cache")
+
+
+def test_the_wheel_build_backend_is_pinned_with_hashes(tools, source, tmp_path):
+    _build(source, tmp_path, "one", specs=[SPECS[0]])
+    (build,) = tools("uv", ["build"])
+    argv = build["argv"]
+    assert argv[argv.index("--build-constraints") + 1].endswith(
+        "images/build-constraints.txt"
+    )
+    assert "--require-hashes" in argv
+
+
+def test_a_checkout_without_the_build_constraints_is_refused(tools, source, tmp_path):
+    (source / "images" / "build-constraints.txt").unlink()
+    with pytest.raises(BuildError, match="pins the wheel build backend"):
+        _build(source, tmp_path, "one", specs=[SPECS[0]])
+
+
+def test_a_java_source_that_is_not_a_directory_is_refused(tools, source, tmp_path):
+    from idp_sdk._core.images import java_build
+    from idp_sdk._core.images.settings import load_lock
+    from idp_sdk._core.images.tools import Runner
+
+    with pytest.raises(BuildError, match="is not a directory"):
+        java_build.build_jar(
+            source,
+            "functions/none",
+            load_lock(source)["maven"],
+            None,
+            tmp_path,
+            Runner(),
+        )
+
+
+def test_a_first_party_name_resolved_from_the_index_is_refused():
+    lock = (
+        "boto3==1.0 \\\n    --hash=sha256:aa\n"
+        "idp-common==0.1.0 \\\n    --hash=sha256:bb\n"
+        "idp_common @ file:///x/idp_common-1.whl \\\n    --hash=sha256:cc\n"
+    )
+    with pytest.raises(
+        BuildError, match=r"resolved from the package index.*idp-common==0.1.0"
+    ):
+        python_build._refuse_first_party_pins(lock, {"idp-common"})
+    python_build._refuse_first_party_pins(
+        lock.replace("idp-common==", "other=="), {"idp-common"}
+    )
+
+
+def test_a_tree_an_enclosing_repository_ignores_is_read_without_git(tmp_path):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("exported/\n")
+    tree = tmp_path / "exported" / "fn"
+    tree.mkdir(parents=True)
+    (tree / "index.py").write_text("X = 1\n")
+    assert python_build.ignored_by_git(tree)
+    assert python_build.source_files(tree) == ["index.py"]
+    plain = tmp_path / "kept"
+    plain.mkdir()
+    (plain / "a.py").write_text("")
+    assert not python_build.ignored_by_git(plain)
 
 
 def test_a_failed_build_names_the_image(tools, source, tmp_path, monkeypatch):

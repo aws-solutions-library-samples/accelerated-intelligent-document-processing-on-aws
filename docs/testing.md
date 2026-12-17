@@ -396,7 +396,9 @@ unless:
   it imports;
 - no file under either build directory belongs to another user (the Maven stage runs
   as the host user);
-- `images.json` holds no path of the machine that built it.
+- neither `images.json` nor any file of a layer the build added holds a path of the
+  machine that built it (the checkout, the build directory, the interpreter);
+- every pin in every Python image's lock is installed in that image.
 
 It needs network access for the base images and the package index, and no AWS. Each CI
 runs it as its own job, `images_smoke`: on GitHub on the runner's Docker, on GitLab

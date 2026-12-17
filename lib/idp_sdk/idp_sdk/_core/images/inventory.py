@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 from types import ModuleType
 
 from .engine import ImageSpec
+from .python_build import ignored_by_git
 from .tools import BuildError
 
 INVENTORY_SCRIPT = Path("scripts") / "image_inventory.py"
@@ -56,14 +57,16 @@ def _templates(module: ModuleType, root: Path) -> list[str]:
     """The inventory's template universe, also outside a git checkout.
 
     The inventory lists the feature templates with git ls-files. A source tree
-    with no .git (an archive, or a CI source artifact) has no such answer, so
+    with no .git (an archive, or a CI source artifact), or one an enclosing
+    repository ignores, has no such answer, so
     there every feature-platform/*/template.yaml present is read instead; the
     root stack's closure needs no git either way.
     """
-    try:
-        return list(module.inventory_templates(root))
-    except (OSError, subprocess.CalledProcessError):
-        pass
+    if not ignored_by_git(root):
+        try:
+            return list(module.inventory_templates(root))
+        except (OSError, subprocess.CalledProcessError):
+            pass
     templates = list(module.root_stack_templates(root))
     for path in sorted(root.glob(module.FEATURE_TEMPLATE_GLOB)):
         relative = path.relative_to(root).as_posix()

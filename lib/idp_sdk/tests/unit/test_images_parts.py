@@ -249,6 +249,11 @@ def test_a_first_party_path_at_any_depth_is_named_by_its_lib_directory(checkout,
             "is a direct reference",
         ),
         ("git+https://example.invalid/repo.git", "is a direct reference"),
+        ("thing@file:///tmp/thing.whl", "is a direct reference"),
+        ("thing@ https://example.invalid/t.whl", "is a direct reference"),
+        ("idp_common[core]>=0.1", "first-party package"),
+        ("idp-sdk", "first-party package"),
+        ("IDP.Common", "first-party package"),
     ],
 )
 def test_options_includes_and_other_paths_are_refused(checkout, line, message):

@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 from . import java_build, python_build, recipes
-from .requirements import RequirementSet, read_requirements
+from .requirements import RequirementSet, first_party_packages, read_requirements
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
 from .tools import BuildError, Runner, fresh_dir, key_of, remove_tree
@@ -279,6 +279,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             package, path, content, python_build._wheel_version(path)
         )
 
+    first_party_names = set(first_party_packages(source_dir).values())
     locks = _KeyedLocks()
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
     try:
@@ -288,7 +289,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
                 if req.empty:
                     return None, None
                 lock = python_build.compile_lock(
-                    req, wheels, options.settings, cache, runner
+                    req, wheels, options.settings, cache, runner, first_party_names
                 )
                 deps = None
                 if python_build.lock_pins(lock):
