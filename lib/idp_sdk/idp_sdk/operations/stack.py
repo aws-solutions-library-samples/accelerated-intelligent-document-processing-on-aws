@@ -30,6 +30,18 @@ class StackOperation:
     def __init__(self, client):
         self._client = client
 
+    def validate_ecr_repository(self, uri: str) -> str:
+        """Check ``uri`` as a stack's ``ExternalImageRepositoryUri`` and return it.
+
+        It must be an ECR repository URI with no tag or digest, in this client's
+        Region, on the standard ECR host (every function's ``ImageUri`` is built from
+        it). An empty string is returned as is. Raises ``ValueError`` naming the
+        problem; :meth:`deploy` applies the same check to ``ecr_repository``.
+        """
+        from idp_sdk._core.stack import external_image_repository_parameter
+
+        return external_image_repository_parameter(uri, self._client._region)
+
     def deploy(
         self,
         stack_name: Optional[str] = None,
@@ -46,6 +58,7 @@ class StackOperation:
         no_rollback: bool = False,
         role_arn: Optional[str] = None,
         tags: Optional[Dict[str, str]] = None,
+        ecr_repository: Optional[str] = None,
         **kwargs,
     ) -> StackDeploymentResult:
         """
@@ -71,6 +84,11 @@ class StackOperation:
             tags: Stack-level tags (dict) propagated to all taggable resources
                 and nested stacks. On update, omitting tags preserves existing
                 tags; providing them replaces the stack's tag set.
+            ecr_repository: An existing ECR repository in the stack's Region that
+                holds the release's images (fill it with ``publish.build(
+                ecr_repository=...)``). Sets ``ExternalImageRepositoryUri``, so the
+                stack creates no repository of its own and checks the images are
+                there. An empty string switches back to a stack-owned repository.
             **kwargs: Additional parameters
 
         Returns:
@@ -107,6 +125,7 @@ class StackOperation:
             additional_params=additional_params,
             region=self._client._region,
             stack_name=name,
+            ecr_repository=ecr_repository,
         )
 
         deployer = StackDeployer(region=self._client._region)

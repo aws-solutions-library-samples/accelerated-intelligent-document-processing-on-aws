@@ -2660,6 +2660,37 @@ def upload_local_config(
         raise Exception(f"Failed to upload config file: {e}")
 
 
+def external_image_repository_parameter(uri: str, region: Optional[str]) -> str:
+    """Check ``uri`` as the stack's ``ExternalImageRepositoryUri`` and return it.
+
+    It must be a repository URI with no tag or digest, in the stack's Region, on the
+    standard ECR host, because every function's ``ImageUri`` is built from it. An
+    empty string is returned as is: it switches an existing stack back to a
+    repository of its own.
+    """
+    from idp_sdk._core import oci_ecr
+
+    text = (uri or "").strip()
+    if not text:
+        return ""
+    if not region:
+        from idp_sdk._core.region import resolve_region
+
+        region = resolve_region(region)
+    if not region:
+        raise ValueError(
+            "Region could not be determined for --ecr-repository. Pass a region, or "
+            "set AWS_DEFAULT_REGION, AWS_REGION or a region in your AWS profile."
+        )
+    try:
+        ref = oci_ecr.parse_repository_uri(text, region)
+        suffix = "amazonaws.com.cn" if region.startswith("cn-") else "amazonaws.com"
+        oci_ecr.require_lambda_image_host(ref, region, suffix)
+    except oci_ecr.RepositoryUriError as error:
+        raise ValueError(f"--ecr-repository: {error}") from None
+    return ref.uri
+
+
 def build_parameters(
     admin_email: Optional[str] = None,
     max_concurrent: Optional[int] = None,
@@ -2668,6 +2699,7 @@ def build_parameters(
     additional_params: Optional[Dict[str, str]] = None,
     region: Optional[str] = None,
     stack_name: Optional[str] = None,
+    ecr_repository: Optional[str] = None,
 ) -> Dict[str, str]:
     """
     Build CloudFormation parameters dictionary
@@ -2687,11 +2719,19 @@ def build_parameters(
         additional_params: Additional parameters as dict - optional
         region: AWS region (auto-detected if not provided)
         stack_name: Stack name (helps determine upload bucket for updates)
+        ecr_repository: An existing ECR repository holding the release's images,
+            set as ``ExternalImageRepositoryUri``; see
+            :func:`external_image_repository_parameter`
 
     Returns:
         Dictionary of parameter key-value pairs (only includes explicitly provided values)
     """
     parameters = {}
+
+    if ecr_repository is not None:
+        parameters["ExternalImageRepositoryUri"] = external_image_repository_parameter(
+            ecr_repository, region
+        )
 
     # Only add parameters if explicitly provided
     if admin_email is not None:

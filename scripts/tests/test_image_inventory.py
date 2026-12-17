@@ -22,9 +22,11 @@ packages. So the rule is enforced as a ratchet rather than switched off:
 
 The design has one exception per image-owning stack: the image bootstrap, an inline
 ``Code.ZipFile`` function that copies the images into the stack's repository and so
-cannot itself be one of them. No bootstrap exists yet, so that carve-out is not here:
-it is added, with its computed premise and registry entry, in the same change that adds
-the first bootstrap. Until then the end-state test allows no exception at all.
+cannot itself be one of them. ``IMAGE_BOOTSTRAP_EXEMPT`` names each one. Its premise is
+computed per member (``gate_premises.is_image_bootstrap``: the function's code is the
+publisher's bootstrap token and it serves exactly the stack's
+``Custom::IdpImageBootstrap`` resources), and its count is pinned at one per template
+that declares such a resource, so a second inline function cannot shelter under it.
 
 The inventory is also checked against today's build: in each template that declares
 ``ExpectedImages``, the image keys the functions pull must equal that list, and must
@@ -259,7 +261,6 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
             "ReviewQueueSweeperFunction",
             "RvlCdipNmpDeployerFunction",
             "SaveReportingDataFunctionV2",
-            "StacknameCheckFunction",
             "StartUICodeBuild",
             "TestFileCopierFunction",
             "TestRunSweeperFunction",
@@ -276,6 +277,19 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
             "WebUIClientOAuthUrlsFunction",
             "WorkflowTracker",
         }
+    ),
+}
+
+#: The image bootstrap of each image-owning stack, the one function the rule lets stay
+#: inline: it fills the repository the images come from, so it cannot be one of them.
+#: Each member is ``<template>#<LogicalId>`` with its own reason; its premise is computed
+#: by ``gate_premises.is_image_bootstrap`` in
+#: ``test_each_image_bootstrap_exemption_is_a_bootstrap``, and the count is pinned at one
+#: per template that declares a ``Custom::IdpImageBootstrap``.
+IMAGE_BOOTSTRAP_EXEMPT: dict[str, str] = {
+    "template.yaml#ImageBootstrapFunction": (
+        "the root stack's image bootstrap: it copies the root's and the nested stacks' "
+        "images into ImageRepository, and runs the stack-name and export-import preflight"
     ),
 }
 
@@ -318,7 +332,7 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
 #: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
 #: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
 #: lowered as functions are converted, so the backlog only grows by a visible edit here.
-PENDING_CEILING = 153
+PENDING_CEILING = 152
 
 
 def _inventory() -> image_inventory.Inventory:
@@ -331,6 +345,13 @@ def _pending_members() -> set[str]:
         for template, ids in PENDING_IMAGE_CONVERSION.items()
         for logical_id in ids
     }
+
+
+def _non_image_members(inventory: image_inventory.Inventory) -> set[str]:
+    """Every function that is not an image, except the registered image bootstraps."""
+    return {r.member for r in inventory.non_image_functions()} - set(
+        IMAGE_BOOTSTRAP_EXEMPT
+    )
 
 
 def _non_image_disagreement(
@@ -455,7 +476,7 @@ def test_the_non_image_functions_are_exactly_the_pending_conversions() -> None:
         assert PENDING_IMAGE_CONVERSION[template], (
             f"{template} has an empty pending set; delete the key instead"
         )
-    non_image = {r.member for r in inventory.non_image_functions()}
+    non_image = _non_image_members(inventory)
     unaccounted, stale = _non_image_disagreement(non_image, _pending_members())
     assert not unaccounted, (
         "these functions are not container images and are not in "
@@ -493,8 +514,50 @@ def test_the_pending_list_is_pinned_to_its_ceiling() -> None:
     strict=True,
 )
 def test_every_function_is_an_image() -> None:
-    offenders = sorted(r.member for r in _inventory().non_image_functions())
+    offenders = sorted(_non_image_members(_inventory()))
     assert not offenders, f"functions that are not images: {offenders}"
+
+
+@pytest.mark.parametrize("member", sorted(IMAGE_BOOTSTRAP_EXEMPT))
+def test_each_image_bootstrap_exemption_is_a_bootstrap(member: str) -> None:
+    """The computed premise, per member, and that the member is a non-image function."""
+    assert IMAGE_BOOTSTRAP_EXEMPT[member].strip(), f"{member} has no reason"
+    holds, why = gate_premises.is_image_bootstrap(member)
+    assert holds, why
+    non_image = {r.member for r in _inventory().non_image_functions()}
+    assert member in non_image, (
+        f"{member} is exempted but is not a zip or inline function the inventory reads: "
+        "the entry hides nothing and would pre-exempt whatever takes the name next"
+    )
+
+
+def _bootstrap_owners(inventory: image_inventory.Inventory) -> list[str]:
+    """Templates the inventory reads that declare a Custom::IdpImageBootstrap."""
+    return sorted(
+        template
+        for template in inventory.templates
+        if any(
+            isinstance(body, dict)
+            and body.get("Type") == gate_premises.IMAGE_BOOTSTRAP_TYPE
+            for body in (
+                image_inventory.load_template(template).get("Resources") or {}
+            ).values()
+        )
+    )
+
+
+def test_one_image_bootstrap_is_exempt_per_image_owning_stack() -> None:
+    """Count pinned at one per template: an owner with none, or two, fails."""
+    owners = _bootstrap_owners(_inventory())
+    per_template = Counter(m.split("#", 1)[0] for m in IMAGE_BOOTSTRAP_EXEMPT)
+    assert owners, "no template declares an image bootstrap, which the root does today"
+    assert sorted(per_template) == owners, (
+        f"templates with an image bootstrap {owners} and templates with an exempt "
+        f"bootstrap {sorted(per_template)} differ"
+    )
+    assert set(per_template.values()) == {1}, (
+        f"more than one per template: {per_template}"
+    )
 
 
 # --------------------------------------------------------------------------- #

@@ -3701,6 +3701,48 @@
       "reason": "No published artifact contains these templates, so how their functions are packaged is outside the published-image rule. Each member carries its own reason in the constant, and both premises are computed per member by test_a_template_outside_the_publish_is_neither_nested_nor_built.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_image_inventory.py"
+    },
+    "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY": {
+      "kind": "capability",
+      "turnsOff": "nothing in any gate. It names the third-party modules the AWS Lambda python3.12 managed runtime provides (boto3 and botocore), which oci_ecr.py may import beside the standard library because its text is inlined into a ZipFile function with no other packages. Every other import fails the check.",
+      "memberKind": "top-level Python module name",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py",
+      "reason": "A capability, not an exemption: the set is what the managed runtime ships, which is a fact about AWS Lambda rather than about this tree, so it cannot be computed here. Discovered by name (ALLOW is in the discovery vocabulary) and registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. The non-vacuity ratchet is that each member must actually be imported by oci_ecr.py, so a module the code stopped using cannot stay permitted.",
+      "crossReferences": [
+        "lib/idp_sdk/tests/unit/test_image_bootstrap_inline.py::ALLOWED_THIRD_PARTY"
+      ]
+    },
+    "lib/idp_sdk/tests/unit/test_image_bootstrap_inline.py::ALLOWED_THIRD_PARTY": {
+      "kind": "capability",
+      "turnsOff": "nothing in any gate. It names the third-party modules the AWS Lambda python3.12 managed runtime provides (boto3 and botocore), which image_bootstrap_handler.py may import beside the standard library because its text is inlined into a ZipFile function with no other packages. Every other import fails the check.",
+      "memberKind": "top-level Python module name",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "non-vacuity",
+      "ratchetEvidence": "lib/idp_sdk/tests/unit/test_image_bootstrap_inline.py",
+      "reason": "A capability, not an exemption: the set is what the managed runtime ships, which is a fact about AWS Lambda rather than about this tree, so it cannot be computed here. Discovered by name (ALLOW is in the discovery vocabulary) and registered rather than renamed, because renaming to slip past discovery is what this registry exists to prevent. The non-vacuity ratchet is that each member must actually be imported by image_bootstrap_handler.py, so a module the code stopped using cannot stay permitted.",
+      "crossReferences": [
+        "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY"
+      ]
+    },
+    "scripts/tests/test_image_inventory.py::IMAGE_BOOTSTRAP_EXEMPT": {
+      "kind": "exemption",
+      "memberKind": "a (template, logical id) pair naming a stack's image bootstrap function",
+      "turnsOff": "test_every_function_is_an_image's requirement that the function is a container image, and its place in PENDING_IMAGE_CONVERSION, for that one function per image-owning stack",
+      "premise": [
+        "is_image_bootstrap"
+      ],
+      "reason": "The image bootstrap fills the repository every other function's image comes from, so it cannot be one of those images; it is inline code built from idp_sdk/_core/oci_ecr.py and image_bootstrap_handler.py, which import only the standard library and boto3. The premise is computed per member by test_each_image_bootstrap_exemption_is_a_bootstrap, and the count is pinned at one per template declaring a Custom::IdpImageBootstrap by test_one_image_bootstrap_is_exempt_per_image_owning_stack.",
+      "ratchet": "count-pinned",
+      "ratchetEvidence": "scripts/tests/test_image_inventory.py",
+      "issues": [
+        2584
+      ]
     }
   }
 }

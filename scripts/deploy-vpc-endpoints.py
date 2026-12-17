@@ -32,8 +32,8 @@ import time
 import boto3
 from botocore.exceptions import ClientError, NoCredentialsError
 
-# The 16 Interface endpoint services for an IDP private deployment
-# (ApiGatewayVisibility=PRIVATE) — 14 required by the application plus
+# The Interface endpoint services for an IDP private deployment
+# (ApiGatewayVisibility=PRIVATE): those the application requires, plus
 # ssmmessages/ec2messages, which are only needed for an SSM Session Manager
 # bastion. Maps CFN parameter name → AWS service suffix.
 #
@@ -63,6 +63,8 @@ REQUIRED_ENDPOINTS = {
     "CreateEc2MessagesEndpoint":     "ec2messages",
     "CreateSecretsManagerEndpoint":  "secretsmanager",
     "CreateLambdaEndpoint":          "lambda",
+    # The image bootstrap's preflight reads the stack status and ListImports.
+    "CreateCloudFormationEndpoint":  "cloudformation",
     "CreateEventsEndpoint":          "events",
     "CreateAthenaEndpoint":          "athena",
     # OCR pattern: ocr/service.py calls Textract API

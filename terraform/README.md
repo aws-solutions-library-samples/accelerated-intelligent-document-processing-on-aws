@@ -976,7 +976,7 @@ same principal's credentials. Nested templates have no logging
 bucket of their own, so the root passes both down to every module through two
 variables the translator adds (`cfn_bridge_kms_key_arn` and
 `cfn_bridge_access_log_bucket`). At the root the stack's key waits on
-`IsStacknameLengthOK`, a custom resource the bridge runs, which would be a cycle; the
+`ImageBootstrapPreflight`, a custom resource the bridge runs, which would be a cycle; the
 translator leaves that one `DependsOn` out of the key, because the root module's
 `stack_name` validation refuses the same names at plan, before anything is created,
 and says so in the translation report. A key that waits on any other custom resource

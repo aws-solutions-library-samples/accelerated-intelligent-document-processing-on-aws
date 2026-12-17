@@ -667,6 +667,25 @@ Parameters:
     AllowedPattern: "^(|arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+)$"
     ConstraintDescription: Must be empty or a valid IAM policy ARN
 
+  ExternalImageRepositoryUri:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) An existing Amazon ECR repository holding this release's images,
+      as <account>.dkr.ecr.<region>.<domain>/<name> in this stack's Region, filled
+      with idp-cli publish --ecr-repository or idp-cli deploy --ecr-repository.
+      The stack then creates no image repository of its own; it checks that every
+      image is present and fails, naming the missing ones, if not. The repository
+      policy must let this account's Lambda functions pull (ecr:BatchGetImage and
+      ecr:GetDownloadUrlForLayer) and, for a repository in another account, let
+      this account call ecr:DescribeImages and ecr:ListImages. Do not give another
+      stack's own image repository: that stack deletes the images of its older
+      releases. Leave empty for a repository the stack creates and fills itself.
+    AllowedPattern: "^(|[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*)$"
+    ConstraintDescription: >-
+      Must be empty or an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
+
   EnableECRImageScanning:
     Type: String
     Default: "false"
@@ -1510,6 +1529,10 @@ Conditions:
   # conditions are needed — the REST API resources deploy unconditionally.
   # Headless/VPC/Bastion feature conditions
   DeployInVPC: !Equals [!Ref DeployInVPC, 'true']
+  # ExternalImageRepositoryUri: a customer repository replaces ImageRepository.
+  UseExternalImageRepository: !Not [!Equals [!Ref ExternalImageRepositoryUri, ""]]
+  CreateImageRepository: !Equals [!Ref ExternalImageRepositoryUri, ""]
+  IsECRImageScanningEnabled: !Equals [!Ref EnableECRImageScanning, "true"]
   DeployApiGateway: !Equals [!Ref EnableJobsApi, 'true']
   ShouldDeployBastionHost: !Equals [!Ref DeployBastionHost, 'true']
   # CI/automation sentinel: this exact AdminEmail suppresses the Cognito invite
@@ -1872,6 +1895,7 @@ Metadata:
           default: "Advanced - Container Images"
         Parameters:
           - LambdaArchitecture
+          - ExternalImageRepositoryUri
           - EnableECRImageScanning
       - Label:
           default: "Feature Platform (optional)"
@@ -2076,88 +2100,287 @@ Metadata:
         default: "Federated sign-in: mutable email attribute (set 'true' for ALL new deployments using an external IdP; fixed at stack creation, do not change on an existing stack)"
 
 Resources:
-  # Custom resource to enforce max length of StackName - prevent downstream failures
-  StacknameCheckFunction:
-    Type: AWS::Serverless::Function
+  ##########################################################################
+  # Image bootstrap
+  #
+  # ImageBootstrapFunction is the one function in this stack that is inline
+  # ZipFile code rather than a container image: it fills the image repository,
+  # so it cannot be an image from it. Its code is idp_sdk/_core/oci_ecr.py and
+  # idp_sdk/_core/image_bootstrap_handler.py, which the publisher inlines into
+  # Code.ZipFile below (image_bootstrap_inline.build_inline_code).
+  # It imports only the standard library and boto3.
+  #
+  # It serves two custom resources:
+  # - ImageBootstrapPreflight runs first, before the stack's KMS key: it refuses
+  #   a stack name over 25 characters on a new stack, and an update while any
+  #   stack imports an export this release changes. So the function, its role
+  #   and its log group exist before the key, and the log group is not
+  #   encrypted with it (it logs image digests, counts and stack names only).
+  # - ImageBootstrap copies the release's images from the artifacts bucket into
+  #   ImageRepository (or, with ExternalImageRepositoryUri, checks that they are
+  #   there), keeping two generations by digest set.
+  #
+  # Functions do not yet pull from ImageRepository; the template conversion
+  # makes each one depend on ImageBootstrap and use ImageRepositoryUri.
+  ##########################################################################
+
+  ImageBootstrapRole:
+    Type: AWS::IAM::Role
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: Function does not require VPC access as it has no network access
-          - id: W92
-            reason: Reserved concurrency not required
-    # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
-    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
+          - id: W11
+            reason: "cloudformation:ListImports has no resource-level permissions; the VPC network-interface actions need Resource * (Lambda's documented policy)"
     Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      InlineCode: |
-        import cfnresponse
-        import time
-        import json
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-            print(json.dumps(event))
-            input = event['ResourceProperties'].get('InputString', '')
-            max_length = int(event['ResourceProperties'].get('MaxLength', 0))
-            status = cfnresponse.SUCCESS
-            reason = f"Stack Name Length under {max_length} - OK"
-            if event['RequestType'] == "Create":
-              if len(input) > max_length:
-                status = cfnresponse.FAILED
-                reason = f"Stack Name ({input}) length ({len(input)}) too long - max length {max_length} - FAILED"
-            else:
-              print(f"Request type is {event['RequestType']} - skipping")
-            cfnresponse.send(event, context, status, {}, reason=reason, physicalResourceId=physical_id(event))
-      Environment:
-        Variables:
-          LOG_LEVEL: INFO
-      LoggingConfig:
-        LogGroup:
-          Ref: StacknameCheckFunctionLogGroup
       Policies:
-        - Statement:
-            # Lambda delivers an invocation's last log lines after the stack delete
-            # has removed this group; denying the create keeps it deleted (#1754).
-            - Effect: Deny
-              Action: logs:CreateLogGroup
-              Resource:
-                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StacknameCheckFunctionLogGroup}"
-                - !GetAtt StacknameCheckFunctionLogGroup.Arn
+        - PolicyName: image-bootstrap
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ImageBootstrapLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ImageBootstrapLogGroup}"
+                  - !GetAtt ImageBootstrapLogGroup.Arn
+              # The stack's own status: rollback, delete and Terraform are told
+              # apart by it.
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              # ListImports supports no resource-level permissions.
+              - Effect: Allow
+                Action: cloudformation:ListImports
+                Resource: "*"
+              # The published OCI layout of this and earlier versions (the previous
+              # generation's images.json is read for garbage collection, and a
+              # rollback reads the previous version's layout).
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*"
+              # Only for an artifacts bucket encrypted with SSE-KMS. The stack's own
+              # key is not needed: ECR encrypts pushed layers itself (measured).
+              - !If
+                - HasArtifactsBucketKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ArtifactsBucketKmsKeyArn
+                - !Ref AWS::NoValue
+              - !If
+                - DeployInVPC
+                - Effect: Allow
+                  Action:
+                    - ec2:CreateNetworkInterface
+                    - ec2:DescribeNetworkInterfaces
+                    - ec2:DeleteNetworkInterface
+                    - ec2:DescribeSubnets
+                    - ec2:AssignPrivateIpAddresses
+                    - ec2:UnassignPrivateIpAddresses
+                  Resource: "*"
+                - !Ref AWS::NoValue
 
-  StacknameCheckFunctionLogGroup:
+  # What only ImageBootstrap needs, granted after the preflight has run: the
+  # role exists before the repository and the function, so it cannot name them.
+  ImageBootstrapCopyPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: image-bootstrap-copy
+      Roles:
+        - !Ref ImageBootstrapRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # A copy that needs more than one invocation continues in another.
+          - Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource: !GetAtt ImageBootstrapFunction.Arn
+          - !If
+            - CreateImageRepository
+            - Effect: Allow
+              Action:
+                - ecr:BatchCheckLayerAvailability
+                - ecr:InitiateLayerUpload
+                - ecr:UploadLayerPart
+                - ecr:CompleteLayerUpload
+                - ecr:PutImage
+                - ecr:ListImages
+                - ecr:DescribeImages
+                - ecr:BatchDeleteImage
+              Resource: !GetAtt ImageRepository.Arn
+            - !Ref AWS::NoValue
+          # Verify mode reads, and never writes, the customer's repository.
+          - !If
+            - UseExternalImageRepository
+            - Effect: Allow
+              Action:
+                - ecr:ListImages
+                - ecr:DescribeImages
+              # The repository's first path segment, exactly and as a namespace
+              # (Fn::Split takes only a literal delimiter, so the full name of a
+              # namespaced repository cannot be cut out of the URI).
+              Resource:
+                - !Sub
+                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}"
+                  - Account: !Select [0, !Split [".", !Ref ExternalImageRepositoryUri]]
+                    Name: !Select [1, !Split ["/", !Ref ExternalImageRepositoryUri]]
+                - !Sub
+                  - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}/*"
+                  - Account: !Select [0, !Split [".", !Ref ExternalImageRepositoryUri]]
+                    Name: !Select [1, !Split ["/", !Ref ExternalImageRepositoryUri]]
+            - !Ref AWS::NoValue
+
+  # Unnamed on purpose: it is new on every upgraded stack, and a straggler log
+  # delivery after a rolled-back upgrade cannot then collide with the retry.
+  # Not encrypted with the stack's key, which is created after the preflight.
+  ImageBootstrapLogGroup:
+    Type: AWS::Logs::LogGroup
     Metadata:
       cfn_nag:
         rules_to_suppress:
           - id: W84
-            reason: "LogGroup does not require KMS Key Id, since it's only logging checks on stack name length"
-    # checkov:skip=CKV_AWS_158: "LogGroup does not require KMS Key Id, since it's only logging checks on stack name length"
-    Type: AWS::Logs::LogGroup
+            reason: "Created before the stack's KMS key, which the preflight check gates; logs image digests, counts and stack names only"
+    # checkov:skip=CKV_AWS_158: "Created before the stack's KMS key, which the preflight check gates; logs image digests, counts and stack names only"
     Properties:
       RetentionInDays: !Ref LogRetentionDays
 
-  IsStacknameLengthOK:
-    Type: Custom::StacknameCheck
+  ImageBootstrapFunction:
+    Type: AWS::Lambda::Function
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Placed in the VPC when DeployInVPC is true"
+          - id: W92
+            reason: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
     Properties:
-      ServiceToken: !GetAtt StacknameCheckFunction.Arn
-      InputString: !Ref "AWS::StackName"
-      MaxLength: 25
+      Description: !Sub "Copies the release's images into the image repository of ${AWS::StackName}"
+      Runtime: python3.12
+      Handler: index.handler
+      Architectures:
+        - arm64
+      MemorySize: 2048
+      Timeout: 900
+      Role: !GetAtt ImageBootstrapRole.Arn
+      Code:
+        ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
+      Environment:
+        Variables:
+          LOG_LEVEL: INFO
+      LoggingConfig:
+        LogGroup: !Ref ImageBootstrapLogGroup
+      VpcConfig: !If
+        - DeployInVPC
+        - SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+          SubnetIds: !Ref PrivateSubnetIds
+        - !Ref AWS::NoValue
+
+  ImageBootstrapPreflight:
+    Type: Custom::IdpImageBootstrap
+    Properties:
+      ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+      Mode: preflight
+      StackName: !Ref AWS::StackName
+      StackNameMaxLength: 25
+      # The exports whose value this release changes. While another stack imports
+      # one, CloudFormation cannot update it, and finds that out only at the end of
+      # the update; the preflight refuses at the start instead. An export is listed
+      # by the change that changes its value, and only then: listed early, the
+      # refusal blocks every update of a stack with an importer for nothing.
+      ExportsChangingThisRelease: []
+      ReleaseVersion: "<VERSION>"
+
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Condition: CreateImageRepository
+    DependsOn: ImageBootstrapPreflight
+    # checkov:skip=CKV_AWS_163: "Scan on push is set by EnableECRImageScanning"
+    Properties:
+      EmptyOnDelete: true
+      # The bootstrap tags each image sha256-<hex of its digest>, which never moves.
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: !If [IsECRImageScanningEnabled, true, false]
+      EncryptionConfiguration:
+        EncryptionType: KMS
+        KmsKey: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      # The bootstrap tags every image it writes and deletes old generations
+      # itself, so this collects only strays pushed without a tag.
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Expire untagged images after one day",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      RepositoryPolicyText:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: LambdaPullForThisAccountsFunctions
+            Effect: Allow
+            Principal:
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Condition:
+              StringLike:
+                aws:sourceArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+
+  ImageBootstrap:
+    Type: Custom::IdpImageBootstrap
+    DependsOn:
+      - ImageBootstrapPreflight
+      - ImageBootstrapCopyPolicy
+    Properties:
+      ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+      # A copy chain of several invocations is answered by its last one.
+      ServiceTimeout: 3600
+      Mode: !If [UseExternalImageRepository, verify, copy]
+      RepositoryUri: !If
+        - UseExternalImageRepository
+        - !Ref ExternalImageRepositoryUri
+        - !GetAtt ImageRepository.RepositoryUri
+      UrlSuffix: !Ref AWS::URLSuffix
+      SourceBucket: "<ARTIFACT_BUCKET_TOKEN>"
+      # Empty while the publisher builds no images; the bootstrap then copies
+      # nothing.
+      ManifestKey: "<IMAGES_MANIFEST_KEY_TOKEN>"
+      ManifestSha256: "<IMAGES_MANIFEST_SHA256_TOKEN>"
+      ReleaseVersion: "<VERSION>"
 
   ##########################################################################
   # Jobs REST API (Headless mode)
@@ -2723,7 +2946,7 @@ Resources:
 
   DOCUMENTKB:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::CloudFormation::Stack
     Condition: ShouldCreateDocumentKnowledgeBase
     Properties:
@@ -3762,7 +3985,7 @@ Resources:
 
   PATTERNSTACK:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
       - CopyConfigurationFiles
     Type: AWS::CloudFormation::Stack
     Properties:
@@ -3868,7 +4091,7 @@ Resources:
 
   APIRESOLVERSTACK:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./nested/api-resolvers/.aws-sam/packaged.yaml
@@ -4303,7 +4526,7 @@ Resources:
   # CustomerManagedKmsKeyCheck.KeyArn (the UseSuppliedKmsKey branch).
   CustomerManagedEncryptionKey:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
       - CustomerManagedKmsKeyCheck
     Type: AWS::KMS::Key
     Condition: CreateStackKmsKey
@@ -4548,7 +4771,7 @@ Resources:
 
   LoggingBucket:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::S3::Bucket
     UpdateReplacePolicy: Retain
     Metadata:
@@ -9190,7 +9413,7 @@ Resources:
   # and use Custom Resource UpdateSettingsFunction to add/update values
   SettingsParameter:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::SSM::Parameter
     Properties:
       Type: String
@@ -9199,7 +9422,7 @@ Resources:
 
   UpdateSettingsFunction:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -13017,7 +13240,7 @@ Resources:
 
   DashboardMergerFunction:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -14380,7 +14603,7 @@ Resources:
 
   CalculateCapacityFunction:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -14532,7 +14755,7 @@ Resources:
 
   CalculateCapacityResolverFunction:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -14589,7 +14812,7 @@ Resources:
 
   VersionCheckResolverFunction:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -15749,7 +15972,7 @@ Resources:
 
   GetDomainLambda:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -16108,7 +16331,7 @@ Resources:
 
   CognitoUserPoolEmailDomainVerifyFunction:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::Serverless::Function
     Metadata:
       cfn_nag:
@@ -17046,7 +17269,7 @@ Resources:
 
   MULTIDOCDISCOVERYSTACK:
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./nested/multi-doc-discovery/.aws-sam/packaged.yaml
@@ -17147,7 +17370,7 @@ Resources:
     # It also deploys after APIRESOLVERSTACK, which sets the Region's API Gateway
     # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
     DependsOn:
-      - IsStacknameLengthOK
+      - ImageBootstrapPreflight
     Properties:
       TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
       Parameters:
@@ -19024,6 +19247,15 @@ Resources:
 
 
 Outputs:
+  ImageRepositoryUri:
+    Description: >-
+      The ECR repository this stack's function images are copied into, or
+      ExternalImageRepositoryUri when one is given
+    Value: !If
+      - UseExternalImageRepository
+      - !Ref ExternalImageRepositoryUri
+      - !GetAtt ImageRepository.RepositoryUri
+
   DmnEngineFunctionArn:
     Condition: IsWorkflowsEnabled
     Description: >-
