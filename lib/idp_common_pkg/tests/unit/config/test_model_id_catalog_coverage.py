@@ -258,11 +258,9 @@ def test_unpriced_field_premise_holds(path: str) -> None:
     family = UNPRICED_MODEL_FIELDS[path]
     # Titan Text Embeddings is dispatched by the family's common prefix.
     dispatched = "titan-embed-image" if family == "titan-embed-image" else "titan-embed"
-    assert f'"{dispatched}" in model_lower' in Path(
-        bedrock_client.__file__
-    ).read_text(encoding="utf-8"), (
-        f"the embeddings client no longer dispatches on {dispatched}; re-read {path}"
-    )
+    assert f'"{dispatched}" in model_lower' in Path(bedrock_client.__file__).read_text(
+        encoding="utf-8"
+    ), f"the embeddings client no longer dispatches on {dispatched}; re-read {path}"
     catalog = _load_valid_bedrock_models()
     assert catalog, "the catalog loaded empty, so the next assertion is about nothing"
     priced = sorted(model for model in catalog if family in model)
