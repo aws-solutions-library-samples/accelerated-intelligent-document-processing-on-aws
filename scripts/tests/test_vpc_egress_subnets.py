@@ -273,6 +273,17 @@ def test_the_option_unset_changes_no_resource() -> None:
             assert not _mentions_option(doc.get("Resources") or {}), template
 
 
+def test_the_egress_group_is_refused_without_deploy_in_vpc() -> None:
+    """The rule that keeps EgressSecurityGroupId from being set on a non-VPC stack."""
+    rules = vpc_egress.load_template(vpc_egress.PARENT_TEMPLATE).get("Rules") or {}
+    rule = rules.get("EgressSecurityGroupRequiresVPC") or {}
+    assert rule.get("RuleCondition") == {
+        "Fn::Not": [{"Fn::Equals": [EGRESS_SG_REF, ""]}]
+    }, rule
+    asserts = [a.get("Assert") for a in rule.get("Assertions") or []]
+    assert {"Fn::Equals": [{"Ref": "DeployInVPC"}, "true"]} in asserts, rule
+
+
 def test_nested_stacks_holding_egress_resources_receive_the_option(attached) -> None:
     parent = vpc_egress.load_template(vpc_egress.PARENT_TEMPLATE)["Resources"]
     expected = {

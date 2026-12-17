@@ -1440,8 +1440,6 @@ Rules:
       # invalid subnet IDs are caught later by the Lambda CreateFunction
       # call with a clear error rather than a mid-deploy rollback.
 
-  # DeployInVPC=true places Lambdas and CodeBuild in the VPC. Without the
-  # required VPC params, creation fails deep in nested stacks with opaque errors.
   # EgressSecurityGroupId applies only to resources in the VPC. Whether
   # EgressSubnetIds is set cannot be asserted here (a CommaDelimitedList has no
   # portable emptiness test in Rules, see above), so the parameter description says
@@ -1452,6 +1450,8 @@ Rules:
       - Assert: !Equals [ !Ref DeployInVPC, "true" ]
         AssertDescription: "EgressSecurityGroupId requires DeployInVPC=true (and EgressSubnetIds)"
 
+  # DeployInVPC=true places Lambdas and CodeBuild in the VPC. Without the
+  # required VPC params, creation fails deep in nested stacks with opaque errors.
   DeployInVPCRequiresParams:
     RuleCondition: !Equals [ !Ref DeployInVPC, "true" ]
     Assertions:

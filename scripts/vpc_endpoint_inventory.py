@@ -415,7 +415,7 @@ def _egress_attachment_lines(entries: list[Entry]) -> list[str]:
         "other one stays on `PrivateSubnetIds`. The list is resolved from the table "
         "above by `scripts/vpc_egress.py`. A resource marked *outside the VPC* is not "
         "placed in the VPC by `DeployInVPC` today, so it reaches the service directly; "
-        "it moves to the egress subnets once it is placed in the VPC.",
+        "it is attached once it is placed in the VPC, and the egress test fails until it is.",
         "",
         "| Resource | Template | Needs | Placement with `EgressSubnetIds` set |",
         "|---|---|---|---|",
