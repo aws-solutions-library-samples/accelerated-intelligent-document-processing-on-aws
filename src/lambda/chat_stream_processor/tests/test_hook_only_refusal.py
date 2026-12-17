@@ -105,7 +105,7 @@ def test_a_caller_outside_the_groups_is_still_refused_as_unauthorized(
     turn, hook_only_active
 ):
     event = _event(A, "s-grp")
-    event["identity"]["claims"]["cognito:groups"] = ["Reviewer"]
+    event["identity"] = {"claims": {"cognito:groups": ["Reviewer"], "sub": A["sub"]}}
     with pytest.raises(PermissionError):
         turn.processor.handler(event, None)
     assert _stored(turn, "s-grp") == []
