@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from idp_common.evaluation.stickler_backend import StructuredModel
 
 from idp_common import s3, utils
+from idp_common.config.lambda_hook_coverage import profile_uses_lambda_hook
 from idp_common.config.models import IDPConfig
 from idp_common.evaluation.contract import (
     STICKLER_RESULT_VERSION,
@@ -41,6 +42,7 @@ from idp_common.evaluation.models import (
 )
 from idp_common.evaluation.stickler_backend import (
     DocSplitClassificationMetrics,
+    ModelCallFailed,
     SticklerConfigMapper,
     attach_page_confidence,
     cache_evaluation_embeddings,
@@ -50,6 +52,7 @@ from idp_common.evaluation.stickler_backend import (
     get_stickler_model,
     load_sections_for_doc_split,
     register_idp_comparators,
+    surface_model_call_errors,
     transform_stickler_result,
 )
 from idp_common.models import Document, Section, Status
@@ -1735,7 +1738,14 @@ class EvaluationService:
 
             # Check if it's a Pydantic validation error
             error_type = type(e).__name__
-            if "ValidationError" in error_type:
+            if isinstance(e, ModelCallFailed):
+                failure_type = "model_call_failed"
+                failure_reason = (
+                    f"A model call failed in a profile that uses a LambdaHook: {e}. "
+                    "See the LambdaHook guide's list of calls that cannot use a "
+                    "hook yet."
+                )
+            elif "ValidationError" in error_type:
                 failure_type = "baseline_data_validation_error"
                 failure_reason = (
                     f"Data validation error: The baseline data format doesn't match the schema for document class '{class_name}'. "
@@ -1900,7 +1910,16 @@ class EvaluationService:
         Returns:
             Updated actual document with evaluation results
         """
-        with collect_evaluation_metering() as collector, cache_evaluation_embeddings():
+        # In a profile that sends any model call to a LambdaHook, direct model
+        # calls may be denied, so a failed evaluation model call is reported as a
+        # failed section rather than scored 0 or compared as strings.
+        with (
+            collect_evaluation_metering() as collector,
+            cache_evaluation_embeddings(),
+            surface_model_call_errors(
+                profile_uses_lambda_hook(getattr(self, "config", None))
+            ),
+        ):
             try:
                 return self._evaluate_document(
                     actual_document, expected_document, store_results

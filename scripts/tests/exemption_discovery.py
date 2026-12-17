@@ -106,6 +106,12 @@ PYTHON_PATHSPECS = (
     # reviewer learns to rubber-stamp it. The wider glob is worth doing; it is its
     # own change.
     "lib/*/idp_common/metering_units.py",
+    # The LambdaHook coverage inventory (#2603) is production code for the same
+    # reason: hook-only profiles are to read it at run time. Its two uncovered
+    # lists are what lets a model setting or a model call pass
+    # test_lambda_hook_coverage.py without a hook path, so discovery reaches the
+    # one file.
+    "lib/*/idp_common/config/lambda_hook_coverage.py",
     # The CloudFormation -> Terraform translator's own checks (the completeness
     # check's not-applicable list) live in its package, not under scripts/.
     "terraform/translator/idp_tf/*.py",

@@ -632,6 +632,25 @@ Lambda function the judge call goes to instead of Bedrock (see
 [Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The ARN is
 passed only when it is set, so a judge with no hook sends the request it always did.
 
+#### In a profile that uses a LambdaHook, a failed model call is an error
+
+Where every model call must go through a hook, direct Bedrock calls may be denied
+by policy, and a denied call is a coverage gap rather than a comparison result.
+`EvaluationService.evaluate_document` therefore opens
+`surface_model_call_errors(profile_uses_lambda_hook(config))` for each document
+(`config.lambda_hook_coverage`: true when any hookable setting is `LambdaHook`).
+Inside it, a non-transient failure of the LLM judge's model call, or of a SEMANTIC
+comparison's embedding request, raises `ModelCallFailed`, and the section is
+recorded as a failed evaluation with `failure_type: model_call_failed` and the
+cause in its reason, instead of the field scoring 0.0 or falling back to string
+equality. A remembered embedding failure raises it again for each later value
+rather than falling back. What does not change inside it: a transient failure
+still leaves as `TransientError` (judge) or counts towards the per-document
+transient limit (SEMANTIC), and a reply the model did give but that cannot be
+used (judge text that is not a verdict, a vector that cannot be scored) keeps its
+old outcome, since the call was made. With no hookable setting on `LambdaHook`,
+the switch is off and both comparators behave exactly as described below.
+
 `model`, `temperature`, `top_k`, `top_p`, `max_tokens`, `reasoning_effort` and
 the two prompts reach `bedrock.invoke_model`, and the client applies its usual
 per-model handling (where `max_tokens` is carried, which models reject sampling

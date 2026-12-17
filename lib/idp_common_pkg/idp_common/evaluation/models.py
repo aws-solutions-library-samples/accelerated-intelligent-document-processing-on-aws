@@ -402,6 +402,12 @@ class DocumentEvaluationResult:
                 "1. Compare the baseline (expected) values against the class schema — the types disagree",
                 "2. Fix the baseline data (or widen the schema field type) and re-run the evaluation",
             ]
+        elif failure_type == "model_call_failed":
+            steps = [
+                "1. The profile sends model calls to a LambdaHook, and an evaluation model call failed: check the hook function's logs, or whether the call above is one that cannot use a hook yet",
+                "2. Set `evaluation.llm_method.model` to `LambdaHook` with its hook ARN, or use an evaluation method that calls no model for this field",
+                "3. Re-run the evaluation",
+            ]
         elif failure_type == "schema_configuration_error":
             steps = [
                 f"1. Review the `evaluation` schema for '{sr.document_class}' against the error above",
