@@ -15,14 +15,17 @@
 #   * The endpoint tables in docs/vpc-secured-mode.md and
 #     docs/deployment-private-network.md are GENERATED from it:
 #       python3 scripts/vpc_endpoint_inventory.py --write-docs
-#   * The "needs egress" entries are the list a deployer gives an egress path to
-#     (python3 scripts/vpc_endpoint_inventory.py --needs-egress prints them).
+#   * The "needs egress" entries are the starting list for giving callers an
+#     egress path (python3 scripts/vpc_endpoint_inventory.py --needs-egress prints
+#     them). Direct boto3 callers are complete (the test enforces it); indirect
+#     callers through idp_common, and non-boto3 calls, are listed where known.
 #
 # Fields of one entry:
 #
 #   name           Unique key: the endpoint suffix when there is one, otherwise the
 #                  service or host name.
-#   endpoint       com.amazonaws.<region>.<endpoint>. Absent when no endpoint exists.
+#   endpoint       com.amazonaws.<region>.<endpoint>. Absent when there is no endpoint
+#                  this stack's functions can use (needs_egress says why).
 #   type           Interface or Gateway (required with endpoint).
 #   boto3          boto3 service names that resolve to this entry. Every literal
 #                  service name in function code must be listed by exactly one
@@ -522,7 +525,11 @@ entries:
       - lib/idp_common_pkg/idp_common/notifications/recipients.py
       - lib/idp_common_pkg/idp_common/review_queues/annotators.py
       - lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py
-    used_by_note: Also every function that sends review notifications through those modules, notably src/lambda/workflow_tracker.
+      - src/lambda/workflow_tracker
+      - src/lambda/review_queue_sweeper
+      - nested/api-resolvers/src/lambda/bulk_review_worker
+      - nested/api-resolvers/src/lambda/review_queues_resolver
+    used_by_note: The last four reach Cognito through the review_queues and notifications modules; they were found by searching imports of those modules, which the scan does not enforce.
     needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
 
   - name: marketplace-entitlement
@@ -564,3 +571,34 @@ entries:
     used_by:
       - patterns/unified/src/mlflow_logger_function
     needs_egress: Calls go through the mlflow client to the tracking server you configure. Whether a SageMaker managed MLflow server can be reached through an interface endpoint has not been verified for this inventory, so treat it as needing egress.
+
+  - name: bedrock-mantle
+    boto3: []
+    purpose: OpenAI models on Bedrock, called through the OpenAI Responses API with SigV4-signed HTTPS
+    used_by:
+      - lib/idp_common_pkg/idp_common/bedrock/openai_responses.py
+    used_by_note: Plain HTTPS to `bedrock-mantle.<region>.api.aws`, so the boto3 scan cannot see it. Only configurations that select an OpenAI model call it.
+    needs_egress: Whether a PrivateLink endpoint serves `bedrock-mantle.<region>.api.aws` has not been verified for this inventory, so treat it as needing egress.
+
+  - name: mcp.deepwiki.com
+    boto3: []
+    purpose: The code intelligence agent's DeepWiki MCP tool
+    used_by:
+      - lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py
+    needs_egress: A public internet host, not an AWS service.
+
+  - name: external-mcp-servers
+    boto3: []
+    purpose: External MCP agents connecting to the MCP server URLs you configure
+    used_by:
+      - lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py
+    needs_egress: The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted.
+
+  - name: container-build-dependencies
+    boto3: []
+    purpose: Deploy-time container image builds pulling base images (ghcr.io, public.ecr.aws) and Python packages (pypi.org)
+    used_by:
+      - Dockerfile.optimized
+      - nested/multi-doc-discovery/Dockerfile
+    used_by_note: CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access.
+    needs_egress: Public registries and package indexes with no VPC endpoint.

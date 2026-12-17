@@ -42,6 +42,11 @@ green run here:
   ``idp_common/utils/terraform_stack.py``).
 * A dynamic service name on a receiver that does not mention boto3, botocore or a
   session.
+* A literal on a receiver other than ``boto3`` that the installed botocore does not
+  know as a service: it is dropped as a non-AWS ``.client(...)`` method, so the result
+  depends on the botocore version the suite runs with (the one ``uv.lock`` pins).
+* Two wrappers with the same name in one file: the last one read decides which
+  argument position is taken as the service.
 * SDKs that create their clients inside a third-party package: the ``bedrock_agentcore``
   SDK, Strands models, the ``mlflow`` client, and plain HTTP calls (``urllib``,
   ``requests``) to non-AWS hosts. The inventory lists the ones known today by hand.
@@ -162,9 +167,9 @@ def _positional_params(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
     return names[1:] if names and names[0] in ("self", "cls") else names
 
 
-def _wrappers(tree: ast.AST) -> dict[str, int]:
-    """Function name → index of the parameter it forwards to a client factory."""
-    found: dict[str, int] = {}
+def _wrappers(tree: ast.AST) -> dict[str, tuple[int, str]]:
+    """Function name → position and name of the parameter it forwards to a factory."""
+    found: dict[str, tuple[int, str]] = {}
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -173,7 +178,7 @@ def _wrappers(tree: ast.AST) -> dict[str, int]:
             if isinstance(node, ast.Call) and _call_name(node) in _FACTORIES:
                 arg = _service_arg(node)
                 if isinstance(arg, ast.Name) and arg.id in params:
-                    found[fn.name] = params.index(arg.id)
+                    found[fn.name] = (params.index(arg.id), arg.id)
     return found
 
 
@@ -213,7 +218,12 @@ def scan_source(
                 ):
                     dynamic.append(Dynamic(path, node.lineno, ast.unparse(node)))
             elif name in wrappers:
-                value = literal(_service_arg(node, wrappers[name]))
+                index, param = wrappers[name]
+                arg = node.args[index] if len(node.args) > index else None
+                for kw in node.keywords:
+                    if kw.arg == param:
+                        arg = kw.value
+                value = literal(arg)
                 if value is not None and value in known:
                     calls.append(Call(path, node.lineno, value))
         for child in ast.iter_child_nodes(node):
@@ -371,6 +381,7 @@ _SYNTHETIC = textwrap.dedent(
             return self.session.client(service)
 
     e = _client("sns", True)
+    e2 = _client(name="xray")
     f = Holder()._get("glue")
     g = boto3.client(os.environ["SERVICE"])
     """
@@ -378,10 +389,10 @@ _SYNTHETIC = textwrap.dedent(
 
 
 def test_scanner_finds_literals_wrappers_and_dynamic_names() -> None:
-    known = frozenset({"pinpoint", "dynamodb", "sns", "glue"})
+    known = frozenset({"pinpoint", "dynamodb", "sns", "glue", "xray"})
     calls, dynamic = scan_source(_SYNTHETIC, "x.py", known)
     assert sorted(c.service for c in calls) == [
-        "dynamodb", "glue", "not-a-real-service", "pinpoint", "sns",
+        "dynamodb", "glue", "not-a-real-service", "pinpoint", "sns", "xray",
     ]  # fmt: skip
     assert [d.source for d in dynamic] == ["boto3.client(os.environ['SERVICE'])"]
 
@@ -592,6 +603,22 @@ def test_template_defaults_are_the_endpoints_it_created_before(entries) -> None:
         "endpoints it always has; a new endpoint must default to false.\n"
         f"  now on by default: {sorted(on - TEMPLATE_DEFAULT_ENDPOINTS_BEFORE_INVENTORY)}\n"
         f"  no longer on:      {sorted(TEMPLATE_DEFAULT_ENDPOINTS_BEFORE_INVENTORY - on)}"
+    )
+
+
+#: CloudFormation's limit on an inline template body, which is how both
+#: deploy-vpc-endpoints.py (TemplateBody=) and the command check-vpc-endpoints.sh
+#: prints (--template-file with no --s3-bucket) pass this template.
+_INLINE_TEMPLATE_LIMIT = 51_200
+
+
+def test_the_template_still_fits_an_inline_deploy() -> None:
+    size = len(_TEMPLATE.read_bytes())
+    assert size < _INLINE_TEMPLATE_LIMIT, (
+        f"scripts/vpc-endpoints.yaml is {size} bytes, over the {_INLINE_TEMPLATE_LIMIT}"
+        "-byte limit for an inline template body, so deploy-vpc-endpoints.py and the "
+        "command check-vpc-endpoints.sh prints would both be refused at deploy time. "
+        "Shorten the template, or make both tools upload it to S3 first."
     )
 
 

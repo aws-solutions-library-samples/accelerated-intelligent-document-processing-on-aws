@@ -339,9 +339,12 @@ def render_docs_block(entries: list[Entry]) -> str:
     lines = [
         BEGIN_MARKER,
         "",
-        "Every service the solution's function code calls is listed in "
-        "[`scripts/vpc_endpoint_inventory.yaml`](../scripts/vpc_endpoint_inventory.yaml), "
-        "and these tables are generated from it. The endpoint service name is "
+        "Every AWS service the solution's function code calls through boto3 is listed "
+        "in [`scripts/vpc_endpoint_inventory.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/vpc_endpoint_inventory.yaml), "
+        "together with the other hosts it is known to call, and these tables are "
+        "generated from it. A test fails when the code calls a boto3 service the "
+        "inventory does not list; calls made through other SDKs or plain HTTPS are "
+        "listed by hand. The endpoint service name is "
         "`com.amazonaws.<region>.<endpoint>`. Both endpoint tools offer the same "
         "endpoints: `scripts/vpc-endpoints.yaml` through a `Create<Service>Endpoint` "
         "parameter (its two helpers, `deploy-vpc-endpoints.py` and "

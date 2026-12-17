@@ -145,9 +145,10 @@ run_cmd() {
 
 # Whole-line, fixed-string match: a substring match would read an existing
 # ssmmessages endpoint as ssm, or bedrock-data-automation-runtime as
-# bedrock-data-automation, and skip an endpoint that does not exist.
+# bedrock-data-automation, and skip an endpoint that does not exist. No -q: an
+# early grep exit would make printf fail under pipefail and read as "absent".
 endpoint_exists() {
-  printf '%s\n' "$EXISTING" | grep -Fqx "$1"
+  printf "%s\n" "$EXISTING" | grep -Fx -- "$1" >/dev/null
 }
 
 # Create gateway endpoints
