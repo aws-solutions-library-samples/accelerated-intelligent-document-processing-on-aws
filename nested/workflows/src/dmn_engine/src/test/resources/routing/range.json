@@ -1,0 +1,503 @@
+{
+  "cases" : [ {
+    "name" : "inside",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : 150
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "in-range matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : 150
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "in-range matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "low-end-closed",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : 100
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "in-range matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : 100
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "in-range matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "high-end-open",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : 200
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : 200
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "below",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : 99.99
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : 99.99
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "numeric-text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : 120.5
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "in-range matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ "rule_1" ],
+        "selectedRules" : [ "rule_1" ],
+        "matchedRows" : [ 1 ],
+        "selectedRows" : [ 1 ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : 120.5
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "in-range matched",
+          "outcome" : "queue",
+          "queue" : "a"
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "text",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : null
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : null
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "boolean-is-not-a-number",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : null
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : null
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "empty",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  }, {
+    "name" : "absent",
+    "request" : {
+      "action" : "evaluate",
+      "modelFiles" : [ "routing/range.dmn" ],
+      "namespace" : "",
+      "modelName" : "",
+      "decisions" : [ "decision" ],
+      "context" : {
+        "in_1" : [ {
+          "as_number" : null
+        } ]
+      }
+    },
+    "response" : {
+      "ok" : true,
+      "model" : {
+        "name" : "decision",
+        "namespace" : "urn:aws:idp:decision-tables:1"
+      },
+      "decisions" : [ {
+        "id" : "decision",
+        "name" : "decision",
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "trace" : [ {
+        "kind" : "decision_table",
+        "node" : "decision",
+        "table" : "decision",
+        "matchedRules" : [ ],
+        "selectedRules" : [ ],
+        "matchedRows" : [ ],
+        "selectedRows" : [ ]
+      }, {
+        "kind" : "decision",
+        "id" : "decision",
+        "name" : "decision",
+        "inputs" : {
+          "in_1" : [ {
+            "as_number" : null
+          } ]
+        },
+        "status" : "SUCCEEDED",
+        "result" : {
+          "reason" : "nothing matched",
+          "outcome" : "no_review",
+          "queue" : ""
+        }
+      } ],
+      "messages" : [ ]
+    }
+  } ]
+}

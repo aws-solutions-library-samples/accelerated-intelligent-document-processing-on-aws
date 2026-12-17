@@ -3,6 +3,8 @@
 
 """The ``kie`` engine behind the ``Engine`` protocol, and its registration."""
 
+from decimal import Decimal
+
 import pytest
 from defusedxml import ElementTree as SafeET
 
@@ -56,16 +58,16 @@ def test_kie_is_registered_beside_builtin_and_loads_on_first_use(monkeypatch):
 
 
 def test_a_table_becomes_a_model_with_one_input_data_per_expression():
-    xml, names = table_model(_table())
-    assert names == {"extraction.total": "in_1"}
-    root = SafeET.fromstring(xml)
+    model = table_model(_table())
+    assert model.names == {"extraction.total": "in_1"}
+    root = SafeET.fromstring(model.xml)
     inputs = root.findall(f"{DMN}inputData")
     assert [element.get("name") for element in inputs] == ["in_1"]
     assert (
         root.find(f"{DMN}decision/{DMN}informationRequirement/{DMN}requiredInput").get(
             "href"
         )
-        == "#route_in_1"
+        == "#decision_in_1"
     )
     assert root.find(f".//{DMN}inputExpression/{DMN}text").text == "in_1"
 
@@ -76,8 +78,8 @@ def test_evaluate_through_the_protocol_maps_the_engine_answer():
             "ok": True,
             "decisions": [
                 {
-                    "id": "route",
-                    "name": "Route",
+                    "id": "decision",
+                    "name": "decision",
                     "status": "SUCCEEDED",
                     "result": "senior",
                 }
@@ -85,9 +87,9 @@ def test_evaluate_through_the_protocol_maps_the_engine_answer():
             "trace": [
                 {
                     "kind": "decision_table",
-                    "node": "Route",
-                    "matchedRules": ["big"],
-                    "selectedRules": ["big"],
+                    "node": "decision",
+                    "matchedRules": ["rule_1"],
+                    "selectedRules": ["rule_1"],
                 }
             ],
             "messages": [],
@@ -99,8 +101,9 @@ def test_evaluate_through_the_protocol_maps_the_engine_answer():
     assert not result.default_used
     assert result.inputs_used == {"extraction.total": 1200}
     request = engine.requests[0]
-    assert request["context"] == {"in_1": 1200}
-    assert request["decisions"] == ["Route"]
+    # The value is sent as its reading for the column's numeric tests.
+    assert request["context"] == {"in_1": {"as_number": Decimal(1200)}}
+    assert request["decisions"] == ["decision"]
 
 
 def test_a_refusal_raises_with_the_engine_code():
@@ -122,10 +125,18 @@ def test_a_refusal_raises_with_the_engine_code():
     assert raised.value.findings == [{"code": "DTD_REFUSED"}]
 
 
-def test_the_builtin_quantifier_extension_is_refused():
-    table = _table(inputs=[TableInput(id="i1", expression="tags", quantifier="any")])
-    with pytest.raises(DecisionTableError, match="quantifier"):
-        table_model(table)
+def test_the_builtin_quantifier_extension_is_written_in_feel():
+    """``any`` and ``all`` were refused before the kie engine could evaluate routing
+    tables; a quantified column is now a FEEL ``some``/``every`` over its readings."""
+    table = _table(
+        inputs=[TableInput(id="i1", expression="tags", quantifier="any")],
+        rules=[
+            TableRule(id="big", input_entries=['"x"'], output_entries=['"senior"']),
+        ],
+    )
+    root = SafeET.fromstring(table_model(table).xml)
+    entry = root.find(f".//{DMN}inputEntry/{DMN}text").text
+    assert entry.startswith("some item in ? satisfies ")
 
 
 def test_without_a_function_name_the_engine_says_what_is_missing(monkeypatch):

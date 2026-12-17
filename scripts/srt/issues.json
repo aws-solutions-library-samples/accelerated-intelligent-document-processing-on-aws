@@ -1016,7 +1016,7 @@
   },
   {
     "source": "security-matrix",
-    "path": "nested/workflows/template.yaml",
+    "path": "nested/dmn-engine/template.yaml",
     "resourceType": "AWS::Lambda::Function",
     "resourceName": "DmnEngineFunction",
     "issue": "No X-Ray tracing configured for Lambda function",

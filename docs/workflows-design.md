@@ -15,8 +15,9 @@ design decisions for the open-source core: what was decided, why, and what is st
 unverified. The operations are specified in [Workflow API](workflows-api.md).
 
 Workflows are off by default. The `EnableWorkflows` stack parameter (`false` by default)
-creates the `nested/workflows` stack, and nothing about the main stack changes while it is
-`false`.
+creates the `nested/workflows` stack. The DMN engine's stack, `nested/dmn-engine`, is
+created either way, because a [review routing table](review-routing.md#engines) can name
+the `kie` engine too.
 
 ## Decisions
 
@@ -78,12 +79,12 @@ holds a warmed engine.
 
 It is registered as `kie` in `idp_common.decision_tables.ENGINES`, beside `builtin`, and
 implements the same `Engine` protocol. The client is
-`idp_common/decision_tables/kie.py`. It is loaded only when a table names `kie`, so review
-routing, which uses `builtin`, imports nothing new. Workflow decision steps call
+`idp_common/decision_tables/kie.py`. It is loaded only when a table names `kie`, so a
+routing table on `builtin`, the default, imports nothing new. Workflow decision steps call
 `KieEngine.evaluate_model`, which evaluates whole models rather than one table.
 
 **Build path.** Neither CI image (`python:3.13-bookworm`) nor the publishing environment
-has a JDK, and the publisher must not need one. So the workflows stack builds the engine
+has a JDK, and the publisher must not need one. So the engine stack builds the engine
 jar in its own CodeBuild project during deployment, as the unified pattern builds its
 container images. The publisher uploads the source as a content-addressed zip. A custom
 resource starts the build only when no jar exists for that content hash, then returns the
@@ -92,8 +93,13 @@ rather than an image because SnapStart does not support container images. Locall
 -C nested/workflows dmn-engine` runs Maven and the engine's JUnit suite in a
 `maven:3-amazoncorretto-21` container, so a developer needs Docker but no JDK.
 
-**Operations.** The bucket holding the jars, `EngineArtifactBucket`, is declared in the
-main stack under `EnableWorkflows` and passed to the workflows stack by name and ARN,
+**Operations.** The engine stack is created on every deployment except a headless one,
+which has no review queues and no workflows to call it. Its function is named
+`<StackName>-dmn-engine` and logs to `/<engine stack>/lambda/DmnEngineFunction`. The
+workflows stack receives the `live` alias's ARN as a parameter and exports it as
+`<StackName>-DmnEngineFunctionArn`, and the main stack reports it as its
+`DmnEngineFunctionArn` output. The bucket holding the jars, `EngineArtifactBucket`, is
+declared in the main stack and passed to the engine stack by name and ARN,
 so CloudFormation names it after the main stack as it does every other bucket of the
 deployment. It writes its S3 server access logs to the main stack's `LoggingBucket`,
 under `workflows-engine-artifact-bucket-logs/`, as the main stack's own buckets do. The engine function is traced with X-Ray when

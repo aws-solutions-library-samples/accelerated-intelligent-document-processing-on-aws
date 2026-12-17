@@ -1229,7 +1229,7 @@ def test_dmn_engine_zip_members_exclusions_and_upload(
 ):
     """The exact member list, under repository paths, and the bytes uploaded.
 
-    The workflows buildspec builds from ``nested/workflows/src/dmn_engine`` inside
+    The engine stack's buildspec builds from ``nested/workflows/src/dmn_engine`` inside
     the unpacked zip, so the archive names must keep the repository path; and a
     local ``mvn package`` leaves ``target/`` behind, which must not ship.
     """
@@ -1297,7 +1297,7 @@ def test_dmn_engine_zip_refuses_an_empty_source_tree(
 ):
     """No engine source aborts publish, with nothing written locally or to S3.
 
-    Publishing an empty zip would leave the workflows stack's CodeBuild project
+    Publishing an empty zip would leave the engine stack's CodeBuild project
     failing at deploy time instead of here.
     """
     monkeypatch.chdir(tmp_path)

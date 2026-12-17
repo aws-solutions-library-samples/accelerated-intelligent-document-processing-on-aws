@@ -60,6 +60,12 @@ Parameters:
     Type: String
     Default: ""
     Description: DynamoDB table holding review queue items (idp_common.review_queues)
+
+  DmnEngineFunctionArn:
+    Type: String
+    Description: >-
+      The DMN engine's live alias. testRoutingTable evaluates a routing table that
+      names the kie engine through it, as the routing step does
   
   IdHelperChatMemoryTableName:
     Type: String
@@ -1095,7 +1101,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
-    # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, the engine alias ARN, log level and stack name - no sensitive data"
     Properties:
       Tags:
         idp:api-resolver: "true"
@@ -1139,6 +1145,8 @@ Resources:
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           # sendBackReviewItem asks the reprocess function for the run.
           REPROCESS_FUNCTION_NAME: !Ref ReprocessDocumentResolverFunction
+          # testRoutingTable evaluates a table that names the kie engine with it.
+          IDP_DMN_ENGINE_FUNCTION: !Ref DmnEngineFunctionArn
       LoggingConfig:
         LogGroup: !Ref ReviewQueuesResolverFunctionLogGroup
       Policies:
@@ -1242,6 +1250,11 @@ Resources:
             - Effect: Allow
               Action: lambda:InvokeFunction
               Resource: !GetAtt ReprocessDocumentResolverFunction.Arn
+            # testRoutingTable: a table that names the kie engine is evaluated by
+            # the engine's live alias, and by no other function.
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !Ref DmnEngineFunctionArn
             # Reassign eligibility and group fan-out of Inbox notices.
             - Effect: Allow
               Action:

@@ -16,6 +16,7 @@ import itertools
 import json
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -2973,3 +2974,154 @@ class TestWithoutRunFrom:
         assert skipped.default_outcome == RoutingDefaultOutcome()
         # The configuration's own table is not changed.
         assert [rule.id for rule in table.rules] == ["a", "b", "c"]
+
+
+def _kie_answer(rule=None, outcome="no_review", queue="", reason=""):
+    """What the kie engine answers for the routing table's model: ``rule`` is the
+    position of the matched rule, or ``None`` for the default outcome."""
+    matched = [f"rule_{rule}"] if rule else []
+    return {
+        "ok": True,
+        "decisions": [
+            {
+                "id": "decision",
+                "name": "decision",
+                "status": "SUCCEEDED",
+                "result": {"outcome": outcome, "queue": queue, "reason": reason},
+            }
+        ],
+        "trace": [
+            {
+                "kind": "decision_table",
+                "node": "decision",
+                "matchedRules": matched,
+                "selectedRules": matched,
+            }
+        ],
+        "messages": [],
+    }
+
+
+class TestATableOnTheKieEngine:
+    """``engine: kie``: the table is evaluated by the DMN engine, and a document whose
+    table the engine could not answer for goes to the Default queue, logged and
+    counted as an engine failure (``RoutingEngineErrors``)."""
+
+    def _table(self):
+        return RoutingTable(
+            engine="kie",
+            rules=[
+                _rule(
+                    "high-value",
+                    "high-value",
+                    {
+                        "input": "field_value",
+                        "path": "Invoice:Total",
+                        "test": "> 10000",
+                    },
+                )
+            ],
+        )
+
+    def _engine(self, monkeypatch, answer):
+        from idp_common.decision_tables.engine import ENGINES
+        from idp_common.decision_tables.kie import KieEngine
+
+        requests = []
+
+        def invoke(request):
+            requests.append(request)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setitem(ENGINES, "kie", KieEngine(invoke=invoke))
+        return requests
+
+    def test_the_engine_s_answer_places_the_document(self, store, s3, monkeypatch):
+        requests = self._engine(
+            monkeypatch, _kie_answer(1, "queue", "high-value", "Over 10,000")
+        )
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000.5}))
+
+        decision = _decide(document, store, s3, _config(table=self._table()))
+
+        assert (decision.decision, decision.queue, decision.rule_id) == (
+            "hold",
+            "high-value",
+            "high-value",
+        )
+        assert store.get_item(key).routed_by.fallback_reason == ""
+        # The extracted float went to the engine as the decimal the result wrote.
+        [request] = requests
+        assert request["context"] == {"in_1": [{"as_number": Decimal("12000.5")}]}
+
+    def test_an_engine_failure_goes_to_the_default_queue_and_is_counted(
+        self, store, s3, metrics, monkeypatch, caplog
+    ):
+        self._engine(monkeypatch, ConnectionError("engine unreachable"))
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+
+        with caplog.at_level(logging.ERROR):
+            decision = _decide(document, store, s3, _config(table=self._table()))
+
+        assert (decision.decision, decision.reason, decision.queue) == (
+            "hold",
+            "evaluation_error",
+            "default",
+        )
+        assert store.get_item(key).routed_by.fallback_reason == "evaluation_error"
+        assert (
+            "RoutingEngineErrors",
+            [
+                {"Name": "Engine", "Value": "kie"},
+                {"Name": "Code", "Value": "INVOKE_FAILED"},
+            ],
+        ) in metrics
+        [line] = [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_evaluation" in r.getMessage()
+        ]
+        assert "cause=engine" in line and "code=INVOKE_FAILED" in line
+
+    def test_a_table_that_cannot_be_read_is_not_an_engine_failure(
+        self, store, s3, metrics, caplog
+    ):
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1"))
+
+        with caplog.at_level(logging.ERROR):
+            _decide(document, store, s3, _config(table=RoutingTable(engine="nope")))
+
+        assert not [name for name, _ in metrics if name == "RoutingEngineErrors"]
+        [line] = [
+            r.getMessage()
+            for r in caplog.records
+            if "routing_evaluation" in r.getMessage()
+        ]
+        assert "cause=engine" not in line
+
+    def test_a_test_of_the_table_says_so_and_counts_nothing(
+        self, store, s3, metrics, monkeypatch, caplog
+    ):
+        self._engine(monkeypatch, ConnectionError("engine unreachable"))
+        key = "a.pdf"
+        document = _document(key, _section(key, s3, "1", values={"Total": 12000}))
+
+        with caplog.at_level(logging.WARNING):
+            result = routing_step.test_table(
+                document,
+                _config(table=self._table()),
+                mode="pipeline",
+                store=store,
+                s3=s3,
+            )
+
+        assert (result.decision, result.fallback_reason) == ("hold", "evaluation_error")
+        assert not [name for name, _ in metrics if name == "RoutingEngineErrors"]
+        [record] = [r for r in caplog.records if "routing_test" in r.getMessage()]
+        assert record.levelno == logging.WARNING
+        assert "cause=engine" in record.getMessage()
