@@ -26,6 +26,8 @@ rule.
 When the profile's chat model is ``LambdaHook`` (:func:`chat_lambda_hook_arn`), the
 processor ignores the requested model and sends the turn to the profile's hook
 with :func:`invoke_chat_lambda_hook`, so a request cannot route around the hook.
+A request naming ``LambdaHook`` itself is accepted only for a profile set to it;
+the schema lists it, but it names no Bedrock model.
 :func:`chat_enabled` reads ``chat.enabled``, with which a profile turns chat off.
 """
 
@@ -203,6 +205,16 @@ def check_requested_chat_model(
     model_id = (requested or "").strip()
     if not model_id:
         return ""
+    if model_id == LAMBDA_HOOK_MODEL:
+        # The schema lists LambdaHook, but it names no Bedrock model: it is a turn
+        # on the profile's hook, which only a profile set to it names.
+        if (configured() or "").strip() == LAMBDA_HOOK_MODEL:
+            return model_id
+        logger.warning(
+            "Rejecting a document chat turn: LambdaHook was requested for a "
+            "profile whose chat model is not LambdaHook."
+        )
+        raise ValueError(REFUSAL)
     if model_id in set(offered()) and not is_retired(model_id):
         return model_id
     if model_id == (configured() or "").strip():

@@ -1716,7 +1716,8 @@ When the profile's chat model is `LambdaHook`, the processor ignores `modelId` a
 sends the turn to the profile's hook, so a request cannot route a turn around the
 hook to a Bedrock model; a value the schema does not offer is still refused with a
 400 by the two entry points. `LambdaHook` itself names no Bedrock model, so a
-request naming it for a profile on a Bedrock model is refused by the processor.
+request naming it is accepted only when it is the profile's own chat model, and
+refused with a 400 for a profile on a Bedrock model.
 
 ### Layer 3: UI Adaptation (UX Convenience)
 

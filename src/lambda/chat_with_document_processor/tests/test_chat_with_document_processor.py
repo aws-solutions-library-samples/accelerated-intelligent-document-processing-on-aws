@@ -2696,6 +2696,20 @@ class TestProcessorLambdaHook:
         assert publishes[-1]["method"] == "assistant_error"
 
     @pytest.mark.unit
+    def test_the_refusal_is_stored_for_the_polling_path(self):
+        messages = MagicMock()
+        config = {"chat": {"model": "us.amazon.nova-pro-v1:0"}}
+
+        result, _publishes, hook, bedrock, _ = self._turn(
+            config, model_id="LambdaHook", messages_table=messages
+        )
+
+        assert result == {"ok": False, "reason": "model_not_offered"}
+        stored = [c.kwargs["Item"] for c in messages.put_item.call_args_list]
+        assert [item["role"] for item in stored] == ["user", "assistant"]
+        assert stored[1]["content"] == "That model is not offered for document chat."
+
+    @pytest.mark.unit
     def test_a_profile_on_bedrock_still_streams_from_bedrock(self):
         config = {"chat": {"model": "us.amazon.nova-pro-v1:0"}}
 

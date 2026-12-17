@@ -1407,24 +1407,25 @@ def handler(event, context):  # noqa: ANN001
             # streaming route refuse any other before the turn starts; this holds
             # an invocation that reaches the processor another way to the same
             # rule. ``LambdaHook`` is in the schema's list, but it names no
-            # Bedrock model and a profile on Bedrock names no hook, so it is
-            # refused here rather than sent to Bedrock as a model id.
+            # Bedrock model, and the check accepts it only for a profile set to
+            # it, which does not reach this branch.
             try:
                 requested_model_id = check_requested_chat_model(
                     ui_model_id,
                     offered=load_offered_chat_models,
                     configured=lambda: chat_settings["model_id"],
                 )
-                if requested_model_id == LAMBDA_HOOK_MODEL:
-                    raise ValueError("LambdaHook is not this profile's chat model")
             except ValueError:
+                message = "That model is not offered for document chat."
                 _emit(
                     session_id=session_id,
                     method="assistant_error",
                     status="ERROR",
-                    content="That model is not offered for document chat.",
+                    content=message,
                     is_processing=False,
                 )
+                # Stored for a polling client, as every other refusal here is.
+                _persist_chat_messages(session_id, prompt, message)
                 return {"ok": False, "reason": "model_not_offered"}
             selected_model_id = requested_model_id or chat_settings["model_id"]
 

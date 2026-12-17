@@ -107,6 +107,23 @@ class TestCheck:
                 configured=lambda: "us.amazon.nova-lite-v1:0",
             )
 
+    def test_lambdahook_is_refused_unless_it_is_the_profiles_model(self):
+        """The schema lists LambdaHook, but it names no Bedrock model."""
+        with pytest.raises(ValueError, match=REFUSAL):
+            check_requested_chat_model(
+                "LambdaHook",
+                offered=lambda: ["LambdaHook", "us.amazon.nova-pro-v1:0"],
+                configured=lambda: "us.amazon.nova-pro-v1:0",
+            )
+
+    def test_lambdahook_is_accepted_for_a_profile_set_to_it(self):
+        assert (
+            check_requested_chat_model(
+                "LambdaHook", offered=lambda: [], configured=lambda: "LambdaHook"
+            )
+            == "LambdaHook"
+        )
+
     def test_a_retired_model_is_refused_even_when_listed(self):
         from idp_common.config.retired_models import RETIRED_MODELS
 
