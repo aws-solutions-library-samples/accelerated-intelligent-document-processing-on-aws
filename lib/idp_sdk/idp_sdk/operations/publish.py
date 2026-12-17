@@ -267,7 +267,8 @@ class PublishOperation:
                         ),
                     )
                 govcloud_template_path = govcloud_result.output_path
-                # Raises NonAsciiTemplateError, reported below as a failed publish.
+                # A refusal raises NonAsciiTemplateError, which the handler at the end
+                # of this method re-raises as IDPStackError("Publish failed: ...").
                 _refuse_a_non_ascii_template(govcloud_template_path)
                 s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
                 gc_key = f"{prefix}/idp-govcloud.yaml"
@@ -751,9 +752,12 @@ class PublishOperation:
             ) from e
 
         key = f"idp-cli/idp-{variant}.yaml"
+        # Deliberately not ASCII-checked (template_ascii): this re-uploads a
+        # template somebody already published, transformed for one deploy, and
+        # every release up to the one that introduced the check carries non-ASCII
+        # text. Refusing it would stop `idp-cli deploy --headless/--govcloud`
+        # from deploying those releases without protecting anything we publish.
         try:
-            # Refuses a template holding a non-ASCII character before uploading.
-            check_template_file(template_path)
             s3_client.upload_file(
                 template_path,
                 bucket,

@@ -61,11 +61,18 @@ def _describe(ch: str) -> str:
 
 
 def _raw_findings(text: str) -> list[str]:
+    # Lines are counted on "\n" alone. `str.splitlines()` also breaks on U+0085,
+    # U+2028 and U+2029 and drops them, and YAML folds U+0085 inside a scalar
+    # into a line break, so neither check would ever see one.
     findings = []
-    for lineno, line in enumerate(text.splitlines(), 1):
-        for col, ch in enumerate(line, 1):
-            if ord(ch) > 127:
-                findings.append(f"line {lineno}, column {col}: {_describe(ch)}")
+    lineno, col = 1, 0
+    for ch in text:
+        if ch == "\n":
+            lineno, col = lineno + 1, 0
+            continue
+        col += 1
+        if ord(ch) > 127:
+            findings.append(f"line {lineno}, column {col}: {_describe(ch)}")
     return findings
 
 

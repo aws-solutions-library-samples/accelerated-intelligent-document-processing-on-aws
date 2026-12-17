@@ -111,6 +111,26 @@ def test_a_comment_and_a_key_are_checked():
     assert "key Resources.Café: U+00E9 LATIN SMALL LETTER E WITH ACUTE" in findings
 
 
+@pytest.mark.parametrize("codepoint", [0x85, 0x2028, 0x2029])
+@pytest.mark.parametrize(
+    "shape",
+    ["Description: 'a{ch}b'\n", "Description: |\n  a{ch}b\n"],
+    ids=["quoted", "block"],
+)
+def test_a_unicode_line_separator_in_a_value_is_caught(codepoint, shape):
+    """``str.splitlines()`` drops these and YAML folds U+0085 into a line break.
+
+    So a check that splits the text into lines, or reads only parsed values,
+    passes a template that still holds one. Inside a block scalar U+2028 and
+    U+2029 end the block, so that shape does not parse and is refused as such.
+    """
+    text = "AWSTemplateFormatVersion: '2010-09-09'\n" + shape.format(ch=chr(codepoint))
+    with pytest.raises(NonAsciiTemplateError) as excinfo:
+        check_template_text(text, "probe.yaml")
+    message = str(excinfo.value)
+    assert f"U+{codepoint:04X}" in message or "could not be parsed" in message
+
+
 def test_intrinsic_values_are_walked():
     text = (
         "AWSTemplateFormatVersion: '2010-09-09'\n"

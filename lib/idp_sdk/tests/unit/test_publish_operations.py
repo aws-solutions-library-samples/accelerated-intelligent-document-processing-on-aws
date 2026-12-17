@@ -1267,22 +1267,29 @@ class TestUploadVariantTemplate:
                     str(tmp_path / "does-not-exist.yaml"), "govcloud", region=region
                 )
 
-    def test_a_template_with_a_non_ascii_value_is_refused_and_not_uploaded(
+    def test_a_released_template_with_a_non_ascii_value_is_still_uploaded(
         self, tmp_path, aws_credentials, ssl_only_calls
     ):
-        """``GetTemplate`` would return the character as ``?`` (template_ascii)."""
+        """This re-uploads a template somebody already published.
+
+        Every release before the ASCII check (template_ascii) carries non-ASCII
+        text, so refusing here would stop ``idp-cli deploy --headless`` and
+        ``--govcloud`` from deploying any of them. The publisher checks what it
+        publishes; this path is deliberately left alone.
+        """
         region = "us-west-2"
         bucket = self._bucket(region)
         path = tmp_path / "idp-govcloud.yaml"
-        # The escape a transformed or packaged template carries.
-        path.write_text('Description: "a \\u2014 b"\nResources: {}\n', encoding="utf-8")
+        # The escape a transformed released template carries.
+        body = 'Description: "a \\u2014 b"\nResources: {}\n'
+        path.write_text(body, encoding="utf-8")
         with mock_aws():
-            with pytest.raises(IDPStackError, match="U\\+2014 EM DASH"):
-                IDPClient(region=region).publish.upload_variant_template(
-                    str(path), "govcloud", region=region
-                )
+            IDPClient(region=region).publish.upload_variant_template(
+                str(path), "govcloud", region=region
+            )
             s3 = boto3.client("s3", region_name=region)
-            assert "Contents" not in s3.list_objects_v2(Bucket=bucket)
+            stored = s3.get_object(Bucket=bucket, Key="idp-cli/idp-govcloud.yaml")
+            assert stored["Body"].read() == body.encode("utf-8")
 
 
 def test_a_transformed_template_with_a_non_ascii_value_is_refused(tmp_path):
