@@ -514,6 +514,60 @@ def _reflection(config: IDPConfig) -> None:
     discovery.discovery_agent.reflect([])
 
 
+# ---------------------------------------------------------------------------
+# Class-schema model keys: the setting stays on Bedrock, the class key is the hook
+# ---------------------------------------------------------------------------
+
+BEDROCK_MODEL = "us.amazon.nova-2-lite-v1:0"
+SCHEMA_DRIVERS: dict[str, Callable[[IDPConfig], None]] = {}
+
+
+def _override_profile(config: IDPConfig, key: str) -> IDPConfig:
+    """``config`` with the overridden setting on Bedrock and ``key`` on the hook."""
+    entry = coverage.HOOKABLE_SCHEMA_KEYS[key]
+    data = config.model_dump()
+    _set(data, entry.overrides, BEDROCK_MODEL)
+    for schema in data["classes"]:
+        schema[key] = coverage.LAMBDA_HOOK_MODEL
+    return IDPConfig(**data)
+
+
+def _with_class_key(service: Any, key: str) -> Any:
+    service._class_schema = {**service._class_schema, key: coverage.LAMBDA_HOOK_MODEL}
+    return service
+
+
+def _schema_extraction(config: IDPConfig) -> None:
+    service, info = _extraction_service(config)
+    _with_class_key(service, "x-aws-idp-extraction-model")
+    assert config.extraction.model == BEDROCK_MODEL
+    service._invoke_extraction_model([{"text": "extract"}], "system", info)
+
+
+def _schema_extraction_escalation(config: IDPConfig) -> None:
+    from idp_common.extraction.validation import validate_extraction
+
+    service, info = _extraction_service(config)
+    _with_class_key(service, "x-aws-idp-extraction-escalation-model")
+    assert service._resolve_escalation_model() == coverage.LAMBDA_HOOK_MODEL
+    report = validate_extraction({"InvoiceNumber": 7}, service._class_schema)
+    service._escalate_simple_fields(
+        extracted_fields={"InvoiceNumber": 7},
+        report=report,
+        escalation_model=service._resolve_escalation_model(),
+        content=[{"text": "extract"}],
+        system_prompt="system",
+        section_info=info,
+    )
+
+
+SCHEMA_DRIVERS["x-aws-idp-extraction-model"] = _schema_extraction
+SCHEMA_DRIVERS["x-aws-idp-extraction-escalation-model"] = _schema_extraction_escalation
+SCHEMA_DRIVERS["x-aws-idp-confidence-escalation-model"] = lambda c: _assess(
+    c, escalate=True
+)
+
+
 #: What each hookable feature's driver should reach: (ARN, contexts).
 FEATURE_EXPECTATIONS = {
     "bootstrap": (_hook_arn("bootstrap"), ("CatalogMatch", "SchemaAuthor")),
@@ -532,6 +586,7 @@ FEATURE_EXPECTATIONS = {
 def test_every_hookable_entry_has_a_driver():
     expected = set(coverage.HOOKABLE_SETTINGS) | set(coverage.HOOKABLE_FEATURES)
     assert set(DRIVERS) == expected
+    assert set(SCHEMA_DRIVERS) == set(coverage.HOOKABLE_SCHEMA_KEYS)
     assert set(FEATURE_EXPECTATIONS) == set(coverage.HOOKABLE_FEATURES)
 
 
@@ -560,6 +615,22 @@ def test_the_feature_reaches_its_hook_and_no_model_runtime(key, runtime):
     assert set(reached) <= set(contexts), (key, reached, contexts)
     others = {f for f, _ in hook.invocations} - {arn}
     assert not others, f"{key} invoked another setting's hook: {others}"
+
+
+@pytest.mark.parametrize("key", sorted(SCHEMA_DRIVERS))
+def test_a_class_schema_key_follows_its_settings_hook(key, runtime):
+    """With the setting itself on Bedrock, ``LambdaHook`` in the class key alone
+    routes that class's call to the setting's hook."""
+    calls, hook = runtime
+    config = _override_profile(hooked_profile(), key)
+    SCHEMA_DRIVERS[key](config)
+
+    entry = coverage.HOOKABLE_SCHEMA_KEYS[key]
+    arn = _expected_arn(config, entry.overrides)
+    assert calls == [], f"{key} called a model runtime directly: {calls}"
+    reached = [c for function, c in hook.invocations if function == arn]
+    assert reached, f"{key} never invoked {arn}; invocations: {hook.invocations}"
+    assert set(reached) <= set(coverage.HOOKABLE_SETTINGS[entry.overrides].contexts)
 
 
 def test_the_trap_fails_a_direct_call(runtime):

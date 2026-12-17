@@ -404,8 +404,8 @@ class DocumentEvaluationResult:
             ]
         elif failure_type == "model_call_failed":
             steps = [
-                "1. The profile sends model calls to a LambdaHook, and an evaluation model call failed: check the hook function's logs, or whether the call above is one that cannot use a hook yet",
-                "2. Set `evaluation.llm_method.model` to `LambdaHook` with its hook ARN, or use an evaluation method that calls no model for this field",
+                "1. The profile sends model calls to a LambdaHook, and a direct evaluation model call above was denied: check whether it is one of the calls that cannot use a hook yet",
+                "2. For an LLM-judged field, set `evaluation.llm_method.model` to `LambdaHook` with its hook ARN; for a SEMANTIC field (no hook route yet), use an evaluation method that calls no model",
                 "3. Re-run the evaluation",
             ]
         elif failure_type == "schema_configuration_error":

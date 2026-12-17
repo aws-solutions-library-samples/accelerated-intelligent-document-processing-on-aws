@@ -11,6 +11,8 @@ holds four things:
 * :data:`UNCOVERED_MODEL_SETTINGS` -- every other configuration setting that
   names a model, with the reason it is not hookable and, where one is filed, the
   issue that will make it hookable.
+* :data:`HOOKABLE_SCHEMA_KEYS` -- the class-schema keys that name a model for one
+  class in place of a setting, each following that setting's hook.
 * :data:`HOOKABLE_FEATURES` and :data:`UNCOVERED_MODEL_FEATURES` -- the same
   split for model calls that no configuration setting selects (``idp-cli
   bootstrap``, the Quick Start agent, the Knowledge Base query, and so on).
@@ -77,6 +79,18 @@ class HookableSetting:
 
 
 @dataclass(frozen=True)
+class SchemaModelKey:
+    """A class-schema key that names a model and overrides a setting for its class."""
+
+    #: The ``x-aws-idp-*`` key, as it appears in a class schema.
+    key: str
+    #: The ``IDPConfig`` setting it replaces for that class (a ``HOOKABLE_SETTINGS``
+    #: key); the call reads that setting's hook field.
+    overrides: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class UncoveredModelSetting:
     """A model setting that does not reach the hook, and why."""
 
@@ -122,14 +136,15 @@ class ModelClientSite:
 # Settings
 # ---------------------------------------------------------------------------
 
-_AGENTIC_EXTRACTION = HookCondition(
-    setting="extraction.agentic.enabled",
-    value=True,
-    reason=(
-        "agentic extraction runs a Strands agent, and the hook protocol carries "
-        "no tool use or multi-turn requests"
-    ),
-    issue=2610,
+_AGENTIC_REASON = (
+    "agentic extraction runs a Strands agent, and the hook protocol carries no "
+    "tool use or multi-turn requests"
+)
+#: ``extraction.mode`` is authoritative and sets ``extraction.agentic.enabled``
+#: when a configuration is validated; a raw dict may carry either, so both count.
+_AGENTIC_EXTRACTION = (
+    HookCondition("extraction.mode", "advanced", _AGENTIC_REASON, 2610),
+    HookCondition("extraction.agentic.enabled", True, _AGENTIC_REASON, 2610),
 )
 
 _SETTINGS: tuple[HookableSetting, ...] = (
@@ -164,14 +179,14 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         "extraction.model_lambda_hook_arn",
         "Extraction",
         ("Extraction",),
-        not_hookable_when=(_AGENTIC_EXTRACTION,),
+        not_hookable_when=_AGENTIC_EXTRACTION,
     ),
     HookableSetting(
         "extraction.validation.escalation_model",
         "extraction.model_lambda_hook_arn",
         "Extraction (validation escalation)",
         ("ExtractionEscalation",),
-        not_hookable_when=(_AGENTIC_EXTRACTION,),
+        not_hookable_when=_AGENTIC_EXTRACTION,
         note=(
             "Set it to LambdaHook, or leave it empty to escalate on "
             "extraction.model; either way the call reads "
@@ -268,6 +283,34 @@ _SETTINGS: tuple[HookableSetting, ...] = (
 
 #: Every model setting that reaches the hook, keyed by its dotted path.
 HOOKABLE_SETTINGS: dict[str, HookableSetting] = {s.path: s for s in _SETTINGS}
+
+#: Class-schema keys that name a model for one class, in place of a setting. Each
+#: follows the overridden setting's hook when set to ``LambdaHook``; a Bedrock
+#: model id there is called on Bedrock even when the setting itself is
+#: ``LambdaHook``.
+HOOKABLE_SCHEMA_KEYS: dict[str, SchemaModelKey] = {
+    k.key: k
+    for k in (
+        SchemaModelKey("x-aws-idp-extraction-model", "extraction.model"),
+        SchemaModelKey(
+            "x-aws-idp-extraction-escalation-model",
+            "extraction.validation.escalation_model",
+        ),
+        SchemaModelKey(
+            "x-aws-idp-confidence-escalation-model",
+            "extraction.confidence.escalation_model",
+        ),
+    )
+}
+
+#: ``x-aws-idp-*`` keys whose name says "model" but that name no model call, each
+#: with what it does name.
+SCHEMA_KEYS_NOT_A_MODEL_CALL: dict[str, str] = {
+    "x-aws-idp-evaluation-model-name": (
+        "the name of the Stickler model class the evaluator builds for a "
+        "document class, not a Bedrock model"
+    ),
+}
 
 _AGENT_REASON = (
     "a Strands agent with tools; the hook protocol carries one request with no "
@@ -716,7 +759,7 @@ def _get(config: Any, path: str) -> Any:
 
 
 def profile_uses_lambda_hook(config: Any) -> bool:
-    """Whether any hookable setting of ``config`` is set to ``LambdaHook``.
+    """Whether any hookable setting or class-schema key of ``config`` is ``LambdaHook``.
 
     ``config`` is an ``IDPConfig`` or its dict form. A profile that sends any call
     to the hook is treated as one where direct model calls may be denied, so a
@@ -725,7 +768,14 @@ def profile_uses_lambda_hook(config: Any) -> bool:
     """
     if config is None:
         return False
-    return any(_get(config, path) == LAMBDA_HOOK_MODEL for path in HOOKABLE_SETTINGS)
+    if any(_get(config, path) == LAMBDA_HOOK_MODEL for path in HOOKABLE_SETTINGS):
+        return True
+    classes = _get(config, "classes") or []
+    return any(
+        isinstance(schema, dict) and schema.get(key) == LAMBDA_HOOK_MODEL
+        for schema in classes
+        for key in HOOKABLE_SCHEMA_KEYS
+    )
 
 
 def coverage_as_dict() -> dict[str, Any]:
@@ -735,6 +785,8 @@ def coverage_as_dict() -> dict[str, Any]:
         "uncovered_model_settings": {
             k: asdict(v) for k, v in UNCOVERED_MODEL_SETTINGS.items()
         },
+        "hookable_schema_keys": {k: asdict(v) for k, v in HOOKABLE_SCHEMA_KEYS.items()},
+        "schema_keys_not_a_model_call": dict(SCHEMA_KEYS_NOT_A_MODEL_CALL),
         "hookable_features": {k: asdict(v) for k, v in HOOKABLE_FEATURES.items()},
         "uncovered_model_features": {
             k: asdict(v) for k, v in UNCOVERED_MODEL_FEATURES.items()

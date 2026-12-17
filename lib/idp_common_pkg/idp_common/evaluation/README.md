@@ -632,24 +632,26 @@ Lambda function the judge call goes to instead of Bedrock (see
 [Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The ARN is
 passed only when it is set, so a judge with no hook sends the request it always did.
 
-#### In a profile that uses a LambdaHook, a failed model call is an error
+#### In a profile that uses a LambdaHook, a denied model call is an error
 
 Where every model call must go through a hook, direct Bedrock calls may be denied
 by policy, and a denied call is a coverage gap rather than a comparison result.
 `EvaluationService.evaluate_document` therefore opens
 `surface_model_call_errors(profile_uses_lambda_hook(config))` for each document
-(`config.lambda_hook_coverage`: true when any hookable setting is `LambdaHook`).
-Inside it, a non-transient failure of the LLM judge's model call, or of a SEMANTIC
-comparison's embedding request, raises `ModelCallFailed`, and the section is
-recorded as a failed evaluation with `failure_type: model_call_failed` and the
-cause in its reason, instead of the field scoring 0.0 or falling back to string
-equality. A remembered embedding failure raises it again for each later value
-rather than falling back. What does not change inside it: a transient failure
-still leaves as `TransientError` (judge) or counts towards the per-document
-transient limit (SEMANTIC), and a reply the model did give but that cannot be
-used (judge text that is not a verdict, a vector that cannot be scored) keeps its
-old outcome, since the call was made. With no hookable setting on `LambdaHook`,
-the switch is off and both comparators behave exactly as described below.
+(`config.lambda_hook_coverage`: true when any hookable setting or class-schema
+model key is `LambdaHook`). Inside it, an LLM judge call or a SEMANTIC embedding
+request refused as access denied (a `ClientError` whose code names
+`AccessDenied`, or HTTP 403, anywhere in the exception chain) raises
+`ModelCallFailed`, and the section is recorded as a failed evaluation with
+`failure_type: model_call_failed` and the cause in its reason, instead of the
+field scoring 0.0 or falling back to string equality. A remembered denial raises
+it again for each later value. Every other failure keeps its old outcome inside
+the switch too: a transient failure leaves as `TransientError` (judge) or counts
+towards the per-document transient limit (SEMANTIC), and a validation error, a
+failing hook, or a reply that cannot be used scores 0.0 or falls back. Inside the
+switch a SEMANTIC comparison makes no more embedding requests than outside it.
+With no hookable setting on `LambdaHook`, the switch is off and both comparators
+behave exactly as described below.
 
 `model`, `temperature`, `top_k`, `top_p`, `max_tokens`, `reasoning_effort` and
 the two prompts reach `bedrock.invoke_model`, and the client applies its usual

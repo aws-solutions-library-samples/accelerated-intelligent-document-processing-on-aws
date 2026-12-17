@@ -66,6 +66,17 @@ These hookable calls are not selected by a configuration setting of their own:
 | idp-cli bootstrap and SDK config.bootstrap (catalog matching and schema authoring) | `--model-lambda-hook-arn` on the CLI, `model_lambda_hook_arn` in the SDK |
 | Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook` (YAML or JSON only) |
 
+A class schema can name a model for that class alone, in place of a setting.
+Each of these keys follows the overridden setting's hook when it is `LambdaHook`.
+A Bedrock model id in one of them is called on Bedrock for that class, even when
+the setting itself is `LambdaHook`:
+
+| Schema key | Overrides | Hook ARN field |
+|------------|-----------|----------------|
+| `x-aws-idp-extraction-model` | `extraction.model` | `extraction.model_lambda_hook_arn` |
+| `x-aws-idp-extraction-escalation-model` | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` |
+| `x-aws-idp-confidence-escalation-model` | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` |
+
 ### When a hookable setting still reaches Bedrock
 
 - **The two escalation models follow their step's hook.** Set
@@ -74,6 +85,8 @@ These hookable calls are not selected by a configuration setting of their own:
   `extraction.model_lambda_hook_arn`. Set `extraction.confidence.escalation_model`
   to `LambdaHook` to escalate through `extraction.confidence.model_lambda_hook_arn`
   (empty turns escalation off). A Bedrock model id in either is called on Bedrock.
+- **A class-schema model key** (above) naming a Bedrock model is called on Bedrock
+  for that class.
 - **Agentic extraction** (`extraction.mode: advanced`, which sets
   `extraction.agentic.enabled`) runs a Strands agent and does not reach the hook,
   so `extraction.model` and the validation escalation go to Bedrock on that path
@@ -113,7 +126,7 @@ number will move to the tables above when that issue is done.
 | SageMaker classification backend | Calls a SageMaker endpoint the deployment owns, not Bedrock | — |
 | Feature-platform extensions that call a model (PII anonymizer, data generator) | Separately deployed, with their own Bedrock clients and no hook setting | — |
 
-Both tables are generated from one source,
+These tables are written to match one source,
 `lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py`, and
 `scripts/tests/test_lambda_hook_coverage.py` fails when this page, that
 inventory, the configuration model or the code that builds model clients
@@ -121,18 +134,19 @@ disagree.
 
 ### A denied direct call is an error, not a score
 
-When any hookable setting of the profile is `LambdaHook`, evaluation treats a
-failed model call as an error rather than as a result. If the LLM judge's call
-fails (for example because `evaluation.llm_method.model` was left on a Bedrock
-model while other steps use the hook and the deployment's policy denies direct
-calls, or because the hook itself fails), the section's evaluation is marked failed with
-`failure_type: model_call_failed` and the cause, instead of the field scoring 0.
-A SEMANTIC field whose embedding request fails is reported the same way instead of
-falling back to string equality. A throttle or timeout is still retried as before,
-and a reply that arrives but cannot be used (a judge answer that is not a verdict)
-keeps its old outcome. With no hookable setting on `LambdaHook`, both keep their
-previous behaviour: a non-transient judge error scores 0, and a failed embedding
-falls back to string equality.
+When any hookable setting of the profile, or a class-schema model key, is
+`LambdaHook`, evaluation treats a **denied** model call as an error rather than as
+a result. If the LLM judge's call, or a SEMANTIC field's embedding request, is
+refused with `AccessDeniedException` or HTTP 403 (for example because
+`evaluation.llm_method.model` was left on a Bedrock model while the deployment's
+policy permits only the hook), the section's evaluation is marked failed with
+`failure_type: model_call_failed` and the cause, instead of the field scoring 0 or
+being compared as strings. The whole section is marked failed, including fields
+that a deterministic method had scored, so the gap cannot be read as an accuracy.
+Every other failure keeps its previous handling: a throttle or timeout is retried,
+and a validation error, a failing hook, or a reply that cannot be used scores 0
+(judge) or falls back to string equality (SEMANTIC). With no hookable setting on
+`LambdaHook`, a denial is handled the same way as before too.
 
 ## Configuration
 

@@ -128,6 +128,15 @@ def _section(result: Document):
         (HOOKED, True),
         ({"evaluation": {"llm_method": {"model": "LambdaHook"}}}, True),
         ({"discovery": {"rules": {"model": "LambdaHook"}}}, True),
+        (
+            {
+                "classes": [
+                    {**_class("EXACT"), "x-aws-idp-extraction-model": "LambdaHook"}
+                ]
+            },
+            True,
+        ),
+        ({"classes": [_class("EXACT")]}, False),
     ],
 )
 def test_the_profile_uses_a_hook_when_any_hookable_setting_is_lambdahook(
@@ -167,6 +176,23 @@ class TestLLMJudge:
         section = _section(result)
         assert not section.metrics.get("evaluation_failed")
         assert [a.score for a in section.attributes] == [0.0]
+
+    def test_with_a_hook_a_judge_error_that_is_not_a_denial_still_scores_zero(self):
+        """Only a denied call is converted: a request Bedrock rejects as invalid,
+        or a hook that fails, keeps the old score of 0.0."""
+        invalid = ClientError(
+            {
+                "Error": {"Code": "ValidationException", "Message": "bad request"},
+                "ResponseMetadata": {"HTTPStatusCode": 400},
+            },
+            "Converse",
+        )
+        for fault in (invalid, RuntimeError("LambdaHook function error: boom")):
+            with patch("idp_common.bedrock.invoke_model", side_effect=fault):
+                result = _evaluate("LLM", HOOKED)
+            section = _section(result)
+            assert not section.metrics.get("evaluation_failed"), fault
+            assert [a.score for a in section.attributes] == [0.0]
 
     def test_the_comparator_raises_only_inside_the_switch(self):
         comparator = LLMComparator(model="test-model", attribute_name="Agency")
@@ -285,6 +311,27 @@ class TestSemantic:
                 with pytest.raises(ModelCallFailed):
                     comparator.compare("Alpha", "Beta")
         assert runtime.texts == ["Alpha"], "a remembered failure was asked again"
+
+    @pytest.mark.parametrize("mode", ["zeros", "throttled", "denied"])
+    def test_the_switch_makes_no_extra_embedding_request(self, mode):
+        """Inside the switch a comparison asks for no more embeddings than
+        without it, whether the request succeeds, is throttled or is denied."""
+        counts = []
+        for enabled in (False, True):
+            runtime = _Runtime(mode)
+            comparator = IDPSemanticComparator()
+            with (
+                patch(_EMBEDDING_CLIENT, return_value=_embedding_client(runtime)),
+                patch("idp_common.bedrock.client.time.sleep"),
+                cache_evaluation_embeddings(),
+                surface_model_call_errors(enabled),
+            ):
+                try:
+                    comparator.compare("Alpha", "Beta")
+                except ModelCallFailed:
+                    assert enabled and mode == "denied"
+            counts.append(len(runtime.texts))
+        assert counts[1] == counts[0], counts
 
     @pytest.mark.parametrize("mode", ["zeros", "throttled"])
     def test_inside_the_switch_an_answer_or_a_throttle_keeps_the_fallback(self, mode):

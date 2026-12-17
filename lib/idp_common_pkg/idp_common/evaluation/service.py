@@ -1741,7 +1741,7 @@ class EvaluationService:
             if isinstance(e, ModelCallFailed):
                 failure_type = "model_call_failed"
                 failure_reason = (
-                    f"A model call failed in a profile that uses a LambdaHook: {e}. "
+                    f"A model call was denied in a profile that uses a LambdaHook: {e}. "
                     "See the LambdaHook guide's list of calls that cannot use a "
                     "hook yet."
                 )

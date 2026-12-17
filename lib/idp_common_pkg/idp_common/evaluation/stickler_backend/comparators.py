@@ -110,10 +110,10 @@ EVALUATION_METERING_CONTEXT = "Evaluation"
 
 
 class ModelCallFailed(RuntimeError):
-    """An evaluation model call failed in a profile that uses a LambdaHook.
+    """An evaluation model call was denied in a profile that uses a LambdaHook.
 
-    In such a profile direct model calls may be denied by policy, so a failed
-    call is a coverage gap or a broken hook, not a comparison result. Raised in
+    In such a profile direct model calls may be denied by policy, so a denied
+    call is a coverage gap, not a comparison result. Raised in
     place of the LLM judge's score of 0.0 and of the SEMANTIC comparator's
     fallback to string equality; ``EvaluationService`` records it as a failed
     section evaluation (``failure_type: model_call_failed``).
@@ -143,20 +143,40 @@ def surface_model_call_errors(enabled: bool) -> Iterator[None]:
         _MODEL_CALL_ERRORS_SURFACE.reset(token)
 
 
-def _as_model_call_failure(exc: BaseException, what: str) -> BaseException:
-    """``exc``, or a ``ModelCallFailed`` for it when failed calls must surface.
+def _is_access_denied(exc: BaseException) -> bool:
+    """Whether ``exc``, or an exception it was raised from, is a denied request.
 
-    A transient error is returned unchanged: it already propagates, so the
-    evaluation step retries the document.
+    A denial is a ``ClientError`` whose code names access denial
+    (``AccessDeniedException``, ``AccessDenied``) or whose HTTP status is 403:
+    what a direct model call returns where policy permits only the hook.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        response = getattr(current, "response", None)
+        if isinstance(response, dict):
+            code = str((response.get("Error") or {}).get("Code") or "")
+            status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+            if "AccessDenied" in code or status == 403:
+                return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _as_model_call_failure(exc: BaseException, what: str) -> BaseException:
+    """``exc``, or a ``ModelCallFailed`` for it when a denial must surface.
+
+    Only a denied request is converted, and only inside
+    ``surface_model_call_errors``: any other failure (a validation error, a
+    failing hook, a throttle) keeps the handling it had before.
     """
     if (
         _MODEL_CALL_ERRORS_SURFACE.get()
         and not isinstance(exc, ModelCallFailed)
-        and not is_transient_error(exc)
+        and _is_access_denied(exc)
     ):
-        failure = ModelCallFailed(f"{what} failed: {type(exc).__name__}: {exc}")
-        failure.__cause__ = exc
-        return failure
+        return ModelCallFailed(f"{what} was denied: {type(exc).__name__}: {exc}")
     return exc
 
 
@@ -765,9 +785,9 @@ def compare_llm(
                 **hook_kwargs,
             )
         except Exception as e:
-            # In a profile that uses a LambdaHook, a judge call that fails (for
-            # example a direct Bedrock call the deployment denies) is an error,
-            # not a mismatch; otherwise it scores 0.0 below, as before.
+            # In a profile that uses a LambdaHook, a judge call the deployment
+            # denies is an error, not a mismatch; any other failure, and any
+            # failure without a hook, scores 0.0 below, as before.
             failure = _as_model_call_failure(
                 e, f"The evaluation judge's model call ({model})"
             )
@@ -1212,20 +1232,28 @@ class IDPSemanticComparator(SticklerSemanticComparator):  # type: ignore[misc, v
         Stickler's ``_compare`` turns any embedding failure into string
         equality. In a profile that uses a LambdaHook
         (``surface_model_call_errors``) a failed request raises
-        ``ModelCallFailed`` instead, so the gap is reported rather than scored.
+        ``ModelCallFailed`` when it was denied, so the gap is reported rather than
+        scored.
         The values are embedded here first, outside Stickler's ``try``; inside an
         evaluation the cache then serves Stickler's own requests. A vector or
         similarity that cannot be scored still falls back, since the model did
         answer.
         """
         if _MODEL_CALL_ERRORS_SURFACE.get():
-            for text in (str1, str2):
-                try:
+            try:
+                for text in (str1, str2):
                     self._embed(text)
-                except ModelCallFailed:
-                    raise
-                except Exception:  # nosec B112 - Stickler's own fallback follows
-                    continue
+            except ModelCallFailed:
+                raise
+            except Exception as e:
+                # Stickler's fallback, taken here so the failed value is not
+                # requested a second time by Stickler's own call.
+                logger.warning(
+                    "Semantic embedding comparison failed (%s); falling back to "
+                    "string equality",
+                    type(e).__name__,
+                )
+                return 1.0 if str1 == str2 else 0.0
         return super()._compare(str1, str2)
 
 

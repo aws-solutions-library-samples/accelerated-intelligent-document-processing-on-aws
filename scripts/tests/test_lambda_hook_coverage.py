@@ -31,6 +31,9 @@ What this does not establish, so a green run is not over-read:
   site. Such a call is accounted for by the setting it reads, which check 1
   covers; a call reading a model id from somewhere other than ``IDPConfig`` (an
   environment variable, a request) is visible to neither check.
+* The bedrock-mantle route (``idp_common.bedrock.openai_responses``, GPT-5.x
+  only) is a signed HTTP request rather than a boto3 client, so neither the scan
+  nor the runtime trap sees it. ``LambdaHook`` never reaches it.
 * The service name is read only as a string literal (positional, or
   ``service_name=``). A client built from a variable, a ``getattr``, or a helper
   that wraps ``boto3.client`` is not seen.
@@ -197,6 +200,64 @@ def test_the_settings_check_fails_on_an_unlisted_model_field():
     assert unaccounted_settings(model_setting_paths(Root)) == [
         "probe_step.model",
         "probe_step.review_model_id",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 1b. Class-schema keys that name a model
+# ---------------------------------------------------------------------------
+
+
+def schema_model_keys(module: typing.Any = None) -> set[str]:
+    """Every ``x-aws-idp-*`` key constant whose name says "model"."""
+    if module is None:
+        from idp_common.config import schema_constants as module
+    return {
+        value
+        for name, value in vars(module).items()
+        if name.isupper()
+        and isinstance(value, str)
+        and value.startswith("x-aws-idp-")
+        and "model" in value
+    }
+
+
+def unaccounted_schema_keys(keys: set[str]) -> list[str]:
+    known = set(coverage.HOOKABLE_SCHEMA_KEYS) | set(
+        coverage.SCHEMA_KEYS_NOT_A_MODEL_CALL
+    )
+    return sorted(keys - known)
+
+
+@pytest.mark.unit
+def test_every_schema_model_key_is_hookable_or_names_no_model_call():
+    """IDPConfig.classes holds plain dicts, which the settings walk cannot enter,
+    so the per-class model keys are read from their constants instead."""
+    keys = schema_model_keys()
+    assert "x-aws-idp-extraction-model" in keys
+    assert not unaccounted_schema_keys(keys), unaccounted_schema_keys(keys)
+    listed = set(coverage.HOOKABLE_SCHEMA_KEYS) | set(
+        coverage.SCHEMA_KEYS_NOT_A_MODEL_CALL
+    )
+    assert not set(coverage.HOOKABLE_SCHEMA_KEYS) & set(
+        coverage.SCHEMA_KEYS_NOT_A_MODEL_CALL
+    )
+    assert sorted(listed - keys) == [], "listed but no such schema constant"
+    for key, entry in coverage.HOOKABLE_SCHEMA_KEYS.items():
+        assert entry.key == key
+        assert entry.overrides in coverage.HOOKABLE_SETTINGS, entry
+
+
+@pytest.mark.unit
+def test_the_schema_key_check_fails_on_an_unlisted_key():
+    import types
+
+    probe = types.SimpleNamespace(
+        X_AWS_IDP_SUMMARY_MODEL="x-aws-idp-summary-model",
+        X_AWS_IDP_EXTRACTION_MODEL="x-aws-idp-extraction-model",
+    )
+    assert unaccounted_schema_keys(schema_model_keys(probe)) == [
+        "x-aws-idp-summary-model"
     ]
 
 
@@ -438,8 +499,14 @@ def _cannot_yet() -> str:
 def test_the_guide_lists_every_hookable_setting_with_its_hook_field():
     listed: dict[str, str] = {}
     features: list[str] = []
+    schema_keys: dict[str, tuple[str, str]] = {}
     for row in _table_rows(_supported_steps()):
-        if len(row) == 4:
+        if len(row) == 3:
+            (key,) = _ticked(row[0])
+            (overrides,) = _ticked(row[1])
+            (hook,) = _ticked(row[2])
+            schema_keys[key] = (overrides, hook)
+        elif len(row) == 4:
             (path,) = _ticked(row[1])
             (hook,) = _ticked(row[2])
             assert path not in listed, f"{path} listed twice"
@@ -451,6 +518,10 @@ def test_the_guide_lists_every_hookable_setting_with_its_hook_field():
     assert sorted(features) == sorted(
         f.name for f in coverage.HOOKABLE_FEATURES.values()
     )
+    assert schema_keys == {
+        k: (e.overrides, coverage.HOOKABLE_SETTINGS[e.overrides].hook_field)
+        for k, e in coverage.HOOKABLE_SCHEMA_KEYS.items()
+    }
 
 
 @pytest.mark.unit
@@ -486,7 +557,7 @@ def test_the_guide_check_reads_the_tables_it_compares():
     """A table the parser cannot see would compare two empty sets and pass."""
     assert len(_table_rows(_supported_steps())) == len(
         coverage.HOOKABLE_SETTINGS
-    ) + len(coverage.HOOKABLE_FEATURES)
+    ) + len(coverage.HOOKABLE_FEATURES) + len(coverage.HOOKABLE_SCHEMA_KEYS)
     assert len(_table_rows(_cannot_yet())) == len(
         coverage.UNCOVERED_MODEL_SETTINGS
     ) + len(coverage.UNCOVERED_MODEL_FEATURES)
@@ -500,6 +571,8 @@ def test_the_inventory_is_json_serialisable():
     assert set(json.loads(json.dumps(data))) == {
         "hookable_settings",
         "uncovered_model_settings",
+        "hookable_schema_keys",
+        "schema_keys_not_a_model_call",
         "hookable_features",
         "uncovered_model_features",
         "model_client_sites",

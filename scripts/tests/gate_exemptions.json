@@ -331,6 +331,20 @@
         2610
       ]
     },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::SCHEMA_KEYS_NOT_A_MODEL_CALL": {
+      "kind": "exemption",
+      "memberKind": "one x-aws-idp-* class-schema key whose name contains 'model' but whose value names no model call",
+      "turnsOff": "test_lambda_hook_coverage.py's requirement that a class-schema key naming a model be in HOOKABLE_SCHEMA_KEYS with the setting it overrides, for each listed key",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', so a new key lands in neither set and fails until it is classified.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603
+      ]
+    },
     "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::UNCOVERED_MODEL_FEATURES": {
       "kind": "exemption",
       "memberKind": "the key of one model call that no IDPConfig field selects and that has no LambdaHook route (the Quick Start agent, the Knowledge Base query, a feature-platform extension, and so on)",
