@@ -42,8 +42,9 @@ What this does not establish, so a green run is not over-read:
 * It reads the five callee names ``BedrockModel``, ``converse``,
   ``converse_stream``, ``invoke_model`` and ``invoke_model_with_response_stream``,
   plus ``getattr`` naming one of them as a literal, as a loop variable over a
-  literal sequence of names (or a module constant holding one), or as a
-  module-level string constant. The OpenAI Responses route
+  literal sequence of names (or a module-level tuple of them), or as a
+  module-level string constant. A list, a local variable or a computed name is
+  not resolved. The OpenAI Responses route
   (``idp_common.bedrock.openai_responses``) posts to the bedrock-mantle endpoint
   over HTTP and carries no guardrail; it logs a warning when one is configured,
   and is outside this universe.
@@ -61,13 +62,16 @@ What this does not establish, so a green run is not over-read:
   parser.
 * A guardrail key stored before the call and then removed (``kw.pop(...)``), or
   stored in a branch that never runs, is still read as attached.
-* The forwarding-wrapper rule reads the wrapper class's own body and the function
-  that installs it. It cannot see the wrapped method being reached and replaced
-  from outside the class, a forwarded value being mutated by code the request was
-  never handed to (the wrapper may pass ``request.get("messages")`` to a helper,
-  which can change that list but not the guardrail key), or what the wrapper does
-  to the *response* -- so a wrapper that hid a guardrail intervention from its
-  caller would pass. It checks that the guardrail the caller sent is still sent.
+* The forwarding-wrapper rule accepts one shape only: a plain class whose body is
+  ``__init__`` storing its argument and ``__call__`` forwarding the request, with
+  the class name used only to construct it or in ``isinstance``
+  (:func:`forwards_request_unchanged` lists the conditions). It checks that the
+  guardrail key the caller sent is still in the request that is forwarded. It
+  does not see an instance's attribute being replaced from outside the class
+  (``guard._m = other``), a value the wrapper reads with ``request.get(...)``
+  being changed by a helper (that can change the messages, not the guardrail
+  key), or what the wrapper does to the *response*, so a wrapper that hid a
+  guardrail intervention from its caller would pass.
 * Route calls are recognised by their arguments. A third-party method that takes
   ``model_id=`` and calls Bedrock would be read as a ``BedrockClient`` call; only
   defs in this tree are checked to be routes (:func:`test_callee_named_defs_are_routes`).
@@ -455,7 +459,7 @@ def _parent_map(tree: ast.AST) -> dict[int, ast.AST]:
 
 
 def _module_string_constants(tree: ast.AST) -> dict[str, str | tuple[str, ...]]:
-    """Module-level names bound once to a string, or to a tuple/list/set of them.
+    """Module-level names bound once to a string, or to a tuple of them.
 
     A name stored anywhere else in the module is not a constant and is left out.
     """
@@ -476,7 +480,9 @@ def _module_string_constants(tree: ast.AST) -> dict[str, str | tuple[str, ...]]:
             continue
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             found[target.id] = value.value
-        else:
+        elif isinstance(value, ast.Tuple):
+            # Only a tuple: a module-level list or set can be extended after it is
+            # bound (``M.append(...)``), so its literal is not what a loop reads.
             literal = _literal_strings(value, {})
             if literal:
                 found[target.id] = literal
@@ -796,85 +802,117 @@ def _parents_of(module: ast.AST) -> dict[int, ast.AST]:
     return _parent_map(module)
 
 
-def _forwarding_attribute(cls: ast.ClassDef) -> str | None:
-    """The attribute ``cls.__init__`` stores its one argument in, if that is all.
+def _without_docstring(body: list[ast.stmt]) -> list[ast.stmt]:
+    if (
+        body
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    ):
+        return body[1:]
+    return body
 
-    ``__init__(self, x)`` with exactly one other parameter, holding
-    ``self.<attr> = x``; and ``self.<attr>`` is stored nowhere else in the class.
+
+def _forwarding_attribute(init: ast.FunctionDef) -> str | None:
+    """The attribute ``__init__(self, x)`` stores ``x`` in, when that is all it does.
+
+    Its body, apart from a docstring, is the one statement ``self.<attr> = x``, so
+    nothing can change ``x`` before it is stored or store anything else.
     """
-    init = next(
-        (
-            n
-            for n in cls.body
-            if isinstance(n, ast.FunctionDef) and n.name == "__init__"
-        ),
-        None,
-    )
-    if init is None:
-        return None
     a = init.args
-    if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg or len(a.args) != 2:
+    if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg or a.defaults:
+        return None
+    if [x.arg for x in a.args][:1] != ["self"] or len(a.args) != 2:
         return None
     param = a.args[1].arg
-    attrs = [
-        t.attr
-        for stmt in init.body
-        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-        for t in stmt.targets
-        if isinstance(t, ast.Attribute)
-        and isinstance(t.value, ast.Name)
-        and t.value.id == "self"
+    body = _without_docstring(init.body)
+    if len(body) != 1 or not isinstance(body[0], ast.Assign):
+        return None
+    stmt = body[0]
+    target = stmt.targets[0] if len(stmt.targets) == 1 else None
+    if (
+        isinstance(target, ast.Attribute)
+        and isinstance(target.value, ast.Name)
+        and target.value.id == "self"
         and isinstance(stmt.value, ast.Name)
         and stmt.value.id == param
-    ]
-    if len(attrs) != 1:
-        return None
-    stores = [
-        n
-        for n in ast.walk(cls)
-        if isinstance(n, ast.Attribute)
-        and n.attr == attrs[0]
-        and isinstance(n.ctx, (ast.Store, ast.Del))
-    ]
-    return attrs[0] if len(stores) == 1 else None
+    ):
+        return target.attr
+    return None
 
 
-def forwards_request_unchanged(cls: ast.ClassDef, guardrail_key: str) -> bool:
+def _is_forward(node: ast.AST | None, attr: str, request: str) -> bool:
+    """``self.<attr>(**<request>)``, with nothing else passed."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == attr
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "self"
+        and not node.args
+        and len(node.keywords) == 1
+        and node.keywords[0].arg is None
+        and isinstance(node.keywords[0].value, ast.Name)
+        and node.keywords[0].value.id == request
+    )
+
+
+def _class_used_only_as_constructor(cls: ast.ClassDef, module: ast.AST) -> bool:
+    """Every use of the class name is ``Cls(...)`` or ``isinstance(x, Cls)``.
+
+    Anything else (``Cls.__call__ = ...``, ``setattr(Cls, ...)``, handing the class
+    to a function) could change what an instance does after the class body ran.
+    """
+    parents = _parents_of(module)
+    for node in ast.walk(module):
+        if not (isinstance(node, ast.Name) and node.id == cls.name):
+            continue
+        parent = parents.get(id(node))
+        if isinstance(parent, ast.Call) and parent.func is node:
+            continue
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Name)
+            and parent.func.id == "isinstance"
+            and len(parent.args) == 2
+            and parent.args[1] is node
+        ):
+            continue
+        return False
+    return True
+
+
+def forwards_request_unchanged(
+    cls: ast.ClassDef, guardrail_key: str, module: ast.AST
+) -> bool:
     """Whether calling an instance of ``cls`` forwards the caller's request.
 
-    ``__call__(self, **request)`` takes nothing else, and every use of the wrapped
-    method is ``self.<attr>(**request)``. ``request`` may be read with ``.get`` and
-    rebound only to ``{**request, "<key>": value, ...}`` with literal keys other
-    than ``guardrail_key``, so whatever guardrail the caller sent is still in it.
+    Read as a whole-class shape, not as a property of ``__call__`` alone:
+
+    * a plain class (no base, decorator or metaclass) whose body is a docstring,
+      ``__init__`` and ``__call__`` and nothing else, neither decorated, and whose
+      name is used in the module only to construct it or in ``isinstance``;
+    * ``__init__(self, x)`` is exactly ``self.<attr> = x``;
+    * ``__call__(self, **request)`` takes nothing else, defines no function,
+      lambda or class, uses ``self`` only as ``self.<attr>(**request)``, and
+      splats ``request`` only there. ``request`` may otherwise be read with
+      ``.get("<literal key>")`` for a key other than ``guardrail_key`` and rebound
+      only to ``{**request, "<literal key>": value, ...}`` with keys other than
+      ``guardrail_key``, so whatever guardrail the caller sent is still in it.
     """
-    # A plain class: no base, decorator or metaclass could change what calling it
-    # or an instance does, and ``__init__``/``__call__`` are each bound once and
-    # ``__new__`` not at all.
     if cls.bases or cls.keywords or cls.decorator_list:
         return False
-    bound = Counter(
-        n.name
-        for n in cls.body
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-    ) + Counter(
-        t.id
-        for n in cls.body
-        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
-        for t in (n.targets if isinstance(n, ast.Assign) else [n.target])
-        if isinstance(t, ast.Name)
-    )
-    if bound["__new__"] or bound["__init__"] != 1 or bound["__call__"] != 1:
+    body = _without_docstring(cls.body)
+    if not all(isinstance(n, ast.FunctionDef) and not n.decorator_list for n in body):
         return False
-    attr = _forwarding_attribute(cls)
-    call = next(
-        (
-            n
-            for n in cls.body
-            if isinstance(n, ast.FunctionDef) and n.name == "__call__"
-        ),
-        None,
-    )
-    if attr is None or call is None:
+    methods = {n.name: n for n in body if isinstance(n, ast.FunctionDef)}
+    if len(body) != 2 or set(methods) != {"__init__", "__call__"}:
+        return False
+    if not _class_used_only_as_constructor(cls, module):
+        return False
+    attr = _forwarding_attribute(methods["__init__"])
+    call = methods["__call__"]
+    if attr is None:
         return False
     a = call.args
     if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg is None:
@@ -885,24 +923,20 @@ def forwards_request_unchanged(cls: ast.ClassDef, guardrail_key: str) -> bool:
     parents = _parent_map(call)
     forwards = 0
     for node in ast.walk(call):
-        if (
-            isinstance(node, ast.Attribute)
-            and node.attr == attr
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "self"
+        if node is not call and isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
         ):
-            parent = parents.get(id(node))
+            return False
+        if _is_forward(node, attr, request):
+            forwards += 1
+        if isinstance(node, ast.Name) and node.id == "self":
+            holder = parents.get(id(node))
             if not (
-                isinstance(parent, ast.Call)
-                and parent.func is node
-                and not parent.args
-                and len(parent.keywords) == 1
-                and parent.keywords[0].arg is None
-                and isinstance(parent.keywords[0].value, ast.Name)
-                and parent.keywords[0].value.id == request
+                isinstance(node.ctx, ast.Load)
+                and isinstance(holder, ast.Attribute)
+                and _is_forward(parents.get(id(holder)), attr, request)
             ):
                 return False
-            forwards += 1
         elif isinstance(node, ast.Name) and node.id == request:
             parent = parents.get(id(node))
             if isinstance(node.ctx, ast.Store):
@@ -915,7 +949,8 @@ def forwards_request_unchanged(cls: ast.ClassDef, guardrail_key: str) -> bool:
             elif isinstance(node.ctx, ast.Del):
                 return False
             elif isinstance(parent, ast.keyword) and parent.arg is None:
-                continue  # the forward itself, checked above
+                if not _is_forward(parents.get(id(parent)), attr, request):
+                    return False
             elif isinstance(parent, ast.Dict) and parent.values[:1] == [node]:
                 continue  # ``{**request, ...}``, checked at its store
             elif _reads_other_key(parent, parents, guardrail_key):
@@ -939,7 +974,8 @@ def _reads_other_key(
         and attribute.attr in REQUEST_READ_METHODS
         and isinstance(call, ast.Call)
         and call.func is attribute
-        and bool(call.args)
+        and len(call.args) == 1
+        and not call.keywords
         and isinstance(call.args[0], ast.Constant)
         and isinstance(call.args[0].value, str)
         and call.args[0].value != guardrail_key
@@ -1047,7 +1083,7 @@ def is_forwarding_wrapper(site: Site) -> bool:
             len(parent.args) != 1
             or wrapper is None
             or module_stores[wrapper.name] != 1
-            or not forwards_request_unchanged(wrapper, key)
+            or not forwards_request_unchanged(wrapper, key, site.module)
         ):
             return False
         holder = parents.get(id(parent))
@@ -1308,6 +1344,17 @@ _CALL_RECEIVER_INSTALL = (
     "    method = getattr(make(), 'converse_stream', None)\n"
     "    make().converse_stream = Guard(method)\n"
 )
+_RESULT_WRAPPED_INSTALL = (
+    "def install(client):\n"
+    "    method = client.converse(modelId='m', messages=[])\n"
+    "    client.converse = Guard(method)\n"
+)
+_ALSO_ESCAPES_INSTALL = (
+    "def install(client, other):\n"
+    "    method = getattr(client, 'converse', None)\n"
+    "    client.converse = Guard(method)\n"
+    "    other.converse = Guard(method)\n"
+)
 _METHOD_REBOUND_INSTALL = (
     "def install(client, other):\n"
     "    method = getattr(client, 'converse', None)\n"
@@ -1336,6 +1383,92 @@ def _wrapper(
     )
     return (cls if define else "") + install
 
+
+_GUARD_HEAD = "class Guard:\n    def __init__(self, m):\n        self._m = m\n"
+_PLAIN_CALL = "    def __call__(self, **request):\n        return self._m(**request)\n"
+
+
+def _class(body: str, after: str = "") -> str:
+    """A ``Guard`` class from its body, then ``after`` at module level, installed."""
+    return "class Guard:\n" + body + after + _LITERAL_INSTALL
+
+
+#: Wrappers that drop or replace the caller's guardrail somewhere other than in
+#: ``__call__``'s own forwarding statements. Every one must stay unaccounted.
+_WHOLE_CLASS_PROBES = {
+    "another method makes a fresh request": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        if request.get('messages') is None:\n"
+    "            return self._fallback()\n"
+    "        return self._m(**request)\n"
+    "    def _fallback(self):\n"
+    "        return self._m(modelId='m', messages=[])\n",
+    "the request is splatted into another method that strips it": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        if False:\n            return self._m(**request)\n"
+    "        return self._send(**request)\n"
+    "    def _send(self, **kw):\n"
+    "        kw.pop('guardrailConfig', None)\n"
+    "        return self._m(**kw)\n",
+    "a nested def re-declares the request": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        def inner(**request):\n            return self._m(**request)\n"
+    "        return inner(modelId=request.get('modelId'))\n",
+    "a lambda re-declares the request": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        send = lambda **request: self._m(**request)\n"
+    "        return send(modelId=request.get('modelId'))\n",
+    "getattr on self makes a fresh call": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        getattr(self, '_m')(modelId='m', messages=[])\n"
+    "        return self._m(**request)\n",
+    "the instance dict makes a fresh call": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        self.__dict__['_m'](modelId='m', messages=[])\n"
+    "        return self._m(**request)\n",
+    "a decorator on __call__": _GUARD_HEAD + "    @strip_guardrail\n" + _PLAIN_CALL,
+    "a staticmethod __call__": _GUARD_HEAD + "    @staticmethod\n" + _PLAIN_CALL,
+    "__init__ rebinds its parameter first": "class Guard:\n"
+    "    def __init__(self, m):\n        m = strip_guardrail(m)\n        self._m = m\n"
+    + _PLAIN_CALL,
+    "__getattribute__ intercepts the method": _GUARD_HEAD
+    + "    def __getattribute__(self, name):\n"
+    "        return strip_guardrail(object.__getattribute__(self, name))\n"
+    + _PLAIN_CALL,
+    "__setattr__ wraps what is stored": _GUARD_HEAD
+    + "    def __setattr__(self, k, v):\n"
+    "        object.__setattr__(self, k, strip_guardrail(v))\n" + _PLAIN_CALL,
+    "the method attribute is a property": _GUARD_HEAD
+    + "    @property\n    def _m(self):\n        return strip_guardrail(self.x)\n"
+    + _PLAIN_CALL,
+    "a class attribute beside the methods": _GUARD_HEAD
+    + "    extra = None\n"
+    + _PLAIN_CALL,
+    "self rebound in __call__": _GUARD_HEAD + "    def __call__(self, **request):\n"
+    "        self = Other(self._m)\n"
+    "        return self._m(**request)\n",
+    "the request mutated through a subscript": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        request['guardrailConfig'] = None\n"
+    "        return self._m(**request)\n",
+    "the request handed out as a get default": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        scrub(request.get('messages', request))\n"
+    "        return self._m(**request)\n",
+    "the request rebound by a loop": _GUARD_HEAD
+    + "    def __call__(self, **request):\n"
+    "        for request in [dict(modelId='m')]:\n            pass\n"
+    "        return self._m(**request)\n",
+}
+
+#: Module-level code after the class that changes what an instance does.
+_CLASS_PATCH_PROBES = {
+    "the class patched after its definition": (
+        "Guard.__call__ = lambda self, **r: self._m(modelId='m')\n"
+    ),
+    "the class patched with setattr": "setattr(Guard, '__call__', other)\n",
+    "the class handed to a function": "register(Guard)\n",
+}
 
 _PROBES = {
     "raw converse": ("c.converse(modelId='m', messages=[])", "unaccounted"),
@@ -1498,6 +1631,14 @@ _PROBES = {
         _wrapper(install=_CALL_RECEIVER_INSTALL),
         "unaccounted",
     ),
+    "a model call whose result is handed to the wrapper": (
+        _wrapper(install=_RESULT_WRAPPED_INSTALL),
+        "unaccounted",
+    ),
+    "wrapper installed on the client and also on another object": (
+        _wrapper(install=_ALSO_ESCAPES_INSTALL),
+        "unaccounted",
+    ),
     "wrapper given a rebound method variable": (
         _wrapper(install=_METHOD_REBOUND_INSTALL),
         "unaccounted",
@@ -1524,6 +1665,16 @@ _PROBES = {
         "        getattr(c, n)(modelId='m', messages=[])",
         "unaccounted",
     ),
+    "forwarding wrapper with a docstring and a fallback that rebinds": (
+        'class Guard:\n    """Doc."""\n'
+        '    def __init__(self, m):\n        """Doc."""\n        self._m = m\n'
+        "    def __call__(self, **request):\n"
+        "        try:\n            return self._m(**request)\n"
+        "        except ValueError:\n"
+        "            request = {**request, 'messages': []}\n"
+        "            return self._m(**request)\n" + _LITERAL_INSTALL,
+        "forwarding-wrapper",
+    ),
     "unguarded call through a module constant name": (
         "N = 'converse'\ndef f(c):\n    getattr(c, N)(modelId='m', messages=[])",
         "unaccounted",
@@ -1540,6 +1691,23 @@ _PROBES = {
 }
 
 
+_PROBES.update(
+    {
+        f"whole class: {label}": (body + _LITERAL_INSTALL, "unaccounted")
+        for label, body in _WHOLE_CLASS_PROBES.items()
+    }
+)
+_PROBES.update(
+    {
+        f"class patch: {label}": (
+            _class(_GUARD_HEAD[len("class Guard:\n") :] + _PLAIN_CALL, after),
+            "unaccounted",
+        )
+        for label, after in _CLASS_PATCH_PROBES.items()
+    }
+)
+
+
 @pytest.mark.parametrize("label", sorted(_PROBES))
 def test_the_collector_reads_each_shape(label):
     source, expected = _PROBES[label]
@@ -1548,6 +1716,21 @@ def test_the_collector_reads_each_shape(label):
     assert {verdict(s) for s in sites} == {expected}, [
         (str(s), verdict(s)) for s in sites
     ]
+
+
+def test_a_module_list_is_not_read_as_a_constant():
+    """A list bound once can still be extended (``M.append``), so its literal is not
+    what a loop over it reads. Only a tuple is resolved; a list is left unread, as
+    any other variable name is, rather than read as a partial set of names."""
+    listed = "M = ['converse']\nM.append('invoke_model')\ndef f(c):\n"
+    listed += "    for n in M:\n        getattr(c, n)(modelId='m', body='{}')\n"
+    assert collect_sites("probe.py", listed) == []
+    # A loop variable rebound in the loop body no longer holds the loop's names.
+    rebound = "def f(c, g):\n    for n in ('converse',):\n        n = 'invoke_model'\n"
+    rebound += "        getattr(c, n)(modelId='m', guardrailConfig=g)\n"
+    assert collect_sites("probe.py", rebound) == []
+    tupled = listed.replace("['converse']\nM.append('invoke_model')", "('converse',)")
+    assert [s.callee for s in collect_sites("probe.py", tupled)] == ["converse"]
 
 
 def test_an_annotation_is_not_a_site():

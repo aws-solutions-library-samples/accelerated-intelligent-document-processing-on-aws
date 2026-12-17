@@ -841,10 +841,12 @@ factory must attach the guardrail with one of these helpers.
 loop over a tuple of names. Each call must go through one of the paths above,
 attach the guardrail itself, or be listed with its own reason. A wrapper that
 replaces a client's `converse_stream` or `converse` (the agent deadline and
-request-size guards) passes when its `__call__(self, **request)` forwards
-`request` unchanged apart from rebinding other keys, because the model call is
-then made by the code that calls the client, and that code is checked where it
-builds the request.
+request-size guards) passes only in one shape: a class holding just an
+`__init__` that stores the wrapped method and a `__call__(self, **request)` that
+calls it with `**request`, where `request` is changed only by adding keys other
+than the guardrail's. The model call is then made by the code that calls the
+client, and that code is checked where it builds the request. Any other wrapper
+shape is reported like a direct call.
 
 Two paths do not send the guardrail:
 
