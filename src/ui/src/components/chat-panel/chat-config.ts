@@ -28,7 +28,7 @@ export const isChatEnabled = (config: Record<string, unknown> | null | undefined
   return Boolean(value);
 };
 
-/** The profile's chat model: `chat.model`, else `summarization.model` for a profile written before the chat section existed. */
+/** The profile's chat model: `chat.model`, else `summarization.model` (a merged profile always carries a `chat.model`). */
 export const configuredChatModel = (config: Record<string, unknown> | null | undefined): string => {
   const chat = section(config, 'chat')?.model;
   const summarization = section(config, 'summarization')?.model;

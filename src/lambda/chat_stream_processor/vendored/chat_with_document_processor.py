@@ -905,6 +905,8 @@ def _resolve_chat_settings(config_version: str | None):
         "lambda_hook_arn": lambda_hook_arn,
         "system_prompt": system_prompt,
         "temperature": _to_float(chat_cfg.get("temperature"), 0.0),
+        # top_p and top_k reach a LambdaHook only; the Bedrock stream sends
+        # temperature alone, as it always has.
         "top_p": _to_float(chat_cfg.get("top_p"), 0.1),
         "top_k": _to_float(chat_cfg.get("top_k"), 5.0),
         "max_tokens": _resolve_max_tokens(),

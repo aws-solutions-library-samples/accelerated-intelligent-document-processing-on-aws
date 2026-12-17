@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT-0
 /**
  * How a profile's `chat` section shapes the chat panel: `chat.enabled` turns it off only
- * when it says false, and `LambdaHook` as the profile's chat model (or, for a profile
- * written before the chat section existed, as its summarization model) sends chat to
+ * when it says false, and `LambdaHook` as the profile's chat model (or, for a raw
+ * configuration with no chat model, as its summarization model) sends chat to
  * the profile's Lambda function. The server reads the same keys the same way
  * (`idp_common.chat_models`).
  */
@@ -32,7 +32,7 @@ describe('usesLambdaHook', () => {
     expect(usesLambdaHook({ chat: { model: 'us.amazon.nova-pro-v1:0' }, summarization: { model: 'LambdaHook' } })).toBe(false);
   });
 
-  it('follows summarization for a profile written before the chat section existed', () => {
+  it('follows summarization for a raw configuration with no chat model', () => {
     const config = { summarization: { model: 'LambdaHook' } };
     expect(configuredChatModel(config)).toBe('LambdaHook');
     expect(usesLambdaHook(config)).toBe(true);

@@ -176,7 +176,7 @@ class TestChatLambdaHookArn:
             config = {"chat": {"model": "LambdaHook", "model_lambda_hook_arn": arn}}
             assert chat_models.chat_lambda_hook_arn(config) == ""
 
-    def test_a_profile_before_the_chat_section_reads_summarizations_hook(self):
+    def test_a_raw_dict_with_no_chat_model_reads_summarizations_hook(self):
         config = {
             "chat": {"model_lambda_hook_arn": "ignored"},
             "summarization": {"model": "LambdaHook", "model_lambda_hook_arn": HOOK},

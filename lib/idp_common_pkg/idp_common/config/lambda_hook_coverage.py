@@ -231,8 +231,8 @@ _SETTINGS: tuple[HookableSetting, ...] = (
         note=(
             "The reply arrives in one piece rather than streamed. While the "
             "profile uses the hook, a model chosen in the chat panel is ignored. "
-            "A profile written before the chat section existed follows "
-            "summarization.model and summarization.model_lambda_hook_arn."
+            "summarization.model does not select the chat hook: a merged profile "
+            "always carries a chat.model, from the shipped defaults."
         ),
     ),
     HookableSetting(

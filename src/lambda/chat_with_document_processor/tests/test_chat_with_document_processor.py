@@ -2724,9 +2724,11 @@ class TestProcessorLambdaHook:
         assert publishes[-1]["content"] == "from bedrock"
 
     @pytest.mark.unit
-    def test_a_profile_written_before_the_chat_section_uses_its_summarization_hook(
+    def test_a_raw_configuration_without_a_chat_model_uses_its_summarization_hook(
         self,
     ):
+        """Only a raw dict reaches this branch: the real loader merges the shipped
+        defaults, so a stored profile always carries a ``chat.model``."""
         config = {
             "summarization": {
                 "model": "LambdaHook",

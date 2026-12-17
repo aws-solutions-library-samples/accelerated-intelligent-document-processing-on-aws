@@ -141,10 +141,14 @@ def chat_lambda_hook_arn(config: Optional[Mapping[str, Any]]) -> Optional[str]:
     """The hook a profile sends chat turns to, or ``None`` when it uses Bedrock.
 
     The hook is used when the profile's chat model (:func:`configured_chat_model`)
-    is ``LambdaHook``. The ARN is read from the section that model came from:
-    ``chat.model_lambda_hook_arn``, or ``summarization.model_lambda_hook_arn`` for a
-    profile written before the chat section existed. An empty string means the
-    profile selects the hook and names no function, which the caller refuses.
+    is ``LambdaHook``, and the ARN is read from the section that model came from.
+    For a merged profile that is always ``chat``: ``get_config`` lays the shipped
+    defaults under every profile, so ``chat.model`` is always set and a profile
+    whose summarization uses a hook does not send chat to it. The
+    ``summarization`` branch serves only a raw configuration dict with no
+    ``chat.model``, where :func:`configured_chat_model` falls back the same way. An
+    empty string means the profile selects the hook and names no function, which
+    the caller refuses.
     """
     config = config or {}
     if configured_chat_model(config).strip() != LAMBDA_HOOK_MODEL:
