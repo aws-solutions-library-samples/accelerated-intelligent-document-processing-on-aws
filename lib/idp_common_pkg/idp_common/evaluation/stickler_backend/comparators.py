@@ -143,12 +143,15 @@ def surface_model_call_errors(enabled: bool) -> Iterator[None]:
         _MODEL_CALL_ERRORS_SURFACE.reset(token)
 
 
-def _is_access_denied(exc: BaseException) -> bool:
-    """Whether ``exc``, or an exception it was raised from, is a denied request.
+def _denied_request(exc: BaseException) -> BaseException | None:
+    """The denied request ``exc`` is, or was raised from, or None.
 
     A denial is a ``ClientError`` whose code names access denial
     (``AccessDeniedException``, ``AccessDenied``) or whose HTTP status is 403:
-    what a direct model call returns where policy permits only the hook.
+    what a direct model call returns where policy permits only the hook, and what
+    the Lambda ``Invoke`` returns when the caller may not invoke the hook. The
+    chain is followed through ``__cause__``, and through ``__context__`` only
+    where it was not suppressed.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
@@ -159,9 +162,11 @@ def _is_access_denied(exc: BaseException) -> bool:
             code = str((response.get("Error") or {}).get("Code") or "")
             status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
             if "AccessDenied" in code or status == 403:
-                return True
-        current = current.__cause__ or current.__context__
-    return False
+                return current
+        current = current.__cause__ or (
+            None if current.__suppress_context__ else current.__context__
+        )
+    return None
 
 
 def _as_model_call_failure(exc: BaseException, what: str) -> BaseException:
@@ -171,13 +176,17 @@ def _as_model_call_failure(exc: BaseException, what: str) -> BaseException:
     ``surface_model_call_errors``: any other failure (a validation error, a
     failing hook, a throttle) keeps the handling it had before.
     """
-    if (
-        _MODEL_CALL_ERRORS_SURFACE.get()
-        and not isinstance(exc, ModelCallFailed)
-        and _is_access_denied(exc)
-    ):
-        return ModelCallFailed(f"{what} was denied: {type(exc).__name__}: {exc}")
-    return exc
+    if not _MODEL_CALL_ERRORS_SURFACE.get() or isinstance(exc, ModelCallFailed):
+        return exc
+    denied = _denied_request(exc)
+    if denied is None:
+        return exc
+    if getattr(denied, "operation_name", None) == "Invoke":
+        return ModelCallFailed(
+            f"{what} could not invoke the LambdaHook function "
+            f"(lambda:InvokeFunction was denied): {type(exc).__name__}: {exc}"
+        )
+    return ModelCallFailed(f"{what} was denied: {type(exc).__name__}: {exc}")
 
 
 class _MeteringCollector:

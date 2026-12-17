@@ -222,6 +222,23 @@ def schema_model_keys(module: typing.Any = None) -> set[str]:
     }
 
 
+#: Where the configuration validator names the class-schema model slots that sit
+#: inside another key's object, as ``f"{X_AWS_IDP_...}.model"``.
+MODEL_SLOT_VALIDATOR = REPO_ROOT / "lib/idp_common_pkg/idp_common/config/merge_utils.py"
+
+
+def nested_schema_model_slots() -> set[str]:
+    """``<key>.model`` for each object key whose ``model`` member the configuration
+    validator checks as a model id: the slots the constant scan cannot see."""
+    from idp_common.config import schema_constants
+
+    names = re.findall(
+        r"\{(X_AWS_IDP_[A-Z_]+)\}\.model",
+        MODEL_SLOT_VALIDATOR.read_text(encoding="utf-8"),
+    )
+    return {f"{getattr(schema_constants, name)}.model" for name in names}
+
+
 def unaccounted_schema_keys(keys: set[str]) -> list[str]:
     known = set(coverage.HOOKABLE_SCHEMA_KEYS) | set(
         coverage.SCHEMA_KEYS_NOT_A_MODEL_CALL
@@ -233,8 +250,9 @@ def unaccounted_schema_keys(keys: set[str]) -> list[str]:
 def test_every_schema_model_key_is_hookable_or_names_no_model_call():
     """IDPConfig.classes holds plain dicts, which the settings walk cannot enter,
     so the per-class model keys are read from their constants instead."""
-    keys = schema_model_keys()
+    keys = schema_model_keys() | nested_schema_model_slots()
     assert "x-aws-idp-extraction-model" in keys
+    assert "x-aws-idp-evaluation-method-config.model" in keys
     assert not unaccounted_schema_keys(keys), unaccounted_schema_keys(keys)
     listed = set(coverage.HOOKABLE_SCHEMA_KEYS) | set(
         coverage.SCHEMA_KEYS_NOT_A_MODEL_CALL

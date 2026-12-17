@@ -315,6 +315,13 @@ def _validation_escalation(config: IDPConfig) -> None:
 def _assess(config: IDPConfig, *, escalate: bool) -> None:
     from idp_common.assessment.service import AssessmentService
 
+    if escalate:
+        # The base confidence model on Bedrock, so a call that dropped the
+        # escalation override would reach the runtime trap rather than the same
+        # hook under the same context.
+        data = config.model_dump()
+        _set(data, "extraction.confidence.model", BEDROCK_MODEL)
+        config = IDPConfig(**data)
     service = AssessmentService(region="us-east-1", config=config)
     override = None
     if escalate:
@@ -527,8 +534,14 @@ def _override_profile(config: IDPConfig, key: str) -> IDPConfig:
     entry = coverage.HOOKABLE_SCHEMA_KEYS[key]
     data = config.model_dump()
     _set(data, entry.overrides, BEDROCK_MODEL)
+    container, _, member = key.partition(".")
     for schema in data["classes"]:
-        schema[key] = coverage.LAMBDA_HOOK_MODEL
+        if member:
+            # A dotted key sits on a property (the evaluation method config).
+            prop = schema["properties"]["InvoiceNumber"]
+            prop[container] = {member: coverage.LAMBDA_HOOK_MODEL}
+        else:
+            schema[key] = coverage.LAMBDA_HOOK_MODEL
     return IDPConfig(**data)
 
 
@@ -561,6 +574,30 @@ def _schema_extraction_escalation(config: IDPConfig) -> None:
     )
 
 
+def _schema_evaluation(config: IDPConfig) -> None:
+    from idp_common.evaluation.stickler_backend.comparators import (
+        create_llm_comparator_from_config,
+        surface_model_call_errors,
+    )
+    from idp_common.evaluation.stickler_backend.mapper import (
+        SticklerConfigMapper,
+    )
+
+    assert config.evaluation.llm_method.model == BEDROCK_MODEL
+    built = SticklerConfigMapper.build_stickler_model_config(
+        copy.deepcopy(config.classes[0]),
+        llm_config=config.evaluation.llm_method.model_dump(),
+    )
+    field = built["schema"]["properties"]["InvoiceNumber"][
+        "x-aws-stickler-comparator-config"
+    ]
+    assert field["model"] == coverage.LAMBDA_HOOK_MODEL
+    comparator = create_llm_comparator_from_config(field)
+    with surface_model_call_errors(True):
+        assert comparator.compare("A-1", "A 1") == 1.0
+
+
+SCHEMA_DRIVERS["x-aws-idp-evaluation-method-config.model"] = _schema_evaluation
 SCHEMA_DRIVERS["x-aws-idp-extraction-model"] = _schema_extraction
 SCHEMA_DRIVERS["x-aws-idp-extraction-escalation-model"] = _schema_extraction_escalation
 SCHEMA_DRIVERS["x-aws-idp-confidence-escalation-model"] = lambda c: _assess(

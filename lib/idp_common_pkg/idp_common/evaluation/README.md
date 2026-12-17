@@ -648,7 +648,9 @@ field scoring 0.0 or falling back to string equality. A remembered denial raises
 it again for each later value. Every other failure keeps its old outcome inside
 the switch too: a transient failure leaves as `TransientError` (judge) or counts
 towards the per-document transient limit (SEMANTIC), and a validation error, a
-failing hook, or a reply that cannot be used scores 0.0 or falls back. Inside the
+hook that runs and returns an error, or a reply that cannot be used scores 0.0
+or falls back. A denied Lambda `Invoke` of the hook itself counts as a denial, and
+its reason says the hook function could not be invoked. Inside the
 switch a SEMANTIC comparison makes no more embedding requests than outside it.
 With no hookable setting on `LambdaHook`, the switch is off and both comparators
 behave exactly as described below.

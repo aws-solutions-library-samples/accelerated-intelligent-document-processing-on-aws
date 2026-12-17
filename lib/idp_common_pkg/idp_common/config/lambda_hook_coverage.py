@@ -3,7 +3,7 @@
 """Which model calls can be sent to a LambdaHook, and which cannot yet.
 
 This module is the one machine-readable statement of LambdaHook coverage. It
-holds four things:
+holds these things:
 
 * :data:`HOOKABLE_SETTINGS` -- every configuration setting that names a model and
   sends its call to the hook when it is set to ``LambdaHook``, with the
@@ -82,7 +82,9 @@ class HookableSetting:
 class SchemaModelKey:
     """A class-schema key that names a model and overrides a setting for its class."""
 
-    #: The ``x-aws-idp-*`` key, as it appears in a class schema.
+    #: The ``x-aws-idp-*`` key, as it appears in a class schema. A dotted key
+    #: (``x-aws-idp-evaluation-method-config.model``) is a member of the object
+    #: that key holds, and may sit on any property of the class.
     key: str
     #: The ``IDPConfig`` setting it replaces for that class (a ``HOOKABLE_SETTINGS``
     #: key); the call reads that setting's hook field.
@@ -300,6 +302,16 @@ HOOKABLE_SCHEMA_KEYS: dict[str, SchemaModelKey] = {
             "x-aws-idp-confidence-escalation-model",
             "extraction.confidence.escalation_model",
         ),
+        SchemaModelKey(
+            "x-aws-idp-evaluation-method-config.model",
+            "evaluation.llm_method.model",
+            note=(
+                "On a property judged by the LLM method; the Stickler mapper lays "
+                "the method config over evaluation.llm_method, so the call reads "
+                "evaluation.llm_method.model_lambda_hook_arn unless the method "
+                "config sets its own model_lambda_hook_arn."
+            ),
+        ),
     )
 }
 
@@ -404,6 +416,13 @@ UNCOVERED_MODEL_FEATURES: dict[str, ModelFeature] = {
             "quick_start_agent",
             "Web UI Quick Start",
             "a Strands agent with tools and no model setting; " + _AGENT_REASON,
+            2610,
+        ),
+        ModelFeature(
+            "sample_calculator_agent",
+            "Agent companion chat's sample calculator agent",
+            "a Strands agent on the fixed default agent model id, which no setting "
+            "selects; " + _AGENT_REASON,
             2610,
         ),
         ModelFeature(
@@ -524,8 +543,14 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
             "code_intelligence",
             "external_mcp",
             "orchestrator",
-            "sample_calculator",
         )
+    ),
+    ModelClientSite(
+        f"{_AGENTS}/sample_calculator/agent.py",
+        "create_sample_calculator_agent",
+        "create_strands_bedrock_model",
+        1,
+        ("sample_calculator_agent",),
     ),
     ModelClientSite(
         f"{_AGENTS}/error_analyzer/agent.py",
@@ -771,11 +796,23 @@ def profile_uses_lambda_hook(config: Any) -> bool:
     if any(_get(config, path) == LAMBDA_HOOK_MODEL for path in HOOKABLE_SETTINGS):
         return True
     classes = _get(config, "classes") or []
-    return any(
-        isinstance(schema, dict) and schema.get(key) == LAMBDA_HOOK_MODEL
-        for schema in classes
-        for key in HOOKABLE_SCHEMA_KEYS
-    )
+    return any(_schema_uses_lambda_hook(schema) for schema in classes)
+
+
+def _schema_uses_lambda_hook(node: Any) -> bool:
+    """Whether any node of a class schema sets a hookable schema key to the hook."""
+    if isinstance(node, list):
+        return any(_schema_uses_lambda_hook(item) for item in node)
+    if not isinstance(node, dict):
+        return False
+    for key in HOOKABLE_SCHEMA_KEYS:
+        container, _, member = key.partition(".")
+        value = node.get(container)
+        if member:
+            value = value.get(member) if isinstance(value, dict) else None
+        if value == LAMBDA_HOOK_MODEL:
+            return True
+    return any(_schema_uses_lambda_hook(value) for value in node.values())
 
 
 def coverage_as_dict() -> dict[str, Any]:

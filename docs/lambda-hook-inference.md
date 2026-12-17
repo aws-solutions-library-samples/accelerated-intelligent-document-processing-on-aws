@@ -66,7 +66,9 @@ These hookable calls are not selected by a configuration setting of their own:
 | idp-cli bootstrap and SDK config.bootstrap (catalog matching and schema authoring) | `--model-lambda-hook-arn` on the CLI, `model_lambda_hook_arn` in the SDK |
 | Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook` (YAML or JSON only) |
 
-A class schema can name a model for that class alone, in place of a setting.
+A class schema can name a model for that class alone, in place of a setting (the
+evaluation key's `model` sits on one LLM-judged property, and that method config may
+also carry its own `model_lambda_hook_arn`).
 Each of these keys follows the overridden setting's hook when it is `LambdaHook`.
 A Bedrock model id in one of them is called on Bedrock for that class, even when
 the setting itself is `LambdaHook`:
@@ -76,6 +78,7 @@ the setting itself is `LambdaHook`:
 | `x-aws-idp-extraction-model` | `extraction.model` | `extraction.model_lambda_hook_arn` |
 | `x-aws-idp-extraction-escalation-model` | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` |
 | `x-aws-idp-confidence-escalation-model` | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` |
+| `x-aws-idp-evaluation-method-config.model` | `evaluation.llm_method.model` | `evaluation.llm_method.model_lambda_hook_arn` |
 
 ### When a hookable setting still reaches Bedrock
 
@@ -114,6 +117,7 @@ number will move to the tables above when that issue is done.
 | `discovery.rules.agentic.review_agent_model` | A Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | `agents.chat_companion.model_id` | The agent companion chat's agents are Strands agents | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | `agents.error_analyzer.model_id` | The error analyzer is a Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| Agent companion chat's sample calculator agent | A Strands agent on the fixed default agent model id, which no setting selects | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | Web UI Quick Start | A Strands agent with tools and no model setting | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | Workflow agent steps | The model comes from the `WORKFLOWS_AGENT_MODEL_ID` stack setting, which has no hook ARN beside it, and every request carries a `toolConfig` | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
 | Synthetic test-set generation in idp-cli bootstrap | The generator calls Bedrock through its own clients. With `--model-lambda-hook-arn` the configuration profile is still created and the test set is skipped, with a message saying so | — |
@@ -143,9 +147,11 @@ policy permits only the hook), the section's evaluation is marked failed with
 `failure_type: model_call_failed` and the cause, instead of the field scoring 0 or
 being compared as strings. The whole section is marked failed, including fields
 that a deterministic method had scored, so the gap cannot be read as an accuracy.
-Every other failure keeps its previous handling: a throttle or timeout is retried,
-and a validation error, a failing hook, or a reply that cannot be used scores 0
-(judge) or falls back to string equality (SEMANTIC). With no hookable setting on
+The same applies when the judge is on the hook and the evaluation function is not
+allowed to invoke it; the reason then says the LambdaHook function could not be
+invoked. Every other failure keeps its previous handling: a throttle or timeout is
+retried, and a validation error, a hook that runs and returns an error, or a reply
+that cannot be used scores 0 (judge) or falls back to string equality (SEMANTIC). With no hookable setting on
 `LambdaHook`, a denial is handled the same way as before too.
 
 ## Configuration

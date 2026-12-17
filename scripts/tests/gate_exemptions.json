@@ -338,7 +338,7 @@
       "premise": [
         "JUDGEMENT"
       ],
-      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', so a new key lands in neither set and fails until it is classified.",
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
       "issues": [

@@ -78,6 +78,15 @@ def _class(method: str) -> Dict[str, Any]:
     }
 
 
+def _judged_by_the_hook() -> Dict[str, Any]:
+    """A class whose one LLM-judged property names the hook as its judge."""
+    schema = _class("LLM")
+    schema["properties"]["Agency"]["x-aws-idp-evaluation-method-config"] = {
+        "model": "LambdaHook"
+    }
+    return schema
+
+
 def _document(side: str) -> Document:
     return Document(
         id="d",
@@ -137,6 +146,7 @@ def _section(result: Document):
             True,
         ),
         ({"classes": [_class("EXACT")]}, False),
+        ({"classes": [_judged_by_the_hook()]}, True),
     ],
 )
 def test_the_profile_uses_a_hook_when_any_hookable_setting_is_lambdahook(
@@ -193,6 +203,26 @@ class TestLLMJudge:
             section = _section(result)
             assert not section.metrics.get("evaluation_failed"), fault
             assert [a.score for a in section.attributes] == [0.0]
+
+    def test_a_denied_hook_invoke_is_named_as_such(self):
+        """The judge on the hook, with lambda:InvokeFunction denied, is reported
+        as a hook that could not be invoked, not as a direct model call."""
+        denied_invoke = ClientError(
+            {
+                "Error": {"Code": "AccessDeniedException", "Message": "no invoke"},
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            },
+            "Invoke",
+        )
+        comparator = LLMComparator(
+            model="LambdaHook", model_lambda_hook_arn=ARN, attribute_name="Agency"
+        )
+        with (
+            patch("idp_common.bedrock.invoke_model", side_effect=denied_invoke),
+            surface_model_call_errors(True),
+            pytest.raises(ModelCallFailed, match="could not invoke the LambdaHook"),
+        ):
+            comparator.compare("A", "B")
 
     def test_the_comparator_raises_only_inside_the_switch(self):
         comparator = LLMComparator(model="test-model", attribute_name="Agency")
