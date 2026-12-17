@@ -535,7 +535,10 @@ Lambda's invocation, but one already started runs to its end, and a throttled or
 failed turn is retried by the agent's own retry ladder, not by a second ladder
 per turn: a Lambda throttle, service error or resource conflict, an unhandled
 function error (a crash or timeout of the hook) and a dropped connection are
-retried, and a handled function error or a refused reply is not. Each turn is metered with `requests` and any unit the hook reports, as
+retried by that ladder. An unhandled function error (any exception your hook
+does not catch, which Lambda reports as `Unhandled`) is re-invoked once at once
+and then fails the turn without further retries, so a hook that always fails is
+not retried for the length of the workflow; a refused reply is not retried. Each turn is metered with `requests` and any unit the hook reports, as
 a version 1 call is.
 
 The hook returns one reply per turn; streaming is not part of the protocol. The
@@ -942,7 +945,12 @@ The Lambda Hook includes built-in retry logic:
 
 One request makes at most `max_retries + 1` invocations of your hook, whatever mix of
 these failures it meets, where `max_retries` is the IDP Bedrock client's retry count
-(7 unless the caller sets another, so at most 8 invocations). Each retry re-runs whatever the hook charges for, so the
+(7 unless the caller sets another, so at most 8 invocations). An agent turn
+([Converse requests with tools](#converse-requests-with-tools)) is retried
+differently: by the agent's own retry ladder, one invocation per attempt within
+its backoff allowance, so the number of invocations per turn depends on that
+allowance rather than on `max_retries`; agentic policy discovery also keeps
+Strands' own throttle retries. Each retry re-runs whatever the hook charges for, so the
 bound is worth knowing when you price a hook. A function error followed by a
 throttle or a timeout used to be retried at more than one level at once: measured,
 one request could make 40 invocations at the default retry count.

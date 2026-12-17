@@ -1834,8 +1834,12 @@ refuses to begin a turn inside `DEADLINE_RESERVE_SECONDS` with
 stream can, and runs to its end. The hook ladder is given no retries:
 `invoke_agent_with_retry` is the only retrier of a turn, as it is on Bedrock. So
 that it retries what the hook ladder would have, the provider re-raises a Lambda
-error the ladder treats as transient (`RETRYABLE_INVOKE_ERRORS`) and an
-`Unhandled` function error as Strands' `ModelThrottledException`.
+error the ladder treats as transient (`RETRYABLE_INVOKE_ERRORS`) as Strands'
+`ModelThrottledException`. An `Unhandled` function error is not: Lambda reports
+every uncaught hook exception that way, a bug as well as a crash, and handing it
+to the agent ladder would make it transient to Step Functions. It is re-invoked
+once (`UNHANDLED_RETRIES`) and then raised as the non-transient `RuntimeError` a
+version 1 call raises.
 `toolResult` blocks keep their `status`. Metering adds the hook ladder's
 `requests` and any other unit the hook reports to Strands' token counts. No `maxTokens` is sent unless the caller
 passes one, and no guardrail, reasoning field or cache point is added. Usage is

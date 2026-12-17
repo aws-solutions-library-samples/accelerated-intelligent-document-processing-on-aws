@@ -264,11 +264,11 @@ def _unhandled(message: str) -> dict:
 class _FlakyHook(_Hook):
     """Fails the turn numbered ``fail_on`` (1-based) twice, then answers."""
 
-    def __init__(self, failure: Any, fail_on: int) -> None:
+    def __init__(self, failure: Any, fail_on: int, failures: int = 2) -> None:
         super().__init__()
         self.failure = failure
         self.fail_on = fail_on
-        self.failures_left = 2
+        self.failures_left = failures
         self.attempts = 0
 
     def invoke(self, FunctionName: str, Payload: bytes, **kw: Any) -> dict:
@@ -289,9 +289,6 @@ class _FlakyHook(_Hook):
         pytest.param(_client_error("ServiceException"), id="service"),
         pytest.param(_client_error("EC2ThrottledException"), id="ec2-throttle"),
         pytest.param(_client_error("ResourceConflictException"), id="conflict"),
-        pytest.param(
-            lambda: _unhandled("Task timed out after 30.00 seconds"), id="unhandled"
-        ),
     ],
 )
 def test_a_transient_hook_failure_is_retried_by_the_agent_ladder(
@@ -359,3 +356,67 @@ def _client_factory(hook: Any):
         return MagicMock(name=service_name)
 
     return fake_client
+
+
+@pytest.mark.parametrize("fail_on", [1, 2], ids=["first-turn", "later-turn"])
+def test_one_unhandled_function_error_is_re_invoked_once(fail_on, runtime):
+    """A hook crash that does not recur costs one more invocation, not a run."""
+    from idp_common.extraction.agentic_idp import structured_output_async
+
+    flaky = _FlakyHook(
+        lambda: _unhandled("Task timed out after 30.00 seconds"), fail_on, failures=1
+    )
+    boto3.session.Session.client = _client_factory(flaky)  # restored by fixture
+    result, _ = asyncio.run(
+        structured_output_async(
+            model_id="LambdaHook",
+            data_format=Invoice,
+            prompt="Extract. Invoice INV-7.",
+            config=_config(),
+            strands_throttle_retries=False,
+        )
+    )
+    assert result.invoice_number == "INV-7"
+    assert flaky.attempts == len(flaky.payloads) + 1
+
+
+@pytest.mark.parametrize("fail_on", [1, 2], ids=["first-turn", "later-turn"])
+def test_a_hook_that_keeps_crashing_fails_without_becoming_transient(fail_on, runtime):
+    """Lambda reports a hook bug and a hook crash alike as Unhandled; one that
+    recurs fails the run after two invocations of that turn, as a non-transient
+    error, so Step Functions does not retry a broken hook for hours."""
+    from idp_common.extraction.agentic_idp import structured_output_async
+    from idp_common.utils.transient_errors import is_transient_error
+
+    flaky = _FlakyHook(lambda: _unhandled("KeyError: 'messages'"), fail_on, failures=99)
+    boto3.session.Session.client = _client_factory(flaky)  # restored by fixture
+    with pytest.raises(Exception) as raised:
+        asyncio.run(
+            structured_output_async(
+                model_id="LambdaHook",
+                data_format=Invoice,
+                prompt="x",
+                config=_config(),
+                strands_throttle_retries=False,
+            )
+        )
+    assert not is_transient_error(raised.value)
+    assert flaky.attempts == len(flaky.payloads) + 2
+
+
+def test_failure_metering_keeps_hook_requests_without_usage():
+    """A hook that reports no usage still made requests, and a failed run meters them."""
+    from types import SimpleNamespace
+
+    from idp_common.extraction.agentic_idp import _agent_run_metering
+
+    key = "Extraction/lambda_hook/GENAIIDP-agentic-hook"
+    agent = SimpleNamespace(
+        event_loop_metrics=SimpleNamespace(accumulated_usage={}),
+        model=SimpleNamespace(
+            lambda_arn=HOOK,
+            client=SimpleNamespace(metering={key: {"requests": 2}}),
+        ),
+    )
+    metering = _agent_run_metering(agent, "Extraction", "LambdaHook")
+    assert metering[key].get("requests") == 2

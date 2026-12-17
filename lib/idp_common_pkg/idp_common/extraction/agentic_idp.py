@@ -1364,7 +1364,9 @@ def _agent_run_metering(
     token_usage = _initialize_token_usage()
     for key in token_usage:
         token_usage[key] += usage.get(key, 0) or 0
-    if not any(token_usage.values()):
+    hook_units = _with_hook_units(agent, context, model_id, BedrockUsage(**token_usage))
+    # A hook that reports no usage still made requests, and they are metered.
+    if not any(token_usage.values()) and not any(hook_units.values()):
         return {}
     return {
         _agent_metering_key(agent, context, model_id): _with_hook_units(

@@ -102,7 +102,32 @@ class LambdaHookConverseClient:
         #: call is (``{context}/lambda_hook/{function}``).
         self.metering: Dict[str, Dict[str, Any]] = {}
 
+    #: Immediate re-invocations of a turn that ended on an ``Unhandled`` function
+    #: error. Lambda reports every uncaught exception in a hook as ``Unhandled``,
+    #: a crash that may not recur and a bug that always will alike, so the error
+    #: is not handed to the agent's ladder (which would make it transient to Step
+    #: Functions, retrying a broken hook for hours); it is retried here, once,
+    #: and then raised as the non-transient error a version 1 hook call raises.
+    UNHANDLED_RETRIES = 1
+
     def converse(self, **request: Any) -> Dict[str, Any]:
+        for attempt in range(self.UNHANDLED_RETRIES + 1):
+            try:
+                return self._converse_once(**request)
+            except RuntimeError as e:
+                if (
+                    getattr(e, "function_error", None) != "Unhandled"
+                    or attempt == self.UNHANDLED_RETRIES
+                ):
+                    raise
+                logger.warning(
+                    "LambdaHook turn ended on an unhandled function error; "
+                    "re-invoking once: %s",
+                    e,
+                )
+        raise RuntimeError("unreachable")  # pragma: no cover
+
+    def _converse_once(self, **request: Any) -> Dict[str, Any]:
         # The pre-call half of the agent deadline guard (#2544), which wraps only
         # Bedrock's converse_stream: a turn is not begun inside the reserve kept
         # for returning an error. Unlike a stream, a hook's reply cannot be cut
@@ -135,13 +160,7 @@ class LambdaHookConverseClient:
             if code in RETRYABLE_INVOKE_ERRORS:
                 raise _retryable(e) from e
             raise
-        except RuntimeError as e:
-            # An unhandled function error is retried on every hook call, as a
-            # crash or timeout of the hook that may not recur; a handled one is
-            # the hook's own answer and is not.
-            if getattr(e, "function_error", None) == "Unhandled":
-                raise _retryable(e) from e
-            raise
+
         for key, units in metering.items():
             total = self.metering.setdefault(key, {})
             for unit, value in units.items():
