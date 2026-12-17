@@ -678,10 +678,10 @@ content does, and that is what moves the Lambda functions onto a new image. A
 CloudFormation's one-hour custom-resource limit for it.
 
 ⚠️ **Those images are built in CodeBuild during stack deployment, not on your
-machine.** Publishing runs no `docker` command and needs no local Docker daemon, no
-ECR login and no local disk headroom for images. So a Docker or ECR problem seen
-during a deployment is a problem in the CodeBuild build, and its log is where the
-error is — not your local environment.
+machine.** Publishing checks that a local Docker daemon, buildx and a
+docker-container builder are present, and stops if they are not, but it needs no ECR
+login. So a Docker or ECR problem seen during a deployment is a problem in the
+CodeBuild build, and its log is where the error is — not your local environment.
 
 | Issue | Resolution |
 |-------|------------|
@@ -689,4 +689,4 @@ error is — not your local environment.
 | **Docker build or push fails during deployment** | Read the CodeBuild log for the failing build: the unified pattern's project is named `<StackName>-docker-build`, and the multi-doc-discovery stack's is the `DockerBuildProject` resource of that nested stack (list CodeBuild projects and match the stack name). Check Dockerfile syntax and that all referenced files exist |
 | **Image push timeout, or ECR access denied in the build** | The build uses the CodeBuild service role, not your credentials. In VPC-secured mode confirm the ECR API, ECR Docker and S3 endpoints exist and that the build subnets have outbound access for base images — see [VPC Secured Mode](./vpc-secured-mode.md) |
 | **Stack update fails on `DockerBuildRun`, then wedges in `UPDATE_ROLLBACK_FAILED`** | The image build did not finish in time, usually because CodeBuild was slow to start builds, and the rollback's build failed the same way. From the release that fixed [#1824](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1824), a rollback reuses the previous version's images while they are still in ECR instead of rebuilding them, and the multi-doc-discovery build gets the same hour as the unified pattern's. That protects a rollback *to* a release carrying the fix; the rollback runs the previous release's handler. The Test Set Generator extension's stack (`idp-data-generator`, from 0.1.6) also waits the full hour for its AgentCore image build, but still rebuilds on rollback, because its runtime pulls the `latest` image on every update. **Recover:** `aws cloudformation continue-update-rollback --stack-name <StackName>`. If it fails again on the same resource, skip it: `--resources-to-skip <PatternNestedStackName>.DockerBuildRun <MultiDocNestedStackName>.DockerBuildRun`, naming each nested stack by its **logical** id in the parent (`PATTERNSTACK`, `MULTIDOCDISCOVERYSTACK`) and listing only the resources that failed. Skipping leaves the previous version's functions pointing at the images built when it was deployed, so it is safe while those images are still in the stack's ECR repository; check with `aws ecr describe-images` if the update's own build may have completed, since each repository keeps only its most recent images. For the Test Set Generator extension's own stack, do not skip its `DockerBuildRun`: the rollback's rebuild is what puts the previous image back under `latest`, so run `continue-update-rollback` on that stack again once CodeBuild builds start normally. Then retry the update |
-| **Docker daemon not running** | Only affects local Lambda testing (`sam local invoke`), not publishing. Start Docker Desktop or the Docker service before invoking a function locally |
+| **Docker daemon not running** | `idp-cli publish` stops with "Docker is installed but its daemon is not reachable", and local Lambda testing (`sam local invoke`) fails too. Start Docker Desktop or the Docker service. `make check-build-tools` reports the whole publish toolchain with the install command for your host |

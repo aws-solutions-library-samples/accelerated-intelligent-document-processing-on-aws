@@ -185,31 +185,6 @@ def _intrinsic(value: Any, *names: str) -> Any:
     return None
 
 
-def referenced_logical_id(value: Any) -> str | None:
-    """The logical id a ``ServiceToken`` names: ``GetAtt X.Arn``, ``Ref X``, ``Sub``."""
-    get_att = _intrinsic(value, "GetAtt")
-    if isinstance(get_att, str):
-        return get_att.split(".", 1)[0]
-    if isinstance(get_att, list) and get_att and isinstance(get_att[0], str):
-        return get_att[0]
-    ref = _intrinsic(value, "Ref")
-    if isinstance(ref, str):
-        return ref
-    sub = _intrinsic(value, "Sub")
-    if isinstance(sub, list) and sub:
-        sub = sub[0]
-    if isinstance(sub, str):
-        match = re.fullmatch(r"\$\{([A-Za-z0-9]+)(?:\.Arn)?\}", sub.strip())
-        if match:
-            return match.group(1)
-    return None
-
-
-# --------------------------------------------------------------------------- #
-# The template universe
-# --------------------------------------------------------------------------- #
-
-
 def _tracked(pathspec: str, root: Path) -> list[str]:
     """Files git tracks, or would track (untracked and not ignored), matching it."""
     result = subprocess.run(
@@ -517,11 +492,16 @@ def build_inventory(
     missing = sorted(
         f"{f.member} -> {f.source}"
         for f in functions
-        if f.image_form == "digest" and f.source and not (root / f.source).is_dir()
+        if f.image_form == "digest"
+        and f.source
+        and (
+            not (root / f.source).is_dir()
+            or not (root / f.source).resolve().is_relative_to(root.resolve())
+        )
     )
     if missing:
         raise InventoryError(
-            f"Metadata.IdpImage.source names a directory that does not exist: {missing}"
+            f"Metadata.IdpImage.source names a directory that does not exist inside the checkout: {missing}"
         )
     root_closure = (
         root_stack_templates(root) if (root / ROOT_TEMPLATE).is_file() else []
@@ -583,7 +563,11 @@ def buildspec_loop_images(buildspec: str, root: Path = REPO_ROOT) -> list[str]:
     exported ``FUNCTION_<name>`` path, so that derivation is reproduced here. A loop
     variable with no export is refused: it would build nothing.
     """
-    text = (root / buildspec).read_text(encoding="utf-8")
+    text = "\n".join(
+        line
+        for line in (root / buildspec).read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
     exports = dict(re.findall(r'export\s+(FUNCTION_[A-Za-z0-9_]+)="([^"]+)"', text))
     looped: list[str] = []
     for body in re.findall(r"for\s+func_var\s+in\s+(.+?);\s*do", text, re.DOTALL):

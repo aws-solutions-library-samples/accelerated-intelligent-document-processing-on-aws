@@ -65,7 +65,9 @@ failure in this repo turns out to be.
    env -i HOME=$HOME PATH=/usr/local/bin:/usr/bin:/bin AWS_PROFILE=default \
      bash -l scratch/run-publish.sh > scratch/publish.log 2>&1
    ```
-   Nothing else needs to be on `PATH` beyond `aws`, `sam` and `uv`. The publisher
+   Nothing else needs to be on `PATH` beyond `aws`, `sam`, `uv`, `docker` (with
+   buildx and a reachable daemon), `node` and `npm`; `make check-build-tools`
+   reports them. The publisher
    runs the ruff and cfn-lint versions the `Makefile` pins (`RUFF_VERSION`,
    `CFN_LINT_VERSION`): the copy on `PATH` when its version matches, otherwise
    through `uv tool run`, which needs network access the first time. A newer ruff

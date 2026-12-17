@@ -204,10 +204,12 @@ conversation.  You can also read them directly if you prefer a traditional guide
 - Python 3.12+ with `boto3` (`python --version`)
 - Node.js 26+ (`node --version`) — required by `idp-cli publish`
 - SAM CLI (`sam --version`)
+- Docker with a running daemon and the buildx plugin (`docker info`, `docker buildx version`) — required by `idp-cli publish`, which also creates a docker-container builder named `idp-publish` and requires BuildKit 0.13 or later in it
 
-> **Docker is NOT required on your workstation.** `idp-cli publish` uploads source
-> templates and assets to S3; AWS CodeBuild builds the Lambda container images in the
-> cloud during the subsequent stack deployment. You do not need a local Docker daemon.
+> `make check-build-tools` reports every tool `idp-cli publish` needs, with the
+> install command for the host. Deploying an already-published template needs no
+> Docker or Node; AWS CodeBuild builds the Lambda container images during stack
+> deployment.
 
 #### Install the IDP CLI
 ```bash

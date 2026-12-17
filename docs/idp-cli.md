@@ -611,7 +611,7 @@ idp-cli publish [OPTIONS]
 - `--terraform`: After the CloudFormation publish, translate the published main template into a Terraform module (nested templates are fetched by their `TemplateURL`) and upload it to the same bucket and prefix: `<prefix>/<version>/terraform/idp-terraform-<version>.zip`, its `.zip.sha256`, an entry in the [versions index](./terraform.md#the-versions-index) `<prefix>/terraform/idp-terraform-versions.json`, and the pointer `<prefix>/terraform/idp-terraform-latest.json` (`{"version", "moduleUrl", "sha256"}`). The zip is deterministic, so republishing unchanged files gives the same checksum. Prints the module's HTTPS URL. With `--headless` and/or `--govcloud` as well, each variant template is also translated and published as its own module, named `idp-terraform-<variant>-<version>.zip` (plus `.sha256`) with its own index `idp-terraform-<variant>-versions.json` and pointer `<prefix>/terraform/idp-terraform-<variant>-latest.json`; if a variant's translation fails, the publish fails and names the variant. Needs the source checkout's `terraform/translator`. See [Terraform deployments](#terraform-deployments).
 
 **Prerequisites** (same as `--from-code` deployments):
-- AWS SAM CLI, Docker (for container-image Lambdas), Node.js ≥ 26, npm ≥ 10, Python 3.12.
+- AWS SAM CLI, Python 3.12, Node.js ≥ 26 with npm ≥ 10, and Docker with a running daemon and the buildx plugin. The publish checks for a docker-container builder named `idp-publish` running BuildKit 0.13 or later and creates it if it is missing; `make check-build-tools` reports the whole toolchain with the install command for your host.
 
 **Examples:**
 

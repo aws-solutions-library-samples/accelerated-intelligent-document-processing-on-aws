@@ -380,6 +380,14 @@ GATES_DELIBERATELY_OUT_OF_CI = {
         "which it is, and which nobody working in the tree can change. What would "
         "make it gateable is the SETTING changing, not any work in this repo."
     ),
+    "check-build-tools": (
+        "Reports the publishing toolchain installed on the machine it runs on "
+        "(Docker, buildx, the idp-publish builder, Node, uv); it reads nothing in the "
+        "tree, so its answer describes the runner rather than the change. The check "
+        "that matters runs wherever a publish does: check_prerequisites in "
+        "lib/idp_sdk/idp_sdk/_core/publish.py makes the same checks before any build "
+        "starts, and fails that job if the runner lacks them."
+    ),
     "srt-fix": (
         "SRT's INTERACTIVE fix mode: it prompts, and edits files. Neither is "
         "possible in CI."
