@@ -15551,14 +15551,18 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ResolveOIDCClientSecretFunctionLogGroup}"
                 - !GetAtt ResolveOIDCClientSecretFunctionLogGroup.Arn
       InlineCode: |
+        import json
         import logging
         import os
+        import urllib.request
 
-        import cfnresponse
         import boto3
 
         logger = logging.getLogger()
         logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+        SUCCESS = 'SUCCESS'
+        FAILED = 'FAILED'
 
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
@@ -15569,20 +15573,47 @@ Resources:
             logical = event.get('LogicalResourceId', '')
             return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
 
+        def send_response(event, context, status, data, physical_resource_id, reason=None):
+            # PUT the result to ResponseURL, as CloudFormation's own response module
+            # does, without writing the body or the URL to the log. NoEcho masks Data
+            # wherever CloudFormation shows the resource.
+            body = json.dumps({
+                'Status': status,
+                'Reason': reason or f'See the details in CloudWatch Log Stream: {context.log_stream_name}',
+                'PhysicalResourceId': physical_resource_id,
+                'StackId': event['StackId'],
+                'RequestId': event['RequestId'],
+                'LogicalResourceId': event['LogicalResourceId'],
+                'NoEcho': True,
+                'Data': data,
+            }).encode('utf-8')
+            url = event['ResponseURL']
+            if not url.lower().startswith('https://'):
+                logger.error('Not sending the response: ResponseURL is not an https URL')
+                return
+            request = urllib.request.Request(
+                url, data=body, method='PUT',
+                headers={'Content-Type': '', 'Content-Length': str(len(body))})
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
+                    logger.info('Sent %s, status code %s', status, response.status)
+            except Exception as e:
+                logger.error('Sending the response failed: %s', e)
+
         def handler(event, context):
             if event['RequestType'] == 'Delete':
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
+                send_response(event, context, SUCCESS, {}, physical_id(event))
                 return
             try:
                 secret_arn = event['ResourceProperties']['SecretArn']
                 client = boto3.client('secretsmanager')
                 response = client.get_secret_value(SecretId=secret_arn)
-                # Return secret value as a custom resource attribute (NoEcho by design)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {
+                # Returned as a custom resource attribute, masked by NoEcho.
+                send_response(event, context, SUCCESS, {
                     'SecretValue': response['SecretString']
-                }, physicalResourceId=physical_id(event))
+                }, physical_id(event))
             except Exception as e:
-                cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e), physicalResourceId=physical_id(event))
+                send_response(event, context, FAILED, {}, physical_id(event), reason=str(e))
 
   ResolveOIDCClientSecretFunctionLogGroup:
     Type: AWS::Logs::LogGroup
