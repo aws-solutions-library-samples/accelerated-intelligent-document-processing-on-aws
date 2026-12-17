@@ -1100,6 +1100,17 @@ Parameters:
       private subnet IDs in different AZs within VpcId. Lambdas are
       attached to these subnets. Leave empty for non-VPC deployments.
 
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional, DeployInVPC=true only) Comma-separated subnet IDs with a NAT or
+      proxy route, for the few functions and deploy-time builds that must reach a
+      public endpoint (Cognito user pool APIs, Hugging Face test-set downloads, the
+      container and Web UI builds). When set, only those are attached here and
+      every other function stays on PrivateSubnetIds; when empty, placement is
+      unchanged. See docs/deployment-private-network.md.
+
   LambdaSecurityGroupId:
     Type: String
     Default: ""
@@ -1510,6 +1521,12 @@ Conditions:
   # conditions are needed — the REST API resources deploy unconditionally.
   # Headless/VPC/Bastion feature conditions
   DeployInVPC: !Equals [!Ref DeployInVPC, 'true']
+  # The resources scripts/vpc_egress.py resolves from the needs_egress entries of
+  # scripts/vpc_endpoint_inventory.yaml go on EgressSubnetIds when this holds.
+  # False whenever EgressSubnetIds is empty, so placement is then unchanged.
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
   DeployApiGateway: !Equals [!Ref EnableJobsApi, 'true']
   ShouldDeployBastionHost: !Equals [!Ref DeployBastionHost, 'true']
   # CI/automation sentinel: this exact AdminEmail suppresses the Cognito invite
@@ -1846,6 +1863,7 @@ Metadata:
           - VpcId
           - PrivateSubnetIds
           - LambdaSubnetIds
+          - EgressSubnetIds
           - LambdaSecurityGroupId
           - ApiGatewayVpcEndpointId
       - Label:
@@ -2024,6 +2042,8 @@ Metadata:
         default: "REST API Visibility (GLOBAL or PRIVATE)"
       LambdaSubnetIds:
         default: "Lambda Subnet IDs (required when ApiGatewayVisibility=PRIVATE)"
+      EgressSubnetIds:
+        default: "Egress Subnet IDs (optional; for the functions that must reach a public endpoint)"
       S3VpcEndpointIdOverride:
         default: "S3 Interface VPC Endpoint ID (BYO endpoint, optional)"
       S3VpcEndpointDnsNameOverride:
@@ -3852,6 +3872,10 @@ Resources:
         # VPC config for CodeBuild (Docker image builds)
         VpcId: !If [DeployInVPC, !Ref VpcId, ""]
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        EgressSubnetIds: !If
+          - UseEgressSubnets
+          - !Join [",", !Ref EgressSubnetIds]
+          - !Ref AWS::NoValue
 
         # MLflow Integration
         EnableMLflow: !Ref EnableMLflow
@@ -5154,7 +5178,10 @@ Resources:
           - DeployInVPC
           - SecurityGroupIds:
               - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref FccDatasetDeployerLogGroup
@@ -5253,7 +5280,10 @@ Resources:
           - DeployInVPC
           - SecurityGroupIds:
               - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref OcrBenchmarkDeployerLogGroup
@@ -5343,7 +5373,10 @@ Resources:
           - DeployInVPC
           - SecurityGroupIds:
               - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref RvlCdipNmpDeployerLogGroup
@@ -5517,7 +5550,10 @@ Resources:
           - DeployInVPC
           - SecurityGroupIds:
               - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref ExtractBenchProDeployerLogGroup
@@ -10369,7 +10405,10 @@ Resources:
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !If
@@ -11890,7 +11929,10 @@ Resources:
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !If
@@ -13401,7 +13443,10 @@ Resources:
       MemorySize: 1024 # Increase memory for agents with MCP clients and streaming
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !If
@@ -14693,7 +14738,10 @@ Resources:
       MemorySize: 1024
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !If
@@ -17079,6 +17127,10 @@ Resources:
         BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
         VpcId: !If [DeployInVPC, !Ref VpcId, ""]
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        EgressSubnetIds: !If
+          - UseEgressSubnets
+          - !Join [",", !Ref EgressSubnetIds]
+          - !Ref AWS::NoValue
         LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
   # Where the workflows stack's engine build keeps its jars, one per source hash.
@@ -17762,7 +17814,10 @@ Resources:
         !If
           - DeployInVPC
           - VpcId: !Ref VpcId
-            Subnets: !Ref PrivateSubnetIds
+            Subnets: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
             SecurityGroupIds:
               - !Ref LambdaSecurityGroupId
           - !Ref AWS::NoValue

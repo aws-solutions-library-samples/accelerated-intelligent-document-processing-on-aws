@@ -415,14 +415,28 @@ def test_needs_egress_entries_name_every_direct_caller(scan, entries) -> None:
     )
 
 
+def _codebuild_projects() -> set[str]:
+    """``<template>#<LogicalId>`` for every CodeBuild project, which builds in the VPC."""
+    found = set()
+    for template in _templates():
+        doc = yaml.load(  # noqa: S506 - SafeLoader subclass
+            (_REPO / template).read_text(encoding="utf-8"), Loader=_CfnLoader
+        )
+        resources = doc.get("Resources") if isinstance(doc, dict) else None
+        for logical_id, res in (resources or {}).items():
+            if isinstance(res, dict) and res.get("Type") == "AWS::CodeBuild::Project":
+                found.add(f"{template}#{logical_id}")
+    return found
+
+
 def test_used_by_paths_exist(entries) -> None:
-    """A path, or ``<template>#<LogicalId>`` for a function written inline."""
-    inline = set(_inline_functions())
+    """A path, or ``<template>#<LogicalId>`` for an inline function or a CodeBuild project."""
+    refs = set(_inline_functions()) | _codebuild_projects()
     missing = sorted(
         f"{e.name}: {p}"
         for e in entries
         for p in e.used_by
-        if not ((_REPO / p).exists() if "#" not in p else p in inline)
+        if not ((_REPO / p).exists() if "#" not in p else p in refs)
     )
     assert not missing, "used_by names paths that do not exist:\n  " + "\n  ".join(
         missing

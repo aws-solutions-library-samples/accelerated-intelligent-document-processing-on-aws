@@ -33,6 +33,7 @@ Usage::
     python3 scripts/vpc_endpoint_inventory.py --write-docs
     python3 scripts/vpc_endpoint_inventory.py --check-docs
     python3 scripts/vpc_endpoint_inventory.py --needs-egress
+    python3 scripts/vpc_endpoint_inventory.py --egress-attachments
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import vpc_egress
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -397,8 +399,54 @@ def render_docs_block(entries: list[Entry]) -> str:
                 f"| `{e.name}` | {_cell(e.purpose)} | {_used_by_cell(e)} "
                 f"| {_cell(e.needs_egress or '')} |"
             )
+    if egress:
+        lines += _egress_attachment_lines(entries)
     lines += ["", END_MARKER]
     return "\n".join(lines)
+
+
+def _egress_attachment_lines(entries: list[Entry]) -> list[str]:
+    """The resources the ``EgressSubnetIds`` stack parameter attaches, per service."""
+    found = vpc_egress.attachments(entries)
+    lines = [
+        "",
+        "With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these "
+        "functions and CodeBuild projects are attached to the egress subnets and every "
+        "other one stays on `PrivateSubnetIds`. The list is resolved from the table "
+        "above by `scripts/vpc_egress.py`. A resource marked *outside the VPC* is not "
+        "placed in the VPC by `DeployInVPC` today, so it reaches the service directly; "
+        "it moves to the egress subnets once it is placed in the VPC.",
+        "",
+        "| Resource | Template | Needs | Placement with `EgressSubnetIds` set |",
+        "|---|---|---|---|",
+    ]
+    for a in found:
+        placement = (
+            "egress subnets"
+            if "VpcConfig" in a.resource.properties
+            else "outside the VPC"
+        )
+        lines.append(
+            f"| `{a.resource.logical_id}` | `{a.resource.template}` "
+            f"| {', '.join(f'`{s}`' for s in a.services)} | {placement} |"
+        )
+    unattached = vpc_egress.unattached_items(entries)
+    named = {n for a in found for n in a.services}
+    library_only = [e for e in entries if e.needs_egress and e.name not in named]
+    if library_only:
+        lines += [
+            "",
+            "These entries name only shared library code, so `EgressSubnetIds` attaches "
+            "no function for them, and the functions that reach them through that code "
+            "stay on `PrivateSubnetIds`. In a VPC whose main subnets have no egress, "
+            "leave the feature off: "
+            + ", ".join(
+                f"`{e.name}` ({', '.join(f'`{i}`' for i in unattached.get(e.name, ()))})"
+                for e in library_only
+            )
+            + ".",
+        ]
+    return lines
 
 
 def split_generated_region(text: str, page: Path) -> tuple[str, str, str]:
@@ -445,8 +493,15 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--write-docs", action="store_true")
     group.add_argument("--check-docs", action="store_true")
     group.add_argument("--needs-egress", action="store_true")
+    group.add_argument("--egress-attachments", action="store_true")
     args = parser.parse_args(argv)
     entries = load()
+    if args.egress_attachments:
+        problems = vpc_egress.check(entries)
+        for p in problems:
+            print(p, file=sys.stderr)
+        print(json.dumps(vpc_egress.attachments_json(entries), indent=2))
+        return 1 if problems else 0
     if args.write_docs:
         for page in write_docs(entries):
             print(f"updated {page.relative_to(REPO_ROOT)}")

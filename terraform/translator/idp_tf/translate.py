@@ -1209,6 +1209,9 @@ class Translator:
                     f"{plan.logical_id}: parameter {p} is not declared by the "
                     "nested template"
                 )
+            value = _omitted_to_default(
+                value, child.params[p], f"{plan.logical_id}.{p}"
+            )
             expr = self.expr(value)
             ptype = child.params[p].get("Type", "String")
             already_list = isinstance(value, list) or (
@@ -2064,6 +2067,42 @@ def tags_are_create_only(cfn_type: str, tag_attribute: str) -> bool:
         len(p) == 1 and hcl.norm(p[0]) == hcl.norm(tag_attribute)
         for p in create_only.paths(cfn_type)
     )
+
+
+def _omitted_to_default(value: Any, param: dict[str, Any], where: str) -> Any:
+    """A nested-stack parameter value with ``AWS::NoValue`` replaced by the default.
+
+    CloudFormation leaves a nested parameter whose value resolves to
+    ``AWS::NoValue`` unset, so the nested template's ``Default`` applies. A Terraform
+    module argument cannot be left out conditionally, and ``null`` is not the
+    default (it reaches the variable as null, and ``split`` refuses it), so the
+    branch that would omit the parameter passes the default instead.
+    """
+    if value == NO_VALUE:
+        if "Default" not in param:
+            raise TranslationError(
+                f"{where}: AWS::NoValue for a nested parameter with no Default; "
+                "CloudFormation would refuse the stack"
+            )
+        default = param["Default"]
+        return (
+            ",".join(map(str, default)) if isinstance(default, list) else str(default)
+        )
+    if (
+        isinstance(value, dict)
+        and set(value) == {"Fn::If"}
+        and isinstance(value["Fn::If"], list)
+        and len(value["Fn::If"]) == 3
+    ):
+        cond, yes, no = value["Fn::If"]
+        return {
+            "Fn::If": [
+                cond,
+                _omitted_to_default(yes, param, where),
+                _omitted_to_default(no, param, where),
+            ]
+        }
+    return value
 
 
 def _literal_tag_keys(item: Any) -> list[str] | None:
