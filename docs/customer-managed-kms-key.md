@@ -256,12 +256,18 @@ is replaced and no data is re-encrypted.
 - The web UI bucket's default encryption changes to SSE-KMS. The update runs a UI
   build, which overwrites the objects whose names it reuses, such as `index.html`,
   with SSE-KMS copies. The earlier build's hashed assets under `assets/` (for
-  example `assets/index-<hash>.js`) have names the new build does not reuse, so the
-  build removes them once its own assets are copied. The bucket is versioned, so
-  their SSE-S3 bytes remain as noncurrent versions until the bucket's lifecycle
-  rule expires them, 30 days after the update; delete those versions sooner if
-  you need every stored object under the key. Extension bundles under `features/`
-  are left as they are, and an extension's next update rewrites its own.
+  example `assets/index-<hash>.js`) have names the new build does not reuse, so
+  the build copies each one that is not under the deployment's key onto itself
+  with the key. It deletes none of them, because a browser tab opened before the
+  update still loads them. Each SSE-S3 original remains as a noncurrent version
+  until the bucket's lifecycle rule expires it, 30 days after the update; delete
+  those versions sooner if you need every stored version under the key.
+  Extension bundles under `features/` keep S3-managed encryption, which stays
+  readable, until each extension's next update rewrites its own. An object an
+  older build wrote at the root of the bucket that the current build no longer
+  produces also keeps it; list any with
+  `aws s3api list-objects-v2 --bucket <web UI bucket> --query "Contents[].Key"`
+  and compare against the current build's `index.html` and `assets/`.
 - Functions that used Lambda's automatically created
   `/aws/lambda/<function name>` log group now log to a log group the stack creates,
   with the key and the stack's `LogRetentionDays`. Their earlier

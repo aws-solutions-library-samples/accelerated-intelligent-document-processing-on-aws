@@ -8597,8 +8597,11 @@ Resources:
       # (a key-policy statement; for a supplied key, see
       # CustomerManagedKmsKeyCloudFrontGrantCheck) or WebUIProxyRole. Whoever
       # writes it needs kms:GenerateDataKey: UICodeBuildServiceRole and each
-      # feature stack's ui-deployer role. Objects written before the change keep
-      # SSE-S3 until the next UI build overwrites them, and stay readable.
+      # feature stack's ui-deployer role. Objects written before the change are
+      # rewritten under the key by the next UI build: those it overwrites, and
+      # under assets/ those it re-encrypts in place. Extension bundles under
+      # features/ keep SSE-S3 until the extension's next update, and stay
+      # readable.
       # BucketKeyEnabled keeps the KMS request rate of UI traffic low.
       BucketEncryption:
         ServerSideEncryptionConfiguration:
@@ -8624,7 +8627,8 @@ Resources:
       # Every UI build overwrites the bundle, and the bucket is versioned, so
       # without this the overwritten versions were kept forever. Only NONCURRENT
       # versions expire: current objects are the live UI, and the build only
-      # adds and overwrites, so an expiry on current objects would delete assets
+      # adds and overwrites (its re-encryption of earlier assets is a copy onto
+      # the same key), so an expiry on current objects would delete assets
       # the deployed index.html still loads. 30 days, the LogRetentionDays
       # default and this template's other scratch-noncurrent period, leaves a
       # month to restore a previous build by hand; these are build outputs
@@ -8636,6 +8640,9 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 30
+            # A delete marker whose versions have all expired (an uninstalled
+            # extension's bundle) is removed too, rather than kept forever.
+            ExpiredObjectDeleteMarker: true
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
 
@@ -17978,14 +17985,19 @@ Resources:
                   - s3:DeleteObject
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
-              # The post-build sync lists assets/ to find the hashed assets the
-              # new build no longer has; it lists nothing else.
+              # The post-build step lists assets/ and reads each asset's
+              # encryption (HeadObject is s3:GetObject), and copies one not under
+              # the deployment key onto itself, which reads it (s3:GetObject) and
+              # writes it (s3:PutObject, above). Nothing outside assets/.
               - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}"
                 Condition:
                   StringLike:
                     "s3:prefix": "assets/*"
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/assets/*"
               # WebUIBucket is encrypted with the deployment's key (#2626).
               # GenerateDataKey for each upload; Decrypt because the CLI's
               # multipart upload of a large asset needs it. S3 never calls
@@ -18098,14 +18110,22 @@ Resources:
                 - echo Copying Web UI
                 - find build -ls
                 - aws s3 cp --recursive build s3://${WEBAPP_BUCKET}/
-                # Remove hashed assets the new build no longer has. Their names
-                # change with their content, so the copy above never overwrites
-                # them, and on a stack upgraded from a release whose bucket used
-                # SSE-S3 they would otherwise stay SSE-S3. Only assets/ is
-                # touched: features/ holds the extensions' bundles. The bucket
-                # is versioned, so a removed asset stays restorable until its
-                # noncurrent version expires.
-                - aws s3 sync build/assets/ s3://${WEBAPP_BUCKET}/assets/ --delete --size-only
+                # Earlier builds' hashed assets are never overwritten (their names
+                # change with their content) and stay in the bucket, because a tab
+                # opened before this build still loads them lazily. On a stack
+                # upgraded from a release whose bucket used SSE-S3 they would stay
+                # SSE-S3, so each one not under the deployment's key is copied onto
+                # itself with it. Nothing is deleted, and features/ (the
+                # extensions' bundles) is not touched. A failure is reported and
+                # does not fail the build: the object stays readable as it was.
+                - |
+                  aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix assets/ --query 'Contents[].Key' --output text | tr '\t' '\n' | while read -r asset; do
+                    if [ -z "$asset" ] || [ "$asset" = "None" ]; then continue; fi
+                    set -- $(aws s3api head-object --bucket "$WEBAPP_BUCKET" --key "$asset" --query '[ServerSideEncryption,SSEKMSKeyId]' --output text)
+                    if [ "$1" = "aws:kms" ] && [ "$2" = "$WEBAPP_KMS_KEY_ARN" ]; then continue; fi
+                    echo "Re-encrypting $asset with the deployment key"
+                    aws s3api copy-object --bucket "$WEBAPP_BUCKET" --key "$asset" --copy-source "$WEBAPP_BUCKET/$asset" --metadata-directive COPY --server-side-encryption aws:kms --ssekms-key-id "$WEBAPP_KMS_KEY_ARN" --bucket-key-enabled > /dev/null || echo "WARNING: could not re-encrypt $asset"
+                  done
                 - |
                   if [ "$WEB_UI_HOSTING" = "CloudFront" ]; then
                     echo "Invalidating CloudFront Distribution"
@@ -18145,6 +18165,9 @@ Resources:
               - UseCloudFrontHosting
               - !Ref CloudFrontDistribution
               - ""
+          # The key earlier builds' assets are re-encrypted with (post_build).
+          - Name: WEBAPP_KMS_KEY_ARN
+            Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # These VITE variables are used by the web ui in the
             # aws-exports.js Amplify config. The values are embedded in the
             # code at build time.

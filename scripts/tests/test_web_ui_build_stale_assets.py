@@ -1,23 +1,28 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""The UI build removes hashed assets the new build no longer has, and only those.
+"""The UI build re-encrypts earlier builds' assets in place, and deletes nothing.
 
 Vite names every asset after a hash of its content, so a build never overwrites an
 earlier build's assets. On a stack upgraded from a release whose web UI bucket used
-SSE-S3, those old assets stayed SSE-S3 indefinitely although the bucket now
-encrypts with the deployment's key (#2626), which is the one thing a reader of the
-KMS guide's upgrade section is told will not happen. The post-build step therefore
-syncs ``build/assets/`` with ``--delete``.
+SSE-S3 those stayed SSE-S3 although the bucket now encrypts with the deployment's
+key (#2626). They cannot simply be deleted: a browser tab opened before the build
+still loads chunks lazily (pdf.js and its worker, the French catalogues), and
+CloudFront turns a missing object into ``index.html``, so a deleted chunk breaks
+that tab. The post-build step therefore copies each asset not under the key onto
+itself with the key.
 
-Pinned here: the step exists, it is confined to ``assets/`` (``features/`` holds the
-extensions' UI bundles, which a bucket-wide ``--delete`` would remove), the prefix is
-the one Vite writes (read from the Vite config), and the build role's
-``s3:ListBucket`` is limited to that prefix.
+This runs the buildspec's own ``post_build`` commands against a fake ``aws`` that
+keeps the bucket's state in a file, so what is pinned is behaviour: every object
+under ``assets/`` ends under the key and still exists, ``features/`` (the
+extensions' bundles) is untouched, nothing is deleted, and a second run copies
+nothing. The build role's grants are pinned to what that needs.
 """
 
 from __future__ import annotations
 
-import re
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,7 +32,48 @@ from gate_premises import load_template
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
-VITE_CONFIG = REPO / "src" / "ui" / "vite.config.js"
+BUCKET = "webui-bucket"
+KEY = "arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+FAKE_AWS = r"""
+import json, os, sys
+state_path = os.environ["FAKE_S3_STATE"]
+state = json.load(open(state_path))
+args = sys.argv[1:]
+state["calls"].append(args)
+
+def opt(name):
+    return args[args.index(name) + 1]
+
+def save():
+    json.dump(state, open(state_path, "w"))
+
+if args[:2] == ["s3", "cp"] and "--recursive" in args:
+    src, dst = args[3], args[4]
+    prefix = dst.split("/", 3)[3] if dst.count("/") >= 3 else ""
+    for root, _, files in os.walk(src):
+        for f in files:
+            rel = os.path.relpath(os.path.join(root, f), src)
+            state["objects"][prefix + rel] = {"sse": "aws:kms", "kid": os.environ["DEFAULT_KEY"]}
+elif args[:2] == ["s3api", "list-objects-v2"]:
+    keys = [k for k in state["objects"] if k.startswith(opt("--prefix"))]
+    print("\t".join(keys) if keys else "None")
+elif args[:2] == ["s3api", "head-object"]:
+    o = state["objects"][opt("--key")]
+    print(f"{o['sse']}\t{o['kid'] or 'None'}")
+elif args[:2] == ["s3api", "copy-object"]:
+    key = opt("--key")
+    assert opt("--copy-source") == f"{opt('--bucket')}/{key}"
+    assert opt("--metadata-directive") == "COPY"
+    state["objects"][key] = {"sse": opt("--server-side-encryption"), "kid": opt("--ssekms-key-id")}
+    print("{}")
+elif args[:2] == ["cloudfront", "create-invalidation"]:
+    pass
+else:
+    sys.stderr.write(f"fake aws: unhandled {args}\n")
+    sys.exit(2)
+save()
+"""
 
 
 def _resources() -> dict:
@@ -39,46 +85,106 @@ def _post_build() -> list[str]:
     return yaml.safe_load(spec)["phases"]["post_build"]["commands"]
 
 
-def _assets_dir() -> str:
-    text = VITE_CONFIG.read_text(encoding="utf-8")
-    out = re.search(r"outDir:\s*'([^']+)'", text)
-    assert out, "vite.config.js sets no outDir; update this test"
-    custom = re.search(r"assetsDir:\s*'([^']+)'", text)
-    return f"{out.group(1)}/{custom.group(1) if custom else 'assets'}"
+def _run(tmp_path: Path, objects: dict) -> dict:
+    (tmp_path / "build" / "assets").mkdir(parents=True)
+    (tmp_path / "build" / "index.html").write_text("<html></html>")
+    (tmp_path / "build" / "assets" / "index-NEW.js").write_text("new")
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"objects": objects, "calls": []}))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    aws = bindir / "aws"
+    aws.write_text(f"#!{sys.executable}\n{FAKE_AWS}")
+    aws.chmod(0o755)
+    script = tmp_path / "post_build.sh"
+    script.write_text("set -e\n" + "\n".join(_post_build()) + "\n")
+    result = subprocess.run(  # noqa: S603 - fixed argv
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{bindir}:/usr/bin:/bin",
+            "WEBAPP_BUCKET": BUCKET,
+            "WEBAPP_KMS_KEY_ARN": KEY,
+            "DEFAULT_KEY": KEY,
+            "WEB_UI_HOSTING": "CloudFront",
+            "CLOUDFRONT_DISTRIBUTION_ID": "E123",
+            "FAKE_S3_STATE": str(state),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(state.read_text())
 
 
-def test_the_build_writes_where_this_test_looks():
-    assert _assets_dir() == "build/assets"
+UPGRADED = {
+    "index.html": {"sse": "AES256", "kid": None},
+    "assets/index-OLD.js": {"sse": "AES256", "kid": None},
+    "assets/pdf.worker-OLD.mjs": {"sse": "AES256", "kid": None},
+    "assets/fr-CA-OTHERKEY.js": {
+        "sse": "aws:kms",
+        "kid": "arn:aws:kms:us-east-1:111122223333:key/other",
+    },
+    "assets/all.fr-DONE.js": {"sse": "aws:kms", "kid": KEY},
+    "features/sample/ui-bundle.js": {"sse": "AES256", "kid": None},
+}
 
 
-def test_stale_assets_are_removed_under_assets_only():
-    commands = [c for c in _post_build() if isinstance(c, str)]
-    syncs = [c for c in commands if c.startswith("aws s3 sync")]
-    assert syncs, "the UI build no longer removes stale hashed assets"
-    for command in syncs:
-        assert "--delete" in command
-        parts = command.split()
-        source, destination = parts[3], parts[4]
-        assert source.rstrip("/") == _assets_dir()
-        assert destination == "s3://${WEBAPP_BUCKET}/assets/", (
-            f"{command!r}: a --delete outside assets/ would remove the extensions' "
-            f"bundles under features/"
-        )
-    copy = commands.index("aws s3 cp --recursive build s3://${WEBAPP_BUCKET}/")
-    assert all(commands.index(c) > copy for c in syncs), (
-        "remove stale assets after the new build is copied, not before"
+def test_earlier_assets_end_under_the_key_and_still_exist(tmp_path):
+    state = _run(tmp_path, json.loads(json.dumps(UPGRADED)))
+    objects = state["objects"]
+    for key in UPGRADED:
+        assert key in objects, f"{key} was removed; an open tab still loads it"
+    for key, obj in objects.items():
+        if key.startswith("assets/") or key == "index.html":
+            assert obj == {"sse": "aws:kms", "kid": KEY}, key
+    assert (
+        objects["features/sample/ui-bundle.js"]
+        == UPGRADED["features/sample/ui-bundle.js"]
     )
 
 
-def test_the_build_role_lists_only_assets():
+def test_nothing_is_deleted_and_only_what_needs_it_is_copied(tmp_path):
+    state = _run(tmp_path, json.loads(json.dumps(UPGRADED)))
+    flat = [" ".join(c) for c in state["calls"]]
+    assert not [
+        c for c in flat if "delete" in c or " rm " in f" {c} " or " sync " in f" {c} "
+    ]
+    copied = sorted(
+        c[c.index("--key") + 1] for c in state["calls"] if c[1] == "copy-object"
+    )
+    assert copied == [
+        "assets/fr-CA-OTHERKEY.js",
+        "assets/index-OLD.js",
+        "assets/pdf.worker-OLD.mjs",
+    ]
+
+
+def test_a_second_build_copies_nothing(tmp_path):
+    first = _run(tmp_path / "a", json.loads(json.dumps(UPGRADED)))
+    second = _run(tmp_path / "b", first["objects"])
+    assert not [c for c in second["calls"] if c[1] == "copy-object"]
+
+
+def test_an_empty_assets_prefix_is_not_an_error(tmp_path):
+    state = _run(tmp_path, {})
+    assert "assets/index-NEW.js" in state["objects"]
+
+
+def test_the_build_role_can_read_and_list_assets_only():
     role = _resources()["UICodeBuildServiceRole"]["Properties"]
     statements = [
         st
         for policy in role["Policies"]
         for st in policy["PolicyDocument"]["Statement"]
-        if isinstance(st, dict) and st.get("Action") == "s3:ListBucket"
+        if isinstance(st, dict) and "WebUIBucket" in str(st.get("Resource"))
     ]
-    on_ui_bucket = [st for st in statements if "WebUIBucket" in str(st.get("Resource"))]
-    assert on_ui_bucket, "the UI build role cannot list the web UI bucket"
-    for st in on_ui_bucket:
-        assert st["Condition"] == {"StringLike": {"s3:prefix": "assets/*"}}
+    lists = [st for st in statements if st.get("Action") == "s3:ListBucket"]
+    assert lists and all(
+        st["Condition"] == {"StringLike": {"s3:prefix": "assets/*"}} for st in lists
+    )
+    reads = [st for st in statements if st.get("Action") == "s3:GetObject"]
+    assert reads, "the UI build role cannot read the assets it re-encrypts"
+    for st in reads:
+        assert "${WebUIBucket}/assets/*" in str(st["Resource"]), st
