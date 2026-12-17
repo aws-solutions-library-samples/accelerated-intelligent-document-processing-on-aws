@@ -174,7 +174,7 @@ DEFAULT_FORM_BY_PROPERTY = {
     # build compares the two.
     (
         "AWS::CodeBuild::Project",
-        "/Environment/EnvironmentVariables[]/Value",
+        "/Environment/EnvironmentVariables[WEBAPP_KMS_KEY_ARN]/Value",
     ): "arn",
     ("AWS::SQS::Queue", "/KmsMasterKeyId"): "id",
     ("AWS::SNS::Topic", "/KmsMasterKeyId"): "id",
@@ -201,7 +201,13 @@ def _default_forms(template: dict) -> list[tuple[str, str, str, str]]:
                 walk(v, lid, rtype, f"{path}/{k}")
         elif isinstance(node, list):
             for i, v in enumerate(node):
-                walk(v, lid, rtype, f"{path}[{i}]")
+                # A CodeBuild environment variable is decided by its name, so a
+                # second variable naming the key is a new decision, not a match.
+                name = v.get("Name") if isinstance(v, dict) else None
+                if path.endswith("/EnvironmentVariables") and isinstance(name, str):
+                    walk(v, lid, rtype, f"{path}[{name}]")
+                else:
+                    walk(v, lid, rtype, f"{path}[{i}]")
 
     for lid, body in (template.get("Resources") or {}).items():
         walk(body.get("Properties") or {}, lid, body.get("Type", ""), "")
@@ -445,3 +451,35 @@ def test_the_allowed_pattern_is_a_partition_agnostic_key_arn(template, value, ac
     pattern = template["Parameters"][dk.PARAMETER]["AllowedPattern"]
     # CloudFormation anchors AllowedPattern on the whole value.
     assert bool(re.fullmatch(pattern, value)) is accepted
+
+
+def test_a_second_codebuild_variable_naming_the_key_is_not_already_decided():
+    """The entry for the UI build covers WEBAPP_KMS_KEY_ARN only."""
+    arn = {
+        "Fn::If": [
+            "UseSuppliedKmsKey",
+            {"Fn::GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"},
+            {"Fn::GetAtt": "CustomerManagedEncryptionKey.Arn"},
+        ]
+    }
+    template = {
+        "Resources": {
+            "Build": {
+                "Type": "AWS::CodeBuild::Project",
+                "Properties": {
+                    "Environment": {
+                        "EnvironmentVariables": [
+                            {"Name": "WEBAPP_KMS_KEY_ARN", "Value": arn},
+                            {"Name": "OTHER_KEY", "Value": arn},
+                        ]
+                    }
+                },
+            }
+        }
+    }
+    undecided = [
+        f[2]
+        for f in _default_forms(template)
+        if DEFAULT_FORM_BY_PROPERTY.get((f[1], f[2])) != f[3]
+    ]
+    assert undecided == ["/Environment/EnvironmentVariables[OTHER_KEY]/Value"]
