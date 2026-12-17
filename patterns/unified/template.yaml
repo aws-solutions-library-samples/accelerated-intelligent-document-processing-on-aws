@@ -3818,6 +3818,27 @@ Resources:
                     format: textarea
                     description: Task prompt for LLM evaluation - supports placeholders {DOCUMENT_CLASS}, {ATTRIBUTE_NAME}, {ATTRIBUTE_DESCRIPTION}, {EXPECTED_VALUE} and {ACTUAL_VALUE}
                     order: 8
+              semantic_method:
+                type: object
+                order: 2
+                sectionLabel: SEMANTIC method
+                collapsible: false
+                description: "Embedding model the SEMANTIC method compares values with. Applies to every SEMANTIC field that does not name its own model_id in its method config."
+                dependsOn: { field: "evaluation.enabled", value: true }
+                properties:
+                  model_id:
+                    type: string
+                    title: Embeddings model
+                    description: "A Bedrock embeddings model ID. Empty keeps the default (Amazon Titan Text Embeddings V2). Enter 'LambdaHook' to send the embedding requests to a custom Lambda function instead."
+                    default: ""
+                    order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Embeddings Lambda hook ARN
+                    description: "Lambda function ARN for SEMANTIC embeddings (used when the embeddings model is 'LambdaHook'). Function name must start with GENAIIDP-. It receives a protocolVersion 2 'embed' request."
+                    default: ""
+                    order: 1
+                    dependsOn: { field: "model_id", value: "LambdaHook" }
           value_protection:
             order: 9.6
             type: object

@@ -3584,7 +3584,7 @@
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_model_call_guardrail.py",
       "ratchetDetail": "test_every_model_call_is_accounted_for derives every model call by AST and fails on any site that is in neither the enforced verdicts nor this map (unaccounted). test_exemptions_are_live_and_count_pinned also fails when an entry shields a different number of sites than it records, so a dead entry and a new site inside an exempt function both go red.",
-      "reason": "Each member is a call the guardrail does not apply to for a reason specific to that call: an embedding request whose response is a vector, and three references inside a retry wrapper that forwards its caller's arguments unchanged, so the decision is made at a caller this gate also reads. Why JUDGEMENT: whether a call should carry a guardrail depends on what the call produces, which is not a property of its syntax.",
+      "reason": "Each member is a call the guardrail does not apply to for a reason specific to that call: an embedding request whose response is a vector; three references inside a retry wrapper that forwards its caller's arguments unchanged, so the decision is made at a caller this gate also reads; and the LambdaHook Strands provider, a BedrockModel subclass whose turns go to a GENAIIDP- hook with no guardrailConfig rather than to Bedrock, plus its reference to the BedrockConfig type. Why JUDGEMENT: whether a call should carry a guardrail depends on what the call produces, which is not a property of its syntax.",
       "turnsOff": "the requirement that a Bedrock model call attaches GUARDRAIL_ID_AND_VERSION, for the listed sites only"
     },
     "scripts/tests/test_model_call_guardrail.py::GUARDRAIL_ENV_EXEMPT": {
