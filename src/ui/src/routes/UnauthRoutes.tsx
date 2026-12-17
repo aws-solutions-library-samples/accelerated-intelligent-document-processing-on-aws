@@ -11,6 +11,7 @@ import { signInWithRedirect } from 'aws-amplify/auth';
 import Button from '@cloudscape-design/components/button';
 
 import { LOGIN_PATH, LOGOUT_PATH, REDIRECT_URL_PARAM } from './constants';
+import { getRuntimeConfig } from '../runtime-config';
 
 /** The app's own sign-in strings; the form itself is Amplify's, with Amplify's own dictionaries. */
 const messages = defineMessages<{
@@ -49,10 +50,10 @@ const messages = defineMessages<{
   },
 });
 
-// this is set at build time depending on the AllowedSignUpEmailDomain CloudFormation parameter
-const VITE_SHOULD_HIDE_SIGN_UP = import.meta.env.VITE_SHOULD_HIDE_SIGN_UP ?? 'true';
-const VITE_EXTERNAL_IDP_NAME = import.meta.env.VITE_EXTERNAL_IDP_NAME ?? '';
-const VITE_EXTERNAL_IDP_AUTO_LOGIN = import.meta.env.VITE_EXTERNAL_IDP_AUTO_LOGIN ?? 'false';
+// From runtime-config.json; shouldHideSignUp follows the AllowedSignUpEmailDomain parameter.
+const VITE_SHOULD_HIDE_SIGN_UP = String(getRuntimeConfig().shouldHideSignUp);
+const VITE_EXTERNAL_IDP_NAME = getRuntimeConfig().externalIdpName;
+const VITE_EXTERNAL_IDP_AUTO_LOGIN = String(getRuntimeConfig().externalIdpAutoLogin);
 
 // Track whether auto-login redirect has been attempted to prevent loops.
 // Uses sessionStorage (not a module-level variable) so it survives page refreshes

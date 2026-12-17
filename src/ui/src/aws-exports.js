@@ -1,25 +1,25 @@
-/* eslint-disable */
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-// The values in this file are generated in CodeBuild
-// You can also create a .env.local file during development
-// https://create-react-app.dev/docs/adding-custom-environment-variables/
+// Values come from runtime-config.json (see ../runtime-config.ts); in
+// development they fall back to src/ui/.env.
 
-const {
-  VITE_USER_POOL_ID,
-  VITE_USER_POOL_CLIENT_ID,
-  VITE_IDENTITY_POOL_ID,
-  // REST API base URL + Lambda streaming endpoint. The thin REST client
-  // (src/api/) posts queries/mutations to ${VITE_API_BASE_URL}/op/<field>;
-  // chat streams come from VITE_STREAM_URL. (AppSync has been removed.)
-  VITE_API_BASE_URL,
-  VITE_STREAM_URL,
-  VITE_AWS_REGION,
-  VITE_COGNITO_DOMAIN,
-  VITE_EXTERNAL_IDP_NAME,
-  VITE_EXTERNAL_IDP_AUTO_LOGIN,
-  VITE_CLOUDFRONT_DOMAIN,
-} = import.meta.env;
+import { getRuntimeConfig } from './runtime-config';
+
+// Stack values come from ./runtime-config.json, loaded by index.tsx before this
+// module is evaluated (it is reached only through ./main).
+const rc = getRuntimeConfig();
+const VITE_USER_POOL_ID = rc.userPoolId;
+const VITE_USER_POOL_CLIENT_ID = rc.userPoolClientId;
+const VITE_IDENTITY_POOL_ID = rc.identityPoolId;
+// REST API base URL + Lambda streaming endpoint. The thin REST client
+// (src/api/) posts queries/mutations to ${apiBaseUrl}/op/<field>;
+// chat streams come from streamUrl.
+const VITE_API_BASE_URL = rc.apiBaseUrl;
+const VITE_STREAM_URL = rc.streamUrl;
+const VITE_AWS_REGION = rc.region;
+const VITE_COGNITO_DOMAIN = rc.cognitoDomain;
+const VITE_EXTERNAL_IDP_NAME = rc.externalIdpName;
+const VITE_CLOUDFRONT_DOMAIN = rc.cloudFrontDomain;
 
 export const apiBaseUrl = VITE_API_BASE_URL || '';
 export const streamUrl = VITE_STREAM_URL || '';

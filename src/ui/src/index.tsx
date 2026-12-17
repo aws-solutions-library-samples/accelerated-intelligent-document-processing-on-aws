@@ -1,43 +1,28 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React from 'react';
-import { createRoot } from 'react-dom/client';
-import './index.css';
+//
+// Entry point. Loads ./runtime-config.json before anything that reads a
+// stack-specific value is evaluated: those modules are reached only through
+// ./main, which is imported after the config resolves.
+import { loadRuntimeConfig } from './runtime-config';
 
-import App from './App';
-
-// Suppress ResizeObserver loop error - this is a benign browser timing issue
-const originalConsoleError = console.error;
-console.error = (...args: unknown[]): void => {
-  const first = args[0] as { includes?: (s: string) => boolean; message?: { includes?: (s: string) => boolean } } | undefined;
-  if (first?.includes?.('ResizeObserver loop') || first?.message?.includes?.('ResizeObserver loop')) {
-    return;
-  }
-  originalConsoleError(...args);
+const renderLoadError = (err: unknown): void => {
+  const root = document.getElementById('root');
+  if (!root) return;
+  const box = document.createElement('div');
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'font-family: sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem;';
+  const h = document.createElement('h1');
+  h.textContent = 'The web UI could not load its configuration';
+  const p = document.createElement('p');
+  p.textContent =
+    'runtime-config.json is missing or invalid. If the stack was just deployed or updated, reload in a minute; otherwise ask the administrator to check the WebUI deployment.';
+  const d = document.createElement('pre');
+  d.textContent = err instanceof Error ? err.message : String(err);
+  box.append(h, p, d);
+  root.replaceChildren(box);
 };
 
-// Catch ResizeObserver errors at the window level
-window.addEventListener('error', (e: ErrorEvent): boolean => {
-  if (e.message?.includes('ResizeObserver loop')) {
-    e.stopImmediatePropagation();
-    e.preventDefault();
-  }
-  return true;
-});
-
-// Catch unhandled promise rejections
-window.addEventListener('unhandledrejection', (e: PromiseRejectionEvent): boolean => {
-  if (e.reason?.message?.includes('ResizeObserver loop')) {
-    e.stopImmediatePropagation();
-    e.preventDefault();
-  }
-  return true;
-});
-
-const rootElement = document.getElementById('root');
-const root = createRoot(rootElement!);
-root.render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+loadRuntimeConfig()
+  .then(() => import('./main'))
+  .catch(renderLoadError);

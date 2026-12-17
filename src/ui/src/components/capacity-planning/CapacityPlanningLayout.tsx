@@ -41,6 +41,7 @@ import { chooseOpeningProfile, isProfileReadable } from '../../utils/readable-pr
 import { classificationModelOf } from '../../utils/classification-config';
 import { useFormatters } from '../../i18n/format';
 import { countLlmComparisons, escalationModelOf, evaluationModelOf } from './demand-lines';
+import { getRuntimeConfig, UI_CONSTANTS } from '../../runtime-config';
 
 // The split-then-classify strategy meters its halves as Splitting and
 // SectionClassification instead of Classification; all three are the
@@ -395,7 +396,7 @@ const CapacityPlanningLayout = () => {
   const [_configurationError, _setConfigurationError] = useState<string | null>(null);
 
   const [processingConfig, setProcessingConfig] = useState<ProcessingConfig>(() => {
-    const defaultMaxLatency = import.meta.env.VITE_DEFAULT_MAX_LATENCY;
+    const defaultMaxLatency = UI_CONSTANTS.defaultMaxLatency as string;
     if (!defaultMaxLatency) {
       return {
         timeSlots: [{ hour: '9', documentType: '', docsPerHour: '' }],
@@ -490,19 +491,19 @@ const CapacityPlanningLayout = () => {
       if (!tokens || tokens === 0) return 0;
 
       // Get max tokens per request from environment or use defaults
-      const maxTokensConfig = import.meta.env.VITE_MAX_TOKENS_PER_REQUEST;
+      const maxTokensConfig = undefined as string | undefined;
       let maxTokensPerRequest;
 
       if (maxTokensConfig) {
         try {
           const config = JSON.parse(maxTokensConfig);
-          maxTokensPerRequest = config[stepType] || config.default || parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
+          maxTokensPerRequest = config[stepType] || config.default || parseInt(UI_CONSTANTS.defaultMaxTokensPerRequest, 10);
         } catch (e) {
-          maxTokensPerRequest = parseInt(import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST, 10);
+          maxTokensPerRequest = parseInt(UI_CONSTANTS.defaultMaxTokensPerRequest, 10);
         }
       } else {
         // Get default max tokens per request by step type from environment - required for capacity planning
-        const defaultTokensConfig = import.meta.env.VITE_DEFAULT_TOKENS_BY_STEP;
+        const defaultTokensConfig = UI_CONSTANTS.defaultTokensByStep as string;
         if (!defaultTokensConfig) {
           logger.warn('VITE_DEFAULT_TOKENS_BY_STEP environment variable is not configured');
           return 1; // Return minimal value when config missing
@@ -518,7 +519,7 @@ const CapacityPlanningLayout = () => {
 
         maxTokensPerRequest = defaults[stepType];
         if (!maxTokensPerRequest) {
-          const defaultMaxTokens = import.meta.env.VITE_DEFAULT_MAX_TOKENS_PER_REQUEST;
+          const defaultMaxTokens = UI_CONSTANTS.defaultMaxTokensPerRequest as string;
           if (!defaultMaxTokens) {
             logger.warn(`No token configuration found for step type: ${stepType}`);
             return 1;
@@ -588,7 +589,7 @@ const CapacityPlanningLayout = () => {
           // Extract page count from Blueprint-mode metering (either service)
           data.avgPages = Math.max(data.avgPages, pages);
           logger.debug(`📄 Extracted page count from Blueprint-mode ${key}: ${pages} pages`);
-          const tokensPerPageConfig = import.meta.env.VITE_BDA_TOKENS_PER_PAGE;
+          const tokensPerPageConfig = UI_CONSTANTS.bdaTokensPerPage as string;
           if (!tokensPerPageConfig) {
             logger.warn('VITE_BDA_TOKENS_PER_PAGE environment variable is not configured for BDA-mode documents');
             return; // Skip this entry in forEach
@@ -3268,7 +3269,7 @@ const CapacityPlanningLayout = () => {
                     }
 
                     // Open AWS Service Quotas console for Bedrock service using current region
-                    const region = import.meta.env.VITE_AWS_REGION;
+                    const region = getRuntimeConfig().region;
 
                     if (region) {
                       // User has AWS region - direct to Service Quotas console
