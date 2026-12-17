@@ -156,10 +156,27 @@ class TestNumbers:
         assert _result("= 0.1", value) is False
         assert _result("> 0.1", value) is True
 
-    def test_a_float_is_its_exact_value(self):
+    def test_a_float_is_read_as_its_shortest_decimal(self):
+        """The double nearest 0.8 is just above 0.8, and the one nearest 0.1 just
+        above 0.1. Read by its binary value, ``0.8`` passes ``> 0.8`` and ``0.1``
+        fails ``= 0.1`` (#2628)."""
+        assert _result("> 0.8", 0.8) is False
+        assert _result(">= 0.8", 0.8) is True
+        assert _result("= 0.1", 0.1) is True
+        assert _result("!= 0.1", 0.1) is False
         assert _result("= 0.5", 0.5) is True
-        # 0.1 as a double is not the decimal 0.1.
-        assert _result("= 0.1", 0.1) is False
+
+    def test_a_float_keeps_every_digit_of_its_shortest_decimal(self):
+        # 0.1 + 0.2 is 0.30000000000000004: no tolerance or rounding makes it 0.3.
+        assert _result("= 0.3", 0.1 + 0.2) is False
+        assert _result("> 0.3", 0.1 + 0.2) is True
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_nan_and_infinity_are_not_numbers(self, value):
+        assert _result("= 0.1", value) is False
+        assert _result("!= 0.1", value) is True
+        assert _result("> 0.8", value) is None
+        assert _result("[0..1]", value) is None
 
     def test_a_boolean_is_not_a_number(self):
         assert _result("= 1", True) is False
@@ -195,6 +212,12 @@ class TestIntervals:
         assert _result("[1..5)", 5) is False
         assert _result("(1..5]", 1) is False
         assert _result("(1..5]", 5) is True
+
+    def test_a_float_on_a_bound_is_read_as_written(self):
+        assert _result("(0.8..1]", 0.8) is False
+        assert _result("[0.8..1]", 0.8) is True
+        assert _result("[0..0.1]", 0.1) is True
+        assert _result("[0..0.1)", 0.1) is False
 
     def test_strings_and_dates_have_ranges_too(self):
         assert _result('["a".."m"]', "kiwi") is True
