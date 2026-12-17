@@ -56,6 +56,7 @@ OPTIONAL_INTERFACE_ENDPOINTS=(
   "sagemaker.runtime"
   "wafv2"
   "xray"
+  "s3vectors"
 )
 
 usage() {

@@ -269,12 +269,19 @@ Parameters:
   LambdaSubnetIds:
     Type: CommaDelimitedList
     Default: ""
-    Description: Subnet IDs for Lambda VpcConfig (required when UsePrivateApi=true)
+    Description: >-
+      Subnet IDs for every function's VpcConfig. The parent passes them whenever
+      DeployInVPC=true: LambdaSubnetIds with a private REST API, PrivateSubnetIds
+      otherwise.
 
   LambdaSecurityGroupId:
     Type: String
     Default: ""
-    Description: Security group ID for Lambda VpcConfig (required when UsePrivateApi=true)
+    Description: >-
+      Security group for every function's VpcConfig, passed whenever
+      DeployInVPC=true (the stack's own Lambda group with a private REST API,
+      LambdaSecurityGroupId otherwise). It also decides this stack's DeployInVPC
+      condition.
 
   # Circuit Breaker (feature-flagged — may be empty when disabled)
   ConcurrencyTableName:
@@ -397,6 +404,21 @@ Parameters:
     Default: ""
     Description: ARN of the Workflow API Lambda (empty when workflows are disabled).
 
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
+
 Metadata:
   cfn-lint:
     config:
@@ -436,6 +458,13 @@ Mappings:
       Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
 
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
   HasS3EndpointUrl: !Not [!Equals [!Ref S3EndpointUrl, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
@@ -496,14 +525,11 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -522,7 +548,7 @@ Resources:
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -623,8 +649,6 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
@@ -632,10 +656,15 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for Marketplace, CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics processor as it's invoked asynchronously by request handler with error handling and job status tracking in DynamoDB"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -698,15 +727,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics request handler as it's invoked synchronously via AppSync and errors are handled by the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -756,17 +788,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -868,17 +903,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1013,17 +1051,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB via AWS APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales with UI polling demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with DynamoDB via AWS APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with UI polling demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only a table name, log level and stack name - no sensitive data"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1086,17 +1127,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales with reviewer UI demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1333,17 +1377,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales with reviewer UI demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1505,17 +1552,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs"
           - id: W92
             reason: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock, not reserved concurrency"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "SQS-triggered: failed messages are redriven to BulkReviewJobDLQ, which this function also consumes to fail the job"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1704,14 +1754,11 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -1730,7 +1777,7 @@ Resources:
       MemorySize: 512
       Timeout: 300
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -1818,17 +1865,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -1878,15 +1928,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1940,17 +1993,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2069,17 +2125,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -2155,17 +2214,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -2237,15 +2299,18 @@ Resources:
         rules_to_suppress:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2380,15 +2445,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2459,16 +2527,19 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2613,16 +2684,19 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for API resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2677,17 +2751,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
     # checkov:skip=CKV_AWS_116: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names only"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2775,17 +2852,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required: invoked synchronously by the API dispatcher, which returns errors to the caller"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function as GraphQL handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2879,15 +2959,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2938,15 +3021,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with local agent factory"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with local agent factory"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2996,14 +3082,11 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -3022,7 +3105,7 @@ Resources:
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -3170,8 +3253,6 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
@@ -3179,10 +3260,15 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for Marketplace and CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3302,14 +3388,11 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -3328,7 +3411,7 @@ Resources:
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -3522,14 +3605,11 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -3548,7 +3628,7 @@ Resources:
       MemorySize: 512
       Timeout: 60
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -3665,17 +3745,20 @@ Resources:
         rules_to_suppress:
           - id: W58
             reason: Lambda function has permission to write CloudWatch Logs via the attached IAM role
-          - id: W89
-            reason: Lambda function does not need to be deployed inside a VPC
           - id: W92
             reason: Lambda function does not need reserved concurrency
           - id: W11
             reason: CloudWatch does not support resource-level permissions
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3811,17 +3894,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -3980,17 +4066,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -4091,17 +4180,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref LambdaSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -4260,15 +4352,18 @@ Resources:
         rules_to_suppress:
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4430,17 +4525,20 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4504,15 +4602,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AppSync resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: Environment variables contain only non-sensitive configuration values (log levels, table names) - no secrets or PII
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4585,12 +4686,9 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "VPC attachment is conditional on ApiGatewayVisibility=PRIVATE (see VpcConfig below). The resolver must live in the same VPC as the private REST API so its DynamoDB reads can traverse a gateway endpoint. On the default/public path the resolver only talks to DynamoDB and Lambda over AWS-managed networking and VPC access is not required."
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for UI API resolver function"
-    # checkov:skip=CKV_AWS_117: "VPC attachment is conditional on ApiGatewayVisibility=PRIVATE (see VpcConfig below); default path does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
@@ -4608,7 +4706,7 @@ Resources:
       # VPC so AppSync can invoke it and its DynamoDB reads traverse a
       # gateway endpoint rather than the public endpoint.
       VpcConfig: !If
-        - IsPrivateApi
+        - DeployInVPC
         - SubnetIds: !Ref LambdaSubnetIds
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
@@ -4722,15 +4820,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function interacts only with AWS APIs; no VPC access required"
           - id: W92
             reason: "Reserved concurrency not required; scales on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous API dispatcher"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required"
     # checkov:skip=CKV_AWS_173: "Env vars are non-sensitive (table names, ARNs)"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref LambdaSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12

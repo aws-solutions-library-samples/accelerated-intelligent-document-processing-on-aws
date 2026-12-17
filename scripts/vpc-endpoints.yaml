@@ -393,6 +393,15 @@ Parameters:
       the VPC without egress: Trace lookups by the error analyzer agent and
       monitoring. See scripts/vpc_endpoint_inventory.yaml.
 
+  CreateS3VectorsEndpoint:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create the s3vectors Interface endpoint. Off by default; needed when this
+      runs in the VPC without egress: S3 Vectors index management (optional
+      knowledge base stack). See scripts/vpc_endpoint_inventory.yaml.
+
 Conditions:
   CreateGatewayEndpoints: !Not
     - !Equals [ !Join [ "", !Ref RouteTableIds ], "" ]
@@ -433,6 +442,7 @@ Conditions:
   ShouldCreateSageMakerRuntimeEndpoint: !Equals [ !Ref CreateSageMakerRuntimeEndpoint, "true" ]
   ShouldCreateWafv2Endpoint: !Equals [ !Ref CreateWafv2Endpoint, "true" ]
   ShouldCreateXrayEndpoint: !Equals [ !Ref CreateXrayEndpoint, "true" ]
+  ShouldCreateS3VectorsEndpoint: !Equals [ !Ref CreateS3VectorsEndpoint, "true" ]
 
 Resources:
 
@@ -1223,6 +1233,25 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${IDPStackName}-xray"
+        - Key: IDPStack
+          Value: !Ref IDPStackName
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  S3VectorsVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateS3VectorsEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3vectors"
+      VpcEndpointType: Interface
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds:
+        - !Ref VpcEndpointSecurityGroup
+      PrivateDnsEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${IDPStackName}-s3vectors"
         - Key: IDPStack
           Value: !Ref IDPStackName
         - Key: Environment

@@ -100,6 +100,7 @@ OPTIONAL_ENDPOINTS = {
     "CreateSageMakerRuntimeEndpoint":              "sagemaker.runtime",
     "CreateWafv2Endpoint":                         "wafv2",
     "CreateXrayEndpoint":                          "xray",
+    "CreateS3VectorsEndpoint":                     "s3vectors",
 }
 
 

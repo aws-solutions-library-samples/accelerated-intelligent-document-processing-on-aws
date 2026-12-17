@@ -493,15 +493,18 @@ entries:
     template: {parameter: CreateXrayEndpoint, default: false}
     create_script: optional
 
-  # ── Endpoints neither tool creates ────────────────────────────────────────
   - name: s3vectors
     endpoint: s3vectors
     type: Interface
     boto3: [s3vectors]
-    purpose: S3 Vectors index management (optional knowledge base stack)
+    purpose: S3 Vectors index management (the knowledge base stack's default vector store, deploy time)
     used_by:
       - nested/bedrockkb/src/s3_vectors_manager
-    not_offered: Whether an interface endpoint named `com.amazonaws.<region>.s3vectors` exists in every Region has not been verified for this inventory, so neither tool offers one. Check the S3 Vectors documentation before creating it, or give the knowledge base functions egress.
+    note: The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it.
+    template: {parameter: CreateS3VectorsEndpoint, default: false}
+    create_script: optional
+
+  # ── Endpoints neither tool creates ────────────────────────────────────────
 
   - name: opensearchserverless
     endpoint: aoss
@@ -586,6 +589,14 @@ entries:
     used_by:
       - patterns/unified/src/mlflow_logger_function
     needs_egress: Calls go through the mlflow client to the tracking server you configure. Whether a SageMaker managed MLflow server can be reached through an interface endpoint has not been verified for this inventory, so treat it as needing egress.
+
+  - name: opensearch-serverless-collection
+    boto3: []
+    purpose: Creating the vector index in the knowledge base's OpenSearch Serverless collection (KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, deploy time)
+    used_by:
+      - nested/bedrockkb/src/opensearch_index_custom_resource
+    used_by_note: Signed HTTPS to the collection endpoint `<collection-id>.<region>.aoss.amazonaws.com` through the opensearch-py client, so the boto3 scan cannot see it.
+    needs_egress: The knowledge base stack's network policy opens the collection to public access only, so a request through an OpenSearch Serverless VPC endpoint is refused.
 
   - name: bedrock-mantle
     boto3: []
