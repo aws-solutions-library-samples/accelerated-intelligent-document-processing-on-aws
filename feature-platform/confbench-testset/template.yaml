@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  confbench-testset v<FEATURE_VERSION_TOKEN> — on-demand deployment of the
+  confbench-testset v<FEATURE_VERSION_TOKEN> - on-demand deployment of the
   amazon/ConfBench benchmark dataset (75 FCC invoices x up to 21 Augraphy noise
   variants, 1,346 documents / 32.71 GB) into the host's Test Studio. Installing
   this stack creates only the machinery; an admin then picks a size tier or
@@ -19,7 +19,7 @@ Parameters:
   # baked into this template at publish time by `idp-feature-cli publish`,
   # which substitutes the literal string `<FEATURE_VERSION_TOKEN>`. Why bake it
   # in instead of using a CFN Parameter? CloudFormation Console's "Update stack"
-  # wizard ignores `param_*` query-string overrides — admins clicking "Update"
+  # wizard ignores `param_*` query-string overrides - admins clicking "Update"
   # from the IDP nav would otherwise stay on the old version. By making the new
   # template literally contain the new version string, CFN sees a real template
   # change and the update applies cleanly.
@@ -39,7 +39,7 @@ Parameters:
       from here. Pre-filled by the host's getFeatureLaunchUrl.
 
   # NOTE: the version-free artifact base (<prefix>/extensions/<id>) is NOT a CFN
-  # parameter either — same reasoning as FEATURE_VERSION above. The publisher
+  # parameter either - same reasoning as FEATURE_VERSION above. The publisher
   # substitutes <FEATURE_ARTIFACT_PREFIX_TOKEN>.
 
   LogLevel:
@@ -90,13 +90,13 @@ Globals:
 Resources:
 
   ###########################################################################
-  # Shared layer — the noise-variant catalog (exact per-variant file counts
+  # Shared layer - the noise-variant catalog (exact per-variant file counts
   # and byte sizes, the size tiers, selection -> test-set-id mapping).
   #
   # A layer rather than a copy in each function's CodeUri: the feature API and
   # the ingest planner MUST agree on these numbers. If they drifted, the cost
   # estimate an admin approves would stop matching the bytes that actually
-  # land — precisely the problem this extension exists to prevent.
+  # land - precisely the problem this extension exists to prevent.
   ###########################################################################
   SharedLayer:
     Type: AWS::Serverless::LayerVersion
@@ -104,7 +104,7 @@ Resources:
       # `makefile`, not `python3.12`: the python build method runs pip against a
       # requirements.txt and does NOT copy hand-authored source, so variants.py
       # would be silently dropped from the layer. Omitting BuildMethod entirely
-      # is worse — SAM then leaves ContentUri as a relative path pointing
+      # is worse - SAM then leaves ContentUri as a relative path pointing
       # outside .aws-sam/build and `sam package` fails. See shared/Makefile.
       BuildMethod: makefile
     Properties:
@@ -116,7 +116,7 @@ Resources:
       RetentionPolicy: Delete
 
   ###########################################################################
-  # Ingest job table — OWNED by this feature. One row per admin-initiated
+  # Ingest job table - OWNED by this feature. One row per admin-initiated
   # ingest, carrying live progress counters the UI polls. The ByTestSet GSI
   # backs the concurrent-job check (refusing a second ingest for a test set
   # that already has one in flight).
@@ -217,7 +217,7 @@ Resources:
           IngestVariants:
             Type: Map
             ItemsPath: $.plan.shards
-            # 4 concurrent variant workers. Higher concurrency does not help —
+            # 4 concurrent variant workers. Higher concurrency does not help -
             # the HuggingFace CDN is the bottleneck (2-14 MB/s per stream) and
             # more parallel streams tend to divide the same bandwidth while
             # multiplying the chance of a 429/5xx.
@@ -385,7 +385,7 @@ Resources:
           HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
           # Configuration Profile the ui-deployer creates from the bundled preset;
           # recorded on each test-set row so Test Studio preselects it. One profile
-          # per feature (not per release) — releases are revisions of it.
+          # per feature (not per release) - releases are revisions of it.
           CONFIG_VERSION_NAME: !Ref FeatureId
           JOB_TABLE: !Ref IngestJobTable
           S3_ENDPOINT_URL: !If
@@ -472,7 +472,7 @@ Resources:
           HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
           # Configuration Profile the ui-deployer creates from the bundled preset;
           # recorded on each test-set row so Test Studio preselects it. One profile
-          # per feature (not per release) — releases are revisions of it.
+          # per feature (not per release) - releases are revisions of it.
           CONFIG_VERSION_NAME: !Ref FeatureId
           JOB_TABLE: !Ref IngestJobTable
           S3_ENDPOINT_URL: !If
@@ -513,7 +513,7 @@ Resources:
           HOST_TRACKING_TABLE: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
           # Configuration Profile the ui-deployer creates from the bundled preset;
           # recorded on each test-set row so Test Studio preselects it. One profile
-          # per feature (not per release) — releases are revisions of it.
+          # per feature (not per release) - releases are revisions of it.
           CONFIG_VERSION_NAME: !Ref FeatureId
           JOB_TABLE: !Ref IngestJobTable
       Policies:
@@ -538,13 +538,13 @@ Resources:
 
   ###########################################################################
   # Shared IAM policy for the ingest functions. Scoped to this extension's own
-  # prefixes in the host TestSet bucket — the ConfBench test-set folders and the
-  # job-state area — never the whole bucket.
+  # prefixes in the host TestSet bucket - the ConfBench test-set folders and the
+  # job-state area - never the whole bucket.
   ###########################################################################
   IngestSharedPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: ConfBench ingest — host TestSet bucket + job table + KMS.
+      Description: ConfBench ingest - host TestSet bucket + job table + KMS.
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -602,7 +602,7 @@ Resources:
   ###########################################################################
   # Feature API: HttpApi + Lambda, authorised by the main stack's Cognito User
   # Pool. The mutating routes additionally require Admin group membership
-  # (enforced in the handler) — an ingest moves up to 32.71 GB and the delete
+  # (enforced in the handler) - an ingest moves up to 32.71 GB and the delete
   # is destructive.
   ###########################################################################
   FeatureApi:
@@ -705,7 +705,7 @@ Resources:
         LogGroup: !Ref FeatureApiFunctionLogGroup
 
   ###########################################################################
-  # CloudWatch Log Groups — explicit retention (the implicit default never
+  # CloudWatch Log Groups - explicit retention (the implicit default never
   # expires).
   ###########################################################################
   FeatureApiFunctionLogGroup:
@@ -771,7 +771,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # GetObject only — the FeatureBucket is GetObject-only by
+              # GetObject only - the FeatureBucket is GetObject-only by
               # contract; we never list it. Scoped to this extension's
               # version-free base, baked at publish time.
               - Effect: Allow
@@ -823,13 +823,13 @@ Resources:
         Variables:
           FEATURE_ID: !Ref FeatureId
           FEATURE_DISPLAY_NAME: !Ref FeatureDisplayName
-          # Version is substituted at publish time — see the top-of-file note
+          # Version is substituted at publish time - see the top-of-file note
           # on why this is not a CFN parameter.
           FEATURE_VERSION: '<FEATURE_VERSION_TOKEN>'
           MAIN_STACK_NAME: !Ref MainStackName
           WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
           FEATURE_BUCKET: !Ref FeatureBucket
-          # Baked at publish time (see top-of-file note) — NOT a CFN param.
+          # Baked at publish time (see top-of-file note) - NOT a CFN param.
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
           REGISTER_FEATURE_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
           APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn' }
@@ -845,7 +845,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
-      # FeatureVersion changes between releases — including it as a property
+      # FeatureVersion changes between releases - including it as a property
       # ensures CFN re-runs the resource on update (custom resources are only
       # re-invoked when at least one property changes). Substituted at publish
       # time.

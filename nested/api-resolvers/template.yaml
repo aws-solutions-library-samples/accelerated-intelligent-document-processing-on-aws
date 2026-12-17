@@ -244,14 +244,14 @@ Parameters:
     Type: String
     Description: ARN of IDP Common Agents Layer
 
-  # Private-network config — passed from main template. When true, the REST API
+  # Private-network config - passed from main template. When true, the REST API
   # is PRIVATE (VPC-only via ApiGatewayVpcEndpointId) and resolver Lambdas run in
   # the VPC.
   UsePrivateApi:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: Set to "true" when ApiGatewayVisibility=PRIVATE — private REST API + VPC-resident Lambdas
+    Description: Set to "true" when ApiGatewayVisibility=PRIVATE - private REST API + VPC-resident Lambdas
 
   ApiGatewayVpcEndpointId:
     Type: String
@@ -276,11 +276,11 @@ Parameters:
     Default: ""
     Description: Security group ID for Lambda VpcConfig (required when UsePrivateApi=true)
 
-  # Circuit Breaker (feature-flagged — may be empty when disabled)
+  # Circuit Breaker (feature-flagged - may be empty when disabled)
   ConcurrencyTableName:
     Type: String
     Default: ""
-    Description: DynamoDB ConcurrencyTable — circuit breaker state lives here under counter_id=circuit_breaker
+    Description: DynamoDB ConcurrencyTable - circuit breaker state lives here under counter_id=circuit_breaker
   CircuitBreakerManagerFunctionArn:
     Type: String
     Default: ""
@@ -308,7 +308,7 @@ Parameters:
   UserPoolId:
     Type: String
     Default: ""
-    Description: Cognito User Pool id — JWT authorizer issuer for the HTTP API.
+    Description: Cognito User Pool id - JWT authorizer issuer for the HTTP API.
   # ------------------------------------------------------------------ #
   # Web UI hosting via API Gateway S3 proxy (WebUIHosting=APIGateway). When
   # ServeWebUI=true the REST API also serves the React SPA directly from the
@@ -322,7 +322,7 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: >-
-      Set to "true" when WebUIHosting=APIGateway — adds S3-proxy routes that
+      Set to "true" when WebUIHosting=APIGateway - adds S3-proxy routes that
       serve the React SPA from the Web UI bucket on this REST API's stage.
   WebUIBucketName:
     Type: String
@@ -362,7 +362,7 @@ Parameters:
     Default: ""
     Description: ARN of VersionCheckResolverFunction from main template.
   # Feature-platform UI-field resolver ARNs (from FeaturePlatformStack via the
-  # main template). Empty when EnableFeaturePlatform=false — those 6 fields are
+  # main template). Empty when EnableFeaturePlatform=false - those 6 fields are
   # then absent from the map (dispatcher returns 404 if invoked).
   ListCatalogFeaturesFunctionArn:
     Type: String
@@ -406,13 +406,13 @@ Metadata:
 
 Mappings:
   # Content-Security-Policy for the SPA when THIS REST API serves it
-  # (ServeWebUI=true / WebUIHosting=APIGateway — GovCloud and private-network
+  # (ServeWebUI=true / WebUIHosting=APIGateway - GovCloud and private-network
   # deployments, which have no CloudFront distribution and therefore never get
   # the root template's SecurityHeadersPolicy). Before this existed those
   # deployments ran with no CSP at all (threat UI.T07).
   #
   # KEEP IN SYNC with SecurityHeadersPolicy.ContentSecurityPolicy in the root
-  # template.yaml, which is the same policy for CloudFront hosting —
+  # template.yaml, which is the same policy for CloudFront hosting -
   # scripts/tests/test_csp_policies_in_sync.py fails the build if they drift. Read the
   # rationale for every directive there; the one intended difference is
   # `frame-ancestors`, 'none' here to match the X-Frame-Options: DENY the Web UI
@@ -430,7 +430,7 @@ Mappings:
   # value (anything else is read as an `integration.response.*` expression and
   # rejected). CSP keywords carry their own single quotes inside it; API Gateway
   # strips only the outer pair and passes the rest through verbatim, so the inner
-  # quotes are correct as written — do NOT "fix" or escape them.
+  # quotes are correct as written - do NOT "fix" or escape them.
   WebUiSecurity:
     ContentSecurityPolicy:
       Value: "'script-src 'self' https://cdn.jsdelivr.net/npm/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; default-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob: https://*.amazonaws.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net/npm/; font-src 'self' data:; media-src 'self'; frame-src 'self' data: https://*.amazonaws.com; connect-src 'self' https://*.amazonaws.com https://*.amazoncognito.com https://*.on.aws https://*.s3-accelerate.amazonaws.com wss://*.amazonaws.com ws://localhost:*;'"
@@ -463,7 +463,7 @@ Conditions:
   # True when this REST API should also serve the Web UI SPA via S3 proxy
   # (WebUIHosting=APIGateway).
   ServeWebUICondition: !Equals [!Ref ServeWebUI, "true"]
-  # Inverse of ServeWebUICondition — used to gate the no-Web-UI API deployment
+  # Inverse of ServeWebUICondition - used to gate the no-Web-UI API deployment
   # so the stage always references a deployment that actually exists.
   DoNotServeWebUICondition: !Not [!Equals [!Ref ServeWebUI, "true"]]
   # API Gateway access logs are enabled at INFO and DEBUG. Access logs (unlike
@@ -832,12 +832,12 @@ Resources:
   ##########################################################################
   ChatDocumentSessionsTable:
     Type: AWS::DynamoDB::Table
-    # cdk-nag AwsSolutions-DDB3: PITR not required — this table only stores
+    # cdk-nag AwsSolutions-DDB3: PITR not required - this table only stores
     # ephemeral session-ownership records (keyed by sessionId, short TTL);
     # losing the table has no business impact beyond forcing users to start
     # a new chat session.
     # checkov:skip=CKV_AWS_119: "CMK encryption enabled via SSESpecification (KMSMasterKeyId) below"
-    # checkov:skip=CKV_AWS_28: "PITR intentionally disabled — ephemeral per-session ownership metadata with short TTL (see justification comment above)"
+    # checkov:skip=CKV_AWS_28: "PITR intentionally disabled - ephemeral per-session ownership metadata with short TTL (see justification comment above)"
     Properties:
       AttributeDefinitions:
         - AttributeName: sessionId
@@ -2022,7 +2022,7 @@ Resources:
         # DataRetentionInDays (#2166). delete_single_document enumerates them with a
         # list_object_versions paginator and deletes them by VersionId. Neither
         # action is in SAM's S3CrudPolicy above, which grants s3:ListBucket and
-        # s3:DeleteObject — the unversioned forms. Mirrors the grant on
+        # s3:DeleteObject - the unversioned forms. Mirrors the grant on
         # DocumentVersionsResolverFunction, which walks the output bucket for the
         # same reason.
         - Statement:
@@ -2486,7 +2486,7 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
-          # Bucket allow-list — the resolver will reject any s3Uri whose
+          # Bucket allow-list - the resolver will reject any s3Uri whose
           # bucket is not one of these. Prevents use of this resolver as
           # a generic S3-read gadget (Talos finding #4 hardening).
           INPUT_BUCKET: !Ref InputBucketName
@@ -2498,12 +2498,12 @@ Resources:
           # (baseline result.json) from the TestSetBucket via this resolver.
           TEST_SET_BUCKET: !Ref TestSetBucketName
           # RBAC: key-level scope. CONFIGURATION_BUCKET and TEST_SET_BUCKET above
-          # are not only allow-list entries — they name the two buckets whose
+          # are not only allow-list entries - they name the two buckets whose
           # contents are partitioned per user, so `key_scope` needs them to decide
           # which requests carry a scope question. This table is where the answer
           # comes from: `allowedConfigVersions` for a `config_revisions/<profile>/`
           # key, `allowedTestSets` for a `<test_set_id>/` one. An unset value denies
-          # every scoped read rather than serving it — the parent wires it
+          # every scoped read rather than serving it - the parent wires it
           # unconditionally, so empty means a wiring regression, not a deployment
           # without RBAC.
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -2511,7 +2511,7 @@ Resources:
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           # RBAC: per-DOCUMENT scope on the Input, Output and Evaluation Baseline
           # buckets. INPUT_BUCKET, OUTPUT_BUCKET and EVALUATION_BASELINE_BUCKET above
-          # are likewise not only allow-list entries — they name the three buckets
+          # are likewise not only allow-list entries - they name the three buckets
           # whose objects belong to a document, and `document_scope` needs them to
           # decide which requests carry a document question (`READ_SCOPE_RULES` in
           # the resolver declares each allow-listed bucket's read rule). This table is where the answer comes from: the row for
@@ -2519,7 +2519,7 @@ Resources:
           # matched against the caller's `allowedConfigVersions`. It is the ONLY
           # per-document axis this product records, so it is the whole of that
           # check. An unset value denies every document read by a scoped caller
-          # rather than serving it — the parent wires it unconditionally, so empty
+          # rather than serving it - the parent wires it unconditionally, so empty
           # is a wiring regression.
           #
           # This became load-bearing when the Identity Pool's authenticated role
@@ -2552,7 +2552,7 @@ Resources:
               Resource: !Sub "arn:${AWS::Partition}:s3:::${OutputBucketName}/*"
         # Read-only access on UsersTable + EmailIndex so the resolver can look up
         # the caller's allowedConfigVersions / allowedTestSets and enforce key-level
-        # scope. Without this the lookup fails with AccessDenied — which this path
+        # scope. Without this the lookup fails with AccessDenied - which this path
         # turns into a DENIAL, not into an unrestricted caller, so the failure mode
         # is every scoped read refused rather than a silent scope bypass.
         - Statement:
@@ -2565,12 +2565,12 @@ Resources:
                 - !Sub "${UsersTableArn}/index/*"
         # Read the document rows an Input- or Output-bucket key could belong to, so
         # `document_scope` can match the owning document's ConfigVersion against the
-        # caller's allowedConfigVersions. Item reads only — this path never lists,
+        # caller's allowedConfigVersions. Item reads only - this path never lists,
         # never queries and never writes. `BatchGetItem` is what the resolver
         # actually uses: the owner is the longest prefix of the key that exists, so a
         # document view asks about every ancestor of every key, and resolving 100 of
         # them per round trip is what makes a strictly-ordered walk affordable.
-        # ⚠️ `BatchGetItem` only, and `GetItem` deliberately NOT granted alongside
+        # Warning: `BatchGetItem` only, and `GetItem` deliberately NOT granted alongside
         # it. The resolver calls `batch_get_item` and nothing else, and "a future
         # caller might resolve one key on its own" is the reasoning this template's
         # own note on the browser role argues against: the reach of a grant is not
@@ -2587,7 +2587,7 @@ Resources:
               # this account and region, so the rendering is exact, and it keeps
               # the grant to one action on the table itself. `DynamoDBReadPolicy`
               # would have been one line but also grants `Query` and `Scan`, and on
-              # every index — a Scan of the tracking table is the whole document
+              # every index - a Scan of the tracking table is the whole document
               # corpus, which is more than this path needs to read a handful of
               # rows by key.
               Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TrackingTableName}"
@@ -3134,7 +3134,7 @@ Resources:
                   s3:prefix: config_revisions/*
         # Read-only access on UsersTable + EmailIndex so the resolver can look up
         # the caller's allowedTestSets and enforce per-test-set annotation scope on
-        # updateDocumentSections. Without this the lookup fails with AccessDenied —
+        # updateDocumentSections. Without this the lookup fails with AccessDenied -
         # which this path turns into a DENIAL, not into an unrestricted caller, so
         # the failure mode is every scoped read refused rather than a silent scope
         # bypass.
@@ -3210,7 +3210,7 @@ Resources:
           # The resolver builds the Bedrock inference-profile MODEL_ARN itself.
           # Pass the partition so that ARN resolves outside the commercial
           # partition (it previously hardcoded arn:aws:, which can never resolve
-          # in GovCloud/China — AWS account ids do not span partitions).
+          # in GovCloud/China - AWS account ids do not span partitions).
           AWS_PARTITION: !Ref AWS::Partition
           MODEL_ID: !Ref KnowledgeBaseModelId
           SETTINGS_PARAMETER: !Ref SettingsParameterName
@@ -3378,10 +3378,10 @@ Resources:
           # and stores nothing.
           WORKING_BUCKET: !Ref WorkingBucketName
           # Namespace for the ``StaleOutputPurgeFailed`` metric emitted
-          # on partial-purge failure — parity with queue_sender's #719
+          # on partial-purge failure - parity with queue_sender's #719
           # telemetry so operators can alarm on both ingest and
           # reprocess paths from a single metric. Uses the ROOT stack's
-          # name (``!Ref StackName`` — the parameter, passed in by the
+          # name (``!Ref StackName`` - the parameter, passed in by the
           # root template) NOT ``!Ref AWS::StackName``: this is a
           # nested template, so the pseudo-parameter would resolve to
           # the auto-generated nested stack name and the metric would
@@ -3481,7 +3481,7 @@ Resources:
               Condition:
                 StringEquals:
                   # Root-stack name via parameter, NOT ``!Ref AWS::StackName``
-                  # (nested template) — see METRIC_NAMESPACE comment above.
+                  # (nested template) - see METRIC_NAMESPACE comment above.
                   cloudwatch:namespace: !Ref StackName
         - Statement:
             - Effect: Allow
@@ -3852,7 +3852,7 @@ Resources:
           MLFLOW_LOGGER_FUNCTION_ARN: !If [HasMLflowLoggerFunction, !Ref MLflowLoggerFunctionArn, ""]
       # Round-21 review fix: attach the IDP common base layer so this
       # resolver can ``from idp_common.metrics import
-      # emit_control_plane_cost_metric`` — required by the new Athena
+      # emit_control_plane_cost_metric`` - required by the new Athena
       # cost emission wired in _execute_athena_query. Base layer is
       # the minimum needed here; other resolvers in this file use the
       # same layer for identical reasons.
@@ -4310,7 +4310,7 @@ Resources:
           # The config prefix mappings live in the ConfigurationTable, keyed
           # ConfigPrefixMap#__index. Read here so the resolver can tell which
           # Configuration Profile a destination prefix implies BEFORE it mints a
-          # presigned POST — which is what lets it refuse a destination outside the
+          # presigned POST - which is what lets it refuse a destination outside the
           # caller's scope, and refuse one a `reject` mapping would fail at ingest.
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           # RBAC: resolve the caller's allowedConfigVersions so the RESOLVED profile
@@ -4370,8 +4370,8 @@ Resources:
         # of any operation this function serves. Test-set ground truth is saved by
         # the test-set operations, which write it server-side.
         # Read-only on both tables. This resolver only ever READS the prefix
-        # mappings and the caller's scope — mapping CRUD is Admin-only and lives in
-        # the configuration resolver — so a write grant here would be a way to edit
+        # mappings and the caller's scope - mapping CRUD is Admin-only and lives in
+        # the configuration resolver - so a write grant here would be a way to edit
         # the deployment's routing policy from the upload path.
         - DynamoDBReadPolicy:
             TableName: !Ref ConfigurationTableName
@@ -4642,7 +4642,7 @@ Resources:
       Name: !Sub "/${StackName}/http-api/field-function-map"
       Type: String
       Tier: Advanced
-      # One canonical entry per unique resolver function only — NOT one per
+      # One canonical entry per unique resolver function only - NOT one per
       # GraphQL field. Advanced-tier SSM value limit is 8,192 bytes; the
       # resolved worst case is checked by
       # scripts/tests/test_http_api_field_map_size.py. Route additional fields
@@ -4701,7 +4701,7 @@ Resources:
         # circuit breaker is enabled). Resolve its ARN via a substitution
         # variable so the !Sub above never references the resource directly
         # (a direct ${CircuitBreakerResolverFunction.Arn} fails to resolve
-        # when the function is absent). Empty string when disabled — those
+        # when the function is absent). Empty string when disabled - those
         # circuit-breaker operations simply aren't routable then.
         - CircuitBreakerResolverFunctionArn: !If
             - CircuitBreakerEnabledCondition
@@ -4735,7 +4735,7 @@ Resources:
       Handler: index.handler
       Runtime: python3.12
       CodeUri: ./src/lambda/http_api_dispatcher
-      Description: HTTP API dispatcher — replaces AppSync for UI queries/mutations
+      Description: HTTP API dispatcher - replaces AppSync for UI queries/mutations
       MemorySize: 512
       # 29s, matching the REST API integration ceiling below rather than
       # exceeding it. A 60s timeout here bought nothing: API Gateway had already
@@ -4743,7 +4743,7 @@ Resources:
       # remaining 31s was billed compute producing a response nobody could
       # receive. The resolver invoke is bounded at 20s (see
       # _RESOLVER_READ_TIMEOUT_SECONDS in index.py) so the dispatcher returns a
-      # 504 *with a body* naming the slow field before either ceiling is hit —
+      # 504 *with a body* naming the slow field before either ceiling is hit -
       # with headroom for cold-start init, which happens on API Gateway's clock
       # but not on this function's.
       Timeout: 29
@@ -4874,7 +4874,7 @@ Resources:
 
   # API Gateway REST API fronting the dispatcher. REST (not HTTP API) so it can
   # be made PRIVATE (VPC-only via an interface endpoint + resource policy) and
-  # fronted by WAFv2 — neither of which HTTP APIs support. A Cognito User Pools
+  # fronted by WAFv2 - neither of which HTTP APIs support. A Cognito User Pools
   # authorizer validates the same JWT the UI sends.
   HttpApi:
     Type: AWS::ApiGateway::RestApi
@@ -4886,7 +4886,7 @@ Resources:
       # bodies (idp_common.api_adapter._parse_body) and returns a JSON string
       # response, which API Gateway passes through unchanged. The CORS OPTIONS
       # preflight, however, DOES need CONVERT_TO_TEXT on its MOCK integration
-      # (see HttpApiOptionsMethod) — otherwise */* makes API Gateway try to
+      # (see HttpApiOptionsMethod) - otherwise */* makes API Gateway try to
       # base64-encode the empty preflight body and it 500s.
       BinaryMediaTypes:
         - "*/*"
@@ -4952,7 +4952,7 @@ Resources:
         # without an account quota increase, the maximum): every operation the
         # UI reaches through POST /op/{field} must answer inside it or the
         # browser gets a bodiless 504. Stated here so the constraint is visible
-        # to anyone adding a slow field — long-running work belongs behind a
+        # to anyone adding a slow field - long-running work belongs behind a
         # start/poll pair (see startTestRun), not behind a longer timeout.
         TimeoutInMillis: 29000
         Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${HttpApiDispatcherFunction.Arn}/invocations"
@@ -5011,7 +5011,7 @@ Resources:
             method.response.header.Referrer-Policy: true
 
   # CORS on error responses generated by API Gateway itself (before/around the
-  # integration) — most importantly the Cognito authorizer's 401 UNAUTHORIZED
+  # integration) - most importantly the Cognito authorizer's 401 UNAUTHORIZED
   # and 403 ACCESS_DENIED. Without these, a browser sees a header-less error and
   # reports a CORS failure instead of the real status. DEFAULT_4XX/5XX cover all
   # such gateway-level responses.
@@ -5071,7 +5071,7 @@ Resources:
   #   GET /{proxy+}    -> s3://<bucket>/{proxy}      (assets, favicon, etc.)
   # The explicit /op resource takes precedence over the greedy {proxy+} (API
   # Gateway matches specific path parts before catch-all), so the transport
-  # route is unaffected. Both GETs are AuthorizationType NONE — the browser
+  # route is unaffected. Both GETs are AuthorizationType NONE - the browser
   # fetches the SPA shell/assets with no JWT (auth happens later inside the app
   # against /op). Stage-level WAF (IsWafEnabled) and the PRIVATE endpoint policy
   # still apply to these routes. The app uses HashRouter, so client-side deep
@@ -5103,7 +5103,7 @@ Resources:
             ResponseParameters:
               method.response.header.Content-Type: "integration.response.header.Content-Type"
               # Security headers on the SPA document itself (ServeWebUI mode has
-              # no CloudFront ResponseHeadersPolicy in front, so set them here —
+              # no CloudFront ResponseHeadersPolicy in front, so set them here -
               # CSP/X-Frame-Options/nosniff matter MOST on the HTML document).
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
@@ -5126,7 +5126,7 @@ Resources:
           #   * ContentHandling: CONVERT_TO_TEXT. The API declares
           #     BinaryMediaTypes */*, so S3's XML arrives as a binary payload, and
           #     with no ContentHandling API Gateway passes a binary payload through
-          #     unmodified — a mapping template would never run.
+          #     unmodified - a mapping template would never run.
           #   * ResponseTemplates whose values read nothing from $input, under
           #     every content type an S3 error or a browser Accept header names;
           #     application/json is API Gateway's default key.
@@ -5226,7 +5226,7 @@ Resources:
               # Security headers on served SPA assets too (ServeWebUI mode, no
               # CloudFront in front). Same static values as WebUIRootMethod. The
               # OPTIONS preflight and the gateway responses carry the other four
-              # but not the CSP — they answer with JSON/no body, never a document.
+              # but not the CSP - they answer with JSON/no body, never a document.
               method.response.header.Content-Security-Policy: !FindInMap [WebUiSecurity, ContentSecurityPolicy, Value]
               method.response.header.X-Content-Type-Options: "'nosniff'"
               method.response.header.Strict-Transport-Security: "'max-age=31536000; includeSubDomains'"
@@ -5235,7 +5235,7 @@ Resources:
           # A missing S3 key surfaces as an S3 4xx (403 AccessDenied / 404
           # NoSuchKey) -> mapped to a 404 response. This is fine for the SPA:
           # the app uses HashRouter, so client-side routes live in the URL
-          # fragment (/api/#/...) and are served by index.html at "/" — deep
+          # fragment (/api/#/...) and are served by index.html at "/" - deep
           # links never hit the server as a distinct path, so no rewrite-to-
           # index.html fallback is needed. Only genuinely nonexistent asset
           # paths return 404, which is the correct behavior.
@@ -5303,27 +5303,27 @@ Resources:
             method.response.header.Referrer-Policy: true
 
   # NB: an AWS::ApiGateway::Deployment only snapshots the API when the resource
-  # itself is REPLACED (new logical id) — mutating a property like Description on
+  # itself is REPLACED (new logical id) - mutating a property like Description on
   # the existing resource does NOT create a new deployment, so method/CORS
   # changes would silently not reach the stage. Therefore, whenever the API's
   # methods/resources/gateway-responses change, BUMP THE LOGICAL ID SUFFIX below
-  # (…CorsV2 -> …CorsV3 -> …) so CloudFormation creates a fresh snapshot and
+  # (...CorsV2 -> ...CorsV3 -> ...) so CloudFormation creates a fresh snapshot and
   # repoints the stage. Update HttpApiStage.DeploymentId to match.
   #
   # Bumped CorsV2 -> WebUIV3 when the ServeWebUI S3-proxy routes were added.
   #
   # A Deployment's DependsOn CANNOT reference a resource dropped by a false
-  # Condition — CloudFormation fails with "Unresolved resource dependencies
+  # Condition - CloudFormation fails with "Unresolved resource dependencies
   # [WebUIRootMethod, WebUIProxyMethod]" (it does NOT silently ignore them).
   # So there are TWO condition-gated deployment resources with the same suffix:
-  #   * WithWebUI  — includes the S3-proxy methods in DependsOn (ServeWebUI=true)
-  #   * NoWebUI    — omits them (ServeWebUI=false / CloudFront default)
+  #   * WithWebUI  - includes the S3-proxy methods in DependsOn (ServeWebUI=true)
+  #   * NoWebUI    - omits them (ServeWebUI=false / CloudFront default)
   # The stage selects whichever exists via Fn::If. Bump BOTH logical-id suffixes
-  # (…WebUIV3 -> …WebUIV4) whenever methods/CORS/gateway-responses change, so a
+  # (...WebUIV3 -> ...WebUIV4) whenever methods/CORS/gateway-responses change, so a
   # fresh snapshot reaches the stage.
   # V3 -> V4: the OPTIONS MOCK integration gained ContentHandling: CONVERT_TO_TEXT
   # (CORS preflight fix). That is a method/integration change, so the deployment
-  # logical id MUST be bumped to force a fresh snapshot onto the stage — mutating
+  # logical id MUST be bumped to force a fresh snapshot onto the stage - mutating
   # an existing Deployment does not re-snapshot. Without the bump the stack update
   # succeeds but the stage keeps serving the pre-fix snapshot (preflight 500s).
   # V4 -> V5: security response headers (X-Content-Type-Options,
@@ -5333,7 +5333,7 @@ Resources:
   # must be re-cut or upgraded stacks keep serving the pre-fix responses (the
   # authorizer 401/403 + preflight would lack the new headers).
   # V5 -> V6: Content-Security-Policy was added to the Web UI S3-proxy methods
-  # (root document + {proxy+} assets). Same reason — a method/integration-response
+  # (root document + {proxy+} assets). Same reason - a method/integration-response
   # change needs a fresh snapshot, or an upgraded stack keeps serving the
   # CSP-less responses this change exists to fix.
   # V6 -> V7: the Web UI S3-proxy error responses gained fixed bodies
@@ -5432,7 +5432,7 @@ Resources:
 
   # Execution logs (MethodSettings below) go to a log group whose name API
   # Gateway hardcodes: API-Gateway-Execution-Logs_<restApiId>/<stageName>.
-  # Pre-declaring it is the only way to get retention + CMK encryption on it —
+  # Pre-declaring it is the only way to get retention + CMK encryption on it -
   # otherwise API Gateway auto-creates it with no retention and no KMS key.
   # The ApiGatewayAccountSetting tag mirrors HttpApiAccessLogGroup's ordering
   # chain, conditional for the same reason.
@@ -5484,7 +5484,7 @@ Resources:
       # nothing above creates a CFN dependency on HttpApiExecutionLogGroup. This
       # tag's !Ref forges that edge (conditionally, matching the log group's
       # condition) so the KMS/retention-configured group exists before the stage
-      # starts logging — otherwise API Gateway auto-creates an unencrypted one.
+      # starts logging - otherwise API Gateway auto-creates an unencrypted one.
       Tags:
         - Key: ExecutionLogGroup
           Value:

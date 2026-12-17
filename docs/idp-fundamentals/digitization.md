@@ -162,7 +162,7 @@ positions and confidence alongside the text, in Textract's format, and the accel
 uses them as it uses Textract's. See
 [structured OCR output](../lambda-hook-inference.md#optional-structured-ocr-output-confidence--geometry).
 
-A fourth setting, *None — images only* (`none`), skips the reader. Classification and
+A fourth setting, *None - images only* (`none`), skips the reader. Classification and
 extraction then work from the page images alone.
 
 What each reader returns:
@@ -213,7 +213,7 @@ untouched.
 | Bedrock Data Automation | *Bedrock Data Automation* | None to choose | Yes |
 | Vision-language model | *Bedrock LLM* | A model in **Model**, and your **Task prompt** | No |
 | Specialized OCR model | *Bedrock LLM* | *LambdaHook* and your function's ARN | Depends on the model |
-| Images only | *None — images only* | None | No |
+| Images only | *None - images only* | None | No |
 
 These settings apply in pipeline mode. In Blueprint mode (`use_aws_blueprints: true`), Bedrock Data Automation
 reads the pages as part of its own processing, and the editor hides the *OCR* section. See

@@ -51,28 +51,28 @@ Parameters:
       execute-api and other Interface Endpoints directly on port 443.
       Auto-detected by deploy-vpc-endpoints.py if not supplied manually.
 
-  # ──────────────────────────────────────────────────────────
+  # ----------------------------------------------------------
   # Per-endpoint creation flags
   #
   # REQUIRED by the IDP application (14 endpoints):
-  #   execute-api (the private API Gateway REST API the Web UI calls — and, when
+  #   execute-api (the private API Gateway REST API the Web UI calls - and, when
   #     WebUIHosting=APIGateway, the UI itself; this is what a private deployment
   #     is unreachable without),
   #   sqs, states, kms, logs,
-  #   bedrock-runtime, ssm (Lambda→SSM Parameter Store calls),
+  #   bedrock-runtime, ssm (Lambda->SSM Parameter Store calls),
   #   secretsmanager, lambda, events, athena,
-  #   textract (OCR pattern — ocr/service.py calls Textract API),
-  #   sts (BDA pattern — bda/bda_service.py and bda/blueprint_optimizer.py call STS for AssumeRole),
-  #   monitoring (CloudWatch — workflow_tracker publishes metrics, dashboard_merger manages dashboards)
+  #   textract (OCR pattern - ocr/service.py calls Textract API),
+  #   sts (BDA pattern - bda/bda_service.py and bda/blueprint_optimizer.py call STS for AssumeRole),
+  #   monitoring (CloudWatch - workflow_tracker publishes metrics, dashboard_merger manages dashboards)
   #
   # NOT required: appsync-api and appsync. AWS AppSync has been removed from the
-  # solution — no template creates an AppSync API — and the two Create*AppSync*
+  # solution - no template creates an AppSync API - and the two Create*AppSync*
   # flags below default to "false" for that reason. They exist only so an older
   # parameter file keeps working; do not turn them on for a new deployment.
   #
   # REQUIRED only for SSM Session Manager testing bastion (2 endpoints):
-  #   ssmmessages  — SSM Session Manager port-forwarding channel
-  #   ec2messages  — SSM agent ↔ SSM service communication
+  #   ssmmessages  - SSM Session Manager port-forwarding channel
+  #   ec2messages  - SSM agent <-> SSM service communication
   #   (If you are accessing the UI via VPN/Direct Connect in production,
   #    you do NOT need ssmmessages or ec2messages.)
   #
@@ -82,7 +82,7 @@ Parameters:
   #
   # Set any flag to "false" if the endpoint already exists in the VPC.
   # Use scripts/check-vpc-endpoints.sh to auto-detect and generate the correct deploy command.
-  # ──────────────────────────────────────────────────────────
+  # ----------------------------------------------------------
 
   CreateExecuteApiEndpoint:
     Type: String
@@ -90,8 +90,8 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: >-
       Create the execute-api Interface endpoint. Required when the IDP stack is
-      deployed with ApiGatewayVisibility=PRIVATE (the private REST API — which
-      also serves the Web UI when WebUIHosting=APIGateway — is reachable only via
+      deployed with ApiGatewayVisibility=PRIVATE (the private REST API - which
+      also serves the Web UI when WebUIHosting=APIGateway - is reachable only via
       this endpoint). Set to "false" if it already exists.
 
   CreateAppSyncApiEndpoint:
@@ -99,7 +99,7 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: >-
-      DEPRECATED (AppSync removed; the UI/API transport is now a REST API — see
+      DEPRECATED (AppSync removed; the UI/API transport is now a REST API - see
       CreateExecuteApiEndpoint). Left for backward compatibility; defaults off.
 
   CreateAppSyncControlEndpoint:
@@ -235,9 +235,9 @@ Resources:
   ##########################################################################
   # Endpoint Security Group
   # Allows inbound HTTPS (443) from:
-  #   1. The Lambda security group (Lambda → AWS service calls)
-  #   2. The VPC CIDR (browser clients inside the VPC — WorkSpaces, VPN,
-  #      bastion — reaching the private REST API / Web UI via the execute-api
+  #   1. The Lambda security group (Lambda -> AWS service calls)
+  #   2. The VPC CIDR (browser clients inside the VPC - WorkSpaces, VPN,
+  #      bastion - reaching the private REST API / Web UI via the execute-api
   #      Interface Endpoint)
   ##########################################################################
 
@@ -260,7 +260,7 @@ Resources:
       # Explicit egress instead of the implicit allow-all-outbound that CFN adds
       # when SecurityGroupEgress is omitted (cfn-nag F1000). Interface-endpoint
       # ENIs only ever answer inbound 443, and security groups are stateful, so
-      # replies to established connections need no egress rule of their own —
+      # replies to established connections need no egress rule of their own -
       # this pins outbound to HTTPS inside the VPC and nothing else.
       SecurityGroupEgress:
         - IpProtocol: tcp
@@ -297,11 +297,11 @@ Resources:
   #
   # execute-api is the live one. The two AppSync endpoints below are retained
   # only for backward compatibility with existing parameter files and are OFF
-  # by default — AppSync was removed from the solution and no template creates
+  # by default - AppSync was removed from the solution and no template creates
   # an AppSync API.
   ##########################################################################
 
-  # execute-api endpoint — required for ApiGatewayVisibility=PRIVATE. The
+  # execute-api endpoint - required for ApiGatewayVisibility=PRIVATE. The
   # private REST API (and the Web UI, when WebUIHosting=APIGateway) is reachable
   # only through this endpoint. PrivateDnsEnabled makes the regional execute-api
   # hostname resolve to it inside the VPC.
@@ -324,7 +324,7 @@ Resources:
         - Key: Environment
           Value: !Ref EnvironmentTag
 
-  # DEPRECATED — AppSync data-plane endpoint. Created only if an existing
+  # DEPRECATED - AppSync data-plane endpoint. Created only if an existing
   # parameter file still sets CreateAppSyncApiEndpoint=true. Nothing in the
   # solution uses it.
   AppSyncApiVpcEndpoint:
@@ -346,7 +346,7 @@ Resources:
         - Key: Environment
           Value: !Ref EnvironmentTag
 
-  # DEPRECATED — AppSync control-plane endpoint. Same rationale as above.
+  # DEPRECATED - AppSync control-plane endpoint. Same rationale as above.
   AppSyncControlVpcEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Condition: ShouldCreateAppSyncControlEndpoint
@@ -660,7 +660,7 @@ Resources:
           Value: !Ref EnvironmentTag
 
   ##########################################################################
-  # Gateway Endpoints (free — only created when RouteTableIds are provided)
+  # Gateway Endpoints (free - only created when RouteTableIds are provided)
   ##########################################################################
 
   S3VpcEndpoint:

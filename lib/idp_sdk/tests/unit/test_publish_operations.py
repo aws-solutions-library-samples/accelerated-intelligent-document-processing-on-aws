@@ -1266,3 +1266,36 @@ class TestUploadVariantTemplate:
                 IDPClient(region=region).publish.upload_variant_template(
                     str(tmp_path / "does-not-exist.yaml"), "govcloud", region=region
                 )
+
+    def test_a_template_with_a_non_ascii_value_is_refused_and_not_uploaded(
+        self, tmp_path, aws_credentials, ssl_only_calls
+    ):
+        """``GetTemplate`` would return the character as ``?`` (template_ascii)."""
+        region = "us-west-2"
+        bucket = self._bucket(region)
+        path = tmp_path / "idp-govcloud.yaml"
+        # The escape a transformed or packaged template carries.
+        path.write_text('Description: "a \\u2014 b"\nResources: {}\n', encoding="utf-8")
+        with mock_aws():
+            with pytest.raises(IDPStackError, match="U\\+2014 EM DASH"):
+                IDPClient(region=region).publish.upload_variant_template(
+                    str(path), "govcloud", region=region
+                )
+            s3 = boto3.client("s3", region_name=region)
+            assert "Contents" not in s3.list_objects_v2(Bucket=bucket)
+
+
+def test_a_transformed_template_with_a_non_ascii_value_is_refused(tmp_path):
+    """The headless and GovCloud uploads in ``publish`` check the transform output."""
+    from idp_sdk._core.template_ascii import NonAsciiTemplateError
+    from idp_sdk.operations.publish import _refuse_a_non_ascii_template
+
+    path = tmp_path / "idp-headless.yaml"
+    path.write_text("Description: a → b\nResources: {}\n", encoding="utf-8")
+    with pytest.raises(NonAsciiTemplateError, match="RIGHTWARDS ARROW"):
+        _refuse_a_non_ascii_template(str(path))
+
+    path.write_text("Description: a -> b\nResources: {}\n", encoding="utf-8")
+    _refuse_a_non_ascii_template(str(path))
+    # A missing file is the upload's failure to report, not this check's.
+    _refuse_a_non_ascii_template(str(tmp_path / "absent.yaml"))

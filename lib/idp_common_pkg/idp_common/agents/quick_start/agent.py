@@ -201,7 +201,7 @@ Processing options (how files become documents, and summaries):
 - set_processing_options refuses 'default' and stack-managed profiles (its result
   then carries "refused": true). Then say plainly that this profile's settings
   are on Configuration > View/Edit Configuration: section splitting under
-  Classification, in "Advanced — known document shape", "Extraction mode" under
+  Classification, in "Advanced - known document shape", "Extraction mode" under
   Extraction, and summaries under "Summarization (Optional)". Any other "error"
   from set_processing_options says what stopped it: tell the user, and retry only
   when it says to try again. Or offer to save their document class into a new

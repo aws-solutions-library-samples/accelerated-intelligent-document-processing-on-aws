@@ -40,7 +40,7 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from idp_sdk._core.publish import IDPPublisher
+from idp_sdk._core.publish import IDPPublisher, nested_build_templates
 
 _BUCKET = "idp-publish-artifacts"
 _PREFIX = "idp"
@@ -209,6 +209,88 @@ def test_a_template_upload_failure_aborts_publish(
 
     assert exc.value.code == 1
     assert _keys(s3) == []
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        # A literal character, as in a source template.
+        "Rollup Lambda — populates",
+        # The escape `sam package` writes: ASCII on disk, an em dash once parsed.
+        '"Rollup Lambda \\u2014 populates"',
+    ],
+    ids=["literal", "sam-package-escape"],
+)
+@mock_aws
+def test_a_template_with_a_non_ascii_value_is_not_uploaded(
+    description, tmp_path, monkeypatch, aws_credentials
+):
+    """``GetTemplate`` returns each non-ASCII character as ``?``.
+
+    A template read back and resubmitted would then change every such value, so
+    the publisher refuses to upload one, whether the character is written
+    literally or as the escape a packaged template carries.
+    """
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    template = tmp_path / ".aws-sam" / "idp-main.yaml"
+    _write(
+        template,
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        f"Description: {description}\n"
+        "Resources: {}\n",
+    )
+    pub = _publisher(s3)
+
+    with pytest.raises(SystemExit) as exc:
+        pub._upload_template_to_s3(str(template), "idp/idp-main.yaml", "Main template")
+
+    assert exc.value.code == 1
+    assert _keys(s3) == []
+
+
+def test_nested_build_templates_names_the_local_copies_sam_package_uploads(
+    tmp_path,
+):
+    """The main ``sam package`` uploads the nested copies ``sam build`` wrote.
+
+    Those copies are checked before it runs, so every local ``TemplateURL`` and
+    ``Location`` must be found; a URL, an intrinsic or a missing file is not local.
+    """
+    build = tmp_path / ".aws-sam" / "build"
+    _write(build / "PATTERNSTACK" / "template.yaml", "Resources: {}\n")
+    _write(build / "APP" / "template.yaml", "Resources: {}\n")
+    text = (
+        "Resources:\n"
+        "  PATTERNSTACK:\n"
+        "    Type: AWS::CloudFormation::Stack\n"
+        "    Properties:\n"
+        "      TemplateURL: PATTERNSTACK/template.yaml\n"
+        "  APP:\n"
+        "    Type: AWS::Serverless::Application\n"
+        "    Properties:\n"
+        "      Location: APP/template.yaml\n"
+        "  REMOTE:\n"
+        "    Type: AWS::CloudFormation::Stack\n"
+        "    Properties:\n"
+        "      TemplateURL: https://s3.amazonaws.com/b/k.template\n"
+        "  COMPUTED:\n"
+        "    Type: AWS::CloudFormation::Stack\n"
+        "    Properties:\n"
+        "      TemplateURL: !Sub 'https://${Bucket}/k'\n"
+        "  GONE:\n"
+        "    Type: AWS::CloudFormation::Stack\n"
+        "    Properties:\n"
+        "      TemplateURL: GONE/template.yaml\n"
+        "  Topic:\n"
+        "    Type: AWS::SNS::Topic\n"
+    )
+
+    assert nested_build_templates(text, str(build)) == [
+        str(build / "PATTERNSTACK" / "template.yaml"),
+        str(build / "APP" / "template.yaml"),
+    ]
 
 
 # ---------------------------------------------------------------------------

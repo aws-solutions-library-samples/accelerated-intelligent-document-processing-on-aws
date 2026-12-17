@@ -1646,6 +1646,37 @@ def test_a_declared_agent_source_with_no_zip_aborts_publish(
 
 
 @mock_aws
+def test_a_feature_template_with_a_non_ascii_value_is_not_uploaded(
+    tmp_path, monkeypatch, aws_credentials
+):
+    """The baked feature template is checked before it is uploaded.
+
+    ``GetTemplate`` returns a non-ASCII character as ``?``, so a feature stack
+    updated from its own read-back template would change the value. The check
+    runs on the baked text because the version is substituted into it.
+    """
+    monkeypatch.chdir(tmp_path)
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+    feature_dir = _feature_tree(tmp_path)
+    _write(
+        feature_dir / "template.yaml",
+        "Description: sample v<FEATURE_VERSION_TOKEN> - a feature\n",
+    )
+    bundle = feature_dir / "feature-ui" / "dist" / "ui-bundle.js"
+    pub = _recording_publisher(s3)
+
+    with pytest.raises(SystemExit) as exc:
+        pub._upload_sample_feature_artifacts(
+            feature_dir, _manifest(version="1.0.0—rc"), bundle
+        )
+
+    assert exc.value.code == 1
+    assert any("U+2014 EM DASH" in e for e in pub.errors)
+    assert "Contents" not in s3.list_objects_v2(Bucket=_BUCKET)
+
+
+@mock_aws
 def test_the_manifest_and_latest_objects_carry_the_metadata_the_host_reads(
     tmp_path, monkeypatch, aws_credentials
 ):
