@@ -13,10 +13,9 @@ pypdfium2>=4.30.0
 # this hook opens untrusted customer images with Pillow, which picks a decoder
 # from the file's content rather than its extension. PDFs are opened by
 # pypdfium2 and pypdf, so Pillow only ever sees a PDF page as rendered pixels.
-# Pillow publishes no `manylinux2014_aarch64` wheel from 12.3.0 on, which is
-# the single tag SAM's PythonPipBuilder asks for — so this function is built by
-# hook/Makefile (BuildMethod: makefile), which names `manylinux_2_28_aarch64`
-# explicitly. See that file before changing this pin or the build method.
+# Pillow publishes no `manylinux2014_aarch64` wheel from 12.3.0 on. The
+# publish-time image build resolves for the Lambda runtime's own platform tags
+# (manylinux_2_34 and older), so the modern wheel installs.
 pillow>=13.0.0
 python-docx>=0.8.11
 openpyxl>=3.0.10
@@ -24,7 +23,7 @@ openpyxl>=3.0.10
 # hook is routed (and the UI accepts) — cannot be opened by the vendored
 # processor at all. `handler._convert_xls_to_xlsx` rewrites it first; xlrd is
 # BIFF-only since 2.0 and pure Python, so it adds no wheel-architecture
-# constraint to the makefile build described above. Same engine the host's OCR
+# constraint to the image build. Same engine the host's OCR
 # path declares for this format.
 xlrd>=2.0.1
 faker>=30.0.0

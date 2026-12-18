@@ -163,44 +163,21 @@ def _functions() -> List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]]:
     return found
 
 
-_DOCKER_COPY = re.compile(r"^COPY\s+(src/lambda/[^\s*]+?)/?\*?\.py\s", re.M)
-_IMAGE_TAG = re.compile(r":([A-Za-z0-9_-]+?)-\$\{ImageVersion\}$")
-
-
 def _source_files(template: str, resource: Dict[str, Any]) -> Optional[List[Path]]:
     """The Lambda's own code files, or None if they cannot be located."""
-    props = resource.get("Properties") or {}
-    base = (REPO_ROOT / template).parent
     # CodeUri, or a digest-form image's Metadata.IdpImage.source.
     path = idp_common_carriers.function_code_dir(template, resource)
-    if path is not None:
-        return writers.lambda_files(path) if path.is_dir() else None
-    if props.get("PackageType") != "Image":
+    if path is None or not path.is_dir():
         return None
-    image = props.get("ImageUri")
-    image = image.get("Fn::Sub") if isinstance(image, dict) else image
-    if not isinstance(image, str):
-        return None
-    source: Optional[Path] = None
-    tagged = _IMAGE_TAG.search(image)
-    if tagged:
-        # patterns/unified: `<name>-function-${ImageVersion}` -> src/<name>_function
-        name = tagged.group(1)
-        for candidate in (name.replace("-", "_"), name):
-            if (base / "src" / candidate).is_dir():
-                source = base / "src" / candidate
-                break
-    elif (base / "Dockerfile").is_file():
-        copies = _DOCKER_COPY.findall((base / "Dockerfile").read_text())
-        if len(copies) == 1 and (REPO_ROOT / copies[0]).is_dir():
-            source = REPO_ROOT / copies[0]
-    if source is None:
-        return None
+    # Several image functions can share one directory and differ only in their
+    # handler, so an image's code is the closure of the module its command names.
+    props = resource.get("Properties") or {}
     command = ((props.get("ImageConfig") or {}).get("Command")) or []
-    if command and isinstance(command[0], str) and "." in command[0]:
-        files = writers.entry_closure(source, command[0].rsplit(".", 1)[0])
-        return files or None
-    return writers.lambda_files(source)
+    if props.get("PackageType") == "Image" and command:
+        entry = command[0]
+        if isinstance(entry, str) and "." in entry:
+            return writers.entry_closure(path, entry.rsplit(".", 1)[0]) or None
+    return writers.lambda_files(path)
 
 
 FUNCTIONS = _functions()

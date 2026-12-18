@@ -143,6 +143,18 @@ Parameters:
     Type: String
     Default: AMAZON_BEDROCK_TEXT_CHUNK
 
+  ImageRepositoryUri:
+    Type: String
+    Description: >-
+      The ECR repository the root stack's image bootstrap fills with this
+      release's function images (or the customer repository given as the root's
+      ExternalImageRepositoryUri). Every function pulls its image from it by
+      digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
+
   PermissionsBoundaryArn:
     Type: String
     Default: ""
@@ -284,6 +296,10 @@ Resources:
   GetAdjustedStackNameFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/get_adjusted_stack_name
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -295,47 +311,12 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-get-adjusted-stack-name>"
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
-      InlineCode: |
-        import cfnresponse
-        import time
-        import os
-        import logging
-        
-        # Get logging level from environment variable with INFO as default
-        log_level = os.environ.get('LOG_LEVEL', 'INFO')
-        logger = logging.getLogger()
-        logger.setLevel(getattr(logging, log_level))
-        
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-            logger.info(event)  
-            properties = event['ResourceProperties']
-            output = properties.get('InputString', '').lower()
-            if properties.get('ExactS3VectorBucketName') == 'true':
-                # S3VectorBucketNameLowercase: the S3 Vectors handler's
-                # sanitize_bucket_name() changes a name only by collapsing "--"
-                # or by truncating one longer than 63 characters. A name with
-                # "--" becomes one no vector bucket can have ("_" is not
-                # allowed); one longer than 63 characters already is one. Either
-                # way the IAM grant built from it matches no bucket.
-                if '--' in output:
-                    output = 'not_derivable'
-            else:
-                output = output[:32]
-            responseData = {'OutputString': output}                                            
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -367,6 +348,10 @@ Resources:
   GetSeedUrlsFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/get_seed_urls
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -378,36 +363,12 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-get-seed-urls>"
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
-      InlineCode: |
-        import cfnresponse
-        import time
-        import os
-        import logging
-        
-        # Get logging level from environment variable with INFO as default
-        log_level = os.environ.get('LOG_LEVEL', 'INFO')
-        logger = logging.getLogger()
-        logger.setLevel(getattr(logging, log_level))
-        
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-          logger.info(event)
-          urls = event['ResourceProperties'].get('WebCrawlerURLs', '').split(',')
-          seedUrls = [{'Url': url.strip()} for url in urls]
-          responseData = {'SeedUrls': seedUrls}
-          cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -542,6 +503,10 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: UseS3Vectors
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/s3_vectors_manager
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -555,13 +520,16 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-s3-vectors-manager>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: handler.lambda_handler
       Role: !GetAtt S3VectorManagerRole.Arn
-      Runtime: python3.12
       Timeout: 600
       MemorySize: 512
-      CodeUri: ./src/s3_vectors_manager
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -752,6 +720,10 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: UseOpenSearchServerless
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/opensearch_index_custom_resource
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -763,13 +735,16 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-opensearch-index>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["oss_handler.lambda_handler"]
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: oss_handler.lambda_handler
       MemorySize: 1024
       Role: !GetAtt OpenSearchLambdaExecutionRole.Arn
-      Runtime: python3.12
       Timeout: 840
-      CodeUri: ./src/opensearch_index_custom_resource
       Environment:
         Variables:
           POWERTOOLS_SERVICE_NAME: InfraSetupLambda
@@ -1100,6 +1075,10 @@ Resources:
   StartIngestionJobFunction:
     Type: AWS::Lambda::Function
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: nested/bedrockkb/src/start_ingestion_job_custom_resource
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1113,15 +1092,19 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
-      Handler: handler.lambda_handler
+      PackageType: Image
+      Code:
+        ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-start-ingestion-job>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Role: !GetAtt "StartIngestionJobFunctionRole.Arn"
-      Runtime: python3.12
       # 15 min: covers up to ~12 min polling for in-progress ingestion jobs
       # to reach a terminal state on Delete, plus headroom for cold start
       # and cfnresponse.
       Timeout: 900
       MemorySize: 128
-      Code: ./src/start_ingestion_job_custom_resource
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel

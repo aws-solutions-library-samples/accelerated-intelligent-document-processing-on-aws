@@ -366,9 +366,14 @@ def test_the_rule_accepts_an_id_or_poll_again(source):
 
 
 def test_the_derivation_finds_the_crhelper_handlers():
-    """Non-vacuity: the handler this rule was written for is among them."""
+    """Non-vacuity: the handler this rule was written for is among them.
+
+    Three of the four it found went with the in-account builds whose images are now
+    built at publish time: the decider's image-build handler, the data generator's
+    build-run handler and the workflows stack's DMN engine build handler.
+    """
     assert "src/lambda/start_codebuild/index.py" in CRHELPER
-    assert len(CRHELPER) >= 4
+    assert len(CRHELPER) >= 1
 
 
 @pytest.mark.parametrize("rel", CRHELPER)

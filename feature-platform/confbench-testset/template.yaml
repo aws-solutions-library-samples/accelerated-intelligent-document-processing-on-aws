@@ -81,7 +81,6 @@ Conditions:
 
 Globals:
   Function:
-    Runtime: python3.12
     Timeout: 60
     MemorySize: 256
     Tracing: Active
@@ -90,30 +89,58 @@ Globals:
 Resources:
 
   ###########################################################################
-  # Shared layer - the noise-variant catalog (exact per-variant file counts
-  # and byte sizes, the size tiers, selection -> test-set-id mapping).
-  #
-  # A layer rather than a copy in each function's CodeUri: the feature API and
-  # the ingest planner MUST agree on these numbers. If they drifted, the cost
-  # estimate an admin approves would stop matching the bytes that actually
-  # land - precisely the problem this extension exists to prevent.
+  # Image repository: this extension's function images. Every function is a
+  # container image built at publish time and pinned by digest
+  # (ImageUri ${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:<key>>). The images
+  # are copied here at deploy time by the feature's own image bootstrap, which
+  # the feature-platform image work adds together with each function's
+  # DependsOn on it; until then nothing fills this repository.
   ###########################################################################
-  SharedLayer:
-    Type: AWS::Serverless::LayerVersion
-    Metadata:
-      # `makefile`, not `python3.12`: the python build method runs pip against a
-      # requirements.txt and does NOT copy hand-authored source, so variants.py
-      # would be silently dropped from the layer. Omitting BuildMethod entirely
-      # is worse - SAM then leaves ContentUri as a relative path pointing
-      # outside .aws-sam/build and `sam package` fails. See shared/Makefile.
-      BuildMethod: makefile
+  ImageRepository:
+    Type: AWS::ECR::Repository
     Properties:
-      LayerName: !Sub '${MainStackName}-${FeatureId}-shared'
-      Description: ConfBench noise-variant catalog and size tiers.
-      ContentUri: shared/
-      CompatibleRuntimes: [python3.12]
-      CompatibleArchitectures: [arm64]
-      RetentionPolicy: Delete
+      EmptyOnDelete: true
+      # The bootstrap tags each image with its key and digest, which never moves.
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: KMS
+        KmsKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      # The bootstrap tags every image it writes and deletes old generations
+      # itself, so this collects only strays pushed without a tag.
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Expire untagged images after one day",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      # Lambda grants itself a pull permission only when a function is created,
+      # not when an update points it at a new image, so the permission is durable.
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LambdaPullForThisAccountsFunctions
+            Effect: Allow
+            Principal:
+              Service: !Sub 'lambda.${AWS::URLSuffix}'
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Condition:
+              StringLike:
+                aws:sourceArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
 
   ###########################################################################
   # Ingest job table - OWNED by this feature. One row per admin-initiated
@@ -367,15 +394,18 @@ Resources:
   ###########################################################################
   PlannerFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: planner.plan_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
+      ImageConfig:
+        Command: ["planner.plan_handler"]
       # Downloads and parses the 76 KB parquet, then writes a row index holding
       # ground truth for up to 1,346 rows. Memory is for the pyarrow decode.
       MemorySize: 2048
       Timeout: 300
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
@@ -412,16 +442,17 @@ Resources:
 
   IngestWorkerFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: index.handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
       # Streams PDFs CDN -> S3 in bounded 16 MB windows, so memory is modest
       # even for the dataset's 615 MB largest object. 900 s is the ceiling the
       # worker's own time guard measures against.
       MemorySize: 1024
       Timeout: 900
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
@@ -456,13 +487,16 @@ Resources:
 
   FinalizeFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: planner.finalize_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
+      ImageConfig:
+        Command: ["planner.finalize_handler"]
       MemorySize: 512
       Timeout: 300
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
@@ -499,11 +533,14 @@ Resources:
 
   FailFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ingest, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: ingest/
-      Handler: planner.fail_handler
-      Layers: [!Ref SharedLayer]
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ingest>"
+      ImageConfig:
+        Command: ["planner.fail_handler"]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
@@ -641,14 +678,17 @@ Resources:
 
   FeatureApiFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/feature-api, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: feature-api/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:feature-api>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       # DELETE walks up to ~2,700 objects in 1,000-key pages; give it room.
       Timeout: 300
       MemorySize: 512
-      Layers: [!Ref SharedLayer]
       Tags:
         'idp:feature-id': !Ref FeatureId
       Environment:
@@ -818,9 +858,13 @@ Resources:
 
   UiDeployerFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/confbench-testset/ui-deployer, recipe: python}
     Properties:
-      CodeUri: ui-deployer/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ui-deployer>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Role: !GetAtt UiDeployerRole.Arn
       Timeout: 120
       Environment:

@@ -49,8 +49,8 @@ MAIN_TEMPLATE = REPO_ROOT / "template.yaml"
 #
 # Explicitly NOT on this list (in the same templates, but control plane):
 # TestExecutionAggregationFunction (post-run orchestration),
-# MLflowLoggerFunction (per-run write-up), CodeBuildTrigger (one-shot
-# bootstrap), BDAOCRProjectFunction (CFN custom resource),
+# MLflowLoggerFunction (per-run write-up), the custom-resource handlers (one-shot
+# stack operations, such as BDAOCRProjectFunction),
 # TestFileCopierFunction (test-run seeding, scales with test volume not
 # prod docs), CircuitBreakerManagerFunction (alarm/health-check driven),
 # BackfillWorkerFunction (admin one-shot), FinetuningProcessDocumentFunction

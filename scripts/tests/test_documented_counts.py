@@ -340,7 +340,7 @@ DOCUMENTED_COUNTS = (
         # test_the_python_file_patterns_leave_the_historical_statements_alone proves
         # it against the real sentences.
         # `over <n> files` is deliberately NOT among these. It matched a sentence in
-        # feature-platform/confbench-testset/shared/python/variants.py about walking a
+        # feature-platform/confbench-testset/ingest/variants.py about walking a
         # HuggingFace dataset tree, which has nothing to do with this tree's Python
         # files — and a gate that reports an unrelated sentence is one people learn to
         # ignore. The residual is that the Makefile's phrasing would not be caught if
@@ -351,7 +351,7 @@ DOCUMENTED_COUNTS = (
             # Anchored on "~1 minute" because that phrasing is specific to the type
             # gate. A bare `over <n> files` is not used: it matched a sentence about
             # walking a HuggingFace dataset tree in
-            # feature-platform/confbench-testset/shared/python/variants.py, and a gate
+            # feature-platform/confbench-testset/ingest/variants.py, and a gate
             # that reports an unrelated sentence is one people learn to ignore.
             rf"~1 minute(?:,| over) {_NUMBER} files",
         ),

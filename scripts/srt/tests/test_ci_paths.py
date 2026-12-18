@@ -588,32 +588,6 @@ class TestPackagedSourceDirsFromAContainerBuild:
             {"src/ocr_function", "src/hooks_function"}
         )
 
-    def test_the_real_unified_buildspec_yields_every_tree_it_names(self):
-        """Against this repository, so the parse is measured on the live spelling.
-
-        The number is derived from the file rather than written here: every
-        `export FUNCTION_` line in the buildspec the unified pattern's build project
-        points at has to come back as a directory.
-        """
-        buildspec = PROJECT_ROOT / "patterns" / "unified" / "buildspec.yml"
-        declared = {
-            match.group("path")
-            for match in ci_paths._FUNCTION_EXPORT_RE.finditer(
-                buildspec.read_text(encoding="utf-8")
-            )
-        }
-        assert len(declared) >= 10, f"only {len(declared)} exports found: {declared}"
-
-        found = ci_paths._function_source_dirs(
-            PROJECT_ROOT,
-            "patterns/unified/buildspec.yml",
-            buildspec.read_text(encoding="utf-8"),
-        )
-        assert found == declared, (
-            "the parse did not return every tree the buildspec names. Missing: "
-            f"{sorted(declared - (found or set()))}"
-        )
-
     def test_a_quoted_buildspec_path_resolves(self, tmp_path):
         """YAML permits quoting a scalar, and the quotes are not part of the path.
 
@@ -791,10 +765,17 @@ class TestPackagedSourceDirsFromAPublishBuiltImage:
         )
         assert ci_paths._idp_image_sources(text) == []
 
-    def test_the_real_tree_packages_the_converted_api_resolvers(self):
+    def test_the_real_tree_packages_the_converted_image_trees(self):
         """Non-vacuity against this checkout: a converted function's tree is read."""
         root = Path(__file__).resolve().parents[3]
         packaged = packaged_source_dirs(root)
         assert packaged is not None
-        assert "nested/api-resolvers/src/lambda/http_api_dispatcher" in packaged
+        for tree in (
+            "nested/api-resolvers/src/lambda/http_api_dispatcher",
+            "patterns/unified/src/ocr_function",
+            "nested/bedrockkb/src/get_seed_urls",
+            "nested/workflows/src/workflows_api",
+            "src/lambda/multi_doc_discovery",
+        ):
+            assert tree in packaged, tree
 

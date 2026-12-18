@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+from pathlib import Path
 from typing import Literal
 
 import boto3
@@ -2201,10 +2202,6 @@ Resources:
   WebUI:
     Properties:
       Zip: <WEBUI_ZIPFILE_TOKEN>
-  Unified:
-    Properties:
-      Source: <UNIFIED_SOURCE_ZIPFILE_TOKEN>
-      ImageVersion: <UNIFIED_IMAGE_VERSION>
   Config:
     Properties:
       Files: '<CONFIG_FILES_LIST_TOKEN>'
@@ -2215,10 +2212,6 @@ Resources:
     Properties:
       Hash: <SAMPLE_FEATURES_HASH_TOKEN>
       List: '<SAMPLE_FEATURES_LIST_TOKEN>'
-  MultiDocDiscovery:
-    Properties:
-      BuildHash: <MULTI_DOC_DISCOVERY_BUILD_HASH_TOKEN>
-      SourceZipfile: <ARTIFACT_PREFIX_TOKEN>/<MULTI_DOC_DISCOVERY_SOURCE_ZIPFILE_TOKEN>
 """
 
 
@@ -2227,12 +2220,6 @@ def _main_template_tree(root):
     _write(root, "src/lambda/other/index.py", "def handler(e, c): return 1\n")
     _write(root, "config_library/pattern/config.yaml", "classes: []\n")
     _write(root, "config_library/pricing.yaml", "models: []\n")
-    # The multi-doc discovery image's inputs, which every checkout carries; the
-    # main template's BuildHash and source-zip tokens are derived from them.
-    _write(root, "lib/idp_common_pkg/idp_common/__init__.py", "VERSION = 1\n")
-    _write(root, "src/lambda/multi_doc_discovery/index.py", "def handler(e, c): ...\n")
-    _write(root, "nested/multi-doc-discovery/Dockerfile", "FROM python:3.12\n")
-    _write(root, "nested/multi-doc-discovery/requirements.txt", "Pillow==11.0.0\n")
 
 
 def _sam_stub(root, ok=True):
@@ -2293,7 +2280,6 @@ def test_build_main_template_substitutes_every_token_and_uploads_both_keys(
 
     pub.build_main_template(
         "webui-cafe0001.zip",
-        "unified-source-beef0002.zip",
         [{"component": "main"}],
         sample_features_hash="feat0003",
         sample_features_list=["sample-feature"],
@@ -2312,18 +2298,7 @@ def test_build_main_template_substitutes_every_token_and_uploads_both_keys(
     assert f"Default: {_PREFIX}/{_VERSION}\n" in built
     assert f"Default: {_PREFIX}\n" in built
     assert "Zip: webui-cafe0001.zip" in built
-    assert "Source: unified-source-beef0002.zip" in built
-    # The image version is the hash carved out of the source zip filename.
-    assert "ImageVersion: beef0002" in built
     assert "Hash: feat0003" in built
-    # BuildHash and the source zip it is built from carry the same content hash
-    # (#1856), so the image tag always names the inputs CodeBuild receives.
-    build_hash = pub.multi_doc_discovery_build_hash()
-    assert f"BuildHash: {build_hash}\n" in built
-    assert (
-        f"SourceZipfile: {_PREFIX}/{_VERSION}/multi-doc-discovery-source-{build_hash}.zip"
-        in built
-    )
     assert "List: '[\"sample-feature\"]'" in built
     # The config file list is the sorted relative paths under config_library.
     assert '\'["pattern/config.yaml", "pricing.yaml"]\'' in built
@@ -2363,40 +2338,25 @@ def test_build_main_template_substitutes_every_token_and_uploads_both_keys(
     assert package_cmd[package_cmd.index("--s3-prefix") + 1] == f"{_PREFIX}/{_VERSION}"
 
 
-@mock_aws
-def test_build_main_template_names_the_multi_doc_zip_the_packager_uploaded(
-    monkeypatch, tmp_path, aws_credentials
-):
-    """BuildHash and the source key come from the packaged name, not a re-hash.
+# Tokens the publisher used to substitute for the in-stack CodeBuild image builds
+# of the unified pattern, multi-doc discovery and the workflows DMN engine. Those
+# images are now built at publish time, so the publisher no longer writes these
+# tokens, and a root template still naming one would deploy the literal string.
+_RETIRED_SOURCE_ZIP_TOKENS = (
+    "<UNIFIED_SOURCE_ZIPFILE_TOKEN>",
+    "<UNIFIED_IMAGE_VERSION>",
+    "<MULTI_DOC_DISCOVERY_BUILD_HASH_TOKEN>",
+    "<MULTI_DOC_DISCOVERY_SOURCE_ZIPFILE_TOKEN>",
+    "<WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>",
+    "<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>",
+)
 
-    The packager has already written and uploaded a zip under its name. Deriving
-    the template's values from the tree again could name a key that was never
-    uploaded if the tree changed in between, so the passed name wins.
-    """
-    monkeypatch.chdir(tmp_path)
-    _main_template_tree(tmp_path)
-    s3 = boto3.client("s3", region_name=_REGION)
-    s3.create_bucket(Bucket=_BUCKET)
-    pub = _publisher(s3)
-    pub.skip_validation = True
-    pub._layer_arns = {
-        name: {"zip_name": f"idp-common-{name}-aaaa1111.zip"} for name in _LAYER_NAMES
-    }
-    run, _calls = _sam_stub(tmp_path)
-    monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
-    packaged = "multi-doc-discovery-source-fedcba9876543210.zip"
-    assert packaged != pub.multi_doc_discovery_source_zipfile_name()
 
-    pub.build_main_template(
-        "webui.zip",
-        "unified-source-beef0002.zip",
-        [{"component": "main"}],
-        multi_doc_discovery_source_zipfile=packaged,
-    )
-
-    built = (tmp_path / ".aws-sam" / "build" / "idp-main.yaml").read_text()
-    assert "BuildHash: fedcba9876543210\n" in built
-    assert f"SourceZipfile: {_PREFIX}/{_VERSION}/{packaged}" in built
+@pytest.mark.parametrize("token", _RETIRED_SOURCE_ZIP_TOKENS)
+def test_the_root_template_names_no_retired_source_zip_token(token):
+    """The real `template.yaml` carries no token the publisher stopped writing."""
+    root_template = Path(__file__).resolve().parents[4] / "template.yaml"
+    assert token not in root_template.read_text(encoding="utf-8")
 
 
 @mock_aws
@@ -2415,9 +2375,7 @@ def test_the_container_flag_is_appended_to_the_sam_build_only_when_set(
     run, calls = _sam_stub(tmp_path)
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
-    pub.build_main_template(
-        "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-    )
+    pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert calls[0][0][-1] == "--use-container"
 
@@ -2442,7 +2400,7 @@ def test_an_up_to_date_main_template_is_uploaded_without_being_rebuilt(
     run, calls = _sam_stub(tmp_path)
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
-    pub.build_main_template("webui.zip", "unified-source-x.zip", [])
+    pub.build_main_template("webui.zip", [])
 
     assert calls == []
     assert "Main template is up to date" in _text(pub)
@@ -2474,9 +2432,7 @@ def test_a_failed_build_deletes_the_main_checksum_before_exiting(
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
     with pytest.raises(SystemExit) as excinfo:
-        pub.build_main_template(
-            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-        )
+        pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert excinfo.value.code == 1
     assert not (tmp_path / ".checksum").exists()
@@ -2531,9 +2487,7 @@ def test_a_non_ascii_main_or_nested_template_stops_before_sam_package(
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
     with pytest.raises(SystemExit) as excinfo:
-        pub.build_main_template(
-            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-        )
+        pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert excinfo.value.code == 1
     assert "U+2014 EM DASH" in _text(pub)
@@ -2562,9 +2516,7 @@ def test_an_ascii_main_template_with_a_nested_copy_is_packaged(
     run, calls = _sam_stub(tmp_path)
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
-    pub.build_main_template(
-        "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-    )
+    pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert [name for _, name in calls] == [
         "Main template SAM build",
@@ -2599,9 +2551,7 @@ def test_a_failed_sam_package_deletes_the_checksum_after_the_build_succeeded(
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
     with pytest.raises(SystemExit) as excinfo:
-        pub.build_main_template(
-            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-        )
+        pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert excinfo.value.code == 1
     assert calls == ["Main template SAM build", "Main template SAM package"]
@@ -2639,9 +2589,7 @@ def test_a_successful_package_that_produced_no_output_file_is_caught(
     )
 
     with pytest.raises(SystemExit) as excinfo:
-        pub.build_main_template(
-            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-        )
+        pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert excinfo.value.code == 1
     assert not (tmp_path / ".checksum").exists()
@@ -2673,9 +2621,7 @@ def test_a_crash_inside_the_sam_build_step_still_deletes_the_checksum(
     monkeypatch.setattr(pub, "run_subprocess_with_logging", exploding)
 
     with pytest.raises(SystemExit) as excinfo:
-        pub.build_main_template(
-            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-        )
+        pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert excinfo.value.code == 1
     assert not (tmp_path / ".checksum").exists()
@@ -2707,7 +2653,7 @@ def test_the_uploaded_template_url_is_the_one_handed_to_cloudformation(
 
     pub = _publisher(s3)
     pub.cf_client = _AcceptingCloudFormation()
-    pub.build_main_template("webui.zip", "unified-source-x.zip", [])
+    pub.build_main_template("webui.zip", [])
 
     assert validated == [
         {
@@ -2736,9 +2682,7 @@ def test_a_python_syntax_error_in_src_stops_the_main_build(
     monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
 
     with pytest.raises(SystemExit):
-        pub.build_main_template(
-            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
-        )
+        pub.build_main_template("webui.zip", [{"component": "main"}])
 
     assert calls == []
     assert not (tmp_path / ".checksum").exists()
@@ -2777,7 +2721,7 @@ def test_a_cloudformation_validation_error_deletes_the_checksum_and_exits(
     pub.cf_client = _RejectingCloudFormation()
 
     with pytest.raises(SystemExit) as excinfo:
-        pub.build_main_template("webui.zip", "unified-source-x.zip", [])
+        pub.build_main_template("webui.zip", [])
 
     assert excinfo.value.code == 1
     assert not (tmp_path / ".checksum").exists()
@@ -2799,6 +2743,6 @@ def test_skip_validation_reports_the_skip_rather_than_silently_omitting_it(
     pub = _publisher(s3)
     pub.skip_validation = True
     pub.cf_client = None  # would raise if validation were attempted
-    pub.build_main_template("webui.zip", "unified-source-x.zip", [])
+    pub.build_main_template("webui.zip", [])
 
     assert "Skipping CloudFormation template validation" in _text(pub)

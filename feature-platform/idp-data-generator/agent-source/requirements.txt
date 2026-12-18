@@ -13,7 +13,8 @@
 #     with boto3 (runtime/handler.py::_post_status), not posted over HTTP.
 #     Whether anything in the image still needs them is unverified — check
 #     before dropping the pins.
-# idp_common_pkg is provided in the build context by package_agent_source.sh.
+# idp_common_pkg is the build context of that name (lib/idp_common_pkg), copied to
+# /app/idp_common_pkg; see Dockerfile and image.json in this directory.
 ./idp_common_pkg[synthesis]
 bedrock-agentcore>=1.0.0
 uvicorn>=0.30.0

@@ -46,6 +46,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from idp_common_carriers import image_function_sources
 
 pytestmark = pytest.mark.unit
 
@@ -176,7 +177,10 @@ def test_every_importer_has_the_vendored_module_beside_it():
 
 
 def _code_uris() -> set[Path]:
-    """Every directory a template in the tree names as a function's ``CodeUri``."""
+    """Every directory a template names as a function's ``CodeUri``, and every
+    directory an image's code layer is built from (``Metadata.IdpImage.source``):
+    the image puts that directory's files at ``/var/task``, so an importer there has
+    to sit at its root just as it does in a zip."""
     templates = subprocess.run(
         ["bash", "scripts/discover_templates.sh", "cfn"],
         cwd=REPO,
@@ -192,6 +196,10 @@ def _code_uris() -> set[Path]:
             target = (path.parent / match.group(1)).resolve()
             if target.is_dir() and target.is_relative_to(REPO):
                 found.add(target)
+    for _template, _logical_id, source in image_function_sources():
+        target = (REPO / source).resolve()
+        if target.is_dir():
+            found.add(target)
     return found
 
 

@@ -599,7 +599,9 @@ def test_the_nested_vpc_condition_input_is_known_at_plan(standard_module):
     so the stacks whose conditions only ask whether VpcId is empty are given a
     known stand-in and a VPC created in the same apply can be planned."""
     main_tf = (standard_module / "main.tf").read_text()
-    for name in ("patternstack", "multidocdiscoverystack"):
+    # The multi-document-discovery stack took VpcId only for its CodeBuild image
+    # build, which is gone, so the pattern stack is the one left.
+    for name in ("patternstack",):
         start = main_tf.index(f'module "{name}" {{')
         block = main_tf[start : main_tf.index("\n}\n", start)]
         assert _attr(block, "vpc_id__cond", '(local.c_deploy_in_vpc ? "present" : "")')

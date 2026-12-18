@@ -83,22 +83,19 @@ routing, which uses `builtin`, imports nothing new. Workflow decision steps call
 `KieEngine.evaluate_model`, which evaluates whole models rather than one table.
 
 **Build path.** Neither CI image (`python:3.13-bookworm`) nor the publishing environment
-has a JDK, and the publisher must not need one. So the workflows stack builds the engine
-jar in its own CodeBuild project during deployment, as the unified pattern builds its
-container images. The publisher uploads the source as a content-addressed zip. A custom
-resource starts the build only when no jar exists for that content hash, then returns the
-jar's S3 key, and the function's `Code` names that key. The function is packaged as a zip
-rather than an image because SnapStart does not support container images. Locally, `make
--C nested/workflows dmn-engine` runs Maven and the engine's JUnit suite in a
-`maven:3-amazoncorretto-21` container, so a developer needs Docker but no JDK.
+has a JDK, and the publisher must not need one. So the publisher builds the engine jar
+with Maven inside the pinned Maven container, running the engine's JUnit suite as it
+does, and packages the jar into an arm64 container image on the AWS Lambda java21 base,
+as it does every function's image. The root stack's image bootstrap copies the image
+into the stack's repository, and the function pulls it by digest. SnapStart applies to
+an image on that base, so the function keeps it. Locally, `make -C nested/workflows
+dmn-engine` runs Maven and the engine's JUnit suite in a `maven:3-amazoncorretto-21`
+container, so a developer needs Docker but no JDK.
 
-**Operations.** The bucket holding the jars, `EngineArtifactBucket`, is declared in the
-main stack under `EnableWorkflows` and passed to the workflows stack by name and ARN,
-so CloudFormation names it after the main stack as it does every other bucket of the
-deployment. It writes its S3 server access logs to the main stack's `LoggingBucket`,
-under `workflows-engine-artifact-bucket-logs/`, as the main stack's own buckets do. The engine function is traced with X-Ray when
-`EnableXRayTracing` is `true` (the default), and the published version records the
-tracing setting, so changing it publishes a new version. Two alarms, on the function's
+**Operations.** The engine function is traced with X-Ray when
+`EnableXRayTracing` is `true` (the default), and the published version records the image
+digest and the tracing setting, so a new image or a tracing change publishes a new
+version. Two alarms, on the function's
 Lambda `Errors` and `Throttles`, notify the main stack's `AlertsTopic`. The engine
 answers a refused or invalid model in its response, so a Lambda error means an
 unhandled exception, a timeout or running out of memory. The workflows IAM API's stage

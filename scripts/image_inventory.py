@@ -26,6 +26,12 @@ Two spellings of an image function are read:
 An ``ImageUri`` in neither form is refused with an :class:`InventoryError` rather than
 skipped, because an image the inventory cannot read is an image nothing would build.
 
+A resource that is not a function can pull an image too: the Test Set Generator's
+AgentCore Runtime custom resource names its container in ``ContainerUri``. Such a
+resource carries ``Metadata.IdpImage`` like a function, must use the digest form, and
+is recorded in ``Inventory.containers`` and as a user of its image, so the build
+produces that image and the gate sees it.
+
 The template universe is the root ``template.yaml``, every stack it deploys as an
 ``AWS::CloudFormation::Stack`` (followed transitively), and every tracked
 ``feature-platform/*/template.yaml`` (tracked, or new and not ignored). Templates
@@ -68,12 +74,19 @@ STACK_TYPE = "AWS::CloudFormation::Stack"
 _CFN_YAML = REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py"
 #: The whole target form: the stack's repository URI, ``@``, and one digest token.
 #: The root stack and its nested stacks receive the root repository's URI as the
-#: ``ImageRepositoryUri`` parameter; a feature stack references its own
-#: ``ImageRepository`` resource.
+#: ``ImageRepositoryUri`` parameter; a feature stack references the one
+#: ``AWS::ECR::Repository`` it declares (``ImageRepository``, or ``ECRRepository`` in
+#: the two features that had a repository before their images were built at
+#: publish), which :func:`group_images` checks.
 _DIGEST_URI = re.compile(
-    r"^\$\{(?P<repo>ImageRepositoryUri|ImageRepository\.RepositoryUri)\}"
+    r"^\$\{(?P<repo>ImageRepositoryUri|[A-Za-z][A-Za-z0-9]*\.RepositoryUri)\}"
     r"@<IMAGE_DIGEST:(?P<key>[a-z0-9][a-z0-9._-]*)>$"
 )
+REPOSITORY_TYPE = "AWS::ECR::Repository"
+#: The property through which a resource other than a function pulls an image: the
+#: AgentCore Runtime custom resource's container. Such a resource carries
+#: ``Metadata.IdpImage`` like a function and is a user of the image it names.
+CONTAINER_URI_PROPERTIES = ("ContainerUri",)
 _LEGACY_URI = re.compile(r"^\$\{[A-Za-z0-9_]+\.RepositoryUri\}:(?P<tag>.+)$")
 _NESTED_URL = re.compile(r"^\./(?P<dir>.+?)/\.aws-sam/packaged\.ya?ml$")
 
@@ -121,6 +134,9 @@ class Inventory:
     templates: tuple[str, ...]
     functions: tuple[FunctionRecord, ...]
     images: tuple[ImageRecord, ...]
+    #: Resources other than functions that pull an image through a
+    #: ``CONTAINER_URI_PROPERTIES`` property, recorded as image users.
+    containers: tuple[FunctionRecord, ...] = ()
 
     def non_image_functions(self) -> tuple[FunctionRecord, ...]:
         return tuple(f for f in self.functions if f.packaging != "image")
@@ -324,17 +340,32 @@ def _uri_text(value: Any, template: str = "") -> str | None:
 
 
 def read_image(
-    template: str, logical_id: str, resource: dict, globals_fn: dict
+    template: str,
+    logical_id: str,
+    resource: dict,
+    globals_fn: dict,
+    uri_property: str | None = None,
 ) -> tuple[str, str, str | None, str | None, str | None]:
     """``(key, form, source, recipe, repository)`` for one image function.
 
     ``repository`` is the substituted repository variable of the digest form. Raises
-    InventoryError for anything it cannot read.
+    InventoryError for anything it cannot read. ``uri_property`` reads the image
+    reference from that property instead of a function's ``ImageUri`` (for a
+    container resource, which must use the digest form).
     """
     properties = resource.get("Properties") or {}
     resource_type = resource.get("Type", "")
     where = f"{template}: {logical_id}"
-    text = _uri_text(_image_uri(resource_type, properties, globals_fn), template)
+    if uri_property is None:
+        text = _uri_text(_image_uri(resource_type, properties, globals_fn), template)
+    else:
+        text = _uri_text(properties.get(uri_property), template)
+        if text is None or not _DIGEST_URI.match(text.strip()):
+            raise InventoryError(
+                f"{where} carries Metadata.IdpImage, so its {uri_property} must be "
+                "exactly '${<the stack's repository>}@<IMAGE_DIGEST:<key>>', and it is "
+                f"{properties.get(uri_property)!r}"
+            )
     if text is None:
         raise InventoryError(
             f"{where} is PackageType Image, but its ImageUri is not a string or a !Sub "
@@ -346,7 +377,7 @@ def read_image(
         raise InventoryError(
             f"{where} has ImageUri {text!r}, which carries a digest token but is not "
             "exactly '${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>' (or "
-            "'${ImageRepository.RepositoryUri}@...' in a feature stack)"
+            "'${<its repository>.RepositoryUri}@...' in a feature stack)"
         )
     digest = _DIGEST_URI.match(text.strip())
     if digest:
@@ -473,14 +504,78 @@ def functions_in(template: str, document: Mapping[str, Any]) -> list[FunctionRec
     return records
 
 
+def containers_in(template: str, document: Mapping[str, Any]) -> list[FunctionRecord]:
+    """Resources other than functions that pull an image: users of that image.
+
+    A resource is one when it carries ``Metadata.IdpImage``, or when one of its
+    ``CONTAINER_URI_PROPERTIES`` holds a digest token; either way the property must
+    be the digest form, so an image the build would not produce cannot be named.
+    """
+    records: list[FunctionRecord] = []
+    for logical_id, resource in (document.get("Resources") or {}).items():
+        if not isinstance(resource, dict):
+            continue
+        if resource.get("Type") in FUNCTION_TYPES:
+            continue
+        properties = resource.get("Properties") or {}
+        metadata = (resource.get("Metadata") or {}).get("IdpImage")
+        named = [
+            p
+            for p in CONTAINER_URI_PROPERTIES
+            if p in properties
+            and "<IMAGE_DIGEST:" in json.dumps(properties[p], default=str)
+        ]
+        if metadata is None and not named:
+            continue
+        present = [p for p in CONTAINER_URI_PROPERTIES if p in properties]
+        if len(present) != 1:
+            raise InventoryError(
+                f"{template}: {logical_id} carries Metadata.IdpImage, so it must pull "
+                f"its image through exactly one of {list(CONTAINER_URI_PROPERTIES)}, "
+                f"and it has {present}"
+            )
+        key, form, source, recipe, repository = read_image(
+            template, logical_id, resource, {}, uri_property=present[0]
+        )
+        condition = resource.get("Condition")
+        records.append(
+            FunctionRecord(
+                template,
+                logical_id,
+                str(resource.get("Type", "")),
+                "image",
+                image_key=key,
+                image_form=form,
+                source=source,
+                recipe=recipe,
+                image_repository=repository,
+                condition=condition if isinstance(condition, str) else None,
+            )
+        )
+    return records
+
+
+def repositories_in(document: Mapping[str, Any]) -> list[str]:
+    """Logical ids of the ``AWS::ECR::Repository`` resources a template declares."""
+    return sorted(
+        logical_id
+        for logical_id, resource in (document.get("Resources") or {}).items()
+        if isinstance(resource, dict) and resource.get("Type") == REPOSITORY_TYPE
+    )
+
+
 def group_images(
-    functions: Iterable[FunctionRecord], root_templates: Iterable[str]
+    functions: Iterable[FunctionRecord],
+    root_templates: Iterable[str],
+    repositories: Mapping[str, list[str]] | None = None,
 ) -> list[ImageRecord]:
     """One record per distinct image.
 
     A legacy image lives in its own stack's repository, so its scope is its template.
     A digest image of the root stack or one of its nested stacks lives in the root's
-    one repository, so its scope is ``root``; a feature stack keeps its own. Functions
+    one repository, so its scope is ``root``; a feature stack keeps its own, which is
+    the one ``AWS::ECR::Repository`` it declares (``repositories``, by template; a
+    template the caller gives no entry for is held to ``ImageRepository``). Users
     sharing a key in one scope share the image and must agree on source and recipe.
     """
     in_root = set(root_templates)
@@ -494,11 +589,20 @@ def group_images(
             else record.template
         )
         if record.image_form == "digest":
-            expected = (
-                "ImageRepositoryUri"
-                if record.template in in_root
-                else "ImageRepository.RepositoryUri"
-            )
+            if record.template in in_root:
+                expected = "ImageRepositoryUri"
+            elif repositories is None or record.template not in repositories:
+                expected = "ImageRepository.RepositoryUri"
+            else:
+                declared = repositories[record.template]
+                if len(declared) != 1:
+                    raise InventoryError(
+                        f"{record.member} pulls from ${{{record.image_repository}}}, "
+                        "and a feature stack's images live in the one "
+                        f"{REPOSITORY_TYPE} it declares; this one declares "
+                        f"{declared or 'none'}"
+                    )
+                expected = f"{declared[0]}.RepositoryUri"
             if record.image_repository != expected:
                 raise InventoryError(
                     f"{record.member} pulls from ${{{record.image_repository}}}, and a "
@@ -538,11 +642,16 @@ def build_inventory(
 ) -> Inventory:
     chosen = list(templates) if templates is not None else inventory_templates(root)
     functions: list[FunctionRecord] = []
+    containers: list[FunctionRecord] = []
+    repositories: dict[str, list[str]] = {}
     for template in chosen:
-        functions.extend(functions_in(template, load_template(template, root)))
+        document = load_template(template, root)
+        functions.extend(functions_in(template, document))
+        containers.extend(containers_in(template, document))
+        repositories[template] = repositories_in(document)
     missing = sorted(
         f"{f.member} -> {f.source}"
-        for f in functions
+        for f in [*functions, *containers]
         if f.image_form == "digest"
         and f.source
         and (
@@ -560,7 +669,10 @@ def build_inventory(
     return Inventory(
         templates=tuple(chosen),
         functions=tuple(functions),
-        images=tuple(group_images(functions, root_closure)),
+        images=tuple(
+            group_images([*functions, *containers], root_closure, repositories)
+        ),
+        containers=tuple(containers),
     )
 
 

@@ -58,7 +58,7 @@ deployment; two CloudWatch dashboards; AWS
 X-Ray tracing on the document-processing Lambda functions and both state machines, which
 `EnableXRayTracing` turns off in one place if you do not want it; Step Functions retry and catch
 blocks with dead-letter queues behind every SQS consumer; a customer-managed KMS key
-encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 38 TLS-only
+encrypting the DynamoDB tables, S3 buckets, SNS topics and log groups; 37 TLS-only
 resource policies on buckets and queues; S3 versioning and DynamoDB point-in-time recovery;
 Cognito authentication with a REST API authorizer; concurrency admission control; and
 per-invocation token and cost metering written to a queryable ledger.
@@ -225,9 +225,9 @@ Protection verdict, before any execution starts; it is `DISABLED` by default, an
 its detection is signature, YARA and ML based with no behavioural analysis. See
 [malware-scanning.md](./malware-scanning.md).
 
-**Data protection in transit.** 38 resource policies deny requests where
+**Data protection in transit.** 37 resource policies deny requests where
 `aws:SecureTransport` is false, and there is no exception: in `template.yaml`, all
-fourteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
+thirteen S3 bucket policies and all seventeen SQS queue policies carry the deny, plus one
 further queue policy in `patterns/unified/template.yaml`, the two bulk-review queue
 policies in `nested/api-resolvers/template.yaml`, two in the optional
 `feature-platform/idp-data-generator/` extension and the two bucket policies of the
@@ -236,7 +236,7 @@ the seventeen are conditional, so the number a given stack actually has is lower
 default deployment without the optional extensions has 30, gaining the malware
 verdict DLQ's policy when `MalwareScanning` is enabled, the workflows engine bucket's
 when `EnableWorkflows` is, and the job-tracker and post-processing DLQ policies with
-their own features. All fourteen buckets also set
+their own features. All thirteen buckets also set
 `PublicAccessBlockConfiguration`, and thirteen send server access logs to the logging
 bucket.
 
@@ -362,9 +362,9 @@ can supply one at deploy time. `scripts/tests/test_iam_privilege_escalation.py` 
 runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
-here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 140 IAM policy statements are written against `Resource: "*"` — 55 in
-`template.yaml`, 43 in `patterns/unified/template.yaml`, 8 in
+here. Counting across the twelve templates that make up the solution and its optional
+extensions, 133 IAM policy statements are written against `Resource: "*"` — 55 in
+`template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
 API being called accepts no resource ARN: `cloudwatch:PutMetricData` alone accounts for 44
@@ -477,16 +477,13 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 384 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 382 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more
 resources in the parent.
 
-**Durable state.** Thirteen of the fourteen S3 buckets have versioning enabled. The
-fourteenth, the workflows engine bucket (created only when `EnableWorkflows` is on), holds
-only engine jars keyed by a hash of their source, which a deployment rebuilds when one is
-missing. Fourteen of the sixteen
+**Durable state.** All thirteen S3 buckets have versioning enabled. Fourteen of the sixteen
 DynamoDB tables a default deployment creates have point-in-time recovery enabled. Those
 sixteen are fourteen in `template.yaml`, one in `patterns/unified/template.yaml` and one in
 `nested/api-resolvers/template.yaml`. Both exceptions are deliberate and both hold
@@ -530,7 +527,7 @@ constitute one, because nothing in the stack replicates data across regions.
   region from source.
 - **Stateless compute**: Lambda and Step Functions hold no durable state, so recovery is
   restoring S3 and DynamoDB plus redeploying the templates.
-- **Lifecycle rules**: thirteen of fourteen buckets carry lifecycle rules, most keyed to
+- **Lifecycle rules**: twelve of thirteen buckets carry lifecycle rules, most keyed to
   `DataRetentionInDays` (default 365), with the MCP temp bucket at 7 days and the logging
   bucket at 180. Objects deleted by a lifecycle rule are gone from the DR picture too, so
   align retention with your RPO.
@@ -618,7 +615,7 @@ editable, including from the UI, so a private pricing agreement can be reflected
 can tag model invocations for attribution in Cost Explorer; see
 [Cost Attribution](./cost-calculator.md#cost-attribution-with-bedrock-application-inference-profiles).
 
-**Storage lifecycle.** Thirteen of fourteen buckets carry lifecycle rules, most keyed to
+**Storage lifecycle.** Twelve of thirteen buckets carry lifecycle rules, most keyed to
 `DataRetentionInDays` (default 365), and `LogRetentionDays` (default 30) bounds log
 storage.
 
@@ -653,7 +650,7 @@ most important in this document.
 Serverless compute consumes resources only while documents are being processed, so
 utilization tracks demand without idle capacity. The concurrency cap and queue buffering
 mean work is smoothed rather than run against over-provisioned headroom. Lifecycle rules
-on thirteen of fourteen buckets and the `LogRetentionDays` default keep stored data from
+on twelve of thirteen buckets and the `LogRetentionDays` default keep stored data from
 growing without bound.
 
 Some Lambda functions already run on arm64 — four in `patterns/unified/template.yaml` and

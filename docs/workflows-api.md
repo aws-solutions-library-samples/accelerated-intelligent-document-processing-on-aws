@@ -67,7 +67,7 @@ an invocation with no identity is.
 API Gateway's event carries no signature, so the IAM route trusts the event it is given.
 The API id is not a secret: it is the host name in `WorkflowsIamApiUrl` and the
 `WorkflowsIamApiId` export. So a principal that may invoke the Workflow API function
-directly (`lambda:InvokeFunction` on `<StackName>-workflows-api`, which the host
+directly (`lambda:InvokeFunction` on `<StackName>-workflows-api-img`, which the host
 dispatcher's role holds in order to serve the Cognito route) can send the IAM route's
 event in the name of any registered service role's ARN. Treat a grant of direct invoke
 on that function as a grant of everything the registered service roles may call. The

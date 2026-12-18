@@ -207,38 +207,17 @@ Parameters:
     Type: String
     Description: "Name of Lambda function to save evaluation metrics"
 
-  ImageVersion:
+  ImageRepositoryUri:
     Type: String
-    Description: "Content-based version for Lambda container images"
-
-  LambdaArchitecture:
-    Type: String
-    Default: "arm64"
-    AllowedValues: ["arm64", "x86_64"]
     Description: >-
-      CPU architecture for Lambda container images. Must match the base image
-      used in the Docker build. Use arm64 (Graviton) for best price-performance
-      or x86_64 when using custom base images that only support AMD64.
-
-  ArtifactBucket:
-    Type: String
-    Description: "S3 bucket containing deployment artifacts"
-
-  ArtifactsBucketKmsKeyArn:
-    Type: String
-    Default: ""
-    Description: >-
-      (Optional) KMS CMK ARN used to encrypt the artifacts bucket. When provided,
-      the DockerBuildRole and other CodeBuild roles receive kms:Decrypt permission.
-    AllowedPattern: "^(|arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+)$"
-
-  ArtifactPrefix:
-    Type: String
-    Description: "S3 prefix for deployment artifacts"
-
-  SourceZipfile:
-    Type: String
-    Description: "Name of the unified source code zipfile in S3"
+      The ECR repository the root stack's image bootstrap fills with this
+      release's function images (or the customer repository given as the root's
+      ExternalImageRepositoryUri). Every function pulls its image from it by
+      digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
 
   BedrockModelId:
     Type: String
@@ -258,12 +237,6 @@ Parameters:
       (Optional) ARN of an existing IAM Permissions Boundary policy to attach to all IAM roles.
     AllowedPattern: "^(|arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+)$"
     ConstraintDescription: Must be empty or a valid IAM policy ARN
-
-  EnableECRImageScanning:
-    Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']
-    Description: Enable automatic vulnerability scanning for Lambda container images in ECR
 
   CustomClassificationModelARN:
     Type: String
@@ -352,10 +325,8 @@ Conditions:
     !Not [!Equals [!Ref CustomExtractionModelARN, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasHITLTable: !Not [!Equals [!Ref HITLTableName, ""]]
-  IsECRImageScanningEnabled: !Equals [!Ref EnableECRImageScanning, "true"]
   IsPrivateApi: !Equals [!Ref UsePrivateApi, "true"]
   IsMLflowEnabled: !Equals [!Ref EnableMLflow, "true"]
-  HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
   # The stack-scoped BDA-as-OCR project is a Bedrock Data Automation *SYNC*
   # project carrying a `document` block in its standardOutputConfiguration.
   # That shape is only accepted in the commercial partition: GovCloud rejects it
@@ -5168,397 +5139,14 @@ Resources:
         - !Ref AWS::NoValue
 
 
-  ##########################################################################
-  # ECR Repository for Lambda container images
-  ##########################################################################
-
-  ECRRepository:
-    Type: AWS::ECR::Repository
-    # checkov:skip=CKV_AWS_51: "Mutable tags allowed for workflow flexibility and version updates."
-    Properties:
-      EmptyOnDelete: true
-      # checkov:skip=CKV_AWS_163: "ECR scanning controlled by parameter for environment-specific deployment requirements"
-      ImageScanningConfiguration:
-        ScanOnPush: !If [IsECRImageScanningEnabled, true, false]
-      # Keeps exactly two complete versions, and fewer after a rebuild of a
-      # version already here (its overwritten tags leave untagged digests that
-      # still count). A version is one image per entry
-      # in DockerBuildRun's ExpectedImages (which equals the set the buildspec
-      # pushes; patterns/unified/tests/test_expected_images_match_the_buildspec.py
-      # checks it), and a rollback reuses the previous
-      # version's images only while all of them are still here (#1824), so the
-      # count must be at least twice that list's length.
-      # scripts/tests/test_docker_build_run_wiring.py checks it.
-      LifecyclePolicy:
-        LifecyclePolicyText: |
-          {
-            "rules": [
-              {
-                "rulePriority": 1,
-                "description": "Keep last 30 images",
-                "selection": {
-                  "tagStatus": "any",
-                  "countType": "imageCountMoreThan",
-                  "countNumber": 30
-                },
-                "action": {
-                  "type": "expire"
-                }
-              }
-            ]
-          }
-      EncryptionConfiguration:
-        EncryptionType: KMS
-        KmsKey: !Ref CustomerManagedEncryptionKeyArn
-
-  ##########################################################################
-  # CodeBuild for building Lambda container images
-  ##########################################################################
-
-  DockerBuildRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W11
-            reason: "Wildcard permissions required for CloudWatch Logs creation"
-          - id: W12
-            reason: "Amazon Inspector ListCoverage and ListFindings require wildcard resource per AWS documentation"
-    Properties:
-      Path: /
-      AssumeRolePolicyDocument:
-        Version: 2012-10-17
-        Statement:
-          - Action: sts:AssumeRole
-            Effect: Allow
-            Principal:
-              Service: !Sub "codebuild.${AWS::URLSuffix}"
-      PermissionsBoundary:
-        !If [
-          HasPermissionsBoundary,
-          !Ref PermissionsBoundaryArn,
-          !Ref AWS::NoValue,
-        ]
-      ManagedPolicyArns:
-        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPowerUser"
-      Policies:
-        - PolicyName: CodeBuildAccess
-          PolicyDocument:
-            Version: 2012-10-17
-            Statement:
-              - Resource:
-                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}"
-                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${ArtifactPrefix}/*"
-                Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:GetObjectVersion
-                  - s3:GetBucketLocation
-                  - s3:ListBucket
-              # The build logs to DockerBuildLogGroup (LogsConfig below), which
-              # the stack creates first. No logs:CreateLogGroup: a build must not
-              # be able to recreate a deleted group with no retention or key.
-              - Resource:
-                  - !GetAtt DockerBuildLogGroup.Arn
-                Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-              - Resource:
-                  - !GetAtt ECRRepository.Arn
-                Effect: Allow
-                Action:
-                  - ecr:DescribeImageScanFindings
-                  - ecr:DescribeImages
-                  - ecr:StartImageScan
-              # Required for Amazon Inspector Enhanced Scanning
-              # https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning-enhanced-iam.html
-              - Resource: "*"
-                Effect: Allow
-                Action:
-                  - inspector2:ListCoverage
-                  - inspector2:ListFindings
-              # Required when ECR repository uses customer-managed KMS key encryption
-              - Resource:
-                  - !Ref CustomerManagedEncryptionKeyArn
-                Effect: Allow
-                Action:
-                  - kms:Decrypt
-                  - kms:CreateGrant
-              # Grant kms:Decrypt on the artifacts bucket KMS key when provided
-              # This allows DockerBuildRole to download source code from a KMS-encrypted artifact bucket
-              - !If
-                - HasArtifactsBucketKmsKey
-                - Effect: Allow
-                  Action:
-                    - kms:Decrypt
-                    - kms:GenerateDataKey*
-                    - kms:DescribeKey
-                  Resource: !Ref ArtifactsBucketKmsKeyArn
-                - !Ref AWS::NoValue
-              - !If
-                - DeployInVPC
-                - Effect: Allow
-                  Action:
-                    - ec2:CreateNetworkInterface
-                    - ec2:DescribeNetworkInterfaces
-                    - ec2:DeleteNetworkInterface
-                    - ec2:DescribeSecurityGroups
-                    - ec2:DescribeSubnets
-                    - ec2:DescribeVpcs
-                    - ec2:DescribeDhcpOptions
-                  Resource: "*"
-                - !Ref AWS::NoValue
-              - !If
-                - DeployInVPC
-                - Effect: Allow
-                  Action:
-                    - ec2:CreateNetworkInterfacePermission
-                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
-                  Condition:
-                    StringEquals:
-                      ec2:AuthorizedService: !Sub "codebuild.${AWS::URLSuffix}"
-                - !Ref AWS::NoValue
-
-  # The image build's logs. Without LogsConfig CodeBuild creates
-  # /aws/codebuild/<project> itself, with no retention and no key, and the
-  # stack never deletes it.
-  DockerBuildLogGroup:
-    Type: AWS::Logs::LogGroup
-    DeletionPolicy: Delete
-    Properties:
-      LogGroupName: !Sub "/${AWS::StackName}/codebuild/DockerBuildProject"
-      RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
-
-  DockerBuildProject:
-    Type: AWS::CodeBuild::Project
-    # cdk-nag suppress: AwsSolutions-CB5 - Privileged mode required for Docker image builds
-    Properties:
-      Name: !Sub "${AWS::StackName}-docker-build"
-      Description: !Sub >-
-        Unified Docker image builder for GenAIIDP stack - ${AWS::StackName}
-      ServiceRole: !GetAtt DockerBuildRole.Arn
-      EncryptionKey: !Ref CustomerManagedEncryptionKeyArn
-      VpcConfig:
-        !If
-          - DeployInVPC
-          - VpcId: !Ref VpcId
-            Subnets: !Ref PrivateSubnetIds
-            SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-          - !Ref AWS::NoValue
-      Artifacts:
-        Type: NO_ARTIFACTS
-      Source:
-        Location: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${ArtifactPrefix}/${SourceZipfile}"
-        Type: S3
-        BuildSpec: patterns/unified/buildspec.yml
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: !Ref DockerBuildLogGroup
-      Environment:
-        ComputeType: BUILD_GENERAL1_LARGE
-        Image: aws/codebuild/amazonlinux2-x86_64-standard:5.0
-        Type: LINUX_CONTAINER
-        PrivilegedMode: true
-        EnvironmentVariables:
-          - Name: ECR_URI
-            Value: !GetAtt ECRRepository.RepositoryUri
-          - Name: IMAGE_VERSION
-            Value: !Ref ImageVersion
-          - Name: AWS_REGION
-            Value: !Ref AWS::Region
-          - Name: LAMBDA_ARCHITECTURE
-            Value: !Ref LambdaArchitecture
-      # Inside CloudFormation's 60-minute custom-resource ServiceTimeout, not
-      # beyond it. At 90 a slow build outlived the DockerBuildRun resource that
-      # waits for it, so the stack failed with "CloudFormation did not receive a
-      # response from your Custom Resource" -- which names the custom resource
-      # and says nothing about the build -- instead of CodeBuild's own legible
-      # timeout. Half of issue #1310 was that misdirection. The build takes ~10
-      # minutes today, and the in-buildspec retry deadline is 2400s, so this
-      # leaves ample headroom while still failing first.
-      TimeoutInMinutes: 55
-
-  CodeBuildExecutionRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W11
-            reason: "Role requires * resource access for CloudWatch Logs and CloudFormation custom resource operations"
-    # checkov:skip=CKV_AWS_111: "Write access required for CloudWatch Logs and CloudFormation custom resource operations"
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service:
-                - !Sub "lambda.${AWS::URLSuffix}"
-            Action:
-              - sts:AssumeRole
-      Path: "/"
-      PermissionsBoundary:
-        !If [
-          HasPermissionsBoundary,
-          !Ref PermissionsBoundaryArn,
-          !Ref AWS::NoValue,
-        ]
-      Policies:
-        - PolicyName: root
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - codebuild:StartBuild
-                  - codebuild:BatchGetBuilds
-                Resource:
-                  - !GetAtt DockerBuildProject.Arn
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: "*"
-              - Effect: Allow
-                Action:
-                  - ecr:ListImages
-                  - ecr:BatchDeleteImage
-                  - ecr:DescribeImages
-                Resource:
-                  - !GetAtt ECRRepository.Arn
-              # Read this stack's own status, to tell a rollback from an update
-              # (#1824). Scoped to this stack only.
-              - Effect: Allow
-                Action:
-                  - cloudformation:DescribeStacks
-                Resource: !Ref AWS::StackId
-        # Used by custom resource helper poller
-        # https://github.com/aws-cloudformation/custom-resource-helper
-        - PolicyName: CustomResourcePoller
-          PolicyDocument:
-            Version: 2012-10-17
-            Statement:
-              - Effect: Allow
-                Action:
-                  - events:PutRule
-                  - events:DeleteRule
-                  - events:PutTargets
-                  - events:RemoveTargets
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/*"
-              - Effect: Allow
-                Action:
-                  - lambda:AddPermission
-                  - lambda:RemovePermission
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
-        - PolicyName: KeepLogGroupDeleted
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # Lambda delivers an invocation's last log lines after the stack delete
-              # has removed this group; denying the create keeps it deleted (#1754).
-              - Effect: Deny
-                Action: logs:CreateLogGroup
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CodeBuildTriggerLogGroup}"
-                  - !GetAtt CodeBuildTriggerLogGroup.Arn
-      ManagedPolicyArns:
-        - !If
-          - DeployInVPC
-          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
-          - !Ref AWS::NoValue
-
-  CodeBuildTrigger:
-    Type: AWS::Serverless::Function
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
-          - id: W92
-            reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
-    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
-    Properties:
-      PermissionsBoundary:
-        !If [
-          HasPermissionsBoundary,
-          !Ref PermissionsBoundaryArn,
-          !Ref AWS::NoValue,
-        ]
-      Role: !GetAtt CodeBuildExecutionRole.Arn
-      Runtime: python3.12
-      Timeout: 60
-      VpcConfig:
-        !If
-          - DeployInVPC
-          - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
-          - !Ref AWS::NoValue
-      MemorySize: 128
-      Handler: index.handler
-      CodeUri: ../../src/lambda/start_codebuild
-      Description:  CodeBuild trigger Lambda for Docker image builds
-      LoggingConfig:
-        LogGroup: !Ref CodeBuildTriggerLogGroup
-
-  CodeBuildTriggerLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      KmsKeyId: !Ref CustomerManagedEncryptionKeyArn
-      LogGroupName: !Sub "/${AWS::StackName}/lambda/CodeBuildTrigger"
-      RetentionInDays: !Ref LogRetentionDays
-
-  DockerBuildRun:
-    Type: Custom::CodeBuildRun
-    Properties:
-      ServiceToken: !GetAtt CodeBuildTrigger.Arn
-      BuildProjectName: !Ref DockerBuildProject
-      # Force rebuild when source changes (filename includes content hash)
-      CodeLocation: !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucket}/${ArtifactPrefix}/${SourceZipfile}"
-      ImageVersion: !Ref ImageVersion
-      LambdaArchitecture: !Ref LambdaArchitecture
-      # Lets a rollback reuse the previous version's images, which are still in
-      # this repository, instead of rebuilding them (#1824).
-      RepositoryName: !Ref ECRRepository
-      ExpectedImages:
-        - "bda-invoke-function"
-        - "bda-completion-function"
-        - "bda-processresults-function"
-        - "ocr-function"
-        - "classification-function"
-        - "extraction-function"
-        - "assessment-function"
-        - "processresults-function"
-        - "summarization-function"
-        - "evaluation-function"
-        - "test-execution-aggregation-function"
-        - "rule-validation-function"
-        - "rule-validation-orchestration-function"
-        - "mlflow-logger-function"
-        - "rule-validation-policy-classification-function"
-
-  EcrRepositoryCleanup:
-    Type: Custom::ECRRepositoryCleanup
-    DependsOn:
-      - DockerBuildRun
-    Properties:
-      ServiceToken: !GetAtt CodeBuildTrigger.Arn
-      RepositoryName: !Ref ECRRepository
-
-  # Shared IAM policy for Lambda functions to pull container images from ECR
+  # Shared IAM policy for Lambda functions to pull their images from the
+  # repository the root stack fills (ImageRepositoryUri), and from no other.
+  # The account and the repository's first path segment are cut out of the URI
+  # (Fn::Split takes only a literal delimiter), exactly and as a namespace.
   LambdaECRAccessPolicy:
     Type: AWS::IAM::ManagedPolicy
     Properties:
-      Description: Allows Lambda functions to pull container images from ECR
+      Description: Allows Lambda functions to pull container images from the stack's image repository
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -5567,7 +5155,15 @@ Resources:
               - ecr:GetDownloadUrlForLayer
               - ecr:BatchGetImage
               - ecr:BatchCheckLayerAvailability
-            Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/*"
+            Resource:
+              - !Sub
+                - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}"
+                - Account: !Select [0, !Split [".", !Ref ImageRepositoryUri]]
+                  Name: !Select [1, !Split ["/", !Ref ImageRepositoryUri]]
+              - !Sub
+                - "arn:${AWS::Partition}:ecr:${AWS::Region}:${Account}:repository/${Name}/*"
+                - Account: !Select [0, !Split [".", !Ref ImageRepositoryUri]]
+                  Name: !Select [1, !Split ["/", !Ref ImageRepositoryUri]]
 
 
   ##########################################################################
@@ -5575,10 +5171,12 @@ Resources:
   ##########################################################################
 
   InvokeBDAFunction:
-    DependsOn: DockerBuildRun
     Type: AWS::Serverless::Function
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/bda_invoke_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -5594,9 +5192,9 @@ Resources:
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:bda-invoke-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bda-invoke-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       Timeout: 900
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -5666,9 +5264,11 @@ Resources:
   
   BDAProcessResultsFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/bda_processresults_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -5684,9 +5284,9 @@ Resources:
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:bda-processresults-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bda-processresults-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       Timeout: 900
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -5836,10 +5436,12 @@ Resources:
                 'aws:SecureTransport': false
 
   BDACompletionFunction:
-    DependsOn: DockerBuildRun
     Type: AWS::Serverless::Function
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/bda_completion_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -5854,9 +5456,9 @@ Resources:
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:bda-completion-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bda-completion-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       Timeout: 900
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -6013,6 +5615,10 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: ShouldCreateBDAOCRProject
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: src/lambda/bda_ocr_project
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -6029,9 +5635,10 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Runtime: python3.12
-      Handler: index.handler
-      CodeUri: ../../src/lambda/bda_ocr_project
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bda-ocr-project-function>"
+      Architectures:
+        - arm64
       Description: Manages the stack-scoped BDA OCR standard-output project
       # Timeout must exceed the ~120s wait for the project to reach COMPLETED.
       Timeout: 300
@@ -6127,6 +5734,10 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: ShouldCreateTextractInsightsOCRProject
     Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: src/lambda/textract_insights_ocr_project
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -6143,9 +5754,10 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Runtime: python3.12
-      Handler: index.handler
-      CodeUri: ../../src/lambda/textract_insights_ocr_project
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:textract-insights-ocr-project-function>"
+      Architectures:
+        - arm64
       Description: Manages the stack-scoped Textract Insights OCR project
       Timeout: 120
       MemorySize: 128
@@ -6238,9 +5850,11 @@ Resources:
     Type: AWS::Serverless::Function
     # Ordering on BDAOCRProject is enforced implicitly by the !GetAtt on its
     # ProjectArn in the environment below.
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/ocr_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -6261,9 +5875,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:ocr-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:ocr-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -6457,9 +6071,11 @@ Resources:
 
   ClassificationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/classification_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -6480,9 +6096,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:classification-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:classification-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -6639,9 +6255,11 @@ Resources:
 
   ExtractionFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/extraction_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -6664,9 +6282,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:extraction-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:extraction-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -6825,9 +6443,11 @@ Resources:
   # failed/incomplete shards (completed shards load idempotently from S3).
   ShardRuntimeFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/extraction_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -6850,9 +6470,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:extraction-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:extraction-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "sfn_runtime_handler.handler"
@@ -7003,9 +6623,11 @@ Resources:
 
   AssessmentFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/assessment_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -7026,9 +6648,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:assessment-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:assessment-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -7171,9 +6793,11 @@ Resources:
 
   ProcessResultsFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/processresults_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -7194,9 +6818,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:processresults-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:processresults-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -7311,9 +6935,11 @@ Resources:
   # holds.
   RoutingFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/processresults_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -7335,9 +6961,9 @@ Resources:
         ]
       PackageType: Image
       # The image ProcessResultsFunction runs; the handler is another module in it.
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:processresults-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:processresults-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "routing_handler.handler"
@@ -7471,9 +7097,11 @@ Resources:
   # review record onto the section results.
   ApplyReviewChangesFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/processresults_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -7495,9 +7123,9 @@ Resources:
         ]
       PackageType: Image
       # The image ProcessResultsFunction runs; the handler is another module in it.
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:processresults-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:processresults-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "apply_review_changes_handler.handler"
@@ -7623,9 +7251,11 @@ Resources:
 
   SummarizationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/summarization_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -7646,9 +7276,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:summarization-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:summarization-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -7930,12 +7560,19 @@ Resources:
 
   PipelineHooksDispatcherFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/pipeline_hooks_function
+        recipe: python
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: src/pipeline_hooks_function/
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      Architectures: [arm64]
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:pipeline-hooks-dispatcher-function>"
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command: ["index.lambda_handler"]
       # Hooks are invoked synchronously (RequestResponse) through the
       # dispatcher, so its timeout must cover the LONGEST hook it fronts -
       # the PII-redaction preprocessing hook budgets up to ~890s for
@@ -7977,9 +7614,11 @@ Resources:
 
   EvaluationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/evaluation_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -8000,9 +7639,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:evaluation-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:evaluation-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -8140,9 +7779,11 @@ Resources:
 
   TestExecutionAggregationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/test_execution_aggregation_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -8158,9 +7799,9 @@ Resources:
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:test-execution-aggregation-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-execution-aggregation-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       Timeout: 900
       MemorySize: 4096
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -8217,9 +7858,11 @@ Resources:
 
   RuleValidationPolicyClassificationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/rule-validation-policy-classification-function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -8240,9 +7883,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:rule-validation-policy-classification-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:rule-validation-policy-classification-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -8337,9 +7980,11 @@ Resources:
 
   RuleValidationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/rule-validation-function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -8361,9 +8006,9 @@ Resources:
         ]
       # Container configuration
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:rule-validation-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:rule-validation-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -8504,9 +8149,11 @@ Resources:
 
   RuleValidationOrchestrationFunction:
     Type: AWS::Serverless::Function
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/rule-validation-orchestration-function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -8528,9 +8175,9 @@ Resources:
         ]
       # Container configuration
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:rule-validation-orchestration-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:rule-validation-orchestration-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"
@@ -8696,9 +8343,11 @@ Resources:
   MLflowLoggerFunction:
     Type: AWS::Serverless::Function
     Condition: IsMLflowEnabled
-    DependsOn: DockerBuildRun
     Metadata:
       SkipBuild: True
+      IdpImage:
+        source: patterns/unified/src/mlflow_logger_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -8719,9 +8368,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       PackageType: Image
-      ImageUri: !Sub "${ECRRepository.RepositoryUri}:mlflow-logger-function-${ImageVersion}"
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:mlflow-logger-function>"
       Architectures:
-        - !Ref LambdaArchitecture
+        - arm64
       ImageConfig:
         Command:
           - "index.handler"

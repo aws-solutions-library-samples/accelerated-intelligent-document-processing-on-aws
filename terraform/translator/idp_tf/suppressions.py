@@ -80,14 +80,6 @@ SUPPRESSION_EQUIVALENTS: dict[str, Equivalent] = {
         ("aws_lambda_function",),
         "both fail unless the function has a VPC configuration",
     ),
-    # cfn ECRImmutableTags.py: fails unless Properties/ImageTagMutability is
-    # IMMUTABLE. tf resource/aws/ECRImmutableTags.py: fails unless
-    # image_tag_mutability is IMMUTABLE.
-    "CKV_AWS_51": Equivalent(
-        "CKV_AWS_51",
-        ("aws_ecr_repository",),
-        "both fail unless image tags are IMMUTABLE",
-    ),
     # cfn ECRImageScanning.py: fails unless
     # Properties/ImageScanningConfiguration/ScanOnPush is true. tf
     # resource/aws/ECRImageScanning.py: fails unless
@@ -154,20 +146,6 @@ SUPPRESSION_EQUIVALENTS: dict[str, Equivalent] = {
         "CKV_AWS_192",
         ("aws_wafv2_web_acl",),
         "both fail unless the Log4j managed rule group is in force",
-    ),
-    # cfn IAMWriteAccess.py (CKV_AWS_111, on AWS::IAM::Role/Policy/ManagedPolicy):
-    # fails when cloudsplaining's write_actions_without_constraints is non-empty for
-    # any policy document of the resource. tf resource/aws/IAMWriteAccess.py
-    # (CKV_AWS_290): the same analysis on each policy resource. checkov numbers the
-    # rule separately per framework; CKV_AWS_111 in Terraform is the
-    # aws_iam_policy_document data source, which the translator never writes. A
-    # role's inline policies become aws_iam_role_policy resources, so the skip goes
-    # on each of them.
-    "CKV_AWS_111": Equivalent(
-        "CKV_AWS_290",
-        ("aws_iam_role_policy", "aws_iam_policy"),
-        "both run cloudsplaining's write-without-constraints analysis on the "
-        "same policy documents",
     ),
 }
 

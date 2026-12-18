@@ -14,7 +14,9 @@ the template inventory), and runs, in order:
    tarball with ``rewrite-timestamp=true`` and merged into the layout;
 6. ``images.json`` and ``index.json``, and a prune of every blob no image uses.
 
-Steps 3 to 5 run ``jobs`` at a time. Nothing in the build runs arm64 code.
+Steps 3 to 5 run ``jobs`` at a time. Nothing in the build runs arm64 code, except
+the ``RUN`` steps of a ``dockerfile``-recipe image (``dockerfile_build.py``), which
+need an arm64 host or QEMU, checked when the first such image misses the cache.
 
 Cache keys
     An image's key is a hash of its recipe version, its Dockerfile text (which
@@ -40,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
-from . import java_build, python_build, recipes
+from . import dockerfile_build, java_build, python_build, recipes
 from .requirements import RequirementSet, first_party_packages, read_requirements
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
@@ -76,6 +78,13 @@ class BuildOptions:
     prune: bool = True
     log: Callable[[str], None] = print
     inspect_digest: Callable[[str], str] | None = inspect_digest_with_docker
+    #: Answers whether this host runs arm64 build steps natively or under QEMU, and
+    #: raises when it can do neither; read only when a dockerfile-recipe image builds.
+    arm64_execution: Callable[[], str] = dockerfile_build.arm64_execution
+    #: Checks a dockerfile-recipe image's Hugging Face revisions before it builds.
+    verify_hub_revisions: Callable[[dockerfile_build.Descriptor], None] = (
+        dockerfile_build.verify_hub_revisions
+    )
 
 
 @dataclass
@@ -155,6 +164,8 @@ def buildx_command(
     build_args: dict[str, str],
     contexts: dict[str, Path],
     no_cache: bool,
+    dockerfile: Path | None = None,
+    labels: dict[str, str] | None = None,
 ) -> list[str]:
     command = [
         "docker",
@@ -173,11 +184,13 @@ def buildx_command(
         command += ["--build-arg", f"{name}={value}"]
     for name, path in sorted(contexts.items()):
         command += ["--build-context", f"{name}={path}"]
+    for name, value in sorted((labels or {}).items()):
+        command += ["--label", f"{name}={value}"]
     if no_cache:
         command.append("--no-cache")
     command += [
         "--file",
-        str(context / "Dockerfile"),
+        str(dockerfile or context / "Dockerfile"),
         "--output",
         f"type=oci,dest={output},rewrite-timestamp=true",
         str(context),
@@ -198,6 +211,39 @@ class _KeyedLocks:
     def __call__(self, key: str) -> threading.Lock:
         with self._guard:
             return self._locks.setdefault(key, threading.Lock())
+
+
+class _Arm64Check:
+    """Whether this host can run arm64 build steps, asked once, when first needed.
+
+    Only a dockerfile-recipe image that misses the cache runs arm64 code, so a host
+    without QEMU can still rebuild a layout whose dockerfile images are cached. The
+    answer (or the refusal) is computed on the first such miss and reused.
+    """
+
+    def __init__(self, check: Callable[[], str], log: Callable[[str], None]):
+        self._check = check
+        self._log = log
+        self._lock = threading.Lock()
+        self._answer: str | None = None
+        self._error: BuildError | None = None
+
+    def __call__(self, key: str) -> str:
+        with self._lock:
+            if self._answer is None and self._error is None:
+                try:
+                    self._answer = self._check()
+                except BuildError as error:
+                    self._error = error
+                if self._answer and self._answer != "native":
+                    self._log(
+                        "  WARNING: dockerfile-recipe images run their arm64 build "
+                        "steps under QEMU emulation on this host, which takes much "
+                        "longer than on an arm64 host"
+                    )
+            if self._error is not None:
+                raise BuildError(f"image {key}: {self._error}")
+            return str(self._answer)
 
 
 def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
@@ -223,6 +269,11 @@ def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
                 f"image {spec.key}: the python-lwa recipe starts {recipes.LWA_ENTRYPOINT}, "
                 f"and {spec.source}/run.sh does not exist"
             )
+        if spec.recipe in recipes.DOCKERFILE_RECIPES:
+            try:
+                dockerfile_build.read_descriptor(source_dir, spec.source)
+            except BuildError as error:
+                raise BuildError(f"image {spec.key}: {error}") from None
 
 
 def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildReport:
@@ -257,6 +308,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             records, path, [], [], time.monotonic() - started, store.size(), pruned
         )
 
+    arm64 = _Arm64Check(options.arm64_execution, log)
     buildkit_version = ensure_builder(runner, options.builder, images["buildkit"])
     compiler = python_build.find_compiler(runner) if python_specs else None
 
@@ -340,6 +392,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
                 wheels,
                 locks,
                 jobs,
+                arm64,
             )
 
         results = list(pool.map(build_one, specs))
@@ -379,13 +432,52 @@ def _build_image(
     wheels: dict[str, python_build.Wheel],
     locks: _KeyedLocks,
     jobs: int,
+    arm64: "_Arm64Check | None" = None,
 ) -> tuple[dict, bool]:
     contexts: dict[str, Path] = {}
     build_args: dict[str, str] = {}
     labels = {"org.idp.image.recipe": spec.recipe}
     lock_info = None
     inputs: list[object] = []
-    if spec.recipe in recipes.PYTHON_RECIPES:
+    descriptor = None
+    build_context: Path | None = None
+    dockerfile_path: Path | None = None
+    if spec.recipe in recipes.DOCKERFILE_RECIPES:
+        descriptor = dockerfile_build.read_descriptor(source_dir, spec.source)
+        with locks(f"context:{spec.key}"):
+            if descriptor.git_revision:
+                build_context, context_hash = dockerfile_build.fetch_git(
+                    str(descriptor.git_repository),
+                    descriptor.git_revision,
+                    cache,
+                    runner,
+                )
+            else:
+                build_context, context_hash = dockerfile_build.stage_tree(
+                    source_dir, str(descriptor.context_path), cache
+                )
+            for name, relative in descriptor.contexts:
+                contexts[name], named_hash = dockerfile_build.stage_tree(
+                    source_dir, relative, cache
+                )
+                inputs.append(("context", name, named_hash))
+        dockerfile_path = build_context / descriptor.dockerfile
+        if not dockerfile_path.is_file():
+            raise BuildError(
+                f"image {spec.key}: {descriptor.dockerfile} is not a file of its "
+                "build context"
+            )
+        base = dockerfile_build.base_image(
+            descriptor, images, options.settings.registry_mirrors
+        )
+        build_args.update(dockerfile_build.build_arguments(descriptor, base))
+        labels = dockerfile_build.labels(descriptor)
+        inputs += [
+            ("descriptor", descriptor.sha256),
+            ("main-context", context_hash),
+            ("dockerfile-recipe", dockerfile_build.DOCKERFILE_RECIPE_VERSION),
+        ]
+    elif spec.recipe in recipes.PYTHON_RECIPES:
         assert requirement is not None
         lock, deps = prepared[repr(requirement)]
         for index, package in enumerate(requirement.first_party):
@@ -424,13 +516,18 @@ def _build_image(
         contexts["code"] = code
         base = images["lambda-java"]
         inputs += [("jar", code_hash, maven.digest, java_build.JAVA_RECIPE_VERSION)]
-    build_args["BASE_IMAGE"] = base.pinned
-    layers = recipes.Layers(
-        first_party=sum(1 for n in contexts if n.startswith("fp-")),
-        deps="deps" in contexts,
-        code=True,
-    )
-    text = recipes.dockerfile(spec.recipe, layers, _common_command(spec), labels)
+    if descriptor is None:
+        build_args["BASE_IMAGE"] = base.pinned
+        layers = recipes.Layers(
+            first_party=sum(1 for n in contexts if n.startswith("fp-")),
+            deps="deps" in contexts,
+            code=True,
+        )
+        text = recipes.dockerfile(spec.recipe, layers, _common_command(spec), labels)
+    else:
+        # The Dockerfile is part of the main context, whose hash is in the inputs;
+        # the arguments and labels the build adds are named here.
+        text = json.dumps({"args": build_args, "labels": labels}, sort_keys=True)
     image_key = key_of(
         "image",
         recipes.RECIPE_VERSION,
@@ -451,20 +548,48 @@ def _build_image(
         manifest_digest = json.loads(index_path.read_text(encoding="utf-8"))["digest"]
         hit = store.complete(manifest_digest)
     if not hit:
-        context = fresh_dir(scratch / spec.key)
-        (context / "Dockerfile").write_text(text, encoding="utf-8")
-        output = scratch / f"{spec.key}.oci.tar"
-        options.log(f"  build {spec.key} ({spec.recipe})")
-        runner.run(
-            buildx_command(
+        output = scratch / f"{spec.key.replace('/', '__')}.oci.tar"
+        if descriptor is not None:
+            assert build_context is not None
+            assert arm64 is not None
+            mode = arm64(spec.key)
+            options.verify_hub_revisions(descriptor)
+            context = build_context
+            command = buildx_command(
+                options.builder,
+                build_context,
+                output,
+                build_args,
+                contexts,
+                options.no_cache,
+                dockerfile=dockerfile_path,
+                labels=labels,
+            )
+            timeout = descriptor.timeout_minutes * 60
+            options.log(f"  build {spec.key} ({spec.recipe}, arm64 steps {mode})")
+        else:
+            context = fresh_dir(scratch / spec.key.replace("/", "__"))
+            (context / "Dockerfile").write_text(text, encoding="utf-8")
+            command = buildx_command(
                 options.builder, context, output, build_args, contexts, options.no_cache
-            ),
+            )
+            timeout = 3600
+            options.log(f"  build {spec.key} ({spec.recipe})")
+        began = time.monotonic()
+        runner.run(
+            command,
             f"building image {spec.key} (docker buildx build)",
-            timeout=3600,
+            timeout=timeout,
         )
+        if descriptor is not None:
+            options.log(
+                f"  built {spec.key} in {time.monotonic() - began:.0f} s "
+                f"(arm64 steps {mode})"
+            )
         manifest = store.import_oci_tar(output)
         output.unlink()
-        shutil.rmtree(context)
+        if descriptor is None:
+            shutil.rmtree(context)
         manifest_digest = manifest.digest
         index_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = index_path.with_name(f".{index_path.name}.tmp")

@@ -82,7 +82,6 @@ PYTHON_PATHSPECS = (
     "patterns/*/tests/*.py",
     "nested/*/tests/*.py",
     "notebooks/*.py",
-    "feature-platform/*/shared/*.py",
     "feature-platform/*/tests/*.py",
     "security/threat-modeling/scripts/*.py",
     "benchmarks/tests/*.py",

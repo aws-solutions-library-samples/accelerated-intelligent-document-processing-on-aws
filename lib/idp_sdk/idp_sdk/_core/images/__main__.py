@@ -3,7 +3,8 @@
 """``python -m idp_sdk._core.images``: build images outside a publish.
 
     build --source-dir . --store <layout> --work <dir> [--plan plan.json]
-          [--jobs N] [--no-cache] [--builder NAME] [mirror options]
+          [--jobs N] [--no-cache] [--builder NAME] [--only KEY ...]
+          [--skip-recipe RECIPE ...] [mirror options]
     check-bytecode --store <layout>
 
 ``build`` builds the checkout's digest-form images (the template inventory), or the
@@ -62,6 +63,23 @@ def read_plan(path: Path) -> list[ImageSpec]:
     return specs
 
 
+def select_specs(
+    specs: list[ImageSpec],
+    only: list[str] | None,
+    skip_recipes: list[str] | None,
+) -> list[ImageSpec]:
+    """``specs`` narrowed by ``--only`` and ``--skip-recipe``; an unknown key fails."""
+    if only:
+        known = {s.key for s in specs}
+        unknown = sorted(set(only) - known)
+        if unknown:
+            raise ValueError(f"--only names images that do not exist: {unknown}")
+        specs = [s for s in specs if s.key in set(only)]
+    if skip_recipes:
+        specs = [s for s in specs if s.recipe not in set(skip_recipes)]
+    return specs
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m idp_sdk._core.images")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -79,6 +97,19 @@ def main(argv: list[str] | None = None) -> int:
             action="append" if option.endswith("extra-index-url") else None,
         )
     build.add_argument("--registry-mirror", action="append")
+    build.add_argument(
+        "--only",
+        action="append",
+        metavar="KEY",
+        help="build only this image key (repeatable)",
+    )
+    build.add_argument(
+        "--skip-recipe",
+        action="append",
+        metavar="RECIPE",
+        help="leave out every image of this recipe (repeatable), for example "
+        "dockerfile, whose arm64 build steps need an arm64 host or QEMU",
+    )
     check = sub.add_parser("check-bytecode")
     check.add_argument("--store", required=True)
     args = parser.parse_args(argv)
@@ -108,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         specs = (
             read_plan(Path(args.plan)) if args.plan else specs_from_inventory(source)
         )
+        specs = select_specs(specs, args.only, args.skip_recipe)
         report = build_images(
             specs,
             BuildOptions(
