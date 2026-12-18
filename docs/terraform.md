@@ -1314,6 +1314,31 @@ CloudFormation call: the stack id the bridge sends names no stack, and the boots
 recognises it, so the CloudFormation endpoint is not needed for it and a service
 control policy that denies every `cloudformation:` action does not stop it.
 
+Two resources keep a create-only setting across this upgrade where a plain
+translation would replace them:
+
+- The Cognito user pool's domain takes its value from the renamed `GetDomainG2`
+  custom resource, whose result Terraform does not know at plan. Replacing the
+  domain would delete it before `GetDomainG2` runs, and `GetDomainG2` would then find
+  the pool without a domain and choose a new prefix, changing the hosted-UI and token
+  URLs that identity providers and MCP clients use. The module keeps the domain the
+  deployment has (`ignore_changes`), which is the value `GetDomainG2` returns for a
+  pool that already has one. A new user pool still gets a new domain.
+- A managed IAM policy whose description a release changes. The description forces
+  a new policy, and the module keeps a policy's name for its life, so the new policy
+  could only be created under the name the old one holds. The module keeps the
+  deployed policy's description, and still updates its statements.
+
+⚠️ **A deployment with `EnableWorkflows=true` has one more step.** This release no
+longer has the DMN engine's artifact bucket (`aws_s3_bucket.engine_artifact_bucket`),
+which held only the engine package the earlier release built, so the plan deletes
+it. The earlier release listed the bucket in `statefulAddresses`, so
+`idp-cli deploy --terraform` refuses that plan and names it. Check that it is the only
+address the refusal names, and run the same deploy again with
+`--terraform-allow-replace-stateful`. The bucket is not created with
+`force_destroy`, so if the apply stops with `BucketNotEmpty`, empty that bucket and
+apply again. This follows from reading the two modules; it has not been run.
+
 <!-- WP10b-LIVE -->
 
 ### Upgrading from a module that used awscc
