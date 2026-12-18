@@ -155,9 +155,41 @@ fresh token via `context.getAuthToken()`.
 
 **Registration** — `template.yaml` must include the `RegisterFeature` custom
 resource (provided by the scaffold's `ui-deployer/`) that invokes the host's
-`registerFeature` Lambda directly (`lambda:InvokeFunction` on the ARN the host
-exports as `<MainStackName>-RegisterFeatureFunctionArn`) on Create/Update and
-unregisters on Delete. Without it the feature never appears in the nav.
+`registerFeature` Lambda directly on Create/Update and unregisters on Delete.
+Without it the feature never appears in the nav.
+
+The deployer finds the host's three install-time functions when it runs, with
+`idp_common.cfn.host_functions`, and the template imports none of their ARNs.
+A host of this release names them `<MainStackName>-fp-register-feature`,
+`<MainStackName>-fp-register-feature-hooks` and
+`<MainStackName>-fp-apply-feature-config-preset`; on an older host, where those
+names do not exist, the deployer reads the ARN from the host's export
+(`<MainStackName>-RegisterFeatureFunctionArn` and its two siblings) with
+`cloudformation:ListExports`. Do not import those three exports, or
+`<MainStackName>-DmnEngineFunctionArn`: this release changes their values, and
+CloudFormation cannot change an export while any stack imports it, so an importing
+extension blocks the host's upgrade. The deployer's role needs
+`lambda:InvokeFunction` on `function:<MainStackName>-*` (with a `Deny` on functions
+tagged `idp:api-resolver=true`, which take their caller from the event) and
+`cloudformation:ListExports`; the scaffold has both. The host exports these three
+ARNs still, built from the fixed names so that their values cannot change again,
+for extensions written before this release.
+
+Each removal call (`unregisterFeature`, `unregisterFeatureHooks`,
+`removeFeatureConfigPreset`) passes the extension's own version as `featureVersion`,
+and the host ignores one that names a version older than the one registered. That
+keeps an extension update from being undone by the previous version's uninstall.
+
+**Images** — every function in the template is a container image built when the
+extension is published, and the extension stack copies its own images into its own
+repository. The scaffold carries the four resources that do it: `ImageRepository`,
+`ImageBootstrapRole`, `ImageBootstrapFunction` (the one inline function, the main
+stack's image bootstrap, whose code the publisher writes into the template) and
+`ImageBootstrap`, which copies the images the template's own path selects from the
+release's `images.json`. Every function, and anything else that pulls an image,
+must have `DependsOn: ImageBootstrap`. The bootstrap's Lambda permission is scoped
+to the stack's own function by the `aws:cloudformation:stack-id` tag rather than by
+name, because CloudFormation shortens a long stack name in the names it generates.
 
 Validate the manifest against the schema any time:
 
