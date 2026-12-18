@@ -780,11 +780,64 @@ def is_image_bootstrap(member: str) -> Verdict:
         return (False, f"{member} also serves {foreign}, which are not the bootstrap")
     if unserved:
         return (False, f"{unserved} in {template} are served by another function")
+    # The type alone is a label any resource can carry, so each one must also ask for
+    # a mode the handler implements: a new duty has to be written into the handler's
+    # MODES, where a reviewer sees it, before it can shelter under this exemption.
+    modes = image_bootstrap_modes()
+    unknown = sorted(
+        f"{name} (Mode {mode!r})"
+        for name in bootstraps
+        for mode in _mode_values((resources[name].get("Properties") or {}).get("Mode"))
+        if mode not in modes
+    )
+    if unknown:
+        return (
+            False,
+            f"{unknown} ask {member} for a mode image_bootstrap_handler.MODES "
+            f"({', '.join(modes)}) does not implement",
+        )
     return (
         True,
         f"{member} is the bootstrap token's inline code and serves exactly "
-        f"{bootstraps}",
+        f"{bootstraps}, each in a mode its handler implements",
     )
+
+
+IMAGE_BOOTSTRAP_HANDLER = (
+    REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "image_bootstrap_handler.py"
+)
+
+
+@functools.lru_cache(maxsize=1)
+def image_bootstrap_modes() -> tuple[str, ...]:
+    """``MODES`` from the bootstrap handler's source, read without importing it."""
+    import ast  # noqa: PLC0415 - only this predicate needs it
+
+    tree = ast.parse(IMAGE_BOOTSTRAP_HANDLER.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "MODES"
+        ):
+            value = ast.literal_eval(node.value)
+            if isinstance(value, tuple) and all(isinstance(m, str) for m in value):
+                return value
+    raise ValueError(f"{IMAGE_BOOTSTRAP_HANDLER} declares no MODES tuple of strings")
+
+
+def _mode_values(mode: object) -> list[object]:
+    """The values a ``Mode`` property can take: a literal, or each ``Fn::If`` branch."""
+    if isinstance(mode, dict) and len(mode) == 1:
+        ((tag, argument),) = mode.items()
+        if (
+            tag in ("Fn::If", "!If")
+            and isinstance(argument, list)
+            and len(argument) == 3
+        ):
+            return _mode_values(argument[1]) + _mode_values(argument[2])
+    return [mode]
 
 
 #: Predicates a registry entry may name, by the exact string it names them with.

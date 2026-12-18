@@ -125,7 +125,11 @@ def _actions(statement: dict) -> list[str]:
 
 def test_one_inline_function_serves_every_bootstrap_resource(resources) -> None:
     custom = {n: b for n, b in resources.items() if b.get("Type") == BOOTSTRAP_TYPE}
-    assert set(custom) == {"ImageBootstrapPreflight", "ImageBootstrap"}
+    assert set(custom) == {
+        "ImageBootstrapPreflight",
+        "CustomerManagedKmsKeyCheck",
+        "ImageBootstrap",
+    }
     tokens = {_refs(b["Properties"]["ServiceToken"]).pop() for b in custom.values()}
     assert tokens == {"ImageBootstrapFunction"}
     function = resources["ImageBootstrapFunction"]
@@ -231,6 +235,32 @@ def test_the_stack_key_waits_for_the_preflight(resources) -> None:
     assert "ImageBootstrapPreflight" in _depends(resources["ImageRepository"])
 
 
+def test_the_key_check_runs_on_the_bootstrap_before_either_key(resources) -> None:
+    """ImageRepository is encrypted with the key the check answers for, so the check
+    cannot be an image from it: it runs on the bootstrap function, and neither key
+    nor the repository is in its dependency closure."""
+    check = resources["CustomerManagedKmsKeyCheck"]
+    assert check["Properties"]["Mode"] == "kms-key-check"
+    assert _refs(check["Properties"]["ServiceToken"]) == {"ImageBootstrapFunction"}
+    assert check["Properties"]["KeyArn"] == {"Fn::Ref": "CustomerManagedKmsKeyArn"}
+    assert "Condition" not in check, "a cleared parameter must still be checked"
+    before = _closure(resources, "CustomerManagedKmsKeyCheck")
+    assert "ImageBootstrapFunction" in before, "the closure walk found nothing"
+    blocked = sorted(
+        before & {"CustomerManagedEncryptionKey", "ImageRepository", "ImageBootstrap"}
+    )
+    assert not blocked, f"the key check waits for {blocked}"
+    assert "CustomerManagedKmsKeyCheck" in _depends(
+        resources["CustomerManagedEncryptionKey"]
+    )
+    assert "CustomerManagedKmsKeyCheck" in _closure(resources, "ImageRepository")
+    for gone in (
+        "CustomerManagedKmsKeyCheckFunction",
+        "CustomerManagedKmsKeyCheckFunctionLogGroup",
+    ):
+        assert gone not in resources
+
+
 def test_nothing_still_waits_for_the_removed_check(resources) -> None:
     waiting = sorted(
         n for n, b in resources.items() if "IsStacknameLengthOK" in _depends(b)
@@ -307,10 +337,13 @@ def test_the_role_has_no_permission_on_the_stack_key(resources) -> None:
         for s in _all_statements(resources)
         if any(a.startswith("kms:") for a in _actions(s))
     ]
-    assert len(kms) == 1, kms
-    (only,) = kms
-    assert _actions(only) == ["kms:Decrypt"]
-    assert only["Resource"] == {"Fn::Ref": "ArtifactsBucketKmsKeyArn"}
+    granted = sorted((tuple(_actions(s)), str(s["Resource"])) for s in kms)
+    assert granted == [
+        # The artifacts bucket's key, to read the published layout.
+        (("kms:Decrypt",), str({"Fn::Ref": "ArtifactsBucketKmsKeyArn"})),
+        # The kms-key-check mode reads a supplied key's metadata, and nothing else.
+        (("kms:DescribeKey",), str({"Fn::Ref": "CustomerManagedKmsKeyArn"})),
+    ], kms
     for statement in _all_statements(resources):
         assert not (_refs(statement.get("Resource")) & set(STACK_KEY_REFERENCES)), (
             statement
@@ -459,7 +492,7 @@ def test_the_bootstrap_premise_holds_for_the_root_bootstrap() -> None:
 @pytest.mark.parametrize(
     "member",
     [
-        "template.yaml#CustomerManagedKmsKeyCheckFunction",
+        "template.yaml#CustomerManagedKmsKeyCheck",
         "template.yaml#ImageBootstrapRole",
         "template.yaml#NoSuchResource",
     ],
@@ -496,3 +529,51 @@ def test_the_bootstrap_premise_refuses_a_bootstrap_serving_another_resource(
     finally:
         gate_premises.load_template = original
     assert not holds and "Other" in why
+
+
+def _premise_over(tmp_path: Path, mode: str) -> tuple[bool, str]:
+    (tmp_path / "t.yaml").write_text(
+        "Resources:\n"
+        "  Fn:\n"
+        "    Type: AWS::Lambda::Function\n"
+        "    Properties:\n"
+        "      Code:\n"
+        f"        ZipFile: {image_bootstrap_inline.PLACEHOLDER}\n"
+        "  Boot:\n"
+        "    Type: Custom::IdpImageBootstrap\n"
+        "    Properties:\n"
+        "      ServiceToken: !GetAtt Fn.Arn\n"
+        f"      Mode: {mode}\n",
+        encoding="utf-8",
+    )
+    original = gate_premises.load_template
+    try:
+        gate_premises.load_template = lambda rel, root=None: original(rel, tmp_path)
+        return gate_premises.is_image_bootstrap("t.yaml#Fn")
+    finally:
+        gate_premises.load_template = original
+
+
+@pytest.mark.parametrize(
+    "mode", ["kms-key-check", "preflight", "!If [C, verify, copy]"]
+)
+def test_the_bootstrap_premise_accepts_the_modes_the_handler_implements(
+    tmp_path: Path, mode: str
+) -> None:
+    holds, why = _premise_over(tmp_path, mode)
+    assert holds, why
+
+
+@pytest.mark.parametrize("mode", ["send-email", "!If [C, copy, run-anything]"])
+def test_the_bootstrap_premise_refuses_a_duty_the_handler_does_not_implement(
+    tmp_path: Path, mode: str
+) -> None:
+    """The type is a label any resource can carry; the mode must be the handler's."""
+    holds, why = _premise_over(tmp_path, mode)
+    assert not holds and "does not implement" in why, why
+
+
+def test_the_premise_reads_the_handlers_modes() -> None:
+    from idp_sdk._core import image_bootstrap_handler
+
+    assert gate_premises.image_bootstrap_modes() == image_bootstrap_handler.MODES

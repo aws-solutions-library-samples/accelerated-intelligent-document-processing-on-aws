@@ -281,6 +281,29 @@ class FakeLambda:
         return {"StatusCode": 202}
 
 
+GOOD_KEY_META = {
+    "AWSAccountId": ACCOUNT,
+    "KeyManager": "CUSTOMER",
+    "KeySpec": "SYMMETRIC_DEFAULT",
+    "KeyUsage": "ENCRYPT_DECRYPT",
+    "KeyState": "Enabled",
+}
+
+
+class FakeKms:
+    """``DescribeKey``: the metadata set here, or a ``NotFoundException``."""
+
+    def __init__(self):
+        self.keys = {}
+        self.calls = []
+
+    def describe_key(self, KeyId):
+        self.calls.append(KeyId)
+        if KeyId not in self.keys:
+            raise client_error("DescribeKey", "NotFoundException", f"{KeyId} not found")
+        return {"KeyMetadata": dict(self.keys[KeyId], KeyId=KeyId)}
+
+
 class Context:
     """A Lambda context whose remaining time follows ``seconds`` (then its last value)."""
 
@@ -302,6 +325,7 @@ class World:
         self.ecr = FakeEcr()
         self.cfn = FakeCloudFormation(status, imports)
         self.lam = FakeLambda()
+        self.kms = FakeKms()
         self.layouts = Layouts(self.s3)
         self.responses = []
         self.clock = [1_000_000.0]
@@ -310,6 +334,7 @@ class World:
             "ecr": self.ecr,
             "cloudformation": self.cfn,
             "lambda": self.lam,
+            "kms": self.kms,
         }
         monkeypatch.setattr(h, "client", lambda service, region: services[service])
         monkeypatch.setattr(h, "now", lambda: self.clock[0])
@@ -1360,3 +1385,206 @@ class TestResponse:
         world.run(event("Create", copy_props()))
 
         assert "sig=x" not in caplog.text
+
+
+# --- kms-key-check -------------------------------------------------------------------
+
+KEY = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+OTHER_KEY = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/0987dcba-09fe-87dc-65ba-ab0987654321"
+BRIDGE_STACK_ID = f"arn:aws:cloudformation:{REGION}:{ACCOUNT}:stack/IDP1/terraform"
+
+
+def key_props(key):
+    return {
+        "ServiceToken": FUNCTION_ARN,
+        "Mode": "kms-key-check",
+        "StackName": "IDP1",
+        "KeyArn": key,
+    }
+
+
+def key_event(request, new, old=None, physical=None, stack_id=STACK_ID):
+    body = event(
+        request,
+        key_props(new),
+        old=None if old is None else key_props(old),
+        physical=physical,
+        logical="CustomerManagedKmsKeyCheck",
+    )
+    body["StackId"] = stack_id
+    return body
+
+
+def status_reads(world):
+    return [c for c in world.cfn.calls if c[0] == "DescribeStacks"]
+
+
+class TestKmsKeyCheck:
+    """``CustomerManagedKmsKeyArn`` is fixed when the stack is created (#2016).
+
+    Ported with the check from its own function: an update that changes the value is
+    refused in either direction except while the stack rolls back, a create that adds
+    a key to an existing stack is refused, a key on a new stack is checked, and the
+    empty default calls nothing.
+    """
+
+    @pytest.mark.parametrize(
+        "old,new",
+        [("", KEY), (KEY, ""), (KEY, OTHER_KEY)],
+        ids=["set-on-existing", "cleared", "swapped"],
+    )
+    def test_a_change_in_either_direction_is_refused(self, world, old, new):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+
+        world.run(key_event("Update", new, old, physical="IDP1-kms-key-check"))
+
+        assert world.response["Status"] == "FAILED"
+        assert "fixed when the stack is created" in world.response["Reason"]
+        assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
+        assert world.kms.calls == []
+
+    def test_an_unchanged_value_passes_without_reading_anything(self, world):
+        world.cfn.status = RuntimeError("must not be read")
+
+        world.run(key_event("Update", KEY, KEY, physical="p"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["Data"] == {"KeyArn": KEY}
+        assert status_reads(world) == [] and world.kms.calls == []
+
+    @pytest.mark.parametrize(
+        "status", ["UPDATE_ROLLBACK_IN_PROGRESS", "ROLLBACK_IN_PROGRESS"]
+    )
+    def test_a_rollback_restoring_the_previous_value_passes(self, world, status):
+        world.cfn.status = status
+
+        world.run(key_event("Update", "", KEY, physical="p"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["Data"] == {"KeyArn": ""}
+
+    @pytest.mark.parametrize(
+        "status,stack_id",
+        [
+            (client_error("DescribeStacks", "Throttling", "Rate exceeded"), STACK_ID),
+            (None, STACK_ID),
+            (RuntimeError("must not be read"), BRIDGE_STACK_ID),
+        ],
+        ids=["lookup-error", "no-stack", "terraform"],
+    )
+    def test_a_change_fails_closed_when_the_status_is_not_a_rollback(
+        self, world, status, stack_id
+    ):
+        world.cfn.status = status
+
+        world.run(key_event("Update", KEY, "", physical="p", stack_id=stack_id))
+
+        assert world.response["Status"] == "FAILED"
+        assert "fixed when the stack is created" in world.response["Reason"]
+
+    def test_the_empty_default_makes_no_call(self, world):
+        world.cfn.status = RuntimeError("must not be read")
+
+        world.run(key_event("Create", ""))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["Data"] == {"KeyArn": ""}
+        assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
+        assert status_reads(world) == [] and world.kms.calls == []
+
+    def test_a_key_given_to_an_existing_stack_on_upgrade_is_refused(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.kms.keys[KEY] = GOOD_KEY_META
+
+        world.run(key_event("Create", KEY))
+
+        assert world.response["Status"] == "FAILED"
+        assert "only be set when a stack is created" in world.response["Reason"]
+        assert world.kms.calls == []
+
+    @pytest.mark.parametrize(
+        "status,stack_id",
+        [
+            ("CREATE_IN_PROGRESS", STACK_ID),
+            (None, STACK_ID),
+            (RuntimeError("must not be read"), BRIDGE_STACK_ID),
+        ],
+        ids=["new-stack", "no-stack", "terraform-bridge"],
+    )
+    def test_a_good_key_on_a_new_stack_passes_and_is_echoed(
+        self, world, status, stack_id
+    ):
+        world.cfn.status = status
+        world.kms.keys[KEY] = GOOD_KEY_META
+
+        world.run(key_event("Create", KEY, stack_id=stack_id))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.response["Data"] == {"KeyArn": KEY}
+        assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
+        assert world.kms.calls == [KEY]
+        if stack_id == BRIDGE_STACK_ID:
+            assert status_reads(world) == []
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            client_error("DescribeStacks", "ValidationError", "Rate exceeded"),
+            client_error("DescribeStacks", "AccessDenied", "not authorized"),
+        ],
+        ids=["throttled", "denied"],
+    )
+    def test_only_a_missing_stack_reads_as_no_stack(self, world, error):
+        world.cfn.status = error
+        world.kms.keys[KEY] = GOOD_KEY_META
+
+        world.run(key_event("Create", KEY))
+
+        assert world.response["Status"] == "FAILED"
+        assert "Could not read this stack's status" in world.response["Reason"]
+        assert world.kms.calls == []
+
+    @pytest.mark.parametrize(
+        "field,value,needle",
+        [
+            ("AWSAccountId", "999988887777", "account"),
+            ("KeyManager", "AWS", "AWS managed"),
+            ("KeySpec", "RSA_2048", "symmetric"),
+            ("KeyUsage", "SIGN_VERIFY", "ENCRYPT_DECRYPT"),
+            ("KeyState", "PendingDeletion", "Enabled"),
+            ("KeyState", "Disabled", "Enabled"),
+        ],
+    )
+    def test_an_unusable_key_is_refused_with_its_reason(
+        self, world, field, value, needle
+    ):
+        world.kms.keys[KEY] = dict(GOOD_KEY_META, **{field: value})
+
+        world.run(key_event("Create", KEY))
+
+        assert world.response["Status"] == "FAILED"
+        assert needle in world.response["Reason"]
+
+    def test_a_key_in_another_region_is_refused(self, world):
+        other = KEY.replace(REGION, "eu-west-1")
+        world.kms.keys[other] = GOOD_KEY_META
+
+        world.run(key_event("Create", other))
+
+        assert world.response["Status"] == "FAILED"
+        assert "Region" in world.response["Reason"]
+
+    def test_a_key_that_cannot_be_described_is_refused(self, world):
+        world.run(key_event("Create", KEY))
+
+        assert world.response["Status"] == "FAILED"
+        assert "NotFoundException" in world.response["Reason"]
+
+    def test_a_delete_always_succeeds(self, world):
+        world.cfn.status = client_error("DescribeStacks", "AccessDenied", "denied")
+
+        world.run(key_event("Delete", KEY, physical="IDP1-kms-key-check"))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
+        assert world.kms.calls == []

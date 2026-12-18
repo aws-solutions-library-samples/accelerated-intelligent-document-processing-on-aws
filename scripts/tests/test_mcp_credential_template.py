@@ -101,7 +101,7 @@ def test_the_manager_may_invoke_itself_and_nothing_else():
     fixed FunctionName (its own GetAtt would be circular), and never a wildcard."""
     manager = RESOURCES["McpCredentialManagerFunction"]["Properties"]
     assert manager["FunctionName"] == {
-        "Fn::Sub": "${AWS::StackName}-mcp-credential-manager"
+        "Fn::Sub": "${AWS::StackName}-mcp-credential-manager-img"
     }
     grants = [
         st
@@ -111,7 +111,7 @@ def test_the_manager_may_invoke_itself_and_nothing_else():
     assert [g["Resource"] for g in grants] == [
         {
             "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:"
-            "${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager"
+            "${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
         }
     ]
     assert all(g["Effect"] == "Allow" for g in grants)

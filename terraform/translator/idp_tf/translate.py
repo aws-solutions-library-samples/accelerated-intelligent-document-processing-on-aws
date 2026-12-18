@@ -186,23 +186,30 @@ STABLE_CUSTOM_OUTPUTS: dict[tuple[str, str, str], str] = {
 }
 
 # Custom-resource attributes whose handler returns one of the resource's own
-# properties unchanged: (custom type, attribute) -> property. Terraform reads the
-# property instead of the invocation's result, so a reference to the attribute
-# neither waits for the bridge (which would put every key reference, the bridge's
-# own log group included, behind the check the bridge runs) nor is unknown at plan.
-# CloudFormation still orders every reference after the check, which is what the
-# attribute is for there.
-ECHOED_CUSTOM_ATTRS: dict[tuple[str, str], str] = {
-    # src/lambda/customer_managed_kms_key_check/index.py returns
+# properties unchanged: (custom type, Mode property or None, attribute) -> property.
+# Terraform reads the property instead of the invocation's result, so a reference
+# to the attribute neither waits for the bridge (which would put every key
+# reference, the bridge's own log group included, behind the check the bridge runs)
+# nor is unknown at plan. CloudFormation still orders every reference after the
+# check, which is what the attribute is for there.
+ECHOED_CUSTOM_ATTRS: dict[tuple[str, str | None, str], str] = {
+    # The image bootstrap's kms-key-check mode
+    # (lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py) returns
     # {"KeyArn": ResourceProperties.KeyArn} on every SUCCESS.
-    ("Custom::CustomerManagedKmsKeyCheck", "KeyArn"): "KeyArn",
+    ("Custom::IdpImageBootstrap", "kms-key-check", "KeyArn"): "KeyArn",
+    # The same check as its own function, before releases served it from the
+    # bootstrap; kept so that a published release's template still translates.
+    ("Custom::CustomerManagedKmsKeyCheck", None, "KeyArn"): "KeyArn",
 }
 
 
 def echoed_property(res: dict[str, Any], attr: str) -> Any:
     """The property a custom resource's ``attr`` echoes, or None."""
-    prop = ECHOED_CUSTOM_ATTRS.get((str(res.get("Type", "")), attr))
     props = res.get("Properties") or {}
+    mode = props.get("Mode")
+    prop = ECHOED_CUSTOM_ATTRS.get(
+        (str(res.get("Type", "")), mode if isinstance(mode, str) else None, attr)
+    )
     if prop is None or prop not in props:
         return None
     return props[prop]
@@ -1644,9 +1651,10 @@ class Translator:
         )
 
     def _creation_fixed_check(self, lid: str) -> bool:
-        """True for the root's ``Custom::CustomerManagedKmsKeyCheck``.
+        """True for the root's ``CustomerManagedKmsKeyArn`` check.
 
-        The deployment's key waits for it under CloudFormation so that clearing
+        Two shapes: the image bootstrap's ``kms-key-check`` resource, and the
+        ``Custom::CustomerManagedKmsKeyCheck`` it replaced. The deployment's key waits for it under CloudFormation so that clearing
         ``CustomerManagedKmsKeyArn`` on an existing stack is refused before a
         stack key is created. Under Terraform that edge would make the bridge
         unable to use the key at all (the bridge runs the check), and the
@@ -1657,9 +1665,14 @@ class Translator:
         as stateful. The check itself still runs through the bridge.
         """
         res = self.t.get("Resources", {}).get(lid, {})
+        kind = res.get("Type")
+        mode = (res.get("Properties") or {}).get("Mode")
         return (
             self.is_root
-            and res.get("Type") == "Custom::CustomerManagedKmsKeyCheck"
+            and (
+                kind == "Custom::CustomerManagedKmsKeyCheck"
+                or (kind == "Custom::IdpImageBootstrap" and mode == "kms-key-check")
+            )
             and not res.get("Condition")
         )
 

@@ -1944,12 +1944,21 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
     @classmethod
     def _uses_lwa_layer(cls, resource: Any) -> bool:
-        """True if a Lambda/Serverless function's Layers reference the LWA layer."""
+        """True if a function runs behind the AWS Lambda Web Adapter.
+
+        Either its Layers reference the LWA layer, or it is an image built by the
+        ``python-lwa`` recipe. Such an image carries the adapter itself, so it could
+        be created in GovCloud, but the adapter serves a Function URL, which GovCloud
+        does not have, so the function and its family go all the same.
+        """
         if not isinstance(resource, dict):
             return False
         rtype = resource.get("Type")
         if rtype not in ("AWS::Serverless::Function", "AWS::Lambda::Function"):
             return False
+        image = (resource.get("Metadata") or {}).get("IdpImage")
+        if isinstance(image, dict) and image.get("recipe") == "python-lwa":
+            return True
         layers = resource.get("Properties", {}).get("Layers")
         if layers is None:
             return False

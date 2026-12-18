@@ -169,8 +169,9 @@ CMK_TEMPLATES = [
 CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, set[str]] = {
     "template.yaml": {
         # Custom::IdpImageBootstrap handler (the stack-name and export-import
-        # preflight, and the image copy). Logs the stack name verdict, image digests,
-        # blob counts and the names of importing stacks. It cannot use the key:
+        # preflight, the CustomerManagedKmsKeyArn check, and the image copy). Logs
+        # the stack name verdict, the supplied key's ARN with its verdict, image
+        # digests, blob counts and the names of importing stacks. It cannot use the key:
         # CustomerManagedEncryptionKey depends on the preflight (so a too-long name
         # fails before a retained key is created), and the preflight's function
         # writes to this group. See idp_sdk/_core/image_bootstrap_handler.py.
@@ -182,13 +183,6 @@ CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, set[str]] = {
         # to one stack operation and contains no document or end-user data, so the
         # exemption stands. See src/lambda/read_previous_idp_pattern/index.py.
         "ReadPreviousIDPPatternFunctionLogGroup",
-        # Custom::CustomerManagedKmsKeyCheck handler. Logs the request type and the
-        # CustomerManagedKmsKeyArn value with its verdict. It cannot use the key:
-        # CustomerManagedEncryptionKey depends on this check (so a refused change
-        # fails before a key is created), and a log group the check's function
-        # writes to cannot also wait for that key. See
-        # src/lambda/customer_managed_kms_key_check/index.py.
-        "CustomerManagedKmsKeyCheckFunctionLogGroup",
     },
 }
 

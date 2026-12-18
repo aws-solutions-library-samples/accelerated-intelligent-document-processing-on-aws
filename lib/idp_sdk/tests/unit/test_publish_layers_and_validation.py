@@ -2202,18 +2202,6 @@ Resources:
   WebUI:
     Properties:
       Zip: <WEBUI_ZIPFILE_TOKEN>
-  BaseLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_BASE_LAYER_ZIP>
-  ReportingLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_REPORTING_LAYER_ZIP>
-  AgentsLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_AGENTS_LAYER_ZIP>
-  DiscoveryLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_MULTI_DOC_DISCOVERY_LAYER_ZIP>
   Config:
     Properties:
       Files: '<CONFIG_FILES_LIST_TOKEN>'
@@ -2310,8 +2298,6 @@ def test_build_main_template_substitutes_every_token_and_uploads_both_keys(
     assert f"Default: {_PREFIX}/{_VERSION}\n" in built
     assert f"Default: {_PREFIX}\n" in built
     assert "Zip: webui-cafe0001.zip" in built
-    assert "Key: layers/idp-common-base-aaaa1111.zip" in built
-    assert "Key: layers/idp-common-multi_document_discovery-aaaa1111.zip" in built
     assert "Hash: feat0003" in built
     assert "List: '[\"sample-feature\"]'" in built
     # The config file list is the sorted relative paths under config_library.

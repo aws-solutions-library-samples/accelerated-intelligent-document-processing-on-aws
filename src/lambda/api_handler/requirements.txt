@@ -1,3 +1,4 @@
+../../../lib/idp_common_pkg[dmn,docs_service,image]
 aws-lambda-powertools[pydantic]
 boto3
 pydantic>=2.4.0

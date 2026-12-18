@@ -86,7 +86,7 @@ pytestmark = pytest.mark.unit
 #: 120 throughout the period when the set was missing 15 container-built source
 #: trees, because the count was never wrong — the set was. The per-resource closure
 #: assertions at the bottom of this module are what hold the set itself.
-EXPECTED_PACKAGED_DIRS = 160  # the ExtractBench Pro dataset deployer; the Textract Insights OCR project custom resource; the value-protection resolver; the PII Anonymization extension's tokenizer; both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build); then the knowledge-base stack's two handlers moved out of the template and its ingestion-job handler (an image's Metadata.IdpImage source, which is read where its Code path was not), and the DMN engine module, with engine_build removed
+EXPECTED_PACKAGED_DIRS = 167  # the eight handlers moved out of template.yaml's inline code into src/lambda when every function became an image, less the customer-managed KMS key check's directory, whose check is now a mode of the image bootstrap; the ExtractBench Pro dataset deployer; the Textract Insights OCR project custom resource; the value-protection resolver; the PII Anonymization extension's tokenizer; both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build); then the knowledge-base stack's two handlers moved out of its template, its ingestion-job handler (an image's Metadata.IdpImage source, read where its Code path was not) and the DMN engine module, with the engine build handler removed
 
 #: CloudFormation resource types whose code comes from somewhere, and so whose
 #: packaging this gate has an opinion about.
@@ -640,7 +640,9 @@ def test_the_resource_universe_holds_both_packaging_types() -> None:
         if r[2].get("PackageType") != "Image" and _local_source_value(r[2])
     ]
     assert len(image) >= 10, f"only {len(image)} image-built resources found: {image}"
-    assert len(local) >= 50, f"only {len(local)} directory-sourced resources found"
+    # Zip functions remain only in the feature stacks while they wait for their own
+    # conversion; every function of the root and its nested stacks is an image.
+    assert len(local) >= 30, f"only {len(local)} directory-sourced resources found"
 
 
 def test_every_resource_whose_code_is_a_local_directory_has_one_packaged(
