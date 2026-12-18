@@ -858,7 +858,8 @@ def _with_cached_detail(metadata, cached_metrics):
 
 
 def _omitted_detail(cached_metrics):
-    """The detail keys ``cached_metrics`` records as dropped, in storage order.
+    """The detail keys ``cached_metrics`` records as dropped, in ``_CACHE_DETAIL_KEYS``
+    order, so two runs that lost the same parts get the same notice wording.
 
     Only names from ``_CACHE_DETAIL_KEYS`` are returned, so the field carries a
     closed vocabulary the UI can label, whatever the stored list holds.
