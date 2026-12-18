@@ -235,14 +235,18 @@ Parameters:
     Type: String
     AllowedValues: ["true", "false"]
   
-  # Lambda Layers from main template
-  IDPCommonBaseLayerArn:
+  # Every function here is a container image the main stack's ImageBootstrap
+  # has copied into this repository before this stack starts.
+  ImageRepositoryUri:
     Type: String
-    Description: ARN of IDP Common Base Layer
-
-  IDPCommonAgentsLayerArn:
-    Type: String
-    Description: ARN of IDP Common Agents Layer
+    Description: >-
+      The main stack's image repository (its ImageRepository, or
+      ExternalImageRepositoryUri), as <account>.dkr.ecr.<region>.<URLSuffix>/<name>.
+      Each function pulls its image from it by digest.
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.[a-z0-9.-]+/[a-z0-9][a-z0-9._/-]*$"
+    ConstraintDescription: >-
+      Must be an ECR repository URI without a tag or digest:
+      <account>.dkr.ecr.<region>.<URLSuffix>/<name>
 
   # Private-network config - passed from main template. When true, the REST API
   # is PRIVATE (VPC-only via ApiGatewayVpcEndpointId) and resolver Lambdas run in
@@ -506,6 +510,9 @@ Resources:
   AbortWorkflowResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/abort_workflow_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -519,6 +526,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:abort-workflow-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -527,9 +537,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/abort_workflow_resolver
       Description: Lambda function to abort document workflows via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -540,8 +547,6 @@ Resources:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -633,6 +638,9 @@ Resources:
   AgentChatResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/agent_chat_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -648,6 +656,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:agent-chat-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -656,9 +667,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/agent_chat_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Environment:
         Variables:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -708,6 +716,9 @@ Resources:
   AgentRequestHandlerFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/agent_request_handler
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -719,6 +730,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:agent-request-handler>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -727,9 +741,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/agent_request_handler/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       Environment:
         Variables:
@@ -766,6 +777,9 @@ Resources:
   SendChatDocumentMessageResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/send_chat_document_message_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -779,20 +793,16 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:send-chat-document-message-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/send_chat_document_message_resolver
       Description: Lightweight AppSync resolver for Chat-with-Document mutation
       MemorySize: 256
       Timeout: 30
-      # idp_common.chat_models: the modelId of a turn is checked against the
-      # chat models the configuration offers before the processor is invoked.
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -878,6 +888,9 @@ Resources:
   ConfigurationResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/configuration_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -891,6 +904,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:configuration-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -899,15 +915,10 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/configuration_resolver
       Description: Lambda function to manage configuration through GraphQL API
       MemorySize: 512
       Timeout: 120
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1023,6 +1034,9 @@ Resources:
   NotificationsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/notifications_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1036,6 +1050,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with UI polling demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only a table name, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:notifications-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1044,14 +1061,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/notifications_resolver
       Description: Serves the caller's own Inbox (list, unread count, read state, delete, preferences)
       MemorySize: 512
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1096,6 +1108,9 @@ Resources:
   ReviewQueuesResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/review_queues_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1109,6 +1124,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:review-queues-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1117,14 +1135,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/review_queues_resolver
       Description: Serves review queues - queue lists, claims, drafts, dispositions and the Admin supervisor view
       MemorySize: 512
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           # Seals and opens this function's page tokens (idp_common.page_tokens).
@@ -1343,6 +1356,9 @@ Resources:
   BulkReviewResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/bulk_review_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1356,6 +1372,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales with reviewer UI demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bulk-review-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1364,14 +1383,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/bulk_review_resolver
       Description: Serves bulk Skip All Reviews (dry run, inline runs, job creation and status) and Send to review
       MemorySize: 1024
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           # Seals and opens this function's page tokens (idp_common.page_tokens).
@@ -1515,6 +1529,9 @@ Resources:
   BulkReviewWorkerFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/bulk_review_worker
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1528,20 +1545,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names, log level and stack name - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:bulk-review-worker>"
+      Architectures: [arm64]
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/bulk_review_worker
       Description: Advances bulk Skip All Reviews jobs, paced against the document queue
       MemorySize: 1024
       Timeout: 900
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -1714,6 +1729,9 @@ Resources:
   CopyToBaselineResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/copy_to_baseline_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1727,6 +1745,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:copy-to-baseline-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1735,9 +1756,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/copy_to_baseline_resolver
       Description: Lambda function to copy files to baseline bucket via GraphQL API
       MemorySize: 512
       Timeout: 300
@@ -1748,8 +1766,6 @@ Resources:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -1828,6 +1844,9 @@ Resources:
   CreateDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/create_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1841,15 +1860,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:create-document-resolver>"
+      Architectures: [arm64]
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/create_document_resolver
       Description: Lambda function to create document tracking via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -1888,6 +1907,9 @@ Resources:
   DeleteAgentChatSessionFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/delete_agent_chat_session_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1899,6 +1921,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:delete-agent-chat-session-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1907,9 +1932,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/delete_agent_chat_session_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       Environment:
         Variables:
@@ -1950,6 +1972,9 @@ Resources:
   DeleteDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/delete_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -1963,6 +1988,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:delete-document-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -1971,14 +1999,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/delete_document_resolver
       Description: Lambda function to delete documents via GraphQL API
       MemorySize: 512
       Timeout: 60
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -2079,6 +2102,9 @@ Resources:
   DeleteTestsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/delete_tests
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2092,12 +2118,14 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:delete-tests>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/delete_tests
       Description: Lambda function to delete test runs via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -2113,10 +2141,6 @@ Resources:
             - ShouldCreateEvaluationBaselineBucket
             - !Ref EvaluationBaselineBucketName
             - !Ref EvaluationBaselineBucketName
-      # The idp_common base layer, for the shared test-run scope check
-      # (idp_common.document_scope.assert_test_runs_in_scope).
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref DeleteTestsResolverFunctionLogGroup
       Policies:
@@ -2165,6 +2189,9 @@ Resources:
   AbortTestRunsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/abort_test_runs
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2178,12 +2205,14 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:abort-test-runs>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/abort_test_runs
       Description: Lambda function to abort test runs via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -2196,10 +2225,6 @@ Resources:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueueUrl
-      # The idp_common base layer, for the shared test-run scope check
-      # (idp_common.document_scope.assert_test_runs_in_scope).
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       LoggingConfig:
         LogGroup: !Ref AbortTestRunsResolverFunctionLogGroup
       Policies:
@@ -2245,6 +2270,9 @@ Resources:
   DiscoveryUploadResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/discovery_upload_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W12
@@ -2258,6 +2286,9 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:discovery-upload-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2266,14 +2297,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/discovery_upload_resolver
       Description: Lambda function to handle discovery document uploads and auto-detect sections via GraphQL API
       MemorySize: 512
       Timeout: 120
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -2390,6 +2416,9 @@ Resources:
   GetAgentChatMessagesFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_agent_chat_messages_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2401,6 +2430,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-agent-chat-messages-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2409,9 +2441,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/get_agent_chat_messages_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       Environment:
         Variables:
@@ -2469,6 +2498,9 @@ Resources:
   GetFileContentsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_file_contents_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2481,6 +2513,9 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-file-contents-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2489,9 +2524,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/get_file_contents_resolver
       Description: Lambda function to return file contents via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -2623,6 +2655,9 @@ Resources:
   GetSampleDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_sample_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2635,6 +2670,9 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-sample-document-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2643,9 +2681,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/get_sample_document_resolver
       Description: Presign bundled sample documents for the Quick Start agent
       MemorySize: 256
       Timeout: 30
@@ -2687,6 +2722,9 @@ Resources:
   ValueProtectionResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/value_protection_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2700,6 +2738,11 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names only"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:value-protection-resolver>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2708,15 +2751,8 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/value_protection_resolver/
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      Architectures:
-        - x86_64
       MemorySize: 512
       Timeout: 60
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -2785,6 +2821,9 @@ Resources:
   GetStepFunctionExecutionResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/get_stepfunction_execution_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2798,6 +2837,11 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-stepfunction-execution-resolver>"
+      Architectures: [arm64]
+      ImageConfig:
+        Command: ["index.lambda_handler"]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2806,16 +2850,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/get_stepfunction_execution_resolver/
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      Architectures:
-        - x86_64
       MemorySize: 512
       Timeout: 60
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           SETTINGS_PARAMETER: !Ref SettingsParameterName
@@ -2889,6 +2926,9 @@ Resources:
   ListAgentChatSessionsFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_agent_chat_sessions_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2900,6 +2940,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-agent-chat-sessions-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2908,9 +2951,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/list_agent_chat_sessions_resolver/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       Environment:
         Variables:
@@ -2948,6 +2988,9 @@ Resources:
   ListAvailableAgentsFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_available_agents
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2959,6 +3002,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-available-agents>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -2967,13 +3013,8 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: ./src/lambda/list_available_agents/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
 
-      Layers:
-        - !Ref IDPCommonAgentsLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3006,6 +3047,9 @@ Resources:
   ProcessChangesResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/process_changes_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3019,6 +3063,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:process-changes-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3027,9 +3074,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/process_changes_resolver
       Description: Lambda function to process section changes via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -3040,8 +3084,6 @@ Resources:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3180,6 +3222,9 @@ Resources:
   QueryKnowledgeBaseResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/query_knowledgebase_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3195,6 +3240,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:query-knowledgebase-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3203,15 +3251,10 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/query_knowledgebase_resolver
       Description: Lambda function to query Bedrock Knowledge Base via GraphQL API
       MemorySize: 512
       Timeout: 60
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -3312,6 +3355,9 @@ Resources:
   ReprocessDocumentResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/reprocess_document_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3325,6 +3371,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:reprocess-document-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3333,9 +3382,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/reprocess_document_resolver
       Description: Lambda function to reprocess documents via GraphQL API
       MemorySize: 512
       Timeout: 60
@@ -3346,8 +3392,6 @@ Resources:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3532,6 +3576,9 @@ Resources:
   DocumentVersionsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/document_versions_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3545,6 +3592,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:document-versions-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3553,9 +3603,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/document_versions_resolver
       Description: Lambda function serving document version-history and attribute-lookup API fields
       MemorySize: 512
       Timeout: 60
@@ -3565,8 +3612,6 @@ Resources:
           SecurityGroupIds:
             - !Ref LambdaSecurityGroupId
         - !Ref AWS::NoValue
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           USERS_TABLE_NAME: !Ref UsersTableName
@@ -3673,6 +3718,9 @@ Resources:
   SyncBdaIdpResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/sync_bda_idp_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W58
@@ -3688,6 +3736,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:sync-bda-idp-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -3696,13 +3747,8 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/sync_bda_idp_resolver
       Timeout: 300  # 5 minutes for sync operation
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Description: Lambda function to synchronously sync BDA blueprints with IDP classes
       MemorySize: 512
       Environment:
@@ -3821,6 +3867,9 @@ Resources:
   TestResultsResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/test_results_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3834,12 +3883,12 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-results-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_results_resolver
       Description: GraphQL resolver for test results queries
       MemorySize: 512
       Timeout: 900
@@ -3862,14 +3911,6 @@ Resources:
                 - !Ref ReportingBucketName
           TEST_EXECUTION_AGGREGATION_FUNCTION_ARN: !Ref TestExecutionAggregationFunctionArn
           MLFLOW_LOGGER_FUNCTION_ARN: !If [HasMLflowLoggerFunction, !Ref MLflowLoggerFunctionArn, ""]
-      # Round-21 review fix: attach the IDP common base layer so this
-      # resolver can ``from idp_common.metrics import
-      # emit_control_plane_cost_metric`` - required by the new Athena
-      # cost emission wired in _execute_athena_query. Base layer is
-      # the minimum needed here; other resolvers in this file use the
-      # same layer for identical reasons.
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Events:
         SQSEvent:
           Type: SQS
@@ -3990,6 +4031,9 @@ Resources:
   TestRunnerFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/test_runner
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -4003,20 +4047,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-runner>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_runner
       Description: Lambda function to run test sets via GraphQL API
       MemorySize: 256
       Timeout: 300
-      # Needed by _capture_config: a run pinned to a revision records THAT
-      # revision's configuration and marks it exempt from retention pruning, so a
-      # later comparison still has both runs' configurations to show.
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
 
       Environment:
         Variables:
@@ -4101,6 +4140,9 @@ Resources:
   TestSetResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/test_set_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -4114,12 +4156,12 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:test-set-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_set_resolver
       Description: GraphQL resolver for test set mutations
       # Sized for CPU. Its heavy reads fan out sixteen-wide over small S3 objects, so
       # the cost is SigV4 signing and JSON parsing; at 256 MB that measured ~30 ms per
@@ -4128,8 +4170,6 @@ Resources:
       MemorySize: 1024
       Timeout: 60
 
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           # Seals and opens getTestSetDocuments page tokens
@@ -4268,6 +4308,9 @@ Resources:
   UploadResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/upload_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W12
@@ -4281,6 +4324,9 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:upload-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4289,24 +4335,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/upload_resolver
       Description: Lambda function to return signed upload URL via GraphQL API
       MemorySize: 512
       Timeout: 60
-      Layers:
-        # Needed for idp_common.config.prefix_mappings and idp_common.config_scope:
-        # this resolver decides which Configuration Profile a destination implies and
-        # whether the caller may write into it, and that rule is enforced in four
-        # deploy artifacts. The alternative for a layerless function is to vendor a
-        # committed copy, which several resolvers here still do; that would put a
-        # security-critical matcher behind a drift guard instead of behind one
-        # implementation, and a scope matcher that drifts between call sites is
-        # itself the privilege-escalation bug idp_common.config_scope exists to
-        # prevent. So this function takes the layer and imports s3_targets and
-        # log_sanitizer from it rather than keeping copies.
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -4440,6 +4471,9 @@ Resources:
   ListDocumentsByDateRangeResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_documents_range_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -4453,6 +4487,9 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-documents-range-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -4461,9 +4498,6 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/list_documents_range_resolver
       Description: Lambda function to list documents by date range via GraphQL API
       MemorySize: 512
       # 30s, matching ListDocumentsGSIResolverFunction. The dispatcher stops
@@ -4514,6 +4548,9 @@ Resources:
   ListDocumentsGSIResolverFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/list_documents_gsi_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -4525,13 +4562,13 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: Environment variables contain only non-sensitive configuration values (log levels, table names) - no secrets or PII
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-documents-gsi-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/list_documents_gsi_resolver/
       Timeout: 30
       MemorySize: 256
       LoggingConfig:
@@ -4595,6 +4632,9 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: CircuitBreakerEnabledCondition
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/circuit_breaker_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -4606,13 +4646,13 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:circuit-breaker-resolver>"
+      Architectures: [arm64]
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/circuit_breaker_resolver
       Description: AppSync resolver for circuit breaker status + admin controls
       MemorySize: 256
       Timeout: 30
@@ -4732,6 +4772,9 @@ Resources:
   HttpApiDispatcherFunction:
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/http_api_dispatcher
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -4743,10 +4786,10 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required"
     # checkov:skip=CKV_AWS_173: "Env vars are non-sensitive (table names, ARNs)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:http-api-dispatcher>"
+      Architectures: [arm64]
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/http_api_dispatcher
       Description: HTTP API dispatcher - replaces AppSync for UI queries/mutations
       MemorySize: 512
       # 29s, matching the REST API integration ceiling below rather than
@@ -4759,8 +4802,6 @@ Resources:
       # with headroom for cold-start init, which happens on API Gateway's clock
       # but not on this function's.
       Timeout: 29
-      Layers:
-        - !Ref IDPCommonBaseLayerArn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel

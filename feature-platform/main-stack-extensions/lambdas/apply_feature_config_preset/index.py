@@ -77,14 +77,12 @@ import boto3
 # ⚠️ Guarded, because this module is written throughout on the premise that
 # `idp_common` may be ABSENT: every other import of it here is lazy and inside a
 # function with a fallback, and the docstring's contract is that an install
-# degrades rather than fails when the library is unavailable. The layer is
-# attached conditionally — `IDPCommonBaseLayerArn` defaults to `''` and
-# `HasIDPCommonBaseLayer` gates it — so a module-level import raises ImportError
-# at cold start in a deployment that leaves it empty. This is a CUSTOM RESOURCE,
-# so that turns a tolerable loss of configuration history into a FAILED STACK
-# OPERATION. The host template passes the ARN today, which makes the unguarded
-# form latent rather than live; the condition and the docstring both still say
-# the layerless case is supported, so the code has to agree with them.
+# degrades rather than fails when the library is unavailable. The function's
+# image carries idp_common because its requirements.txt names it, so a
+# module-level import fails only in an image built without that line. This is a
+# CUSTOM RESOURCE, so an ImportError at cold start would turn a tolerable loss of
+# configuration history into a FAILED STACK OPERATION; the docstring says the
+# library-less case degrades, so the code has to agree with it.
 #
 # The fallback is a pass-through rather than a reimplementation on purpose: this
 # handler's own event logging is the only consumer, a partial redactor would be
@@ -99,7 +97,7 @@ except ImportError:  # pragma: no cover - exercised only without the layer
 
         Never raises, matching the canonical module's own contract. The only
         caller is `logger.info(sanitize_event_for_logging(event))`, and the only
-        path that reaches this fallback is the layerless one in a CUSTOM
+        path that reaches this fallback is the library-less one in a CUSTOM
         RESOURCE -- so a TypeError on a non-dict event, or on a dict whose keys
         do not sort against each other, would be the failed stack operation the
         guard above exists to prevent.
@@ -180,9 +178,9 @@ def _manager() -> Optional[Any]:
     A ConfigurationManager, or None when `idp_common` is not on the path.
 
     None is the degraded mode: the preset is still applied, just without a
-    revision. The layer is asserted statically by
+    revision. That the image carries idp_common is asserted statically by
     scripts/sdlc/tests/test_resolver_layer_coverage.py, so None in production
-    means the template lost its layer — hence the error-level log.
+    means the image was built without it — hence the error-level log.
     """
     try:
         from idp_common.config.configuration_manager import ConfigurationManager
@@ -191,8 +189,8 @@ def _manager() -> Optional[Any]:
     except Exception as exc:  # noqa: BLE001
         logger.error(
             "idp_common is unavailable (%s); the config preset will be applied "
-            "WITHOUT recording a revision. Check that this function still has the "
-            "IDPCommon base layer.",
+            "WITHOUT recording a revision. Check that this function's image still "
+            "carries idp_common (its requirements.txt).",
             exc,
         )
         return None
@@ -319,16 +317,16 @@ def _reject_inert_gating_hooks(resulting: Any, preset: Dict[str, Any]) -> None:
 
     try:
         module = importlib.import_module("idp_common.config.hook_reachability")
-    except ImportError:  # pragma: no cover - layer-less fallback
+    except ImportError:  # pragma: no cover - library-less fallback
         # error, not warning: this is a security control going unenforced, and the
-        # layer that carries it is asserted statically by
+        # library that carries it is asserted statically by
         # scripts/sdlc/tests/test_resolver_layer_coverage.py — so reaching here in a
-        # deployed stack means the template lost its layer, the same condition
+        # deployed stack means the image was built without it, the same condition
         # `_manager()` reports at error level.
         logger.error(
             "idp_common.config.hook_reachability is unavailable, so this preset is "
             "being applied WITHOUT the pipeline-hook reachability check. Check that "
-            "this function still has the IDPCommon base layer."
+            "this function's image still carries idp_common (its requirements.txt)."
         )
         return
     config = (

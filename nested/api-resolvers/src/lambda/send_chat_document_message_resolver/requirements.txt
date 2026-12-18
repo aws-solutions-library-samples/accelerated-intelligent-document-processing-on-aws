@@ -1,2 +1,5 @@
-# idp_common (idp_common.chat_models) comes from the attached IDPCommonBaseLayer.
-# boto3 and botocore are provided by the Lambda runtime.
+# idp_common with the extras of the IDPCommonBaseLayer this function attached
+# before it became a container image.
+# Used for: idp_common.chat_models: the modelId of a turn is checked against the
+#   chat models the configuration offers before the processor is invoked.
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

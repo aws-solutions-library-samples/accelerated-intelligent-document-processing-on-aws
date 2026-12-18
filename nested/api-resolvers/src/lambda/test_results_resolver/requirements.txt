@@ -1,0 +1,5 @@
+# idp_common with the extras of the IDPCommonBaseLayer this function attached
+# before it became a container image.
+# Used for: idp_common.metrics.emit_control_plane_cost_metric, the Athena cost
+#   emission in _execute_athena_query.
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

@@ -1,2 +1,3 @@
-# idp_common provided by Lambda Layer 3 (agents)
-# Layer 3 includes: core + agents (strands-agents, bedrock-agentcore, etc.)
+# idp_common with the extras of the IDPCommonAgentsLayer this function attached
+# before it became a container image.
+../../../../../lib/idp_common_pkg[agents]
