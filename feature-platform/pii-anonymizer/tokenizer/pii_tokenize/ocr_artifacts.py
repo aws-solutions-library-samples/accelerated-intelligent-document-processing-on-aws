@@ -406,6 +406,67 @@ def line_parts(raw_text: Dict[str, Any], value: str) -> List[str]:
     return []
 
 
+def covered_by_vault(value: str, vault: TokenVault) -> bool:
+    """Whether values the vault already holds make up ``value``, word for word.
+
+    The extra detection passes read renderings in which a line can stand alone ("NV
+    89052" as a row of its own), so a detector can find, as one value and under a
+    type of its own, what the line-based detection already split into components (a
+    STATE and a ZIP). Minted, the whole value would win the rewrite as the longer
+    match and replace both components with one token. A value whose words are, in
+    order, a run of values the vault already holds is protected already, so nothing
+    more is minted for it.
+    """
+    words = regex.findall(r"[\p{L}\p{N}]+", value)
+    if not words:
+        return False
+    start = 0
+    while start < len(words):
+        for end in range(len(words), start, -1):
+            if vault.lookup(" ".join(words[start:end])):
+                start = end
+                break
+        else:
+            return False
+    return True
+
+
+def values_to_mint(
+    raw_text: Dict[str, Any], value: str, entity_type: str
+) -> List[Tuple[str, str]]:
+    """``(value, entity_type)`` to mint for a value another rendering of the page found.
+
+    A value is minted whole, and also line by line where whole Textract lines hold
+    its words in order (:func:`line_parts`), so a name split over a table's lines is
+    tokenized in the line-based artifacts too.
+
+    An address is the exception. Textract's markdown joins consecutive lines into one
+    paragraph ("2006 Upton Drive Henderson NV 89052"), so a detector reading it finds
+    a whole address, or two unrelated street lines, as one value with no comma or line
+    break left to split on. Minted whole, that value would replace every line it spans
+    with a single ADDRESS token, because the rewrite matches across line breaks, and
+    the street, city, state and ZIP could no longer be extracted or restored apart. So
+    an address that spans several lines is minted only as its lines, each split into
+    its components the way the line-based detection splits them; the joined value is
+    not minted.
+    """
+    parts = line_parts(raw_text, value)
+    if entity_type != "ADDRESS" or len(parts) < 2:
+        return [(value, entity_type)] + [(part, entity_type) for part in parts]
+    text = "\n".join(parts)
+    spans: List[Span] = []
+    offset = 0
+    for part in parts:
+        spans.append(Span(offset, offset + len(part), "ADDRESS"))
+        offset += len(part) + 1
+    found: List[Tuple[str, str]] = []
+    for span in split_address_spans(text, spans):
+        piece = regex.sub(r"\s+", " ", text[span.start : span.end]).strip(" \t,;:")
+        if is_tokenizable(piece):
+            found.append((piece, span.entity_type))
+    return found
+
+
 #: A misread must be at least this long to be matched: shorter words are too likely
 #: to be ordinary words one letter away from a name.
 _MISREAD_MIN_LETTERS = 6

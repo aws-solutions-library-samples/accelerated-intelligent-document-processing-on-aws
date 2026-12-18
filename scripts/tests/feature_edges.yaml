@@ -567,6 +567,39 @@ edges:
     sites:
       - mention:scripts/sdlc/decision_model_window_check.py:decision-model-decider
 
+  release-check-installs-pii-anonymizer:
+    between: [release-checks, pii-anonymizer]
+    summary: >-
+      The PII tokenize live check installs the extension from its directory, reads
+      the stack it creates by name and that stack's tokenizer, restricted-bucket
+      and installed-version outputs, builds a tokenize profile with the hook
+      entries and tokenizer args the extension documents, and reads restored
+      results at the restricted bucket's key layout.
+    contract:
+      - kind: tooling
+        detail: >-
+          the extension directory, the <stack>-feature-pii-anonymizer stack name,
+          its PiiTokenizerFunctionArn, RestrictedBucketName and InstalledVersion
+          outputs, the RestrictedBucket and RestrictedBucketAccessLogs logical ids
+      - kind: shared-record
+        detail: >-
+          the tokenize profile's hook entries and tokenizer args, and the
+          detokenized/<document>/sections/<section>/result.json key layout
+    sides:
+      release-checks:
+        - scripts/pii_tokenize_live_check.py
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/template.yaml
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/settings.py
+        - feature-platform/pii-anonymizer/tokenizer/pii_tokenize/service.py
+        - feature-platform/pii-anonymizer/feature.yaml
+    docs:
+      - docs/extensions/pii-anonymizer.md#setting-up-a-profile
+    tests:
+      - scripts/tests/test_pii_tokenize_live_check.py
+    sites:
+      - mention:scripts/pii_tokenize_live_check.py:pii-anonymizer
+
   scaffold-renames-template-id:
     between: [feature-sdk, my-feature]
     summary: >-

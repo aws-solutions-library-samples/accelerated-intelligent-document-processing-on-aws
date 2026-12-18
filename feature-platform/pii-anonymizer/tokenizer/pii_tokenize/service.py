@@ -41,13 +41,14 @@ from .detokenize import detokenize_extraction_result
 from .masking import mask_boxes_from_textract, placeholder_image, tokenized_image
 from .normalize import normalize_value
 from .ocr_artifacts import (
+    covered_by_vault,
     detect_page,
-    line_parts,
     mint_tokens,
     misread_name_variants,
     parsed_text_values,
     text_confidence_values,
     tokenize_page,
+    values_to_mint,
 )
 from .patterns import select_patterns
 from .settings import Settings, parse_settings
@@ -544,11 +545,18 @@ def run_post_ocr(
         # replaces them on every page and in every artifact. A multi-word value is
         # also minted line by line where whole lines hold its words in order, because
         # the canonical text splits a table cell over lines the full value never spans.
+        # An address found that way is minted as its lines' components instead (see
+        # values_to_mint), so the markdown's joined paragraph does not merge them,
+        # and a value the vault's values already make up is skipped
+        # (covered_by_vault), so a line found whole does not undo their split.
         for pid, art in loaded.items():
             for value, entity_type in parsed_text_values(art["parsed_text"], detectors):
-                vault.token_for(value, entity_type, pid)
-                for part in line_parts(art["raw_text"], value):
-                    vault.token_for(part, entity_type, pid)
+                if covered_by_vault(value, vault):
+                    continue
+                for piece, piece_type in values_to_mint(
+                    art["raw_text"], value, entity_type
+                ):
+                    vault.token_for(piece, piece_type, pid)
     if settings.detect_on_confidence_text:
         # The same, for the confidence file's one-row-per-line table, where some names
         # are only detected whole.
@@ -556,9 +564,12 @@ def run_post_ocr(
             for value, entity_type in text_confidence_values(
                 art["text_confidence"], detectors
             ):
-                vault.token_for(value, entity_type, pid)
-                for part in line_parts(art["raw_text"], value):
-                    vault.token_for(part, entity_type, pid)
+                if covered_by_vault(value, vault):
+                    continue
+                for piece, piece_type in values_to_mint(
+                    art["raw_text"], value, entity_type
+                ):
+                    vault.token_for(piece, piece_type, pid)
     if settings.match_misread_names:
         # After every page's names are in the vault, so a misreading on one page is
         # matched against a name another page (or the parsed text) found.

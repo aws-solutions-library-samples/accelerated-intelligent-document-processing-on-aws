@@ -2299,7 +2299,7 @@ edge_sweep:
       --since-last-sweep
       --scope "$IDP_EDGE_SWEEP_SCOPE"
       --full-sweep-weekday "$IDP_EDGE_SWEEP_FULL_WEEKDAY"
-      --max-edges 26
+      --max-edges 27
       --max-usd 50
       --concurrency 3
       --artifact-dir edge-sweep
