@@ -412,12 +412,19 @@ def test_a_first_party_only_requirements_file_still_gets_its_dependencies(
 def test_console_scripts_name_the_runtime_interpreter_not_this_host(
     tools, source, tmp_path
 ):
+    """Both shapes uv writes: ``#!<interpreter>``, and the ``/bin/sh`` launcher it
+    writes when that path is longer than a shebang line may be (a CI checkout's is).
+    The stub writes the launcher into a ``.py`` script as well, whose bytecode would
+    carry the path as a string constant, and a ``RECORD`` whose rows hash the scripts
+    as written, which would carry a hash of the path."""
     report = _build(source, tmp_path, "one")
     store = Store(tmp_path / "one" / "oci")
     record = next(r for r in report.records if r["key"] == "fn-a")
     import gzip
     import tarfile
 
+    scripts = {}
+    records = []
     for digest, _ in store.manifest(record["digest"]).layers:
         with (
             gzip.open(store.blob_path(digest)) as raw,
@@ -428,9 +435,33 @@ def test_console_scripts_name_the_runtime_interpreter_not_this_host(
                     data = layer.extractfile(member).read()
                     assert sys.executable.encode() not in data, member.name
                     assert str(tmp_path).encode() not in data, member.name
-                    if member.name.endswith("bin/tool"):
-                        assert data.startswith(b"#!/var/lang/bin/python3.12\n")
+                    assert b"'''exec'" not in data, member.name
+                    name = member.name.lstrip("./")
+                    if name.startswith("var/task/bin/"):
+                        scripts[name.removeprefix("var/task/bin/")] = data
+                    if name.endswith(".dist-info/RECORD"):
+                        records.append(data.decode())
                     assert not member.name.endswith("/.lock"), member.name
+    rows = {
+        line.split(",")[0]: line.split(",", 1)[1]
+        for text in records
+        for line in text.splitlines()
+        if line.startswith("bin/")
+    }
+    assert set(rows) == {"bin/tool", "bin/long-tool", "bin/data_script.py"}
+    import base64
+    import hashlib
+
+    for name, hash_and_size in rows.items():
+        data = scripts[name.removeprefix("bin/")]
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+        assert hash_and_size == f"sha256={digest.decode()},{len(data)}", name
+    assert scripts["tool"] == b"#!/var/lang/bin/python3.12\nimport sys\n"
+    assert scripts["long-tool"] == b"#!/var/lang/bin/python3.12\nimport sys\n"
+    assert scripts["data_script.py"] == b"#!/var/lang/bin/python3.12\n\nimport sys\n"
+    assert any(
+        n.startswith("__pycache__/data_script.") and n.endswith(".pyc") for n in scripts
+    ), sorted(scripts)
 
 
 def test_maven_gets_the_module_with_its_tests(tools, source, tmp_path):

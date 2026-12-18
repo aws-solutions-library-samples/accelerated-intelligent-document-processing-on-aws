@@ -25,7 +25,9 @@ It builds them into ``.aws-sam/images-smoke/a`` and then, with every cache bypas
 3. no file under either build directory belongs to another user (the Maven stage
    runs as the host user; run as root it leaves files the publisher cannot delete);
 4. neither ``images.json`` nor any file of a layer the build added holds a path of
-   this machine (the checkout, the build directory, the interpreter);
+   this machine (the checkout, the build directory, the interpreter), and every
+   hashed row of every ``.dist-info/RECORD`` matches the file it names (a stale row
+   for a rewritten console script holds a hash of the interpreter's path);
 5. every pin of every Python image's lock is installed in that image.
 
 Docker is required. Without a reachable daemon the run prints ``SKIPPED`` and exits
@@ -118,10 +120,18 @@ def layer_findings(store_dir: Path, records: list) -> list[str]:
     """What the image layers hold that they must not, and what they miss.
 
     Every file of every layer this build added is read: none may hold a path of this
-    machine (the checkout, the build directory or this interpreter). And every pin of
-    a Python image's lock must be installed in it, as ``<name>-<version>.dist-info``.
+    machine (the checkout, the build directory or this interpreter). Every hashed row
+    of every ``*.dist-info/RECORD`` must match the file it names: the build rewrites
+    console scripts after uv installs them, and a row left as uv wrote it holds a hash
+    of this host's interpreter path, which the path check above cannot see and which
+    two builds from the same checkout agree on. And every pin of a Python image's lock
+    must be installed in it, as ``<name>-<version>.dist-info``.
     """
+    import base64
+    import csv
     import gzip
+    import hashlib
+    import posixpath
     import tarfile
 
     host = [str(REPO_ROOT).encode(), str(WORK).encode(), sys.executable.encode()]
@@ -129,22 +139,49 @@ def layer_findings(store_dir: Path, records: list) -> list[str]:
     blob_dir = store_dir / "blobs" / "sha256"
     for record in records:
         names: set[str] = set()
+        hashes: dict[str, str] = {}
+        record_files: dict[str, bytes] = {}
         for layer in record["layers"]:
             path = blob_dir / layer["digest"].split(":", 1)[1]
             with gzip.open(path) as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
                 for member in tar:
-                    names.add(member.name.lstrip("./"))
-                    if not member.isfile() or not member.name.lstrip("./").startswith(
-                        "var/task/"
-                    ):
+                    name = member.name.lstrip("./")
+                    names.add(name)
+                    if not member.isfile() or not name.startswith("var/task/"):
                         continue
                     handle = tar.extractfile(member)
                     data = handle.read() if handle else b""
+                    digest = hashlib.sha256(data).digest()
+                    hashes[name] = "sha256=" + base64.urlsafe_b64encode(digest).rstrip(
+                        b"="
+                    ).decode("ascii")
+                    if name.endswith(".dist-info/RECORD"):
+                        record_files[name] = data
                     for marker in host:
                         if marker in data:
                             found.append(
                                 f"{record['key']}: {member.name} holds {marker.decode()}"
                             )
+        # An image with a lock installed distributions, each with a RECORD; a
+        # code-only image (no requirements, so no lock) has none to check.
+        if record.get("lock") and not record_files:
+            found.append(f"{record['key']}: no .dist-info/RECORD to check")
+        for record_name, text in sorted(record_files.items()):
+            root = posixpath.dirname(posixpath.dirname(record_name))
+            for row in csv.reader(text.decode("utf-8").splitlines()):
+                if len(row) != 3 or not row[1]:
+                    continue
+                listed = posixpath.normpath(posixpath.join(root, row[0]))
+                if listed not in hashes:
+                    found.append(
+                        f"{record['key']}: {record_name} lists {row[0]}, which the "
+                        "image does not hold"
+                    )
+                elif hashes[listed] != row[1]:
+                    found.append(
+                        f"{record['key']}: {record_name} lists {row[0]} with a hash "
+                        "its content does not have"
+                    )
         for pin in (record.get("lock") or {}).get("pins", []):
             name, _, version = pin.partition("==")
             normalized = name.replace("-", "_").lower()

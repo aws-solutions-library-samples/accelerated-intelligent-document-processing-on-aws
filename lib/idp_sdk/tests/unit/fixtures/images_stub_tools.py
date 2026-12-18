@@ -13,6 +13,7 @@ directory per pin, and ``uv build`` writes a wheel. Every output is a function o
 inputs alone, so the build's own reproducibility can be tested on top of it.
 """
 
+import base64
 import gzip
 import hashlib
 import io
@@ -227,6 +228,27 @@ def _dist_name(line):
     return re.split(r"[\[<>=!~; @]", line.strip(), 1)[0].strip()
 
 
+def _record_hash(data):
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + digest.decode()
+
+
+def _unpack_wheel(wheel, target):
+    """Write each file of ``wheel`` under ``target``, refusing a path that leaves it."""
+    root = os.path.realpath(target)
+    with zipfile.ZipFile(wheel) as archive:
+        for info in archive.infolist():
+            destination = os.path.realpath(os.path.join(root, info.filename))
+            if os.path.commonpath([root, destination]) != root:
+                sys.exit(f"stub uv: {info.filename} would be written outside {target}")
+            if info.is_dir():
+                os.makedirs(destination, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(destination), exist_ok=True)
+            with archive.open(info) as source, open(destination, "wb") as out:
+                out.write(source.read())
+
+
 def uv(argv):
     if argv[:2] == ["python", "find"]:
         print(sys.executable)
@@ -270,6 +292,29 @@ def uv(argv):
         os.makedirs(os.path.join(target, "bin"), exist_ok=True)
         with open(os.path.join(target, "bin", "tool"), "w") as script:
             script.write(f"#!{sys.executable}\nimport sys\n")
+        # What uv writes instead when the interpreter's path is longer than a shebang
+        # line may be, as it is under a CI checkout: a /bin/sh launcher whose second
+        # line, also a Python string literal, names the interpreter. Once as a console
+        # script and once as a .py script, whose bytecode would carry the path too.
+        launcher = f"#!/bin/sh\n'''exec' '{sys.executable}' \"$0\" \"$@\"\n' '''\n"
+        scripts = {
+            "bin/tool": f"#!{sys.executable}\nimport sys\n",
+            "bin/long-tool": launcher + "import sys\n",
+            "bin/data_script.py": launcher + "\nimport sys\n",
+        }
+        for name, text in scripts.items():
+            with open(os.path.join(target, name), "w") as script:
+                script.write(text)
+        # The RECORD uv writes lists each script with the hash and size it wrote.
+        dist_info = os.path.join(target, "stub_tools-1.0.dist-info")
+        os.makedirs(dist_info, exist_ok=True)
+        rows = [
+            f"{name},{_record_hash(text.encode())},{len(text)}"
+            for name, text in scripts.items()
+        ]
+        rows.append("stub_tools-1.0.dist-info/RECORD,,")
+        with open(os.path.join(dist_info, "RECORD"), "w") as record_file:
+            record_file.write("\n".join(rows) + "\n")
         with open(os.path.join(target, ".lock"), "w") as uv_lock:
             uv_lock.write("")
         lock = maybe_option(argv, "-r")
@@ -281,8 +326,7 @@ def uv(argv):
                     with open(os.path.join(target, name, "__init__.py"), "w") as handle:
                         handle.write(f"NAME = {name!r}\nSEEN = {{'a', 'b', 'c'}}\n")
         else:
-            with zipfile.ZipFile(argv[-1]) as archive:
-                archive.extractall(target)
+            _unpack_wheel(argv[-1], target)
         return
     sys.exit(f"stub uv: unexpected {argv}")
 

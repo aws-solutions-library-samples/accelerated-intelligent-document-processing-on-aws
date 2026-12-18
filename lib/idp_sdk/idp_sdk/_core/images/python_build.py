@@ -22,6 +22,10 @@ Why the bytecode step is not optional
 
 from __future__ import annotations
 
+import base64
+import csv
+import hashlib
+import io
 import json
 import os
 import re
@@ -54,7 +58,7 @@ PYTHON_PLATFORM = "aarch64-manylinux_2_34"
 TASK_ROOT = "/var/task"
 
 #: Bumped when anything in this module changes what an install or a compile writes.
-INSTALL_RECIPE_VERSION = 2
+INSTALL_RECIPE_VERSION = 3
 #: The pinned build backend of every first-party wheel, relative to the checkout.
 BUILD_CONSTRAINTS = Path("images") / "build-constraints.txt"
 #: How many processes compile one tree. A constant, so every host splits the same way.
@@ -428,34 +432,105 @@ def _install(
         return final
 
 
-#: The interpreter of the Lambda python3.12 base image.
+#: The interpreter of the Lambda python3.12 base image (a regular file there, which
+#: ``python3`` and ``python`` in the same directory link to).
 RUNTIME_INTERPRETER = "/var/lang/bin/python3.12"
+
+#: The launcher uv (like pip) writes in place of ``#!<interpreter>`` when that path is
+#: longer than the kernel reads from a shebang line (127 bytes on Linux): ``/bin/sh``
+#: runs the script, and the second line, which is also a Python string literal, execs
+#: the interpreter on it. A CI checkout path is long enough to get this form.
+_SH_LAUNCHER = re.compile(
+    rb"\A#![ \t]*/bin/sh[ \t]*\r?\n'''exec' [^\n]*\r?\n' '''[ \t]*(\r?\n)"
+)
+#: What is still there after a rewrite if a launcher took a shape not matched above.
+_LAUNCHER_MARKER = b"'''exec'"
 
 
 def rewrite_shebangs(target: Path) -> int:
     """Point every console script ``uv`` wrote at the runtime's interpreter.
 
-    ``uv pip install --target`` writes ``bin/`` scripts whose first line is the
-    interpreter that ran the install, which is a path on the publishing host. Left
-    alone, it would put that path into a published image and make the image's digest
-    depend on where the checkout lives. Returns how many scripts were rewritten.
+    ``uv pip install --target`` writes ``bin/`` scripts that name the interpreter that
+    ran the install, which is a path on the publishing host: as the first line
+    (``#!<interpreter>``) when it is short, or in the ``/bin/sh`` launcher of
+    :data:`_SH_LAUNCHER` when it is not. Left alone, either puts that path into a
+    published image, and into the bytecode of a ``bin/*.py`` script, and makes the
+    image's digest depend on where the checkout lives. Both become
+    ``#!``:data:`RUNTIME_INTERPRETER`. A ``bin/`` file that still holds a launcher
+    after that fails the build, naming it.
+
+    Each distribution's ``RECORD`` lists its scripts with the hash and size uv wrote,
+    which are a function of that host path too, so the row of every rewritten script
+    is brought up to date (:func:`_update_records`). Returns how many scripts were
+    rewritten.
     """
-    rewritten = 0
+    rewritten: dict[Path, bytes] = {}
     bin_dir = target / "bin"
     if not bin_dir.is_dir():
         return 0
+    shebang = f"#!{RUNTIME_INTERPRETER}".encode()
     for script in sorted(
         p for p in bin_dir.iterdir() if p.is_file() and not p.is_symlink()
     ):
         data = script.read_bytes()
         if not data.startswith(b"#!"):
             continue
-        first, sep, rest = data.partition(b"\n")
-        if b"python" not in first:
-            continue
-        script.write_bytes(f"#!{RUNTIME_INTERPRETER}".encode() + sep + rest)
-        rewritten += 1
-    return rewritten
+        launcher = _SH_LAUNCHER.match(data)
+        if launcher:
+            data = shebang + launcher.group(1) + data[launcher.end() :]
+        else:
+            first, sep, rest = data.partition(b"\n")
+            if b"python" not in first:
+                if _LAUNCHER_MARKER in data[:4096]:
+                    raise BuildError(
+                        f"{script.relative_to(target)} starts with a launcher this "
+                        "build does not recognise, so the interpreter it names (a "
+                        "path on this host) cannot be replaced with "
+                        f"{RUNTIME_INTERPRETER}"
+                    )
+                continue
+            data = shebang + sep + rest
+        script.write_bytes(data)
+        rewritten[script] = data
+    _update_records(target, rewritten)
+    return len(rewritten)
+
+
+def record_hash(data: bytes) -> str:
+    """A file's hash as a wheel's ``RECORD`` writes it (PEP 376, PEP 427)."""
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + digest.decode("ascii")
+
+
+def _update_records(target: Path, rewritten: dict[Path, bytes]) -> None:
+    """Set the hash and size of each rewritten file in the ``RECORD`` that lists it.
+
+    Rows are matched on the path they resolve to (a ``RECORD`` path is relative to the
+    install root, the directory holding ``*.dist-info``), and every other row is kept
+    byte for byte.
+    """
+    if not rewritten:
+        return
+    by_path = {os.path.normpath(p): data for p, data in rewritten.items()}
+    for record in sorted(target.glob("*.dist-info/RECORD")):
+        lines = record.read_bytes().decode("utf-8").split("\n")
+        changed = False
+        for index, line in enumerate(lines):
+            body = line.rstrip("\r")
+            row = next(csv.reader([body]), [])
+            if len(row) != 3:
+                continue
+            data = by_path.get(os.path.normpath(target / row[0]))
+            if data is None:
+                continue
+            out = io.StringIO()
+            csv.writer(out, lineterminator="").writerow(
+                [row[0], record_hash(data), str(len(data))]
+            )
+            lines[index] = out.getvalue() + line[len(body) :]
+            changed = True
+        if changed:
+            record.write_bytes("\n".join(lines).encode("utf-8"))
 
 
 def lock_pins(lock: Lock | None) -> list[str]:
