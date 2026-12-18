@@ -56,11 +56,23 @@ if args[:2] == ["s3", "cp"] and "--recursive" in args:
             rel = os.path.relpath(os.path.join(root, f), src)
             state["objects"][prefix + rel] = {"sse": "aws:kms", "kid": os.environ["DEFAULT_KEY"]}
 elif args[:2] == ["s3api", "list-objects-v2"]:
+    # As AWS CLI v2 answers: without --no-paginate it pages and merges the
+    # responses, and the merged result has no KeyCount, so `--query KeyCount`
+    # prints None whether or not anything matched. With --no-paginate it is one
+    # response, which always has KeyCount.
+    if opt("--prefix") in os.environ.get("FAKE_FAIL_LIST", "").split(","):
+        save()
+        sys.stderr.write("An error occurred (AccessDenied) when calling ListObjectsV2\n")
+        sys.exit(254)
     keys = [k for k in state["objects"] if k.startswith(opt("--prefix"))]
-    if opt("--query") == "KeyCount":
-        print(len(keys))
-    else:
+    query = opt("--query")
+    if query == "KeyCount":
+        print(len(keys) if "--no-paginate" in args else "None")
+    elif query == "Contents[].Key":
         print("\t".join(keys) if keys else "None")
+    else:
+        sys.stderr.write(f"fake aws: unhandled query {query}\n")
+        sys.exit(2)
 elif args[:2] == ["s3api", "head-object"]:
     o = state["objects"][opt("--key")]
     print(f"{o['sse']}\t{o['kid'] or 'None'}")
