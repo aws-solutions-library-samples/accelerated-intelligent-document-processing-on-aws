@@ -69,7 +69,10 @@ NEW_IN_THIS_RELEASE = frozenset(
         (ROOT, "WebUIDeployment"),
     }
     # Each extension stack's own image bootstrap.
-    | {(f"feature-platform/{f}/template.yaml", "ImageBootstrap") for f in EXTENSIONS_WITH_IMAGES}
+    | {
+        (f"feature-platform/{f}/template.yaml", "ImageBootstrap")
+        for f in EXTENSIONS_WITH_IMAGES
+    }
 )
 
 #: The main template's nested stacks, by logical id: the ones v0.5.16 to v0.6.18
