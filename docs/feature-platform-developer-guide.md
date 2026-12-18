@@ -169,9 +169,11 @@ names do not exist, the deployer reads the ARN from the host's export
 `<MainStackName>-DmnEngineFunctionArn`: this release changes their values, and
 CloudFormation cannot change an export while any stack imports it, so an importing
 extension blocks the host's upgrade. The deployer's role needs
-`lambda:InvokeFunction` on `function:<MainStackName>-*` (with a `Deny` on functions
-tagged `idp:api-resolver=true`, which take their caller from the event) and
-`cloudformation:ListExports`; the scaffold has both. The host exports these three
+`lambda:InvokeFunction` on the three fixed names, and on `function:<MainStackName>-*`
+only where the function's `aws:cloudformation:logical-id` tag is one of the three
+functions' (an older host's generated names), with a `Deny` on functions tagged
+`idp:api-resolver=true`, which take their caller from the event; and
+`cloudformation:ListExports`. The scaffold has all of them. The host exports these three
 ARNs still, built from the fixed names so that their values cannot change again,
 for extensions written before this release.
 

@@ -899,7 +899,9 @@ def test_the_upload_bakes_the_extensions_own_image_bootstrap(tmp_path, monkeypat
     pub.image_digests = {}
     key = f"{PREFIX_AND_VERSION}/images/manifests/sha256-{'c' * 64}.json"
     pub.layout_upload = image_publish.LayoutUploadResult(
-        prefix=f"{PREFIX_AND_VERSION}/images", manifest_key=key, manifest_sha256="c" * 64
+        prefix=f"{PREFIX_AND_VERSION}/images",
+        manifest_key=key,
+        manifest_sha256="c" * 64,
     )
     # The inline code is built from the checkout being published.
     monkeypatch.chdir(REPO)
