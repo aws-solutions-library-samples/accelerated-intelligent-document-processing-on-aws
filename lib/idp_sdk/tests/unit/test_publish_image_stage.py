@@ -58,6 +58,76 @@ def make_publisher() -> IDPPublisher:
     return publisher
 
 
+_SPECS = [
+    images.ImageSpec("fn", "python", "src/fn"),
+    images.ImageSpec("f/decider", "dockerfile", "f/image"),
+]
+
+
+def test_a_host_without_arm64_execution_leaves_out_only_the_dockerfile_images():
+    publisher = make_publisher()
+
+    def refuse():
+        raise images.BuildError("this x86_64 host cannot run the arm64 build steps")
+
+    kept = publisher._buildable_image_specs(_SPECS, refuse, environ={})
+
+    assert [s.key for s in kept] == ["fn"]
+    assert publisher.images_left_out == ["f/decider"]
+    output = publisher.console.file.getvalue()  # type: ignore[attr-defined]
+    assert "not building f/decider" in output and "cannot run" in output
+
+
+@pytest.mark.parametrize("answer", ["native", "emulated"])
+def test_a_host_that_runs_arm64_steps_builds_every_image(answer):
+    publisher = make_publisher()
+    assert (
+        publisher._buildable_image_specs(_SPECS, lambda: answer, environ={}) == _SPECS
+    )
+    assert publisher.images_left_out == []
+
+
+@pytest.mark.parametrize(
+    ("value", "skipped"), [("1", True), ("true", True), ("0", False), ("", False)]
+)
+def test_the_opt_out_leaves_out_the_dockerfile_images_even_where_they_build(
+    value, skipped
+):
+    """Under QEMU the decider takes hours, so a developer can leave it out."""
+    publisher = make_publisher()
+    kept = publisher._buildable_image_specs(
+        _SPECS, lambda: "emulated", environ={"IDP_SKIP_DOCKERFILE_IMAGES": value}
+    )
+
+    assert [s.key for s in kept] == (["fn"] if skipped else ["fn", "f/decider"])
+    assert publisher.images_left_out == (["f/decider"] if skipped else [])
+
+
+@pytest.mark.parametrize("skip", [True, False])
+def test_a_left_out_image_keeps_its_blobs_in_the_layout(monkeypatch, skip):
+    """Pruning to the shorter list would delete a decider that took hours to build."""
+    seen = {}
+
+    def fake_build(specs, options):
+        seen["keys"] = [s.key for s in specs]
+        seen["prune"] = options.prune
+        return images.BuildReport([], Path("images.json"), [], [], 0.0, 0, 0)
+
+    monkeypatch.setattr(images, "build_images", fake_build)
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(_SPECS))
+    monkeypatch.setenv("IDP_SKIP_DOCKERFILE_IMAGES", "1" if skip else "0")
+    monkeypatch.setattr(
+        images.dockerfile_build, "arm64_execution", lambda *a, **k: "native"
+    )
+    publisher = make_publisher()
+    publisher.mirror_settings = images.MirrorSettings()
+    publisher.log_verbose = lambda *_a, **_k: None
+    publisher.build_container_images()
+
+    assert seen["keys"] == (["fn"] if skip else ["fn", "f/decider"])
+    assert seen["prune"] is (not skip)
+
+
 def test_every_mirror_flag_is_parsed(project):
     publisher = make_publisher()
     publisher.check_parameters(

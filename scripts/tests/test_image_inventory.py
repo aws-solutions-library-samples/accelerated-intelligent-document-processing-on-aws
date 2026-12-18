@@ -33,13 +33,12 @@ The inventory is also checked against today's build: in each template that decla
 equal the images the template's buildspec loop builds where the buildspec is a file.
 That is the three-way equality #1088 asked for, which #2221 made true for the unified
 stack. Here it is asserted through the canonical inventory, for every template that
-declares ``ExpectedImages`` (the unified and multi-doc-discovery stacks today). The
-decision-model decider feature builds its image another way and declares none, so it
-is not compared.
+declares ``ExpectedImages`` (the unified and multi-doc-discovery stacks today).
 """
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -66,58 +65,6 @@ REPO_ROOT = gate_premises.REPO_ROOT
 #: here, in its template's block, and the ceiling is raised in the same change, where a
 #: reviewer sees it.
 PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
-    "feature-platform/confbench-testset/template.yaml": frozenset(
-        {
-            "FailFunction",
-            "FeatureApiFunction",
-            "FinalizeFunction",
-            "IngestWorkerFunction",
-            "PlannerFunction",
-            "UiDeployerFunction",
-        }
-    ),
-    "feature-platform/decision-model-decider/template.yaml": frozenset(
-        {
-            "DeciderImageBuildFunction",
-            "UiDeployerFunction",
-        }
-    ),
-    "feature-platform/feature-template/template.yaml": frozenset(
-        {
-            "FeatureApiFunction",
-            "UiDeployerFunction",
-        }
-    ),
-    "feature-platform/idp-data-generator/template.yaml": frozenset(
-        {
-            "AgentCoreRuntimeManagerFunction",
-            "BootstrapProcessorFunction",
-            "DockerBuildRunFunction",
-            "FeatureApiFunction",
-            "UiDeployerFunction",
-        }
-    ),
-    "feature-platform/pii-anonymizer/template.yaml": frozenset(
-        {
-            "FeatureApiFunction",
-            "PiiAnonymizerHookFunction",
-            "PiiTokenizerFunction",
-            "UiDeployerFunction",
-        }
-    ),
-    "feature-platform/sample-feature/template.yaml": frozenset(
-        {
-            "FeatureApiFunction",
-            "UiDeployerFunction",
-        }
-    ),
-    "feature-platform/sample-health-insurance-review/template.yaml": frozenset(
-        {
-            "ClaimStatusHookFunction",
-            "FeatureApiFunction",
-            "UiDeployerFunction",
-        }
-    ),
     "feature-platform/seller-entitlement-service/template.yaml": frozenset(
         {
             "ActivateFunction",
@@ -211,7 +158,7 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
 #: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
 #: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
 #: lowered as functions are converted, so the backlog only grows by a visible edit here.
-PENDING_CEILING = 41
+PENDING_CEILING = 17
 
 
 def _inventory() -> image_inventory.Inventory:
@@ -648,7 +595,7 @@ _CONVERTED_URI = 'ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:a>"\n  Sib
         (
             _CONVERTED_URI,
             'ImageUri: !Sub "${OtherRepo.RepositoryUri}@<IMAGE_DIGEST:a>"\n  Sibling',
-            "carries a digest token but is not exactly",
+            "a function in the root stack or a nested stack pulls from",
         ),
         (
             _CONVERTED_URI,
@@ -724,15 +671,154 @@ def test_an_unreadable_image_function_is_refused_rather_than_skipped(
 
 def test_a_feature_stack_digest_names_its_own_repository(tmp_path: Path) -> None:
     feature = "feature-platform/f/template.yaml"
-    text = _SYNTHETIC.replace(
-        "${ImageRepositoryUri}", "${ImageRepository.RepositoryUri}"
-    )
-    _write(tmp_path, feature, text)
+    _write(tmp_path, feature, _feature_text("ImageRepository", "ImageRepository"))
     images = image_inventory.build_inventory(tmp_path, [feature]).images
     assert ("a", "digest") in {(i.key, i.form) for i in images}
-    _write(tmp_path, feature, _SYNTHETIC)
-    with pytest.raises(image_inventory.InventoryError, match="a feature stack"):
+    root_form = _SYNTHETIC.replace(
+        "Resources:\n", "Resources:\n" + _REPOSITORY.format(name="ImageRepository"), 1
+    )
+    _write(tmp_path, feature, root_form)
+    with pytest.raises(image_inventory.InventoryError, match="a feature stack pulls"):
         image_inventory.build_inventory(tmp_path, [feature])
+
+
+_FEATURE = "feature-platform/f/template.yaml"
+_REPOSITORY = "  {name}:\n    Type: AWS::ECR::Repository\n"
+
+
+def _feature_text(repository: str, *declared: str) -> str:
+    text = _SYNTHETIC.replace(
+        "${ImageRepositoryUri}", f"${{{repository}.RepositoryUri}}"
+    )
+    blocks = "".join(_REPOSITORY.format(name=name) for name in declared)
+    return text.replace("Resources:\n", "Resources:\n" + blocks, 1)
+
+
+def test_a_feature_stack_digest_names_the_one_repository_it_declares(
+    tmp_path: Path,
+) -> None:
+    """The repository may be ImageRepository or the kept ECRRepository, but it must be
+    the one AWS::ECR::Repository the template declares."""
+    for name in ("ImageRepository", "ECRRepository"):
+        _write(tmp_path, _FEATURE, _feature_text(name, name))
+        images = image_inventory.build_inventory(tmp_path, [_FEATURE]).images
+        assert ("a", "digest") in {(i.key, i.form) for i in images}
+    _write(tmp_path, _FEATURE, _feature_text("ECRRepository", "ImageRepository"))
+    with pytest.raises(image_inventory.InventoryError, match="a feature stack pulls"):
+        image_inventory.build_inventory(tmp_path, [_FEATURE])
+    _write(tmp_path, _FEATURE, _feature_text("ImageRepository", "ImageRepository", "B"))
+    with pytest.raises(image_inventory.InventoryError, match="declares"):
+        image_inventory.build_inventory(tmp_path, [_FEATURE])
+    _write(tmp_path, _FEATURE, _feature_text("ImageRepository"))
+    with pytest.raises(image_inventory.InventoryError, match="declares none"):
+        image_inventory.build_inventory(tmp_path, [_FEATURE])
+
+
+_CONTAINER = """\
+  Runtime:
+    Type: Custom::AgentCoreRuntime
+    Metadata:
+      IdpImage: {source: src/lambda/other, recipe: dockerfile}
+    Properties:
+      ServiceToken: x
+      ContainerUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:runtime>"
+"""
+
+
+def test_a_container_resource_is_an_image_user(tmp_path: Path) -> None:
+    text = _feature_text("ImageRepository", "ImageRepository") + _CONTAINER
+    _write(tmp_path, _FEATURE, text)
+    inventory = image_inventory.build_inventory(tmp_path, [_FEATURE])
+    (runtime,) = [i for i in inventory.images if i.key == "runtime"]
+    assert (runtime.recipe, runtime.source, runtime.users) == (
+        "dockerfile",
+        "src/lambda/other",
+        (f"{_FEATURE}#Runtime",),
+    )
+    assert [c.logical_id for c in inventory.containers] == ["Runtime"]
+    assert "Runtime" not in {f.logical_id for f in inventory.functions}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (
+            'ContainerUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:runtime>"',
+            'ContainerUri: !Sub "${ImageRepository.RepositoryUri}:latest"',
+            "must be exactly",
+        ),
+        (
+            'ContainerUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:runtime>"',
+            "Other: 1",
+            "exactly one of",
+        ),
+        (
+            "    Metadata:\n      IdpImage: {source: src/lambda/other, recipe: dockerfile}\n",
+            "",
+            "no Metadata.IdpImage",
+        ),
+        (
+            "IdpImage: {source: src/lambda/other, recipe: dockerfile}",
+            "IdpImage: {source: no/such/dir, recipe: dockerfile}",
+            "does not exist",
+        ),
+        (
+            'ContainerUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:runtime>"',
+            'ContainerUri: !Sub "${Other.RepositoryUri}@<IMAGE_DIGEST:runtime>"',
+            "a feature stack pulls",
+        ),
+    ],
+    ids=["tag-form", "no-uri", "no-metadata", "missing-source", "other-repository"],
+)
+def test_an_unreadable_container_resource_is_refused(
+    tmp_path: Path, old: str, new: str, expected: str
+) -> None:
+    text = _feature_text("ImageRepository", "ImageRepository") + _CONTAINER
+    assert old in text
+    _write(tmp_path, _FEATURE, text.replace(old, new, 1))
+    with pytest.raises(image_inventory.InventoryError, match=expected):
+        image_inventory.build_inventory(tmp_path, [_FEATURE])
+
+
+_TOKEN = re.compile(r"<IMAGE_DIGEST:([a-z0-9][a-z0-9._-]*)>")
+
+
+@pytest.mark.parametrize("template", sorted(set(_inventory().templates)))
+def test_every_digest_token_names_an_image_of_its_template(template: str) -> None:
+    """A digest token outside an ImageUri is the stamper's to replace too.
+
+    The decider names its digest in DECIDER_PUBLISHED_AS and in its published
+    version's Description, so a new image changes the function and publishes a new
+    version. That holds only if the publisher replaces every occurrence of a token,
+    not only the one in the ImageUri. Each occurrence must therefore name an image
+    that template's functions or containers pull, or nothing could replace it.
+    """
+    text = (REPO_ROOT / template).read_text(encoding="utf-8")
+    keys = {
+        i.key
+        for i in _inventory().images
+        if any(u.split("#", 1)[0] == template for u in i.users)
+    }
+    unknown = sorted(set(_TOKEN.findall(text)) - keys)
+    assert not unknown, f"{template}: digest tokens naming no image here: {unknown}"
+
+
+def test_the_decider_names_its_digest_where_a_new_image_must_change_things() -> None:
+    """Non-vacuity of the test above, and the decider's dependence on it."""
+    text = (
+        REPO_ROOT / "feature-platform/decision-model-decider/template.yaml"
+    ).read_text(encoding="utf-8")
+    assert text.count("<IMAGE_DIGEST:decider>") == 4  # URI, env, version, output
+
+
+def test_the_tree_reads_the_data_generator_runtime_as_an_image_user() -> None:
+    """Non-vacuity of the container reader against the real tree."""
+    member = "feature-platform/idp-data-generator/template.yaml#GeneratorAgentRuntime"
+    users = {
+        u for i in _inventory().images if i.recipe == "dockerfile" for u in i.users
+    }
+    assert member in users
+    assert member in {c.member for c in _inventory().containers}
 
 
 _ROOT_BOUND_URI = (

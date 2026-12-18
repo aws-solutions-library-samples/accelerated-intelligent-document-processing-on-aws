@@ -575,7 +575,8 @@ def test_any_component_declaring_an_image_function_gets_an_image_repository(
         ("feature-platform/decision-model-decider/template.yaml", True),
         ("patterns/unified/template.yaml", True),
         ("nested/multi-doc-discovery/template.yaml", True),
-        ("feature-platform/sample-feature/template.yaml", False),
+        ("feature-platform/sample-feature/template.yaml", True),
+        ("feature-platform/seller-entitlement-service/template.yaml", False),
         ("nested/bedrockkb/template.yaml", False),
     ],
 )

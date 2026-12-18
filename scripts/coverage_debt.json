@@ -768,6 +768,7 @@
         "idp_sdk/_core/images/__init__.py": 100.0,
         "idp_sdk/_core/images/__main__.py": 96.36,
         "idp_sdk/_core/images/_pyc_compile.py": 100.0,
+        "idp_sdk/_core/images/dockerfile_build.py": 96.83,
         "idp_sdk/_core/images/engine.py": 96.0,
         "idp_sdk/_core/images/inventory.py": 92.86,
         "idp_sdk/_core/images/java_build.py": 98.21,

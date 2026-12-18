@@ -7,15 +7,16 @@ PyPI package) plus the accelerator's synthesis adapter (`idp_common.synthesis`)
 as a **standalone, installable extension** for the GenAI IDP Accelerator — the
 same pattern as **IDP AutoTune** and **sample-health-insurance-review**: a
 separate CloudFormation stack that attaches to a deployed IDP host stack by
-`MainStackName`, builds its AgentCore Runtime image at install, and registers
+`MainStackName`, runs its AgentCore Runtime from an image built at publish time,
+and registers
 itself so it appears under **Extensions** in the host UI.
 
 > **STAGED DRAFT — not yet deploy-verified end-to-end on this branch.** The code
 > and packaging are complete and locally verified (Python compiles, template
-> parses, imports resolve), but the image build (`seed-data` +
-> `idp_common[synthesis]` on arm64) and the AgentCore runtime have NOT been run
-> through a live CodeBuild → ECR → AgentCore install cycle. That is the remaining
-> validation step before release.
+> parses, imports resolve, and the arm64 runtime image builds and answers
+> `/ping` locally), but the AgentCore runtime has NOT been run through a live
+> ECR → AgentCore install cycle. That is the remaining validation step before
+> release.
 
 ## Architecture
 
@@ -27,9 +28,11 @@ and driven through its typed `Generator` API by `idp_common.synthesis.engine`
   schema, writes the configuration profile to the host Configuration table, then
   *invokes* the AgentCore runtime. Installs `idp_common[synthesis]` only (light,
   no `seed-data`) — it doesn't generate documents itself.
-- **AgentCore Runtime image** (`Dockerfile` + `agent-source/runtime/handler.py`)
-  — the arm64 container that actually runs generation. Installs `seed-data` +
-  `idp_common[synthesis]`.
+- **AgentCore Runtime image** (`agent-source/Dockerfile` +
+  `agent-source/runtime/handler.py`) — the arm64 container that actually runs
+  generation, built at publish time by the image build's `dockerfile` recipe from
+  `agent-source/image.json`. Installs `seed-data` + `idp_common[synthesis]`. Its
+  `RUN` steps execute arm64 code, so the publish needs an arm64 host or QEMU.
 
 ### Dependency isolation (important)
 
@@ -42,8 +45,8 @@ with those extras.
 
 ## What the generator's model can do
 
-The AgentCore runtime installs `seed-data` **0.0.7**, pinned exactly in the
-`Dockerfile`. The tools SEED gives its models can change between releases, so
+The AgentCore runtime installs `seed-data` **0.0.7**, pinned exactly in
+`agent-source/Dockerfile`. The tools SEED gives its models can change between releases, so
 re-read this section against the new release's source before moving the pin.
 The inventory below was taken by reading the 0.0.7 wheel, not by running it.
 The `Dockerfile` also pins `xhtml2pdf==0.2.28` and installs SEED's `augment`
@@ -127,11 +130,11 @@ this extension until a VPC option exists.
 
 ```
 feature-platform/idp-data-generator/
-  feature.yaml              manifest (agentSource -> package_agent_source.sh)
-  template.yaml             SAM stack (ECR+CodeBuild+AgentCore+Bootstrap+FeatureApi+ui-deployer)
-  buildspec.yml  Dockerfile builds the arm64 image (pip install seed-data + idp_common)
-  package_agent_source.sh   stages lib/idp_common_pkg into the context + zips agent-source.zip
-  agent-source/
+  feature.yaml              manifest
+  template.yaml             SAM stack (ECR+AgentCore+Bootstrap+FeatureApi+ui-deployer)
+  agent-source/             the AgentCore image's build context
+    Dockerfile              builds the arm64 image (pip install seed-data + idp_common)
+    image.json              the publish-time build: context, idp_common_pkg, pinned base
     requirements.txt        image deps: idp_common_pkg[synthesis] + AgentCore/SigV4
     runtime/handler.py       AgentCore /invocations + /ping entrypoint
   bootstrap-processor/       SQS processor: authors schema, invokes the runtime
@@ -207,7 +210,7 @@ Install = the CloudFormation quick-create URL with `MainStackName=<your IDP stac
 `idp-feature-cli build` runs the same build offline (no AWS) to verify first.
 
 ## Remaining validation (before release)
-- ⏳ Live install cycle: CodeBuild arm64 image build (`seed-data` +
+- ⏳ Live install cycle: the published arm64 image (`seed-data` +
   `idp_common[synthesis]`) → ECR → AgentCore runtime → end-to-end generate.
 - ⏳ FeatureApi request/response contract vs. the Test Studio modal.
 - The `feature-ui` page is a landing card that points to Test Studio → Test Sets

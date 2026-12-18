@@ -189,6 +189,73 @@ def test_scaffold_creates_project_with_substituted_placeholders(
     assert not (target / "feature-api" / "__pycache__").exists()
 
 
+_IMAGE_FUNCTION = (
+    "Resources:\n  FeatureApiFunction:\n    Metadata:\n      IdpImage: "
+    "{{source: {prefix}feature-api, recipe: python}}\n"
+)
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside-checkout", "outside"])
+def test_scaffold_points_the_image_sources_at_the_new_project(
+    fake_repo: Path, tmp_path: Path, inside: bool
+) -> None:
+    """An image source is repository-relative; a copy that kept the scaffold's would
+    build the scaffold's code instead of the project's."""
+    # The fixture stages the legacy subscription-features/ layout; the template's
+    # sources name the open-source path either way, as the real scaffold's do.
+    template = (
+        fake_repo
+        / "subscription-features/feature-platform/feature-template/template.yaml"
+    )
+    template.write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/"),
+        encoding="utf-8",
+    )
+    target = (
+        fake_repo / "features" / "docs-by-status"
+        if inside
+        else tmp_path / "elsewhere" / "docs-by-status"
+    )
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    expected = "features/docs-by-status/feature-api" if inside else "feature-api"
+    assert f"{{source: {expected}, recipe: python}}" in text
+    assert "feature-template" not in text
+
+
+def test_the_checkout_root_is_found_in_either_layout(tmp_path: Path) -> None:
+    from idp_feature_sdk.scaffold import _checkout_root
+
+    assert (
+        _checkout_root(tmp_path / "feature-platform" / "feature-template") == tmp_path
+    )
+    legacy = (
+        tmp_path / "subscription-features" / "feature-platform" / "feature-template"
+    )
+    assert _checkout_root(legacy) == tmp_path
+    assert _checkout_root(tmp_path / "loose" / "feature-template") == tmp_path / "loose"
+
+
+def test_a_scaffold_without_a_template_is_left_alone(tmp_path: Path) -> None:
+    from idp_feature_sdk.scaffold import _retarget_image_sources
+
+    _retarget_image_sources(tmp_path / "template.yaml", tmp_path, tmp_path / "p")
+    assert not (tmp_path / "template.yaml").exists()
+
+
+def test_the_real_scaffold_names_its_own_image_sources() -> None:
+    """The retargeting above has something to retarget in the real scaffold."""
+    real = Path(__file__).resolve().parents[3] / "feature-platform" / "feature-template"
+    text = (real / "template.yaml").read_text(encoding="utf-8")
+    assert "IdpImage: {source: feature-platform/feature-template/feature-api," in text
+    assert "IdpImage: {source: feature-platform/feature-template/ui-deployer," in text
+
+
 def test_scaffold_default_version_is_010(fake_repo: Path) -> None:
     """Omitting --version keeps the template's 0.1.0 default."""
     target = fake_repo / "default-version-feature"

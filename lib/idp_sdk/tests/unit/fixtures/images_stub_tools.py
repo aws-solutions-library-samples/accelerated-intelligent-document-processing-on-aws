@@ -105,8 +105,17 @@ def buildx_build(argv):
     if os.environ.get("IMAGES_STUB_FAIL_BUILD"):
         print("stub: build failed", file=sys.stderr)
         sys.exit(1)
-    base_digest = args["BASE_IMAGE"].rsplit("@", 1)[-1]
+    # A generated Dockerfile names its base BASE_IMAGE; a dockerfile-recipe image's
+    # own Dockerfile may call the argument anything, so take the pinned one.
+    base = args.get("BASE_IMAGE") or next(
+        (v for v in args.values() if "@sha256:" in v), "none@sha256:" + "0" * 64
+    )
+    base_digest = base.rsplit("@", 1)[-1]
     layers = [_tar_gz([("base/image", base_digest.encode(), 0o644)])]
+    labels = dict(lab.split("=", 1) for lab in options(argv, "--label"))
+    if labels.get("org.idp.image.recipe") == "dockerfile":
+        # What the Dockerfile's RUN and COPY steps would have produced: its context.
+        layers.append(_tar_gz(_tree(argv[-1], "app/")))
     for line in dockerfile.splitlines():
         match = re.match(r"COPY --from=(\S+) (\S+) (\S+)", line)
         if not match:

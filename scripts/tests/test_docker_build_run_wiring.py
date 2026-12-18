@@ -51,11 +51,9 @@ TEMPLATES = {
     / "template.yaml",
 }
 
-_FEATURE_DIR = _REPO_ROOT / "feature-platform" / "idp-data-generator"
-
-#: Every stack with a DockerBuildRun, including the feature that keeps its own
-#: handler (see the section at the end of this file).
-ALL_TEMPLATES = {**TEMPLATES, "idp-data-generator": _FEATURE_DIR / "template.yaml"}
+#: Every stack with a DockerBuildRun. The data generator extension had one too,
+#: with its own handler; its image is now built at publish time, so it has none.
+ALL_TEMPLATES = dict(TEMPLATES)
 
 
 @functools.lru_cache(maxsize=None)
@@ -187,49 +185,6 @@ def test_the_multi_doc_functions_pull_the_tag_the_build_pushes_and_verifies():
 
 
 # --------------------------------------------------------------------------- #
-# The data generator feature (feature-platform/idp-data-generator)
-#
-# It runs the same build-and-wait job, but as an independent feature stack it
-# keeps its own handler inside its own directory: a feature is versioned and
-# published as its own artifact, so a handler taken from the host's src/ would
-# change the feature's code without a feature version bump. That handler polls
-# through crhelper like the host's. It has no rollback shortcut, because its
-# image is tagged `latest` and the AgentCore runtime re-pulls `latest` on every
-# update, so rebuilding on rollback is what restores the previous image.
-# --------------------------------------------------------------------------- #
-
-
-def test_the_feature_handler_lives_inside_the_feature():
-    _, function = _service_token_function("idp-data-generator")
-    resolved = (_FEATURE_DIR / function["Properties"]["CodeUri"]).resolve()
-
-    assert resolved == (_FEATURE_DIR / "docker_build_lambda").resolve()
-    assert resolved.is_relative_to(_FEATURE_DIR.resolve())
-
-
-def test_the_feature_handler_polls_through_crhelper():
-    _, function = _service_token_function("idp-data-generator")
-    handler_dir = _FEATURE_DIR / function["Properties"]["CodeUri"]
-    requirements = (handler_dir / "requirements.txt").read_text(encoding="utf-8")
-    source = (handler_dir / "index.py").read_text(encoding="utf-8")
-
-    assert any(line.startswith("crhelper") for line in requirements.splitlines())
-    assert "@HELPER.poll_create" in source and "@HELPER.poll_update" in source
-
-
-def test_the_feature_handler_can_schedule_its_own_polls():
-    statements = _role_statements("idp-data-generator")
-
-    assert _grants(statements, "events:PutRule") == [
-        {
-            "!Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}"
-            ":rule/DockerBuildRun*"
-        }
-    ]
-    assert _grants(statements, "lambda:AddPermission")
-
-
-# --------------------------------------------------------------------------- #
 # The multi-doc-discovery buildspec's retry loops, run for real
 #
 # The whole-build retry the removed handler did is replaced by loops inside the
@@ -324,16 +279,3 @@ def test_the_unified_repository_keeps_two_complete_versions():
     ]
 
     assert kept and min(kept) >= 2 * len(images)
-
-
-def test_the_feature_can_only_grant_eventbridge_invoke():
-    statements = [
-        s
-        for s in _role_statements("idp-data-generator")
-        if "lambda:AddPermission" in (s.get("Action") or [])
-    ]
-
-    assert len(statements) == 1
-    assert statements[0]["Condition"] == {
-        "StringEquals": {"lambda:Principal": {"!Sub": "events.${AWS::URLSuffix}"}}
-    }

@@ -25,12 +25,12 @@ format are carried over from that contribution.
 ```
 feature.yaml            manifest (featureId confbench-testset)
 template.yaml           the feature stack
-shared/python/          variants.py — the noise-variant catalog, shipped as a Lambda layer
-shared/Makefile         SAM makefile build for that layer (see the note below)
 ingest/
   planner.py            plan_handler / finalize_handler / fail_handler
   index.py              per-variant ingest worker
+  variants.py           the noise-variant catalog (see the note below)
 feature-api/handler.py  GET /variants, GET /jobs[/id], POST /ingest, DELETE /dataset/{id}
+feature-api/variants.py a byte-identical copy of ingest/variants.py
 feature-ui/             React UMD bundle — tier + variant picker, job progress
 ui-deployer/handler.py  RegisterFeature custom resource + config preset
 config-preset/          the Invoice extraction schema
@@ -71,21 +71,19 @@ Retries are the state machine's job. The worker raises `RetryableIngestError`
 for transient faults (5xx, 429, connection resets) and records permanent ones
 (404, 403) as per-document failures without aborting the shard.
 
-## The shared layer
+## The variant catalog
 
 `variants.py` holds exact per-variant file counts and byte sizes. The feature API
 and the ingest planner **must** agree on them — if they drifted, the cost
 estimate an admin approves would stop matching the bytes that land, which is the
-problem this extension exists to prevent. Hence one copy, shipped as a layer.
+problem this extension exists to prevent.
 
-`BuildMethod: makefile`, deliberately:
-- `BuildMethod: python3.12` runs pip against a `requirements.txt` and does not
-  copy hand-authored source — `variants.py` would be silently dropped.
-- **No** `BuildMethod` leaves `ContentUri` as a relative path pointing outside
-  `.aws-sam/build`, which breaks `sam package`.
-
-Lambda puts a layer's `python/` directory on `sys.path`, so the module lives at
-`shared/python/variants.py` and both functions `import variants`.
+Every function is a container image built at publish time, and an image carries
+only its own directory, so the catalog ships twice: `ingest/variants.py` is the
+source, and `feature-api/variants.py` is a byte-identical copy that
+`tests/test_variants.py` holds equal. Edit the ingest copy and copy it over.
+pyarrow is an ordinary requirement of the ingest image (`ingest/requirements.txt`),
+installed for the Lambda runtime's arm64 platform tags by the image build.
 
 ## Host integration
 

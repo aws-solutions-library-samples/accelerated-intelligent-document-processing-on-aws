@@ -34,6 +34,13 @@ Recipes, named by ``Metadata.IdpImage.recipe`` in the templates:
     The Lambda java21 base plus the module's shaded jar in ``/var/task/lib/``; the
     functions must agree on ``ImageConfig.Command`` (the handler), which becomes
     ``CMD``.
+``dockerfile``
+    Not generated here: a Dockerfile of the image's own, with ``RUN`` steps, named
+    by an ``image.json`` in the source directory (``dockerfile_build.py``). It is
+    the one recipe that executes arm64 code at build time, so it needs an arm64
+    host or QEMU. Used by the two feature images that install system packages or
+    convert a model (the decision-model decider and the Test Set Generator's
+    AgentCore Runtime container).
 """
 
 from __future__ import annotations
@@ -44,8 +51,10 @@ from dataclasses import dataclass
 #: Bumped when a recipe's generated Dockerfile changes, so every cache key moves.
 RECIPE_VERSION = 1
 
-RECIPES = ("python", "python-lwa", "java")
+RECIPES = ("python", "python-lwa", "java", "dockerfile")
 PYTHON_RECIPES = ("python", "python-lwa")
+#: Recipes whose image is described by a Dockerfile of its own, not generated here.
+DOCKERFILE_RECIPES = ("dockerfile",)
 DEFAULT_PYTHON_COMMAND = ("index.handler",)
 LWA_ENTRYPOINT = "/var/task/run.sh"
 
@@ -76,6 +85,10 @@ def dockerfile(
     """The Dockerfile text for one image. Deterministic: it is part of the cache key."""
     if recipe not in RECIPES:
         raise RecipeError(f"unknown recipe {recipe!r}; known: {', '.join(RECIPES)}")
+    if recipe in DOCKERFILE_RECIPES:
+        raise RecipeError(
+            f"the {recipe} recipe builds the image's own Dockerfile; none is generated"
+        )
     lines = ["ARG BASE_IMAGE"]
     if recipe == "python-lwa":
         lines += ["ARG LAMBDA_ADAPTER_IMAGE", "FROM ${LAMBDA_ADAPTER_IMAGE} AS adapter"]
