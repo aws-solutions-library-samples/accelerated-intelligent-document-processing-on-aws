@@ -268,6 +268,19 @@ def _stub_session(stack_params: dict[str, str] | None, existing: set[str]) -> ty
                 "VpcEndpoints": [{"State": "available"}] if short in existing else []
             }
 
+        def describe_security_groups(self, GroupIds: list[str]) -> dict[str, Any]:  # noqa: N803
+            # The LambdaSecurityGroupEgressRule choice is covered by
+            # test_vpc_endpoints_lambda_sg_egress.py; a default group here.
+            return {
+                "SecurityGroups": [
+                    {
+                        "IpPermissionsEgress": [
+                            {"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+                        ]
+                    }
+                ]
+            }
+
     class _CF:
         def describe_stacks(self, StackName: str) -> dict[str, Any]:  # noqa: N803
             if StackName.endswith("-VPCEndpoints"):
