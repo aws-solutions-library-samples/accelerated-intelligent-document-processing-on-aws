@@ -584,13 +584,18 @@ BUILDSPEC_FILES = $(shell git ls-files | grep -E '(^|/)buildspec[^/]*\.ya?ml$$')
 
 validate-buildspec: ## Validate AWS CodeBuild buildspec files (all of them, discovered)
 	@echo "Validating buildspec files..."
+	@# Every CodeBuild build is gone (images and the web UI are built at publish
+	@# time), so the tree may track no buildspec at all. An empty set is reported
+	@# rather than refused; scripts/sdlc/tests/test_validate_buildspec_fail_fast.py
+	@# still fails if any tracked file is a buildspec by content and this glob
+	@# misses it, which is the discovery failure the refusal guarded against.
 	@if [ -z "$(BUILDSPEC_FILES)" ]; then \
-		echo -e "$(RED)ERROR: buildspec discovery found no files — the gate would pass vacuously$(NC)"; \
-		exit 1; \
+		echo "No buildspec file is tracked; nothing to validate."; \
+	else \
+		$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
+			(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1); \
+		echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"; \
 	fi
-	@$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
-		(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1)
-	@echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"
 
 # Lines the ARN-partition gate does NOT flag, each with its reason. Entries are
 # `<path>:<line-pattern>`, the same shape scripts/sdlc/retired_services.json uses,

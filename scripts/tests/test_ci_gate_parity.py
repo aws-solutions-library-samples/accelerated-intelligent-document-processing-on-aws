@@ -1854,7 +1854,8 @@ def test_the_integration_pytest_tier_runs_in_no_ci() -> None:
     # Discovery returning nothing would make the assertion below vacuous, which
     # is how an absence check quietly stops checking anything.
     assert workflows, "no GitHub workflow discovered"
-    assert buildspecs, "no buildspec discovered"
+    # No buildspec is tracked any more (every CodeBuild build moved to publish
+    # time); one added later is read here without an edit.
     for named in (GITHUB_TESTS, GITHUB_SECURITY, GITHUB_DEP_AUDIT):
         assert named in workflows, (
             f"{named.name} is not in the discovered workflow set, so discovery "

@@ -282,7 +282,17 @@ def _discovered_buildspecs() -> list[str]:
     return sorted(p for p in _tracked_yaml() if _looks_like_a_buildspec(REPO_ROOT / p))
 
 
-def test_every_tracked_buildspec_is_handed_to_the_gate():
+def _detector_still_works(tmp: Path) -> bool:
+    spec = tmp / "buildspec.yml"
+    spec.write_text("version: 0.2\nphases:\n  build:\n    commands: [echo]\n")
+    template = tmp / "template.yaml"
+    template.write_text(
+        "AWSTemplateFormatVersion: '2010-09-09'\nversion: 0.2\nphases:\n"
+    )
+    return _looks_like_a_buildspec(spec) and not _looks_like_a_buildspec(template)
+
+
+def test_every_tracked_buildspec_is_handed_to_the_gate(tmp_path):
     """Universe closure: the gate must reach every buildspec in the tree.
 
     The universe is derived by content, so this is a real closure check rather
@@ -290,7 +300,10 @@ def test_every_tracked_buildspec_is_handed_to_the_gate():
     `patterns/*/buildspec.yml` matched one of four.
     """
     discovered = _discovered_buildspecs()
-    assert discovered, "no buildspec files found; the gate would pass vacuously"
+    # The tree may track no buildspec (every build moved to publish time). The
+    # content detector is what makes an empty answer trustworthy, so it must still
+    # recognise a buildspec and refuse a template that merely embeds one.
+    assert _detector_still_works(tmp_path), "the buildspec detector recognises nothing"
 
     makefile = (REPO_ROOT / "Makefile").read_text()
     assert "BUILDSPEC_FILES = $(shell git ls-files" in makefile, (
@@ -305,6 +318,8 @@ def test_every_tracked_buildspec_is_handed_to_the_gate():
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    if not discovered:
+        assert "nothing to validate" in result.stdout, result.stdout
     for path in discovered:
         assert path in result.stdout, (
             f"{path} is a tracked buildspec that `make validate-buildspec` did not read"
