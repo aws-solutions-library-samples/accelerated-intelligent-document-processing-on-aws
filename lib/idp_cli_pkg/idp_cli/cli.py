@@ -8492,8 +8492,9 @@ def publish(
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
 
-    This command is the CLI equivalent of publish.py. It builds all Lambda
-    functions, Lambda layers, SAM templates, packages the UI, and uploads
+    This command is the CLI equivalent of publish.py. It builds every Lambda
+    function's container image and uploads the image layout, builds the SAM
+    templates with the image digests stamped in, packages the UI, and uploads
     everything to S3. Optionally generates a headless template variant.
 
     Examples:

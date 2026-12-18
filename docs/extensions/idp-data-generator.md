@@ -78,11 +78,14 @@ Install like any Feature Platform extension: open **Extensions (Preview)** in th
 web UI, select **Test Set Generator**, and launch the CloudFormation stack (it
 attaches to the host by `MainStackName`). The generator's AgentCore Runtime
 container is built when you publish the solution from source, from
-`feature-platform/idp-data-generator/agent-source/Dockerfile`, and the install
-copies it into the extension's ECR repository and starts the runtime from it,
-pinned by digest. The project's release publish builds this image and uploads it
-with the release's other images; a publish run with `IDP_SKIP_DOCKERFILE_IMAGES=1`
-leaves the image out, and this extension out of its catalog with it. Its build runs arm64
+`feature-platform/idp-data-generator/agent-source/Dockerfile`, and the installed
+stack starts the runtime from it, pinned by digest, from the extension's ECR
+repository. The project's release publish builds this image and uploads it with the
+release's other images; a publish run with `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves the
+image out, and this extension out of its catalog with it. The extension's stack does not copy its images into its own ECR repository yet
+(the main stack's `ImageBootstrap` copies only the main stack's images), so an
+install from a publish of this release fails when CloudFormation creates its first
+function, with `Source image ... does not exist`. Its build runs arm64
 commands: on an arm64 host or under QEMU the publish builds it locally, and
 otherwise in an AWS CodeBuild build in the publishing account (see
 [Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).

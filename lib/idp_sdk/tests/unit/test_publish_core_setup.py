@@ -15,7 +15,7 @@ enough to run.
 What shaped these tests
 -----------------------
 Almost every method here reads or writes **relative paths** (``./VERSION``,
-``nested/``, ``patterns/``, ``.aws-sam/layers``, ``src/lambda``), so every
+``nested/``, ``patterns/``, ``.aws-sam/images``, ``src/lambda``), so every
 filesystem test builds a miniature project under ``tmp_path`` and
 ``monkeypatch.chdir``s into it. Nothing is written outside ``tmp_path``.
 
@@ -1114,11 +1114,11 @@ def test_clean_checksums_deletes_every_cache_it_knows_and_nothing_else(
 ):
     """The deletion set is the whole point: a missed file means a stale artifact.
 
-    The fixture holds one of each thing the method is meant to delete — the root
-    and ``lib`` checksums, a per-nested-stack and a per-pattern checksum, and
-    cached layer zips — alongside decoys that must survive: a non-zip file in the
-    layers directory, real source files, and a checksum belonging to a *file*
-    (not a directory) under ``nested/``.
+    The fixture holds one of each checksum the method is meant to delete — the
+    root and ``lib`` ones, a per-nested-stack and a per-pattern one — alongside
+    decoys that must survive: a leftover ``.aws-sam/layers`` zip from a publish
+    that still built Lambda layers (nothing reads it now), real source files, and a
+    checksum belonging to a *file* (not a directory) under ``nested/``.
     """
     monkeypatch.chdir(tmp_path)
 
@@ -1127,11 +1127,9 @@ def test_clean_checksums_deletes_every_cache_it_knows_and_nothing_else(
     write(tmp_path / "nested" / "api-resolvers" / ".checksum", "nested-a")
     write(tmp_path / "nested" / "bedrockkb" / ".checksum", "nested-b")
     write(tmp_path / "patterns" / "unified" / ".checksum", "pattern")
-    write(tmp_path / ".aws-sam" / "layers" / "shared.zip", "zipbytes")
-    write(tmp_path / ".aws-sam" / "layers" / "ocr.zip", "zipbytes")
 
     # Decoys.
-    write(tmp_path / ".aws-sam" / "layers" / "manifest.json", "{}")
+    write(tmp_path / ".aws-sam" / "layers" / "shared.zip", "zipbytes")
     write(tmp_path / "nested" / "README.md", "not a directory")
     write(tmp_path / "patterns" / "unified" / "template.yaml", "Resources: {}")
     write(tmp_path / "src" / ".checksum", "not in the known set")
@@ -1145,20 +1143,18 @@ def test_clean_checksums_deletes_every_cache_it_knows_and_nothing_else(
         tmp_path / "nested" / "api-resolvers" / ".checksum",
         tmp_path / "nested" / "bedrockkb" / ".checksum",
         tmp_path / "patterns" / "unified" / ".checksum",
-        tmp_path / ".aws-sam" / "layers" / "shared.zip",
-        tmp_path / ".aws-sam" / "layers" / "ocr.zip",
     ]:
         assert not gone.exists(), gone
 
     for kept in [
-        tmp_path / ".aws-sam" / "layers" / "manifest.json",
+        tmp_path / ".aws-sam" / "layers" / "shared.zip",
         tmp_path / "nested" / "README.md",
         tmp_path / "patterns" / "unified" / "template.yaml",
         tmp_path / "src" / ".checksum",
     ]:
         assert kept.exists(), kept
 
-    assert "Deleted 7 cache files" in buf.getvalue()
+    assert "Deleted 5 cache files" in buf.getvalue()
 
 
 def test_clean_checksums_reports_a_clean_tree_rather_than_a_deletion(

@@ -367,9 +367,8 @@ def test_run_never_clears_the_cache_for_the_lib_component(monkeypatch, tmp_path)
     """`lib` has no SAM build, so `clear_component_cache("lib")` would be wrong.
 
     It would resolve to removing `lib/.aws-sam`, which does not exist — harmless
-    today, but the reason the guard is there is that `lib`'s artifacts are the
-    layer zips under `.aws-sam/layers`, and a future widening of that helper
-    would delete them.
+    today, but a future widening of that helper could reach the shared
+    `.aws-sam` tree, which holds the image layout every template is stamped from.
     """
     monkeypatch.chdir(tmp_path)
     pub = _publisher()

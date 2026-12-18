@@ -329,7 +329,7 @@ class IDPPublisher:
         self.extensions_left_out = []
 
     def clean_checksums(self):
-        """Delete all .checksum files and Lambda layer caches for full rebuild"""
+        """Delete every .checksum file and the image build caches, for a full rebuild"""
         self.console.print(
             "[yellow]🧹 Cleaning build cache for full rebuild...[/yellow]"
         )
@@ -360,16 +360,6 @@ class IDPPublisher:
             if os.path.exists(checksum_path):
                 os.remove(checksum_path)
                 self.console.print(f"[green]  ✓ Deleted {checksum_path}[/green]")
-                deleted_count += 1
-
-        # Delete cached Lambda layer zips to force layer rebuilds
-        layers_dir = ".aws-sam/layers"
-        if os.path.exists(layers_dir):
-            layer_zips = [f for f in os.listdir(layers_dir) if f.endswith(".zip")]
-            for layer_zip in layer_zips:
-                layer_path = os.path.join(layers_dir, layer_zip)
-                os.remove(layer_path)
-                self.console.print(f"[green]  ✓ Deleted {layer_path}[/green]")
                 deleted_count += 1
 
         # The image build's caches (locks, installs, code layers, image keys). The
@@ -3277,7 +3267,7 @@ STDERR:
                 cmd = [
                     "sam",
                     "build",
-                    "--parallel",  # Safe with Lambda Layers
+                    "--parallel",
                     "--template-file",
                     "template.yaml",
                 ]

@@ -159,7 +159,7 @@ For each such image that is not already in the local build cache, the publish ch
 - `always`: build every such image in CodeBuild, even on an arm64 host.
 - `never`: never use CodeBuild. Where the table says CodeBuild, the publish stops with an error that names the image, the reason and the alternatives. It does not skip the image silently.
 
-To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. A warning names the images left out, and the publish then leaves out the two extensions that use them as well: their other images are not built, their templates are not uploaded and the published extension catalog does not list them, so an installer is never offered an extension whose image the release does not have. The rest of the publish is unaffected. The project's own release publish (`scripts/aws-release.sh`) builds both images, and uploads them to every release bucket with the rest of the image layout, unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`; the CI publish always sets it.
+To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. A warning names the images left out, and the publish then leaves out the two extensions that use them as well: their other images are not built, their templates are not uploaded and the published extension catalog does not list them, so the catalog never lists an extension whose image the publish did not build. The rest of the publish is unaffected. The project's own release publish (`scripts/aws-release.sh`) builds both images, and uploads them to every release bucket with the rest of the image layout, unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`; the CI publish always sets it.
 
 **What the CodeBuild build is.** It runs in the account and Region you publish to, and only while the publish is building that image. Nothing is built in, or added to, the stack you deploy. The publish:
 
@@ -229,7 +229,7 @@ idp-cli deploy \
 ```
 
 **What `--from-code` does:**
-- Builds SAM templates, Lambda layers, container images, and the UI
+- Builds every Lambda container image, the SAM templates and the UI
 - Publishes all artifacts to an S3 bucket in your account
 - Creates or updates the CloudFormation stack with the newly published template
 - With `--wait`, monitors the deployment until completion
@@ -379,7 +379,9 @@ The publish exports every image into one OCI image layout. Its blobs are content
 
 Every blob not already there is uploaded, largest first, and `images.json` last, so a stack never reads a manifest whose blobs are missing. A blob whose key already exists with the same size is skipped without being read, and `images.json` is rewritten only when its bytes change, so publishing the same checkout again uploads no image data. Each image's manifest digest is then written into the templates: a function's `ImageUri` is `${ImageRepositoryUri}@sha256:<digest>`, and the root template's `ImageBootstrap` names `images.json` and its SHA-256. A publish fails before uploading a template that still holds an unresolved publish token (`<IMAGE_DIGEST:...>`, `<..._TOKEN>`), and fails if an image it built is named by no template it uploaded.
 
-A publish for another Region reuses every image from the local build cache, because no cache key depends on the Region or bucket, and uploads the same bytes; every Region's templates therefore pin the same digests.
+A publish for another Region reuses every image from the local build cache, because no cache key depends on the Region or bucket, and uploads the same bytes; every Region's templates therefore pin the same digests. Nothing is deleted from the layout prefix: a blob that a later publish of the same version no longer uses stays there. Re-publishing a version with different images also replaces its `images.json`, so a stack still deploying from the earlier template of that version fails at `ImageBootstrap` with a SHA-256 mismatch; publish a new version rather than re-publishing one a stack is deploying from.
+
+The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack does not copy them into its repository yet, so installing a bundled extension from a publish of this release fails at its first function.
 
 ### How the stack gets its images
 
