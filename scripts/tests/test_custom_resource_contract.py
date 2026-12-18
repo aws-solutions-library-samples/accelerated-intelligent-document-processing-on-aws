@@ -1235,3 +1235,102 @@ def test_the_destructive_rule_follows_a_sibling_helpers_own_helpers(tmp_path):
     assert unguarded_destructive_calls(_SIBLING_PRIVATE, "handler", tmp_path) == [
         (4, "delete_parameter")
     ]
+
+
+# --- the rename convention ---------------------------------------------------------------
+
+RENAMES = REPO / "terraform" / "translator" / "renames.yaml"
+
+
+def _template_of_identity(identity: str) -> Tuple[Optional[str], str]:
+    """``(template, logical id)`` for a ``renames.yaml`` identity: nested-stack logical
+    ids from the main template down, then the resource's logical id."""
+    *path, lid = identity.split("/")
+    template: Optional[str] = "template.yaml"
+    for stack in path:
+        body = _resources(template).get(stack) if template else None
+        nested = (
+            gate_premises.source_template_for(
+                (body.get("Properties") or {}).get("TemplateURL")
+            )
+            if isinstance(body, dict)
+            else None
+        )
+        template = (
+            (Path(template).parent / nested).as_posix() if nested and template else None
+        )
+    return template, lid
+
+
+def rename_convention_breaks(entries: List[Dict[str, Any]]) -> List[str]:
+    """Renames the contract would misread as removals.
+
+    For the generic ``AWS::CloudFormation::CustomResource`` type, a cleanup Delete is
+    read as a rename only when a successor holds the same base physical id or its
+    logical id extends the old one. So a rename of such a resource whose handler has
+    a ``destroy`` callback under the default cleanup must keep the old logical id as
+    a prefix of the new one (``Resource`` to ``ResourceG2``), or the old resource's
+    Delete destroys what the new one adopted.
+    """
+    breaks = []
+    for entry in entries:
+        old, new = str(entry.get("from", "")), str(entry.get("to", ""))
+        template, new_lid = _template_of_identity(new)
+        old_lid = old.split("/")[-1]
+        if not template:
+            continue
+        body = _resources(template).get(new_lid)
+        if not isinstance(body, dict) or body.get("Type") != CUSTOM_TYPE:
+            continue
+        served = [
+            (ft, f)
+            for t, lid, ft, f in custom_resources()
+            if (t, lid) == (template, new_lid)
+        ]
+        for ftemplate, flid in served:
+            if (ftemplate, flid, "packaged") not in backing_functions():
+                continue
+            _directory, entry_file, entry_fn = handler_paths(ftemplate, flid)
+            needed = needed_stack_actions(
+                entry_file.read_text(encoding="utf-8"), entry_fn
+            )
+            destroys = "cloudformation:ListStackResources" in needed
+            if destroys and not new_lid.startswith(old_lid):
+                breaks.append(
+                    f"{old} -> {new}: {new_lid} does not extend {old_lid}, and "
+                    f"{ftemplate}:{flid} destroys under the default cleanup"
+                )
+    return breaks
+
+
+def _renames() -> List[Dict[str, Any]]:
+    import yaml
+
+    return (yaml.safe_load(RENAMES.read_text(encoding="utf-8")) or {}).get(
+        "renames"
+    ) or []
+
+
+def test_every_rename_of_a_generic_custom_resource_keeps_the_old_name_as_a_prefix():
+    breaks = rename_convention_breaks(_renames())
+    assert not breaks, (
+        f"{breaks}: give the new logical id the old one as a prefix (the G2 "
+        "convention), or have the handler name its state in its physical id"
+    )
+
+
+def test_the_rename_convention_rule_fails_a_rename_that_drops_the_prefix():
+    """The real templates, a synthetic entry: StartWebIngestionJob is generic-typed and
+    its handler destroys under the default cleanup."""
+    lid = "StartWebIngestionJob"
+    assert _template_of_identity(f"DOCUMENTKB/{lid}") == (
+        "nested/bedrockkb/template.yaml",
+        lid,
+    )
+    ok = [{"from": "DOCUMENTKB/StartWeb", "to": f"DOCUMENTKB/{lid}"}]
+    bad = [{"from": "DOCUMENTKB/WebIngestionJob", "to": f"DOCUMENTKB/{lid}"}]
+    assert rename_convention_breaks(ok) == []
+    assert rename_convention_breaks(bad), "a rename dropping the prefix must fail"
+    # A typed custom resource is recognised by its type, so any name passes.
+    typed = [{"from": "OldDashboard", "to": "MergedDashboard"}]
+    assert rename_convention_breaks(typed) == []

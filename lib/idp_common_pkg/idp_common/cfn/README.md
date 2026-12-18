@@ -111,7 +111,13 @@ def handler(event, context):
   this one's (the rename convention, `Resource` to `ResourceG2`) counts as a rename.
   So a handler whose state survives a rename makes its physical id name that state
   (a feature's id, a dashboard's name), never the logical id: the renamed successor
-  then holds the same id whatever it is called, and the first rule applies. A list
+  then holds the same id whatever it is called, and the first rule applies.
+  **A rename of a generic-type resource whose handler destroys under the default
+  cleanup must keep the old logical id as a prefix of the new one** (`Resource` to
+  `ResourceG2`), unless the handler names its state in its physical id; otherwise
+  the old resource's cleanup Delete reads as a removal and destroys what the new
+  one adopted. `test_custom_resource_contract.py` checks every entry of
+  `terraform/translator/renames.yaml` against this. A list
   that cannot be read keeps. Choose `KEEP` when the state outlives the resource even
   on a removal (a bucket's contents, a counter the running workflows use). `DESTROY`
   is not used by any handler, and the gate refuses it, since it destroys what a
