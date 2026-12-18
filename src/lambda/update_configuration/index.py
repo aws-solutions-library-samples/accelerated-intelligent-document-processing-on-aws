@@ -9,11 +9,11 @@ from datetime import datetime
 from typing import Any, Dict, Optional, Union
 
 import boto3
-import cfnresponse  # type: ignore[import-untyped]
 import yaml
 from botocore.exceptions import ClientError
 from pydantic import TypeAdapter, ValidationError
 
+from idp_common.cfn import custom_resource
 from idp_common.config.configuration_manager import (
     ConfigurationManager,  # type: ignore[import-untyped]
 )
@@ -1036,18 +1036,53 @@ def _blueprint_classes_changed(existing: Any, new_config: Any) -> bool:
     )
 
 
-def handler(event: Dict[str, Any], context: Any) -> None:
+def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """
-    Handles CloudFormation Custom Resource events for configuration management
+    Handles CloudFormation Custom Resource events for configuration management.
+
+    Under the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+    * A Create while the stack is ``UPDATE_IN_PROGRESS`` (this resource added or
+      renamed by an update of an existing stack) runs the Update path, with no old
+      properties: the legacy-format migration runs, and the active configuration
+      version the user chose is NOT reset to default or custom
+      (``create_during_upgrade="update"``).
+    * A Delete removes nothing in any stack status: deleting configuration loses
+      data whenever the resource is replaced or renamed (the cleanup step).
     """
     logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
+    return custom_resource.run(
+        event,
+        context,
+        create=create_configuration,
+        update=update_configuration,
+        remove_created=None,
+        create_during_upgrade="update",
+    )
 
+
+def create_configuration(request: custom_resource.Request) -> custom_resource.Created:
+    return configure(request, "Create")
+
+
+def update_configuration(request: custom_resource.Request) -> custom_resource.Created:
+    return configure(request, "Update")
+
+
+def configure(
+    request: custom_resource.Request, request_type: str
+) -> custom_resource.Created:
+    """Create and Update: save every supplied configuration.
+
+    ``request_type`` is the path to run, which for a Create during an update of
+    the stack is ``Update``.
+    """
+    event = request.event
+    context = request.context
     try:
-        request_type = event["RequestType"]
-        properties = event["ResourceProperties"]
+        properties = request.properties
         stack_id = event["StackId"]
         logical_id = event["LogicalResourceId"]
-
         # Generate physical ID
         physical_id = generate_physical_id(stack_id, logical_id)
 
@@ -1070,376 +1105,362 @@ def handler(event: Dict[str, Any], context: Any) -> None:
         # Initialize ConfigurationManager for all database operations
         manager = ConfigurationManager()
 
-        if request_type in ["Create", "Update"]:
-            # Check for legacy migration on Update requests
-            version_migration_performed = False
-            if request_type == "Update":
-                version_migration_performed = detect_and_migrate_legacy_format()
-                if version_migration_performed:
-                    logger.info(
-                        "Legacy migration completed, using direct DynamoDB operations for remaining processing"
-                    )
-
-            # Collect all configurations to process
-            configurations = {}
-            # The Review Routing switch each supplied configuration sets, by
-            # profile, read before the merge fills in the system default.
-            supplied_switch: Dict[str, Optional[bool]] = {}
-
-            # Process Schema configuration
-            if "Schema" in properties:
-                resolved_schema = resolve_content(properties["Schema"])
-                # Filter models based on region
-                if region_type in ["us", "eu", "ca"]:
-                    resolved_schema = filter_models_by_region(
-                        resolved_schema, region_type
-                    )
-                configurations["Schema"] = resolved_schema
-
-            # Process Default configuration -> save with slugified name
-            if "Default" in properties:
-                resolved_default = resolve_content(properties["Default"])
-
-                # Merge minimal config with system defaults
-                # This allows config.yaml files to only specify what they want to customize
-                if isinstance(resolved_default, dict):
-                    supplied_switch["default"] = supplied_review_routing(
-                        resolved_default
-                    )
-                    logger.info("Merging default config with system defaults...")
-                    resolved_default = merge_custom_with_defaults(resolved_default)
-
-                # Apply custom model ARNs if provided
-                if isinstance(resolved_default, dict):
-                    apply_custom_model_arns(resolved_default, properties)
-
-                configurations["Config#default#System Default"] = resolved_default
-
-            # Process Custom configuration -> save with slugified name
-            if (
-                "Custom" in properties
-                and properties["Custom"].get("Info") != "Custom inference settings"
-            ):
-                resolved_custom = resolve_content(properties["Custom"])
-                # Remove legacy pricing field if present (now stored separately as DefaultPricing)
-                if isinstance(resolved_custom, dict):
-                    resolved_custom.pop("pricing", None)
-
-                    # Merge minimal custom config with system defaults
-                    # This allows users to provide only customized fields
-                    supplied_switch["custom"] = supplied_review_routing(resolved_custom)
-                    logger.info("Merging custom config with system defaults...")
-                    resolved_custom = merge_custom_with_defaults(resolved_custom)
-
-                configurations["Config#custom#"] = resolved_custom
-
-            # Process DefaultPricing configuration if provided
-            if "DefaultPricing" in properties:
-                resolved_pricing = resolve_content(properties["DefaultPricing"])
-                # Pricing doesn't need region-specific filtering or swapping
-                # as it includes all regions (US, EU, Global) in one file
-                configurations["DefaultPricing"] = resolved_pricing
-                logger.info("Loaded DefaultPricing configuration")
-
-            # Process DefaultModelConfigLimits configuration if provided
-            if "DefaultModelConfigLimits" in properties:
-                resolved_limits = resolve_content(
-                    properties["DefaultModelConfigLimits"]
+        # Check for legacy migration on Update requests
+        version_migration_performed = False
+        if request_type == "Update":
+            version_migration_performed = detect_and_migrate_legacy_format()
+            if version_migration_performed:
+                logger.info(
+                    "Legacy migration completed, using direct DynamoDB operations for remaining processing"
                 )
-                configurations["DefaultModelConfigLimits"] = resolved_limits
-                logger.info("Loaded DefaultModelConfigLimits configuration")
 
-            # Process ALL other properties as configuration versions dynamically
-            excluded_properties = {
-                "ServiceToken",
-                "Schema",
-                "Default",
-                "Custom",
-                "DefaultPricing",
-                "DefaultModelConfigLimits",
-                "ConfigLibraryHash",
-                "CustomClassificationModelARN",
-                "CustomExtractionModelARN",
-                "PreviousIDPPattern",
-                REVIEW_TABLE_PROPERTY,
-            }
+        # Collect all configurations to process
+        configurations = {}
+        # The Review Routing switch each supplied configuration sets, by
+        # profile, read before the merge fills in the system default.
+        supplied_switch: Dict[str, Optional[bool]] = {}
 
-            for prop_name, prop_value in properties.items():
-                if prop_name not in excluded_properties:
-                    try:
-                        # Skip if value is empty or not a string (likely not a config)
-                        if not prop_value or not isinstance(prop_value, str):
-                            logger.info(
-                                f"Skipping property {prop_name}: not a valid config reference"
-                            )
-                            continue
+        # Process Schema configuration
+        if "Schema" in properties:
+            resolved_schema = resolve_content(properties["Schema"])
+            # Filter models based on region
+            if region_type in ["us", "eu", "ca"]:
+                resolved_schema = filter_models_by_region(resolved_schema, region_type)
+            configurations["Schema"] = resolved_schema
 
-                        # Use property name as-is for version name (preserve case)
-                        version_name = prop_name
+        # Process Default configuration -> save with slugified name
+        if "Default" in properties:
+            resolved_default = resolve_content(properties["Default"])
+
+            # Merge minimal config with system defaults
+            # This allows config.yaml files to only specify what they want to customize
+            if isinstance(resolved_default, dict):
+                supplied_switch["default"] = supplied_review_routing(resolved_default)
+                logger.info("Merging default config with system defaults...")
+                resolved_default = merge_custom_with_defaults(resolved_default)
+
+            # Apply custom model ARNs if provided
+            if isinstance(resolved_default, dict):
+                apply_custom_model_arns(resolved_default, properties)
+
+            configurations["Config#default#System Default"] = resolved_default
+
+        # Process Custom configuration -> save with slugified name
+        if (
+            "Custom" in properties
+            and properties["Custom"].get("Info") != "Custom inference settings"
+        ):
+            resolved_custom = resolve_content(properties["Custom"])
+            # Remove legacy pricing field if present (now stored separately as DefaultPricing)
+            if isinstance(resolved_custom, dict):
+                resolved_custom.pop("pricing", None)
+
+                # Merge minimal custom config with system defaults
+                # This allows users to provide only customized fields
+                supplied_switch["custom"] = supplied_review_routing(resolved_custom)
+                logger.info("Merging custom config with system defaults...")
+                resolved_custom = merge_custom_with_defaults(resolved_custom)
+
+            configurations["Config#custom#"] = resolved_custom
+
+        # Process DefaultPricing configuration if provided
+        if "DefaultPricing" in properties:
+            resolved_pricing = resolve_content(properties["DefaultPricing"])
+            # Pricing doesn't need region-specific filtering or swapping
+            # as it includes all regions (US, EU, Global) in one file
+            configurations["DefaultPricing"] = resolved_pricing
+            logger.info("Loaded DefaultPricing configuration")
+
+        # Process DefaultModelConfigLimits configuration if provided
+        if "DefaultModelConfigLimits" in properties:
+            resolved_limits = resolve_content(properties["DefaultModelConfigLimits"])
+            configurations["DefaultModelConfigLimits"] = resolved_limits
+            logger.info("Loaded DefaultModelConfigLimits configuration")
+
+        # Process ALL other properties as configuration versions dynamically
+        excluded_properties = {
+            "ServiceToken",
+            "Schema",
+            "Default",
+            "Custom",
+            "DefaultPricing",
+            "DefaultModelConfigLimits",
+            "ConfigLibraryHash",
+            "CustomClassificationModelARN",
+            "CustomExtractionModelARN",
+            "PreviousIDPPattern",
+            REVIEW_TABLE_PROPERTY,
+        }
+
+        for prop_name, prop_value in properties.items():
+            if prop_name not in excluded_properties:
+                try:
+                    # Skip if value is empty or not a string (likely not a config)
+                    if not prop_value or not isinstance(prop_value, str):
                         logger.info(
-                            f"Processing configuration version: {prop_name} -> version '{version_name}'"
-                        )
-
-                        resolved_config = resolve_content(prop_value)
-
-                        # Check if this looks like a schema (has "type": "object" at root)
-                        if (
-                            isinstance(resolved_config, dict)
-                            and resolved_config.get("type") == "object"
-                        ):
-                            logger.warning(
-                                f"Skipping {prop_name}: appears to be a schema, not a config"
-                            )
-                            continue
-
-                        if isinstance(resolved_config, dict):
-                            # Extract description before processing config
-                            description = resolved_config.pop("description", "")
-                            resolved_config.pop("pricing", None)
-                            supplied_switch[version_name] = supplied_review_routing(
-                                resolved_config
-                            )
-                            logger.info(
-                                f"Merging {version_name} config with system defaults..."
-                            )
-                            resolved_config = merge_custom_with_defaults(
-                                resolved_config
-                            )
-                            configurations[f"Config#{version_name}#{description}"] = (
-                                resolved_config
-                            )
-                        else:
-                            logger.warning(
-                                f"Skipping {prop_name}: resolved content is not a dictionary"
-                            )
-
-                    except Exception as e:
-                        logger.error(
-                            f"Failed to process property {prop_name} as config: {e}"
+                            f"Skipping property {prop_name}: not a valid config reference"
                         )
                         continue
 
-            # Apply region-specific model swapping to all configurations at once
-            if region_type in ["us", "eu", "ca"] and configurations:
-                configurations = swap_model_ids(configurations, region_type)
-                logger.info(
-                    f"Applied model swapping for {region_type} region to all configurations"
-                )
-
-            # Review Routing (`hitl.enabled`) is on in the profiles a new stack
-            # creates and is carried on every later deployment: see
-            # `seed_review_routing`. A headless stack has no review table.
-            review_table = bool(
-                str(properties.get(REVIEW_TABLE_PROPERTY) or "").strip()
-            )
-            stored_default = (
-                None
-                if version_migration_performed
-                else stored_review_routing(manager, "default")
-            )
-            first_deployment = request_type == "Create" and stored_default is None
-
-            # Save all configurations
-            for config_key, config in configurations.items():
-                if config_key.split("#")[0] == "Config":  # config item
-                    # Versioned format - use config_name as version
-                    _, version, description = config_key.split("#")
-                    if version_migration_performed:
-                        seed_review_routing(
-                            config,
-                            supplied=supplied_switch.get(version),
-                            stored=None,
-                            stored_default=stored_default,
-                            first_deployment=first_deployment,
-                            review_table=review_table,
-                            profile=version,
-                        )
-                        # Use direct DynamoDB operations when migration was performed
-                        save_configuration_bypass_manager(
-                            "Config", config, version=version
-                        )
-                        logger.info(f"Updated Config {version} (bypass mode)")
-                    else:
-                        # Use ConfigurationManager for normal operations
-                        # Check if this version already exists
-                        existing_config = None
-                        try:
-                            existing_config = manager.get_configuration(
-                                "Config", version
-                            )
-                        except Exception:
-                            pass
-                        seed_review_routing(
-                            config,
-                            supplied=supplied_switch.get(version),
-                            stored=_review_routing_of(existing_config),
-                            stored_default=stored_default,
-                            first_deployment=first_deployment,
-                            review_table=review_table,
-                            profile=version,
-                        )
-                        # A stack deployment cuts a revision instead of
-                        # overwriting silently, so an upgrade's configuration
-                        # changes are diffable and can be rolled back.
-                        if existing_config:
-                            manager.save_configuration(
-                                "Config",
-                                config,
-                                version=version,
-                                created_by="stack-deployment",
-                                revision_notes="Updated by stack deployment",
-                            )
-                            # A changed class list leaves the linked project's
-                            # blueprints built from the old classes; say so where
-                            # the UI looks. Advisory, so nothing here fails the stack.
-                            try:
-                                if _blueprint_classes_changed(
-                                    existing_config, config
-                                ) and manager.get_bda_project_arn(version):
-                                    manager.set_bda_sync_status(version, "needs-sync")
-                                    logger.info(
-                                        f"Set bdaSyncStatus=needs-sync on {version}: "
-                                        "its classes changed in Blueprint mode"
-                                    )
-                            except Exception as sync_err:
-                                logger.warning(
-                                    f"Could not check whether {version} needs sync: "
-                                    f"{sync_err}"
-                                )
-                        else:  # new config
-                            manager.save_configuration(
-                                "Config",
-                                config,
-                                version=version,
-                                description=description,
-                                created_by="stack-deployment",
-                                revision_notes="Created by stack deployment",
-                            )
-                        logger.info(f"Updated config version: {version} configuration")
-                else:
-                    # Non-versioned configurations (Schema, DefaultPricing)
-                    if version_migration_performed:
-                        # Use direct DynamoDB operations when migration was performed
-                        save_configuration_bypass_manager(config_key, config)
-                        logger.info(
-                            f"Updated {config_key} configuration during migration"
-                        )
-                    else:
-                        # Use ConfigurationManager for normal operations
-                        manager.save_configuration(config_key, config)
-                        logger.info(f"Updated {config_key} configuration")
-
-            # For Create: Activate custom if Custom was provided, otherwise default if Default provided
-            if request_type == "Create":
-                try:
-                    # Check for custom configuration (Config#custom#...)
-                    custom_configs = [
-                        key
-                        for key in configurations.keys()
-                        if key.startswith("Config#custom#")
-                    ]
-                    default_configs = [
-                        key
-                        for key in configurations.keys()
-                        if key.startswith("Config#default#")
-                    ]
-
-                    if custom_configs:
-                        manager.activate_version("custom")
-                        logger.info("Activated custom version")
-                    elif default_configs:
-                        manager.activate_version("default")
-                        logger.info("Activated default version")
-                except Exception as e:
-                    logger.error(f"Error activating version during create, error: {e}")
-
-            # Auto-enable BDA on ALL config versions when upgrading from a Pattern-1 stack
-            previous_idp_pattern = properties.get("PreviousIDPPattern", "").strip()
-            if (
-                previous_idp_pattern
-                and "pattern" in previous_idp_pattern.lower()
-                and "1" in previous_idp_pattern
-            ):
-                logger.info(
-                    f"Detected former Pattern-1 stack (PreviousIDPPattern={previous_idp_pattern}) — auto-enabling BDA on all config versions"
-                )
-                try:
-                    all_versions = manager.list_config_versions()
-                    for ver in all_versions:
-                        ver_name = ver.get("versionName", "")
-                        if ver.get("managed"):
-                            # A stack-managed profile's mode is the solution's
-                            # choice (lending-package-pipeline is Pipeline mode
-                            # by design), and the next deployment rewrites it.
-                            continue
-                        try:
-                            ver_config = manager.get_configuration("Config", ver_name)
-                            if ver_config:
-                                # Convert Pydantic model to dict if needed
-                                if hasattr(ver_config, "model_dump"):
-                                    ver_config_dict = ver_config.model_dump()
-                                elif isinstance(ver_config, dict):
-                                    ver_config_dict = ver_config
-                                else:
-                                    ver_config_dict = dict(ver_config)
-                                if not flag_is_true(
-                                    blueprint_mode_value(ver_config_dict)
-                                ):
-                                    ver_config_dict.pop("use_bda", None)
-                                    ver_config_dict["use_aws_blueprints"] = True
-                                    manager.save_configuration(
-                                        "Config", ver_config_dict, version=ver_name
-                                    )
-                                    logger.info(
-                                        f"Set use_aws_blueprints=true on config version '{ver_name}'"
-                                    )
-                                # Also set bdaSyncStatus to needs-sync.
-                                # `set_bda_sync_status` is the method that writes
-                                # only that attribute; `set_bda_project_arn` also
-                                # requires the ARN, which this path does not have
-                                # and must not overwrite.
-                                try:
-                                    manager.set_bda_sync_status(ver_name, "needs-sync")
-                                    logger.info(
-                                        f"Set bdaSyncStatus=needs-sync on config version '{ver_name}'"
-                                    )
-                                except Exception as sync_err:
-                                    logger.warning(
-                                        f"Failed to set bdaSyncStatus on version '{ver_name}': {sync_err}"
-                                    )
-                        except Exception as ve:
-                            logger.warning(
-                                f"Failed to auto-enable BDA on version '{ver_name}': {ve}"
-                            )
-                except Exception as e:
-                    logger.warning(
-                        f"Failed to enumerate config versions for BDA auto-enable: {e}"
+                    # Use property name as-is for version name (preserve case)
+                    version_name = prop_name
+                    logger.info(
+                        f"Processing configuration version: {prop_name} -> version '{version_name}'"
                     )
 
-            # After `default` is saved: record what resolving each user profile
-            # against it changes, as a revision, so documents run it (#1782).
-            resolve_user_profiles_against_default(manager, context)
+                    resolved_config = resolve_content(prop_value)
 
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"Message": f"Successfully {request_type.lower()}d configurations"},
-                physical_id,
+                    # Check if this looks like a schema (has "type": "object" at root)
+                    if (
+                        isinstance(resolved_config, dict)
+                        and resolved_config.get("type") == "object"
+                    ):
+                        logger.warning(
+                            f"Skipping {prop_name}: appears to be a schema, not a config"
+                        )
+                        continue
+
+                    if isinstance(resolved_config, dict):
+                        # Extract description before processing config
+                        description = resolved_config.pop("description", "")
+                        resolved_config.pop("pricing", None)
+                        supplied_switch[version_name] = supplied_review_routing(
+                            resolved_config
+                        )
+                        logger.info(
+                            f"Merging {version_name} config with system defaults..."
+                        )
+                        resolved_config = merge_custom_with_defaults(resolved_config)
+                        configurations[f"Config#{version_name}#{description}"] = (
+                            resolved_config
+                        )
+                    else:
+                        logger.warning(
+                            f"Skipping {prop_name}: resolved content is not a dictionary"
+                        )
+
+                except Exception as e:
+                    logger.error(
+                        f"Failed to process property {prop_name} as config: {e}"
+                    )
+                    continue
+
+        # Apply region-specific model swapping to all configurations at once
+        if region_type in ["us", "eu", "ca"] and configurations:
+            configurations = swap_model_ids(configurations, region_type)
+            logger.info(
+                f"Applied model swapping for {region_type} region to all configurations"
             )
 
-        elif request_type == "Delete":
-            # Do nothing on delete - preserve any existing configuration otherwise
-            # data is lost during custom resource replacement (cleanup step), e.g.
-            # if nested stack name or resource name is changed
-            logger.info("Delete request received - preserving configuration (no-op)")
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"Message": "Success (delete = no-op)"},
-                physical_id,
+        # Review Routing (`hitl.enabled`) is on in the profiles a new stack
+        # creates and is carried on every later deployment: see
+        # `seed_review_routing`. A headless stack has no review table.
+        review_table = bool(str(properties.get(REVIEW_TABLE_PROPERTY) or "").strip())
+        stored_default = (
+            None
+            if version_migration_performed
+            else stored_review_routing(manager, "default")
+        )
+        first_deployment = request_type == "Create" and stored_default is None
+
+        # Save all configurations
+        for config_key, config in configurations.items():
+            if config_key.split("#")[0] == "Config":  # config item
+                # Versioned format - use config_name as version
+                _, version, description = config_key.split("#")
+                if version_migration_performed:
+                    seed_review_routing(
+                        config,
+                        supplied=supplied_switch.get(version),
+                        stored=None,
+                        stored_default=stored_default,
+                        first_deployment=first_deployment,
+                        review_table=review_table,
+                        profile=version,
+                    )
+                    # Use direct DynamoDB operations when migration was performed
+                    save_configuration_bypass_manager("Config", config, version=version)
+                    logger.info(f"Updated Config {version} (bypass mode)")
+                else:
+                    # Use ConfigurationManager for normal operations
+                    # Check if this version already exists
+                    existing_config = None
+                    try:
+                        existing_config = manager.get_configuration("Config", version)
+                    except Exception:
+                        pass
+                    seed_review_routing(
+                        config,
+                        supplied=supplied_switch.get(version),
+                        stored=_review_routing_of(existing_config),
+                        stored_default=stored_default,
+                        first_deployment=first_deployment,
+                        review_table=review_table,
+                        profile=version,
+                    )
+                    # A stack deployment cuts a revision instead of
+                    # overwriting silently, so an upgrade's configuration
+                    # changes are diffable and can be rolled back.
+                    if existing_config:
+                        manager.save_configuration(
+                            "Config",
+                            config,
+                            version=version,
+                            created_by="stack-deployment",
+                            revision_notes="Updated by stack deployment",
+                        )
+                        # A changed class list leaves the linked project's
+                        # blueprints built from the old classes; say so where
+                        # the UI looks. Advisory, so nothing here fails the stack.
+                        try:
+                            if _blueprint_classes_changed(
+                                existing_config, config
+                            ) and manager.get_bda_project_arn(version):
+                                manager.set_bda_sync_status(version, "needs-sync")
+                                logger.info(
+                                    f"Set bdaSyncStatus=needs-sync on {version}: "
+                                    "its classes changed in Blueprint mode"
+                                )
+                        except Exception as sync_err:
+                            logger.warning(
+                                f"Could not check whether {version} needs sync: "
+                                f"{sync_err}"
+                            )
+                    else:  # new config
+                        manager.save_configuration(
+                            "Config",
+                            config,
+                            version=version,
+                            description=description,
+                            created_by="stack-deployment",
+                            revision_notes="Created by stack deployment",
+                        )
+                    logger.info(f"Updated config version: {version} configuration")
+            else:
+                # Non-versioned configurations (Schema, DefaultPricing)
+                if version_migration_performed:
+                    # Use direct DynamoDB operations when migration was performed
+                    save_configuration_bypass_manager(config_key, config)
+                    logger.info(f"Updated {config_key} configuration during migration")
+                else:
+                    # Use ConfigurationManager for normal operations
+                    manager.save_configuration(config_key, config)
+                    logger.info(f"Updated {config_key} configuration")
+
+        # For Create: Activate custom if Custom was provided, otherwise default if
+        # Default provided -- unless a version is already active. A Create on an
+        # existing stack (the resource added or renamed by an upgrade) normally runs
+        # the Update path; this also covers the case where the stack's status could
+        # not be read, so the active version a user chose is never reset.
+        already_active = False
+        if request_type == "Create":
+            try:
+                already_active = any(
+                    v.get("isActive")
+                    for v in manager.list_config_versions(raise_errors=True)
+                )
+            except Exception as e:  # noqa: BLE001 - only a guard on activation
+                # Not activating is the safe direction: an existing stack keeps the
+                # version its users chose. A new stack reads a table it has just
+                # created, so a failure there is unlikely, and it is logged.
+                logger.warning(
+                    f"Could not read the active version, so none is activated: {e}"
+                )
+                already_active = True
+            if already_active:
+                logger.info("A configuration version is already active; kept as it is")
+        if request_type == "Create" and not already_active:
+            try:
+                # Check for custom configuration (Config#custom#...)
+                custom_configs = [
+                    key
+                    for key in configurations.keys()
+                    if key.startswith("Config#custom#")
+                ]
+                default_configs = [
+                    key
+                    for key in configurations.keys()
+                    if key.startswith("Config#default#")
+                ]
+
+                if custom_configs:
+                    manager.activate_version("custom")
+                    logger.info("Activated custom version")
+                elif default_configs:
+                    manager.activate_version("default")
+                    logger.info("Activated default version")
+            except Exception as e:
+                logger.error(f"Error activating version during create, error: {e}")
+
+        # Auto-enable BDA on ALL config versions when upgrading from a Pattern-1 stack
+        previous_idp_pattern = properties.get("PreviousIDPPattern", "").strip()
+        if (
+            previous_idp_pattern
+            and "pattern" in previous_idp_pattern.lower()
+            and "1" in previous_idp_pattern
+        ):
+            logger.info(
+                f"Detected former Pattern-1 stack (PreviousIDPPattern={previous_idp_pattern}) — auto-enabling BDA on all config versions"
             )
+            try:
+                all_versions = manager.list_config_versions()
+                for ver in all_versions:
+                    ver_name = ver.get("versionName", "")
+                    if ver.get("managed"):
+                        # A stack-managed profile's mode is the solution's
+                        # choice (lending-package-pipeline is Pipeline mode
+                        # by design), and the next deployment rewrites it.
+                        continue
+                    try:
+                        ver_config = manager.get_configuration("Config", ver_name)
+                        if ver_config:
+                            # Convert Pydantic model to dict if needed
+                            if hasattr(ver_config, "model_dump"):
+                                ver_config_dict = ver_config.model_dump()
+                            elif isinstance(ver_config, dict):
+                                ver_config_dict = ver_config
+                            else:
+                                ver_config_dict = dict(ver_config)
+                            if not flag_is_true(blueprint_mode_value(ver_config_dict)):
+                                ver_config_dict.pop("use_bda", None)
+                                ver_config_dict["use_aws_blueprints"] = True
+                                manager.save_configuration(
+                                    "Config", ver_config_dict, version=ver_name
+                                )
+                                logger.info(
+                                    f"Set use_aws_blueprints=true on config version '{ver_name}'"
+                                )
+                            # Also set bdaSyncStatus to needs-sync.
+                            # `set_bda_sync_status` is the method that writes
+                            # only that attribute; `set_bda_project_arn` also
+                            # requires the ARN, which this path does not have
+                            # and must not overwrite.
+                            try:
+                                manager.set_bda_sync_status(ver_name, "needs-sync")
+                                logger.info(
+                                    f"Set bdaSyncStatus=needs-sync on config version '{ver_name}'"
+                                )
+                            except Exception as sync_err:
+                                logger.warning(
+                                    f"Failed to set bdaSyncStatus on version '{ver_name}': {sync_err}"
+                                )
+                    except Exception as ve:
+                        logger.warning(
+                            f"Failed to auto-enable BDA on version '{ver_name}': {ve}"
+                        )
+            except Exception as e:
+                logger.warning(
+                    f"Failed to enumerate config versions for BDA auto-enable: {e}"
+                )
+
+        # After `default` is saved: record what resolving each user profile
+        # against it changes, as a revision, so documents run it (#1782).
+        resolve_user_profiles_against_default(manager, context)
+
+        return custom_resource.Created(
+            physical_id=physical_id,
+            data={"Message": f"Successfully {request_type.lower()}d configurations"},
+        )
 
     except ValidationError as e:
         # Pydantic validation error - format detailed error message
@@ -1455,17 +1476,12 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                 "Parse failure during a detected rollback — returning SUCCESS to "
                 "allow the rollback to complete (config left as-is)."
             )
-            physical_id = generate_physical_id(
-                event["StackId"], event["LogicalResourceId"]
+            return custom_resource.Created(
+                physical_id=generate_physical_id(
+                    event["StackId"], event["LogicalResourceId"]
+                ),
+                data={"Message": "Rollback detected; config preserved as-is."},
             )
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"Message": "Rollback detected; config preserved as-is."},
-                physical_id,
-            )
-            return
 
         # Build detailed error message
         error_messages = []
@@ -1479,27 +1495,7 @@ def handler(event: Dict[str, Any], context: Any) -> None:
             error_messages
         )
 
-        # Still need to send physical ID even on failure
-        physical_id = generate_physical_id(event["StackId"], event["LogicalResourceId"])
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.FAILED,
-            {
-                "Error": "ValidationError",
-                "Message": detailed_error,
-                "ValidationErrors": [
-                    {
-                        "field": " -> ".join(str(loc) for loc in err["loc"]),
-                        "message": err["msg"],
-                        "type": err["type"],
-                    }
-                    for err in e.errors()
-                ],
-            },
-            physical_id,
-            reason=detailed_error[:256],  # CloudFormation has 256 char limit for reason
-        )
+        raise custom_resource.CustomResourceError(detailed_error) from e
 
     except json.JSONDecodeError as e:
         # JSON parsing error
@@ -1510,15 +1506,7 @@ def handler(event: Dict[str, Any], context: Any) -> None:
             else f"Invalid JSON format: {str(e)}"
         )
 
-        physical_id = generate_physical_id(event["StackId"], event["LogicalResourceId"])
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.FAILED,
-            {"Error": "JSONDecodeError", "Message": error_message},
-            physical_id,
-            reason=error_message[:256],
-        )
+        raise custom_resource.CustomResourceError(error_message) from e
 
     except Exception as e:
         logger.error(f"Error processing request: {str(e)}")
@@ -1531,25 +1519,11 @@ def handler(event: Dict[str, Any], context: Any) -> None:
                 "Error during a detected rollback — returning SUCCESS to allow "
                 "the rollback to complete (config left as-is)."
             )
-            physical_id = generate_physical_id(
-                event["StackId"], event["LogicalResourceId"]
+            return custom_resource.Created(
+                physical_id=generate_physical_id(
+                    event["StackId"], event["LogicalResourceId"]
+                ),
+                data={"Message": "Rollback detected; config preserved as-is."},
             )
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"Message": "Rollback detected; config preserved as-is."},
-                physical_id,
-            )
-            return
 
-        # Still need to send physical ID even on failure
-        physical_id = generate_physical_id(event["StackId"], event["LogicalResourceId"])
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.FAILED,
-            {"Error": str(e)},
-            physical_id,
-            reason=str(e)[:256],
-        )
+        raise custom_resource.CustomResourceError(str(e)) from e

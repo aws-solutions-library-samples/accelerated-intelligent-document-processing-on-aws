@@ -14,11 +14,13 @@ Coverage focus:
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 from unittest.mock import MagicMock, patch
 
 import pytest
+
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing as cr_testing
 
 
 def _load_module():
@@ -39,6 +41,14 @@ def _load_module():
 @pytest.fixture
 def mig():
     return _load_module()
+
+
+@pytest.fixture(autouse=True)
+def _no_response_put(monkeypatch):
+    """No test reaches the presigned URL; a test that needs the response uses
+    ``cr_testing.Harness``, which replaces this."""
+    monkeypatch.setattr(cr, "send", lambda event, response, context=None: None)
+    monkeypatch.setattr(cr, "stack_status", lambda event: None)
 
 
 @pytest.fixture
@@ -62,21 +72,34 @@ def _make_event(request_type: str, **props):
 
 @pytest.mark.unit
 class TestCFNLifecycle:
-    def test_delete_returns_success_without_touching_s3(self, mig, cfn_ctx):
-        """Delete must not attempt any S3 work — the bucket is managed
-        elsewhere and files are not the custom resource's to clean up."""
-        with patch.object(mig, "_send") as send, patch.object(mig, "_migrate") as m:
-            mig.handler(_make_event("Delete"), cfn_ctx)
-        send.assert_called_once()
-        args, kwargs = send.call_args
-        assert args[2] == "SUCCESS"
+    @pytest.mark.parametrize("row", cr_testing.DELETE_ROWS, ids=cr_testing.row_id)
+    @pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+    def test_delete_returns_success_without_touching_s3(
+        self, mig, cfn_ctx, monkeypatch, row, adopted
+    ):
+        """Delete must not attempt any S3 work in any row of the contract's
+        table — the bucket is managed elsewhere and files are not the custom
+        resource's to clean up."""
+        status, stack_id, _kind = row
+        harness = cr_testing.Harness(monkeypatch, status)
+        event = cr_testing.event(
+            "Delete",
+            {"ReportingBucket": "test-bucket"},
+            physical_id=cr.physical_id_with("p", adopted=adopted),
+            stack_id=stack_id,
+        )
+        with patch.object(mig, "_migrate") as m, patch.object(mig, "s3_client") as s3:
+            response = harness.invoke(mig.handler, event)
+        assert response.status == cr.SUCCESS
         m.assert_not_called()
+        assert s3.mock_calls == []
+        assert harness.status_reads == 0
 
     def test_create_with_empty_bucket_succeeds_immediately(self, mig, cfn_ctx):
         """A fresh install has no metering data — migration is a no-op."""
         with (
             patch.object(mig, "_iter_old_layout_keys", return_value=iter([])),
-            patch.object(mig, "_send") as send,
+            patch.object(mig, "_result", wraps=mig._result) as send,
         ):
             mig.handler(_make_event("Create", ReportingBucket="test-bucket"), cfn_ctx)
         send.assert_called_once()
@@ -88,7 +111,7 @@ class TestCFNLifecycle:
         with a clear message."""
         event = _make_event("Create")
         event["ResourceProperties"] = {}  # ReportingBucket omitted
-        with patch.object(mig, "_send") as send:
+        with patch.object(mig, "_result", wraps=mig._result) as send:
             mig.handler(event, cfn_ctx)
         args, _ = send.call_args
         assert args[2] == "FAILED"
@@ -168,11 +191,11 @@ class TestFailFast:
         def fake_send(_event, _context, status, _data=None, reason=""):
             captured["status"] = status
             captured["reason"] = reason
-            return None
+            return {"status": status, "reason": reason, "data": {}}
 
         with (
             patch.object(mig, "_iter_old_layout_keys", return_value=iter(too_many)),
-            patch.object(mig, "_send", side_effect=fake_send),
+            patch.object(mig, "_result", side_effect=fake_send),
         ):
             mig.handler(_make_event("Update", ReportingBucket="test-bucket"), cfn_ctx)
         assert captured["status"] == "FAILED"
@@ -183,33 +206,31 @@ class TestFailFast:
 
 
 @pytest.mark.unit
-class TestSendCFNResponse:
-    def test_send_response_puts_to_response_url(self, mig, cfn_ctx):
-        """The response must PUT to the presigned ResponseURL — that's how
-        CFN unblocks itself. A missing PUT is why "stack update stuck for
-        60 min" happens.
+class TestContractResponse:
+    def test_a_failed_migration_is_answered_failed_with_its_reason(
+        self, mig, cfn_ctx, monkeypatch
+    ):
+        """The outcome reaches CloudFormation through the contract's send, which
+        answers every request; a FAILED outcome carries the operator's command."""
+        harness = cr_testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+        too_many = [f"metering/date=2026-01-01/f{i}.parquet" for i in range(50_000)]
+        with patch.object(mig, "_iter_old_layout_keys", return_value=iter(too_many)):
+            response = harness.invoke(
+                mig.handler,
+                cr_testing.event("Update", {"ReportingBucket": "b"}, physical_id="p"),
+            )
+        assert response.status == cr.FAILED
+        assert "migrate_metering_hour_partition.py" in response.reason
+        assert response.physical_id == "p"
 
-        Round-13 review fix: _send now checks resp.status; the mock must
-        return status=200 to route through the success path (otherwise
-        the retry loop runs and asserts fail).
-        """
-        event = _make_event("Update", ReportingBucket="test-bucket")
-        with patch("urllib3.PoolManager") as pool_cls:
-            pool = MagicMock()
-            pool_cls.return_value = pool
-            ok_resp = MagicMock()
-            ok_resp.status = 200
-            pool.request.return_value = ok_resp
-            mig._send(event, cfn_ctx, "SUCCESS", reason="done")
-        pool.request.assert_called_once()
-        args, kwargs = pool.request.call_args
-        assert args[0] == "PUT"
-        assert args[1] == "https://presigned.example/cfn-response"
-        body = json.loads(kwargs["body"])
-        assert body["Status"] == "SUCCESS"
-        assert body["Reason"] == "done"
-        assert body["StackId"] == event["StackId"]
-        assert body["RequestId"] == event["RequestId"]
+    def test_a_migration_with_nothing_to_do_succeeds(self, mig, monkeypatch):
+        harness = cr_testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
+        with patch.object(mig, "_iter_old_layout_keys", return_value=iter([])):
+            response = harness.invoke(
+                mig.handler, cr_testing.event("Create", {"ReportingBucket": "b"})
+            )
+        assert response.status == cr.SUCCESS
+        assert response.data == {"Migrated": 0, "Reason": "No old-layout files"}
 
 
 @pytest.mark.unit

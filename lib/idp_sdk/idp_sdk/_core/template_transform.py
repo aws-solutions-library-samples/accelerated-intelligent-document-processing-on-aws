@@ -204,6 +204,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AnnotatorGroup",
             "AdminUserToGroupAttachment",
             "GetDomain",
+            "GetDomainUserPoolReadPolicy",
             "CognitoUserPoolEmailDomainVerifyFunction",
             "CognitoUserPoolEmailDomainVerifyFunctionLogGroup",
             "CognitoUserPoolEmailDomainVerifyPermission",

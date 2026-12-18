@@ -265,6 +265,23 @@ class FakeCloudFormation:
             response["NextToken"] = str(index + 1)
         return response
 
+    def list_stack_resources(self, StackName, NextToken=None):
+        """``self.resources``: pages of ``(logical id, status)``, or an exception."""
+        self.calls.append(("ListStackResources", StackName, NextToken))
+        resources = getattr(self, "resources", [[]])
+        if isinstance(resources, Exception):
+            raise resources
+        index = int(NextToken or 0)
+        response = {
+            "StackResourceSummaries": [
+                {"LogicalResourceId": lid, "ResourceStatus": status}
+                for lid, status in resources[index]
+            ]
+        }
+        if index + 1 < len(resources):
+            response["NextToken"] = str(index + 1)
+        return response
+
 
 class FakeLambda:
     def __init__(self):
@@ -1502,6 +1519,66 @@ class TestKmsKeyCheck:
         assert "only be set when a stack is created" in world.response["Reason"]
         assert world.kms.calls == []
 
+    def test_a_key_added_to_a_stack_holding_its_own_key_is_refused(self, world):
+        """With OwnKeyLogicalId the refusal reads the stack: its own key resource
+        exists, so the stack was created without a supplied key."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = [
+            [("ImageRepository", "UPDATE_COMPLETE")],
+            [("CustomerManagedEncryptionKey", "CREATE_COMPLETE")],
+        ]
+        world.kms.keys[KEY] = GOOD_KEY_META
+        body = key_event("Create", KEY)
+        body["ResourceProperties"]["OwnKeyLogicalId"] = "CustomerManagedEncryptionKey"
+
+        world.run(body)
+
+        assert world.response["Status"] == "FAILED"
+        assert "only be set when a stack is created" in world.response["Reason"]
+        assert world.kms.calls == []
+        assert [c[2] for c in world.cfn.calls if c[0] == "ListStackResources"] == [
+            None,
+            "1",
+        ]
+
+    @pytest.mark.parametrize(
+        "resources",
+        [
+            [[("ImageRepository", "UPDATE_COMPLETE")], [("Other", "CREATE_COMPLETE")]],
+            [[("CustomerManagedEncryptionKey", "DELETE_COMPLETE")]],
+        ],
+        ids=["absent", "deleted"],
+    )
+    def test_an_upgrade_of_a_stack_created_with_the_key_validates_it(
+        self, world, resources
+    ):
+        """7.6: the renamed check's Create arrives during UPDATE_IN_PROGRESS on a stack
+        created with this key; it is checked like a new stack's, not refused."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = resources
+        world.kms.keys[KEY] = GOOD_KEY_META
+        body = key_event("Create", KEY)
+        body["ResourceProperties"]["OwnKeyLogicalId"] = "CustomerManagedEncryptionKey"
+
+        world.run(body)
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.response["Data"] == {"KeyArn": KEY}
+        assert world.kms.calls
+
+    def test_an_upgrade_whose_resources_cannot_be_listed_is_refused(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = client_error("ListStackResources", "AccessDenied", "no")
+        world.kms.keys[KEY] = GOOD_KEY_META
+        body = key_event("Create", KEY)
+        body["ResourceProperties"]["OwnKeyLogicalId"] = "CustomerManagedEncryptionKey"
+
+        world.run(body)
+
+        assert world.response["Status"] == "FAILED"
+        assert "list this stack's resources" in world.response["Reason"]
+        assert world.kms.calls == []
+
     @pytest.mark.parametrize(
         "status,stack_id",
         [
@@ -1588,3 +1665,73 @@ class TestKmsKeyCheck:
         assert world.response["Status"] == "SUCCESS"
         assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
         assert world.kms.calls == []
+
+
+class TestContract:
+    """The custom-resource contract (``idp_common.cfn.custom_resource``), which this
+    inline handler cannot import and so carries in its own lines: every Delete, in
+    every mode and every row of the contract's table, is answered SUCCESS with the
+    physical id it was sent, and calls nothing but DescribeStacks. Doing nothing is
+    the most conservative row of the table, and the right one here: on a stack delete
+    the repository's EmptyOnDelete removes the images, and in every other row the
+    images or the checks belong to the stack that remains."""
+
+    ROWS = [
+        ("DELETE_IN_PROGRESS", STACK_ID),
+        ("ROLLBACK_IN_PROGRESS", STACK_ID),
+        ("UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS", STACK_ID),
+        ("UPDATE_ROLLBACK_IN_PROGRESS", STACK_ID),
+        ("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", STACK_ID),
+        (RuntimeError("the bridge's stack is never read"), BRIDGE_STACK_ID),
+        (client_error("DescribeStacks", "AccessDenied", "not authorized"), STACK_ID),
+    ]
+
+    @pytest.mark.parametrize(
+        "status,stack_id",
+        ROWS,
+        ids=[
+            "stack-delete",
+            "create-rollback",
+            "rollback-cleanup",
+            "update-rollback",
+            "update-cleanup",
+            "terraform",
+            "unreadable",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "props",
+        [copy_props(), {"Mode": "verify"}, preflight_props(), key_props(KEY)],
+        ids=["copy", "verify", "preflight", "kms-key-check"],
+    )
+    def test_every_delete_is_answered_without_acting(
+        self, world, status, stack_id, props
+    ):
+        world.cfn.status = status
+        body = event("Delete", props, physical="pid-1")
+        body["StackId"] = stack_id
+
+        world.run(body)
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.response["PhysicalResourceId"] == "pid-1"
+        assert {c[0] for c in world.cfn.calls} <= {"DescribeStacks"}
+        assert world.ecr.calls == [] and world.kms.calls == []
+        assert world.lam.invocations == []
+
+    @pytest.mark.parametrize(
+        "status",
+        [
+            "UPDATE_ROLLBACK_IN_PROGRESS",
+            "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS",
+            "UPDATE_ROLLBACK_COMPLETE",
+            "UPDATE_ROLLBACK_FAILED",
+        ],
+    )
+    def test_every_update_rollback_status_is_a_rollback(self, status):
+        """The contract's rule is the UPDATE_ROLLBACK prefix, not one status."""
+        assert h.in_rollback(status)
+
+    def test_an_update_that_completed_is_not_a_rollback(self):
+        assert not h.in_rollback("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+        assert not h.in_rollback(None)

@@ -2,31 +2,46 @@
 # SPDX-License-Identifier: MIT-0
 """TestSetBucketAutoDeleteFunction: empties the test-set bucket when the stack is deleted (TestSetBucketAutoDelete).
 
-Moved out of the template's inline code so it is linted, type-checked and
-built into an image like every other handler.
+Under the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* Create and Update do nothing; there is no state to adopt.
+* ``destroy`` empties every object version of ``BucketName``, and runs only when the
+  stack is deleted (or a failed first create rolls back, or Terraform destroys it), so
+  that CloudFormation can then delete the bucket. A failed emptying is logged and
+  still answered with success, so a cleanup problem never blocks a stack delete.
+* ``remove_created`` is ``None``: a Create makes nothing, so a rollback Delete has
+  nothing to remove. ``update_cleanup`` is KEEP: when an update renames or removes this
+  resource the bucket stays, with every test set in it (the old code destroyed it there).
 """
 
 import json
 import logging
 
 import boto3
-import cfnresponse
-from log_sanitizer import sanitize_event_for_logging
+
+from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 
-def physical_id(event):
-    # The id CloudFormation sent, else one fixed per stack and resource. A new
-    # id on an Update reads as a replacement, and CloudFormation then sends a
-    # Delete for the old one.
-    parts = str(event.get("StackId", "")).split("/")
-    stack = parts[1] if len(parts) > 2 else ""
-    logical = event.get("LogicalResourceId", "")
-    return event.get("PhysicalResourceId") or (
-        f"{stack}-{logical}" if stack else logical
-    )
+def nothing(request):
+    """Create and Update: the bucket is a separate resource; nothing to do here."""
+    return None
+
+
+def empty_bucket(request):
+    bucket_name = request.properties["BucketName"]
+    logger.info(f"Emptying bucket {bucket_name} before deletion")
+    try:
+        s3 = boto3.resource("s3")
+        s3.Bucket(bucket_name).object_versions.all().delete()
+    except Exception as e:  # noqa: BLE001 - a stack delete must not be blocked
+        logger.error(f"Error: {str(e)}")
+        return f"Bucket cleanup attempted: {str(e)}"
+    logger.info(f"Successfully emptied bucket {bucket_name}")
+    return f"emptied {bucket_name}"
 
 
 def handler(event, context):
@@ -34,45 +49,11 @@ def handler(event, context):
     logger.info(
         json.dumps(sanitize_event_for_logging(event, extra_deny_keys=("responseurl",)))
     )
-
-    try:
-        bucket_name = event["ResourceProperties"]["BucketName"]
-
-        if event["RequestType"] == "Delete":
-            logger.info(f"Emptying bucket {bucket_name} before deletion")
-            s3 = boto3.resource("s3")
-            bucket = s3.Bucket(bucket_name)
-
-            # Delete all objects including versions
-            bucket.object_versions.all().delete()
-            logger.info(f"Successfully emptied bucket {bucket_name}")
-
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {},
-            physicalResourceId=physical_id(event),
-        )
-
-    except Exception as e:
-        logger.error(f"Error: {str(e)}")
-        # On delete, we want to succeed even if there's an error
-        # to avoid blocking stack deletion
-        if event["RequestType"] == "Delete":
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {},
-                reason=f"Bucket cleanup attempted: {str(e)}",
-                physicalResourceId=physical_id(event),
-            )
-        else:
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {},
-                physicalResourceId=physical_id(event),
-            )
+    return custom_resource.run(
+        event,
+        context,
+        create=nothing,
+        destroy=empty_bucket,
+        remove_created=None,
+        update_cleanup=custom_resource.DeleteAction.KEEP,
+    )

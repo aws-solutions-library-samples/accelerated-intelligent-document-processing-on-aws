@@ -24,6 +24,9 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
 pytestmark = pytest.mark.unit
 
 _HERE = Path(__file__).resolve().parent
@@ -138,7 +141,8 @@ def aws(monkeypatch):
 
 
 def status(monkeypatch, value):
-    monkeypatch.setattr(mod.Stack, "status", lambda self: value)
+    """The stack status the contract reads (``None``: unreadable, or Terraform)."""
+    monkeypatch.setattr(mod.custom_resource, "stack_status", lambda _event: value)
 
 
 def event(request: str, key: str, **props: Any) -> dict:
@@ -771,7 +775,8 @@ class TestDelete:
         status(monkeypatch, "UPDATE_ROLLBACK_IN_PROGRESS")
         result = mod.handler(event("Update", "idp/0.6.0/webui/gone.zip"), None)
         assert result["Status"] == "SUCCESS"
-        assert result["Reason"].startswith("rollback:")
+        assert result["Reason"].startswith("UPDATE_ROLLBACK_IN_PROGRESS:")
+        assert "skipped so that the rollback completes" in result["Reason"]
 
     def test_the_same_failure_outside_a_rollback_fails(self, aws, monkeypatch):
         s3, _ = aws
@@ -784,16 +789,34 @@ class TestDelete:
             "UPDATE_ROLLBACK_IN_PROGRESS",
             "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS",
         ):
-            assert mod.in_rollback(value)
-        assert not mod.in_rollback("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+            assert mod.custom_resource.in_rollback(value)
+        assert not mod.custom_resource.in_rollback(
+            "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+        )
+
+    @pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+    def test_delete_follows_the_table(self, aws, monkeypatch, row):
+        """Only a rollback Delete of this resource's Create puts anything back; every
+        other row removes nothing (destroy is None: WebUIBucket is retained)."""
+        status_value, stack_id, kind = row
+        s3, _ = aws
+        s3.put_object(Bucket=WEBUI, Key="index.html", Body=b"old index")
+        deploy(s3, monkeypatch, "Create", generation("a"), "a")
+        status(monkeypatch, status_value)
+        e = event("Delete", "idp/0.7.0/webui/a.zip")
+        e["StackId"] = stack_id
+        result = mod.handler(e, None)
+        assert result["Status"] == "SUCCESS"
+        action = testing.expected_action(kind, adopted=False)
+        restored = action is cr.DeleteAction.REMOVE_CREATED
+        assert (body(s3, "index.html") == b"old index") is restored, (kind, action)
 
 
 class TestStackStatus:
     def test_terraform_stack_id_reads_as_unknown(self, aws):
-        stack = mod.Stack(
-            {"StackId": "arn:aws:cloudformation:us-east-1:1:stack/x/terraform"}
-        )
-        assert stack.status() is None
+        e = event("Delete", "k")
+        e["StackId"] = "arn:aws:cloudformation:us-east-1:1:stack/x/terraform"
+        assert mod.custom_resource.stack_status(e) is None
 
     def test_status_comes_from_describe_stacks_on_the_owning_stack(self, monkeypatch):
         calls = []
@@ -803,11 +826,13 @@ class TestStackStatus:
                 calls.append(StackName)
                 return {"Stacks": [{"StackStatus": "DELETE_IN_PROGRESS"}]}
 
-        monkeypatch.setitem(mod._CLIENTS, "cloudformation", Cfn())
-        stack = mod.Stack({"StackId": STACK_ID})
-        assert stack.status() == "DELETE_IN_PROGRESS"
-        assert stack.status() == "DELETE_IN_PROGRESS"
+        monkeypatch.setattr(mod.custom_resource, "client", lambda *_a, **_k: Cfn())
+        mod.custom_resource._STATUS_CACHE.clear()
+        e = event("Delete", "k")
+        assert mod.custom_resource.stack_status(e) == "DELETE_IN_PROGRESS"
+        assert mod.custom_resource.stack_status(e) == "DELETE_IN_PROGRESS"
         assert calls == [STACK_ID]
+        mod.custom_resource._STATUS_CACHE.clear()
 
     def test_the_handler_never_lists_stack_resources_with_describe(self):
         source = (_HERE / "index.py").read_text()
@@ -837,7 +862,7 @@ class TestResponse:
             sent.append(json.loads(request.data))
             return Response()
 
-        monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+        monkeypatch.setattr(mod.custom_resource.urllib.request, "urlopen", urlopen)
         status(monkeypatch, "CREATE_IN_PROGRESS")
         e = event("Create", publish(s3, "a", generation("a")))
         e["ResponseURL"] = "https://cloudformation-custom-resource-response.example/r"
@@ -847,6 +872,12 @@ class TestResponse:
 
     def test_a_non_https_response_url_is_not_called(self, monkeypatch):
         monkeypatch.setattr(
-            mod.urllib.request, "urlopen", lambda *a, **k: pytest.fail("called")
+            mod.custom_resource.urllib.request,
+            "urlopen",
+            lambda *a, **k: pytest.fail("called"),
         )
-        mod.send({"ResponseURL": "http://x"}, "SUCCESS", "r", {})
+        e = event("Create", "k")
+        e["ResponseURL"] = "http://x"
+        monkeypatch.setattr(mod, "deploy", lambda request: {"BundleId": "b"})
+        status(monkeypatch, "CREATE_IN_PROGRESS")
+        assert mod.handler(e, None)["Status"] == "SUCCESS"

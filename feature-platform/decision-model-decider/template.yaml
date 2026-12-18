@@ -420,6 +420,13 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
               # GetObject only, under this extension's version-free base.
               - Effect: Allow
                 Action: s3:GetObject

@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 
+from idp_common.cfn import testing
+
 PROJECT_ARN = "arn:aws:textract:us-east-1:123456789012:project/9feca0fb6bc1"
 
 
@@ -24,7 +26,6 @@ def index():
         sys.path.insert(0, here)
     import index as module
 
-    module.cfnresponse.send.reset_mock()
     yield module
     sys.modules.pop("index", None)
 
@@ -43,9 +44,28 @@ def _event(request_type="Create", stack_name="mystack", physical=None):
     return event
 
 
+@pytest.fixture(autouse=True)
+def _harness(monkeypatch):
+    """Capture the one response each request sends (the contract's ``send``).
+
+    These tests predate the contract; a Delete in them is a stack delete."""
+    global HARNESS
+    HARNESS = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
+    yield HARNESS
+
+
+HARNESS = None
+
+
 def _sent(index):
-    args, kwargs = index.cfnresponse.send.call_args
-    return args[2], args[3], kwargs
+    """``(status, data, {"physicalResourceId", "reason"})`` of the last response."""
+    assert HARNESS.responses, "the handler sent no response"
+    response = HARNESS.responses[-1]
+    return (
+        response.status,
+        response.data,
+        {"physicalResourceId": response.physical_id, "reason": response.reason},
+    )
 
 
 @pytest.mark.unit
@@ -152,10 +172,7 @@ def test_an_update_of_a_working_project_fails_rather_than_empty_the_arn(index):
     client = MagicMock()
     client.list_projects.side_effect = _UNREACHABLE
     event = _event("Update", physical="textract-insights-ocr-project/mystack-ocr")
-    with (
-        patch.object(index, "_client", return_value=client),
-        pytest.raises(EndpointConnectionError),
-    ):
+    with patch.object(index, "_client", return_value=client):
         index.handler(event, None)
     assert _sent(index)[0] == "FAILED"
 
@@ -201,10 +218,7 @@ def test_an_access_denial_from_the_stacks_own_permissions_fails_the_deployment(i
         },
         "ListProjects",
     )
-    with (
-        patch.object(index, "_client", return_value=client),
-        pytest.raises(ClientError),
-    ):
+    with patch.object(index, "_client", return_value=client):
         index.handler(_event(), None)
     assert _sent(index)[0] == "FAILED"
 
@@ -216,10 +230,7 @@ def test_any_other_failure_fails_the_stack_operation(index):
     client.create_project.side_effect = ClientError(
         {"Error": {"Code": "ValidationException", "Message": "bad"}}, "CreateProject"
     )
-    with (
-        patch.object(index, "_client", return_value=client),
-        pytest.raises(ClientError),
-    ):
+    with patch.object(index, "_client", return_value=client):
         index.handler(_event(), None)
     assert _sent(index)[0] == "FAILED"
 
@@ -241,10 +252,7 @@ def test_a_connect_timeout_fails_the_stack_naming_the_endpoint_and_the_switch(in
     client.list_projects.side_effect = ConnectTimeoutError(
         endpoint_url="https://textract.us-east-1.amazonaws.com"
     )
-    with (
-        patch.object(index, "_client", return_value=client),
-        pytest.raises(ConnectTimeoutError),
-    ):
+    with patch.object(index, "_client", return_value=client):
         index.handler(_event(), None)
     status, _, kwargs = _sent(index)
     assert status == "FAILED"
@@ -259,9 +267,6 @@ def test_a_denial_from_the_stacks_own_permissions_names_the_switch(index):
         {"Error": {"Code": "AccessDeniedException", "Message": "explicit deny"}},
         "ListProjects",
     )
-    with (
-        patch.object(index, "_client", return_value=client),
-        pytest.raises(ClientError),
-    ):
+    with patch.object(index, "_client", return_value=client):
         index.handler(_event(), None)
     assert "EnableTextractInsightsOCRProject" in _sent(index)[2]["reason"]

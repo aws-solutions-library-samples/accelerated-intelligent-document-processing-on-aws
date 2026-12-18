@@ -2,52 +2,52 @@
 # SPDX-License-Identifier: MIT-0
 """WebUIClientOAuthUrlsFunction: sets the web UI app client's OAuth callback and sign-out URLs (WebUIClientOAuthUrls).
 
-Moved out of the template's inline code so it is linted, type-checked and
-built into an image like every other handler.
+The app client's URL lists are shared: the template declares some, and this resource
+adds the API Gateway ``/api`` URLs to them. Under the custom-resource contract
+(``idp_common.cfn.custom_resource``):
+
+* Create records in the physical id's companion record which of the URLs it added
+  (``cb``/``cb/`` for the callback list, ``lo``/``lo/`` for the sign-out list, the base
+  URL coming from the properties), and adopts when every one was already present.
+* ``destroy`` (stack delete, failed first create, Terraform destroy) removes the API
+  Gateway URLs, best effort, so a cleanup problem never blocks a teardown.
+* ``remove_created`` (a rollback Delete of a Create that added URLs) removes only the
+  URLs that Create added; an adopted Create's rollback removes nothing, because the
+  resource the rollback returns to still needs them.
+* ``update_cleanup`` is DESTROY_UNLESS_RENAMED: a renamed resource's successor serves
+  the same base URL, so removing the URLs then would break the web UI's sign-in with a
+  redirect_mismatch (the old code destroyed it there); a resource the update removed (the
+  stack left API Gateway hosting) takes its URLs with it.
 """
 
+import logging
+
 import boto3
-import cfnresponse
+
+from idp_common.cfn import custom_resource
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
 
 PLACEHOLDER = "https://localhost/apigw-placeholder"
 cognito = boto3.client("cognito-idp")
 
 
-def physical_id(event):
-    # The id CloudFormation sent, else one fixed per stack and resource. A new
-    # id on an Update reads as a replacement, and CloudFormation then sends a
-    # Delete for the old one.
-    parts = str(event.get("StackId", "")).split("/")
-    stack = parts[1] if len(parts) > 2 else ""
-    logical = event.get("LogicalResourceId", "")
-    return event.get("PhysicalResourceId") or (
-        f"{stack}-{logical}" if stack else logical
-    )
+def _url_forms(base_url):
+    """``{marker: url}`` for the two forms of the base URL.
+
+    base_url ends with '/api'; both forms are registered, with and without the
+    trailing slash, to tolerate browser/OAuth-lib normalisation differences.
+    """
+    return {"": base_url, "/": base_url + "/"} if base_url else {}
 
 
-def _apply(pool_id, client_id, base_url, remove=False, declared=None):
-    # base_url ends with '/api'; register both with and without trailing
-    # slash to tolerate browser/OAuth-lib normalisation differences.
-    urls = {base_url, base_url + "/"} if base_url else set()
+def _describe(pool_id, client_id):
     resp = cognito.describe_user_pool_client(UserPoolId=pool_id, ClientId=client_id)
-    client = resp["UserPoolClient"]
-    if declared is not None:
-        # Terraform only: the client ignores later changes to its URL
-        # lists, and this resource writes the client's declared lists
-        # (plus the API Gateway URLs) instead of merging into them.
-        cb = set(declared.get("CallbackURLs") or [])
-        lo = set(declared.get("LogoutURLs") or [])
-    else:
-        cb = set(client.get("CallbackURLs") or [])
-        lo = set(client.get("LogoutURLs") or [])
-    cb.discard(PLACEHOLDER)
-    lo.discard(PLACEHOLDER)
-    if remove:
-        cb -= urls
-        lo -= urls
-    else:
-        cb |= urls
-        lo |= urls
+    return resp["UserPoolClient"]
+
+
+def _write(pool_id, client_id, client, cb, lo):
     # The update is a full replace, so send back every described field
     # the update accepts, per the same SDK model that parsed the describe:
     # no read-only field (ClientType) is sent and no writable one cleared.
@@ -65,42 +65,92 @@ def _apply(pool_id, client_id, base_url, remove=False, declared=None):
     cognito.update_user_pool_client(**update)
 
 
-def handler(event, context):
-    props = event.get("ResourceProperties", {})
-    pool_id = props.get("UserPoolId")
-    client_id = props.get("UserPoolClientId")
-    base_url = (props.get("WebUIBaseUrl") or "").rstrip("/")
-    declared = props.get("DeclaredOAuthUrls")
+def _apply(
+    pool_id, client_id, add_cb, add_lo, remove_cb=(), remove_lo=(), declared=None
+):
+    client = _describe(pool_id, client_id)
+    if declared is not None:
+        # Terraform only: the client ignores later changes to its URL
+        # lists, and this resource writes the client's declared lists
+        # (plus the API Gateway URLs) instead of merging into them.
+        cb = set(declared.get("CallbackURLs") or [])
+        lo = set(declared.get("LogoutURLs") or [])
+    else:
+        cb = set(client.get("CallbackURLs") or [])
+        lo = set(client.get("LogoutURLs") or [])
+    cb.discard(PLACEHOLDER)
+    lo.discard(PLACEHOLDER)
+    cb = (cb | set(add_cb)) - set(remove_cb)
+    lo = (lo | set(add_lo)) - set(remove_lo)
+    _write(pool_id, client_id, client, cb, lo)
+
+
+def _inputs(request):
+    props = request.properties
+    return (
+        props.get("UserPoolId"),
+        props.get("UserPoolClientId"),
+        (props.get("WebUIBaseUrl") or "").rstrip("/"),
+        props.get("DeclaredOAuthUrls"),
+    )
+
+
+def create(request):
+    pool_id, client_id, base_url, declared = _inputs(request)
+    if not (base_url or declared is not None):
+        return custom_resource.Created(adopted=True, reason="nothing to write")
+    forms = _url_forms(base_url)
+    client = _describe(pool_id, client_id)
+    have_cb = set(client.get("CallbackURLs") or [])
+    have_lo = set(client.get("LogoutURLs") or [])
+    added = sorted(
+        [f"cb{m}" for m, url in forms.items() if url not in have_cb]
+        + [f"lo{m}" for m, url in forms.items() if url not in have_lo]
+    )
+    _apply(pool_id, client_id, forms.values(), forms.values(), declared=declared)
+    if not added and declared is None:
+        return custom_resource.Created(adopted=True)
+    return custom_resource.Created(companion={"added": added})
+
+
+def update(request):
+    pool_id, client_id, base_url, declared = _inputs(request)
+    if base_url or declared is not None:
+        forms = _url_forms(base_url).values()
+        _apply(pool_id, client_id, forms, forms, declared=declared)
+    return custom_resource.Updated()
+
+
+def _remove(request, markers):
+    pool_id, client_id, base_url, _declared = _inputs(request)
+    if not base_url or not markers:
+        return "no URL to remove"
+    forms = _url_forms(base_url)
+    remove_cb = [forms[m[2:]] for m in markers if m.startswith("cb")]
+    remove_lo = [forms[m[2:]] for m in markers if m.startswith("lo")]
     try:
-        if event["RequestType"] == "Delete":
-            if base_url:
-                _apply(pool_id, client_id, base_url, remove=True)
-        else:
-            if base_url or declared is not None:
-                _apply(pool_id, client_id, base_url, declared=declared)
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {},
-            physicalResourceId=physical_id(event),
-        )
-    except Exception as e:  # noqa: BLE001
-        # Never block stack delete on a best-effort URL cleanup.
-        if event["RequestType"] == "Delete":
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {},
-                physicalResourceId=physical_id(event),
-            )
-        else:
-            print(f"Error: {e}")
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.FAILED,
-                {"Error": str(e)},
-                physicalResourceId=physical_id(event),
-            )
+        _apply(pool_id, client_id, (), (), remove_cb, remove_lo)
+    except Exception as e:  # noqa: BLE001 - never block a teardown on URL cleanup
+        logger.error(f"Error: {e}")
+        return f"URL cleanup attempted: {e}"
+    return f"removed {sorted(remove_cb + remove_lo)}"
+
+
+def remove_urls(request):
+    return _remove(request, ["cb", "cb/", "lo", "lo/"])
+
+
+def remove_added_urls(request):
+    return _remove(request, request.companion.get("added") or [])
+
+
+def handler(event, context):
+    return custom_resource.run(
+        event,
+        context,
+        create=create,
+        update=update,
+        destroy=remove_urls,
+        remove_created=remove_added_urls,
+        update_cleanup=custom_resource.DeleteAction.DESTROY_UNLESS_RENAMED,
+    )

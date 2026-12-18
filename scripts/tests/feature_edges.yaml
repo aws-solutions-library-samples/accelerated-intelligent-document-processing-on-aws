@@ -85,6 +85,9 @@ participants:
   agent-analysis:
     name: Agent Analysis (Analytics agent)
     docs: docs/agent-analysis.md
+  custom-resource-contract:
+    name: Custom-resource handler contract (idp_common.cfn)
+    docs: lib/idp_common_pkg/idp_common/cfn/README.md
 
 contracts:
   registry-lookup: >-
@@ -790,3 +793,49 @@ edges:
     tests:
       - lib/idp_common_pkg/tests/unit/agents/analytics/test_query_scope.py
       - lib/idp_common_pkg/tests/unit/test_submission_provenance.py
+
+  features-answer-custom-resources-under-the-contract:
+    between: [custom-resource-contract, confbench-testset, decision-model-decider, docs-by-status, idp-data-generator, my-feature, pii-anonymizer, sample-health-insurance-review]
+    summary: >-
+      Every feature stack's custom-resource handlers (the ui-deployer that registers
+      the feature, and the data generator's and decider's build and runtime
+      handlers) answer CloudFormation through the host library's custom-resource
+      contract, which decides from the stack's status what a Delete may remove. A
+      change to the contract's table, its companion record or its testing helpers
+      changes what every feature stack does when it is updated, rolled back or
+      deleted.
+    contract:
+      - kind: library-import
+        detail: idp_common.cfn.custom_resource (run, answer_delete) and idp_common.cfn.testing
+    sides:
+      custom-resource-contract:
+        - lib/idp_common_pkg/idp_common/cfn/**
+      confbench-testset:
+        - feature-platform/confbench-testset/ui-deployer/**
+      decision-model-decider:
+        - feature-platform/decision-model-decider/ui-deployer/**
+      my-feature:
+        - feature-platform/feature-template/ui-deployer/**
+      idp-data-generator:
+        - feature-platform/idp-data-generator/ui-deployer/**
+        - feature-platform/idp-data-generator/agentcore_runtime_lambda/**
+      pii-anonymizer:
+        - feature-platform/pii-anonymizer/ui-deployer/**
+      docs-by-status:
+        - feature-platform/sample-feature/ui-deployer/**
+      sample-health-insurance-review:
+        - feature-platform/sample-health-insurance-review/ui-deployer/**
+    sites:
+      - import:confbench-testset:idp_common.cfn
+      - import:decision-model-decider:idp_common.cfn
+      - import:docs-by-status:idp_common.cfn
+      - import:idp-data-generator:idp_common.cfn
+      - import:my-feature:idp_common.cfn
+      - import:pii-anonymizer:idp_common.cfn
+      - import:sample-health-insurance-review:idp_common.cfn
+    docs:
+      - lib/idp_common_pkg/idp_common/cfn/README.md
+    tests:
+      - lib/idp_common_pkg/tests/unit/cfn/test_custom_resource.py
+      - scripts/tests/test_feature_ui_deployer_contract.py
+      - scripts/tests/test_custom_resource_contract.py

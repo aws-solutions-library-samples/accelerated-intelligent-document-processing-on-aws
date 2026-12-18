@@ -1142,6 +1142,15 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/configuration_copy && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/data_mart_migration_dispatcher && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/get_domain && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# Custom-resource handlers under the contract (idp_common.cfn): the Delete
+	@# in each row of its table, and adopt-or-create.
+	cd src/lambda/backfill_gsi_attributes && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/dashboard_merger && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/initialize_counter && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/read_previous_idp_pattern && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd src/lambda/update_settings && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd nested/bedrockkb/src/opensearch_index_custom_resource/tests && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	cd feature-platform/idp-data-generator/agentcore_runtime_lambda && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/resolve_oidc_client_secret && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_set_bucket_auto_delete && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_set_bucket_notification && $(PYTEST_HERMETIC) -q -p no:cacheprovider

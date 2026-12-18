@@ -67,8 +67,8 @@ def _event(request="Create", **props):
 def _sent(send):
     """The (status, data) of the one response the handler sent."""
     assert send.call_count == 1
-    _, _, status, data = send.call_args.args
-    return status, data
+    response = send.call_args.args[1]
+    return response.status, response.data
 
 
 # --- count_values -----------------------------------------------------------
@@ -308,17 +308,17 @@ def test_a_failed_sample_copy_keeps_the_full_set(tmp_path):
 
 def test_delete_keeps_the_data_and_succeeds():
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "deploy_dataset") as deploy,
     ):
         mod.handler(_event("Delete"), None)
-    assert _sent(send) == (mod.cfnresponse.SUCCESS, {})
+    assert _sent(send) == (mod.custom_resource.SUCCESS, {})
     deploy.assert_not_called()
 
 
 def test_an_already_deployed_version_only_refreshes_descriptions():
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "check_existing_version", return_value=True),
         patch.object(mod, "update_description_only") as update,
         patch.object(mod, "deploy_dataset") as deploy,
@@ -327,7 +327,7 @@ def test_an_already_deployed_version_only_refreshes_descriptions():
             _event(DatasetDescription="full", StratifiedDescription="strat"), None
         )
     status, data = _sent(send)
-    assert status == mod.cfnresponse.SUCCESS and "already exists" in data["Message"]
+    assert status == mod.custom_resource.SUCCESS and "already exists" in data["Message"]
     assert sorted(c.args for c in update.call_args_list) == [
         (mod.FULL_ID, "full"),
         (mod.STRATIFIED_ID, "strat"),
@@ -351,14 +351,14 @@ def test_an_id_held_by_another_set_is_left_alone_and_nothing_is_claimed():
     # The full set's id is free; the stratified id belongs to a user's set.
     table = _table_with_rows({mod.STRATIFIED_ID: {"source": "uploaded"}})
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod.dynamodb, "Table", return_value=table),
         patch.object(mod, "deploy_dataset") as deploy,
     ):
         mod.handler(_event(), None)
     status, data = _sent(send)
-    assert status == mod.cfnresponse.SUCCESS and data["Status"] == "ID_IN_USE"
+    assert status == mod.custom_resource.SUCCESS and data["Status"] == "ID_IN_USE"
     assert (
         mod.STRATIFIED_ID in data["Message"]
         and mod.FULL_ID + "," not in data["Message"]
@@ -375,14 +375,14 @@ def test_a_set_created_between_the_check_and_the_claim_is_still_refused():
         ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "PutItem"),
     ]
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod.dynamodb, "Table", return_value=table),
         patch.object(mod, "deploy_dataset") as deploy,
     ):
         mod.handler(_event(), None)
     status, data = _sent(send)
-    assert status == mod.cfnresponse.SUCCESS and data["Status"] == "ID_IN_USE"
+    assert status == mod.custom_resource.SUCCESS and data["Status"] == "ID_IN_USE"
     assert mod.STRATIFIED_ID in data["Message"]
     deploy.assert_not_called()
 
@@ -392,13 +392,13 @@ def test_this_deployers_own_rows_do_not_count_as_held():
         {tid: {"source": mod.DATASET_SOURCE} for tid in mod.TEST_SETS}
     )
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod.dynamodb, "Table", return_value=table),
         patch.object(mod, "deploy_dataset", return_value={"FileCount": 100}) as deploy,
     ):
         mod.handler(_event(), None)
-    assert _sent(send) == (mod.cfnresponse.SUCCESS, {"FileCount": 100})
+    assert _sent(send) == (mod.custom_resource.SUCCESS, {"FileCount": 100})
     deploy.assert_called_once()
     for call in table.put_item.call_args_list:
         assert call.kwargs["Item"]["status"] == "UPDATING"
@@ -428,7 +428,7 @@ def test_deployment_stops_before_the_lambda_timeout(tmp_path):
 def test_running_out_of_time_still_answers_cloudformation():
     context = SimpleNamespace(get_remaining_time_in_millis=lambda: 1_000)
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod, "held_by_another_set", return_value=False),
         patch.object(mod, "claim_all", return_value=[]),
@@ -437,7 +437,9 @@ def test_running_out_of_time_still_answers_cloudformation():
     ):
         mod.handler(_event(), context)
     status, data = _sent(send)
-    assert status == mod.cfnresponse.SUCCESS and data["Status"] == "DEPLOYMENT_FAILED"
+    assert (
+        status == mod.custom_resource.SUCCESS and data["Status"] == "DEPLOYMENT_FAILED"
+    )
     assert "next stack update" in data["Message"]
     assert [c.args[0] for c in failed.call_args_list] == [
         mod.FULL_ID,
@@ -447,7 +449,7 @@ def test_running_out_of_time_still_answers_cloudformation():
 
 def test_a_failed_deployment_writes_failed_rows_and_still_succeeds():
     with (
-        patch.object(mod.cfnresponse, "send") as send,
+        patch.object(mod.custom_resource, "send") as send,
         patch.object(mod, "check_existing_version", return_value=False),
         patch.object(mod, "held_by_another_set", return_value=False),
         patch.object(mod, "claim_all", return_value=[]),
@@ -456,7 +458,9 @@ def test_a_failed_deployment_writes_failed_rows_and_still_succeeds():
     ):
         mod.handler(_event(), None)
     status, data = _sent(send)
-    assert status == mod.cfnresponse.SUCCESS and data["Status"] == "DEPLOYMENT_FAILED"
+    assert (
+        status == mod.custom_resource.SUCCESS and data["Status"] == "DEPLOYMENT_FAILED"
+    )
     assert "HF is down" in data["Message"]
     assert [c.args[0] for c in failed.call_args_list] == [
         mod.FULL_ID,

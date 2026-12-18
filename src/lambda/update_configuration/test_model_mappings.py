@@ -29,23 +29,20 @@ from __future__ import annotations
 
 import importlib.util
 import re
-import sys
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 
 import pytest
 
 
 def _load_handler() -> ModuleType:
-    """Import ``index`` with ``cfnresponse`` stubbed out.
+    """Import ``index`` by path.
 
-    ``cfnresponse`` is vendored as ``cfnresponse.py`` beside ``index.py`` and would
-    PUT to a real URL, so a unit test supplies a stub. ``idp_common`` is NOT
-    stubbed — the handler reads ``base_model_id`` out of it, which is the point of
+    The response goes through ``idp_common.cfn.custom_resource.send``, which the
+    tests that run the handler replace. ``idp_common`` is NOT stubbed — the handler reads ``base_model_id`` out of it, which is the point of
     the same-model comparison below, and the provenance guard in
     ``src/lambda/conftest.py`` is what pins which checkout it comes from.
     """
-    sys.modules.setdefault("cfnresponse", SimpleNamespace(send=lambda *a, **k: None))
     path = Path(__file__).resolve().parent / "index.py"
     spec = importlib.util.spec_from_file_location("update_configuration_index", path)
     assert spec is not None and spec.loader is not None, f"cannot load {path}"

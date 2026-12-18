@@ -28,7 +28,6 @@ import random
 import re
 import string
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -122,16 +121,20 @@ def _lowercase_module():
 def _run_lowercase_function(template, properties: dict[str, Any]) -> str:
     """Run ``GetAdjustedStackNameFunction``'s handler as CloudFormation would, and
     return the ``OutputString`` it sends."""
+    from idp_common.cfn import custom_resource as cr
+    from idp_common.cfn import testing
+
     module = _lowercase_module()
-    sent: list[dict[str, Any]] = []
-    module.cfnresponse = SimpleNamespace(
-        SUCCESS="SUCCESS",
-        stable_physical_id=lambda event: "id",
-        send=lambda _event, _context, _status, data, *a, **k: sent.append(data),
-    )
-    module.handler({"ResourceProperties": properties}, None)
-    ((data,),) = [(d,) for d in sent]
-    return data["OutputString"]
+    sent: list[Any] = []
+    original = cr.send
+    cr.send = lambda _event, response, _context=None: sent.append(response)
+    try:
+        module.handler(testing.event("Create", properties), None)
+    finally:
+        cr.send = original
+    ((response,),) = [(r,) for r in sent]
+    assert response.status == cr.SUCCESS, response.reason
+    return response.data["OutputString"]
 
 
 def _own_bucket_name(template, stack_name: str) -> str:

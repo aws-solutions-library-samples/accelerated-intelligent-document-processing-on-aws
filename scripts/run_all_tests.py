@@ -231,6 +231,11 @@ RUN_ROOTS = [
     "src/lambda/configuration_copy",
     "src/lambda/data_mart_migration_dispatcher",
     "src/lambda/get_domain",
+    "src/lambda/backfill_gsi_attributes",
+    "src/lambda/dashboard_merger",
+    "src/lambda/initialize_counter",
+    "src/lambda/read_previous_idp_pattern",
+    "src/lambda/update_settings",
     "src/lambda/resolve_oidc_client_secret",
     "src/lambda/test_set_bucket_auto_delete",
     "src/lambda/test_set_bucket_notification",
@@ -275,6 +280,9 @@ RUN_ROOTS = [
     # path instead of image scanning (#1336, same terminal state as #1310).
     # `crhelper` is a Lambda-layer dependency and is stubbed by the suite.
     "src/lambda/start_codebuild",
+    # Custom-resource handlers under the contract (idp_common.cfn).
+    "nested/bedrockkb/src/opensearch_index_custom_resource/tests",
+    "feature-platform/idp-data-generator/agentcore_runtime_lambda",
     "src/lambda/test_file_copier",
     "src/lambda/textract_insights_ocr_project/tests",
     # The US<->EU model swap table. Its reverse direction decides which model a

@@ -65,33 +65,36 @@ there. Nothing here writes, copies or deletes a key under it, every key passes
 :func:`writable` before any write or delete, and the role denies both under that
 prefix as well.
 
-Delete never removes an object an earlier deployment wrote. The stack status at the time of the Delete
-(``DescribeStacks`` on the owning stack, the contract of every new handler in this
-release) says why it arrived:
+Delete never removes an object an earlier deployment wrote. The handler follows the
+custom-resource contract (``idp_common.cfn.custom_resource``), which reads the stack
+status (``DescribeStacks`` on the owning stack) and decides what a Delete does:
 
-* ``DELETE_IN_PROGRESS`` (stack delete) and ``ROLLBACK_IN_PROGRESS`` (a failed first
-  create): ``WebUIBucket`` is retained by its own ``DeletionPolicy``, with its
-  contents, so there is nothing to do.
-* any ``UPDATE_ROLLBACK*`` status (in practice
-  ``UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS``): this resource was created by
-  the update that failed (an upgrade from a release that built the UI with CodeBuild,
-  or a later rename). The resource that owned the UI before is not re-run, because
-  its properties did not change, so the bucket would keep this release's UI against
-  the rolled-back stack. If the record says this resource's Create was the last
-  deployment, the objects that Create overwrote are put back from the versions it
-  recorded (and the ones it added in their place are removed); nothing else is
-  touched. Otherwise nothing is done.
-* ``UPDATE_COMPLETE_CLEANUP_IN_PROGRESS`` (a later release renamed or removed this
-  resource): the successor owns the UI, so nothing is done.
+* ``destroy`` is ``None``: on a stack delete (``DELETE_IN_PROGRESS``), a failed first
+  create (``ROLLBACK_IN_PROGRESS``) or a Terraform destroy, ``WebUIBucket`` is
+  retained by its own ``DeletionPolicy``, with its contents, so there is nothing to
+  do; and ``update_cleanup`` keeps the contract's default, which with no ``destroy``
+  also does nothing, because when a later release renames or removes this resource
+  (``UPDATE_COMPLETE_CLEANUP_IN_PROGRESS``) the successor owns the UI.
+* ``remove_created`` is :func:`undo_create`, for any ``UPDATE_ROLLBACK*`` status (in
+  practice ``UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS``): this resource was
+  created by the update that failed (an upgrade from a release that built the UI with
+  CodeBuild, or a later rename). The resource that owned the UI before is not re-run,
+  because its properties did not change, so the bucket would keep this release's UI
+  against the rolled-back stack. If the record says this resource's Create was the
+  last deployment, the objects that Create overwrote are put back from the versions
+  it recorded (and the ones it added in their place are removed); nothing else is
+  touched. Otherwise nothing is done. A Create always writes (it overwrites, with a
+  restore record), so it never reports an adoption.
+* a status that cannot be read is answered without acting.
 
 No call here reads the stack's resource list, and nothing calls
 ``DescribeStackResources``, which truncates at 100 resources. Under Terraform the
-bridge sends a ``StackId`` naming no CloudFormation stack, ``DescribeStacks`` answers
-that it does not exist, and the status is treated as unknown: Create and Update
-deploy, Delete does nothing.
+bridge sends a ``StackId`` naming no CloudFormation stack: Create and Update deploy,
+and the stack status is unknown.
 
 During any ``UPDATE_ROLLBACK*`` status a failure is logged and answered with
-success, because a failed rollback leaves the stack in ``UPDATE_ROLLBACK_FAILED``.
+success (the contract does this), because a failed rollback leaves the stack in
+``UPDATE_ROLLBACK_FAILED``.
 """
 
 from __future__ import annotations
@@ -104,9 +107,7 @@ import logging
 import os
 import re
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -114,11 +115,11 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from idp_common.cfn import custom_resource
+
 LOG = logging.getLogger()
 LOG.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
-SUCCESS = "SUCCESS"
-FAILED = "FAILED"
 
 #: The extension bundles' prefix, owned by the feature stacks.
 FEATURES_PREFIX = "features/"
@@ -157,7 +158,6 @@ INVALIDATION_WAIT_SECONDS = 240
 INVALIDATION_POLL_SECONDS = 5
 #: Above this many no-cache paths the invalidation is ``/*``, which counts as one path.
 MAX_INVALIDATION_PATHS = 50
-MAX_REASON = 3000
 
 #: Every key of the runtime config and how it is validated: the same table as
 #: ``FIELDS`` in ``src/ui/src/runtime-config.ts`` (``scripts/tests/test_webui_deployer_template.py``
@@ -196,82 +196,6 @@ def client(service: str) -> Any:
             ),
         )
     return _CLIENTS[service]
-
-
-# --- the stack ------------------------------------------------------------------------
-
-
-class Stack:
-    """The stack that owns the resource, and its status, read once per invocation."""
-
-    def __init__(self, event: Dict[str, Any]):
-        self.stack_id = str(event.get("StackId", ""))
-        self._read = False
-        self._status: Optional[str] = None
-
-    def status(self) -> Optional[str]:
-        """The stack status, or ``None`` when it is unknown.
-
-        Unknown means no CloudFormation stack has this id (the Terraform bridge) or
-        the status could not be read; either is logged.
-        """
-        if self._read:
-            return self._status
-        self._read = True
-        try:
-            stacks = (
-                client("cloudformation")
-                .describe_stacks(StackName=self.stack_id)
-                .get("Stacks")
-                or []
-            )
-            self._status = stacks[0].get("StackStatus") if stacks else None
-        except ClientError as error:
-            message = str(error.response.get("Error", {}).get("Message", error))
-            if "does not exist" in message:
-                LOG.info("no CloudFormation stack has id %s", self.stack_id)
-            else:
-                LOG.warning("cannot read the stack status: %s", message)
-            self._status = None
-        except BotoCoreError as error:
-            LOG.warning("cannot reach the CloudFormation API: %s", error)
-            self._status = None
-        return self._status
-
-
-def in_rollback(status: Optional[str]) -> bool:
-    return bool(status and status.startswith("UPDATE_ROLLBACK"))
-
-
-def classify_delete(status: Optional[str]) -> str:
-    """Why a Delete arrived, read from the stack status, in words for the log."""
-    if status is None:
-        return (
-            "no CloudFormation stack status (Terraform, or the status was unreadable)"
-        )
-    if status == "DELETE_IN_PROGRESS":
-        return "the stack is being deleted; WebUIBucket and its contents are retained"
-    if status == "ROLLBACK_IN_PROGRESS":
-        return "a failed stack create is rolling back; WebUIBucket is retained"
-    if in_rollback(status):
-        return "an update that created this resource is rolling back"
-    if status == "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS":
-        return "an update renamed or removed this resource; its successor owns the UI"
-    return f"unexpected stack status {status}"
-
-
-def physical_id(event: Dict[str, Any]) -> str:
-    """The id CloudFormation sent, else one fixed per stack and resource.
-
-    A new id on an Update reads as a replacement, and CloudFormation then sends a
-    Delete for the old one.
-    """
-    if event.get("PhysicalResourceId"):
-        return str(event["PhysicalResourceId"])
-    parts = str(event.get("StackId", "")).split("/")
-    stack = parts[1] if len(parts) > 2 else ""
-    logical = str(event.get("LogicalResourceId", "WebUIDeployment"))
-    return f"{stack}-{logical}" if stack else logical
 
 
 # --- runtime config -------------------------------------------------------------------
@@ -694,8 +618,9 @@ def invalidation_paths(bundle: Bundle) -> List[str]:
 # --- deploy and undo --------------------------------------------------------------------
 
 
-def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
-    props = event.get("ResourceProperties") or {}
+def deploy(request: custom_resource.Request) -> Dict[str, Any]:
+    event = request.event
+    props = request.properties
     bucket = str(props.get("WebUIBucket") or "")
     if not bucket:
         raise DeployError("WebUIBucket is required")
@@ -706,8 +631,8 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
         str(props.get("BundleBucket") or ""), str(props.get("BundleKey") or "")
     )
     record = read_record(bucket)
-    request_type = str(event.get("RequestType"))
-    pid = physical_id(event)
+    request_type = custom_resource.Request(event).request_type
+    pid = custom_resource.default_physical_id(event)
 
     # What a Create overwrites, so a rollback can put it back (see the module doc).
     overwritten: Dict[str, Optional[str]] = {}
@@ -728,7 +653,7 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
                     "physicalResourceId": pid,
                     "requestType": request_type,
                     "requestId": event.get("RequestId"),
-                    "stackStatus": stack.status(),
+                    "stackStatus": request.status,
                     "overwritten": overwritten,
                     "provisional": True,
                 },
@@ -778,7 +703,7 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
             "physicalResourceId": pid,
             "requestType": request_type,
             "requestId": event.get("RequestId"),
-            "stackStatus": stack.status(),
+            "stackStatus": request.status,
             "overwritten": overwritten,
         },
     }
@@ -826,16 +751,16 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
     return data
 
 
-def undo_create(event: Dict[str, Any]) -> str:
+def undo_create(request: custom_resource.Request) -> str:
     """Put back what this resource's Create overwrote, if it was the last deployment."""
-    props = event.get("ResourceProperties") or {}
+    props = request.properties
     bucket = str(props.get("WebUIBucket") or "")
     if not bucket:
         return "no WebUIBucket property; nothing to put back"
     record = read_record(bucket)
     deployment = (record or {}).get("deployment") or {}
     if (
-        deployment.get("physicalResourceId") != event.get("PhysicalResourceId")
+        deployment.get("physicalResourceId") != request.physical_id
         or deployment.get("requestType") != "Create"
     ):
         return "the last deployment was not this resource's Create; nothing to put back"
@@ -864,90 +789,28 @@ def undo_create(event: Dict[str, Any]) -> str:
     return f"put back {restored} objects and removed {removed} this Create added"
 
 
-def handle(event: Dict[str, Any]) -> Tuple[str, str, Dict[str, Any]]:
-    """``(status, reason, data)`` for one request."""
-    stack = Stack(event)
-    request_type = event.get("RequestType")
-    if request_type == "Delete":
-        status = stack.status()
-        why = classify_delete(status)
-        if in_rollback(status):
-            try:
-                why = f"{why}: {undo_create(event)}"
-            except (ClientError, BotoCoreError, DeployError) as error:
-                LOG.exception("could not put back the previous UI")
-                why = f"{why}: could not put back the previous UI ({error})"
-        LOG.info("Delete: %s", why)
-        return SUCCESS, why, {}
-    if request_type not in ("Create", "Update"):
-        raise DeployError(f"unknown RequestType {request_type!r}")
-    try:
-        data = deploy(event, stack)
-        return SUCCESS, f"deployed web UI bundle {data['BundleId']}", data
-    except Exception as error:
-        if in_rollback(stack.status()):
-            LOG.exception("deployment failed during a rollback; answering success")
-            return SUCCESS, f"rollback: deployment failed and was skipped ({error})", {}
-        raise
+def create(request: custom_resource.Request) -> custom_resource.Created:
+    data = deploy(request)
+    return custom_resource.Created(
+        data=data, reason=f"deployed web UI bundle {data['BundleId']}"
+    )
+
+
+def update(request: custom_resource.Request) -> custom_resource.Updated:
+    data = deploy(request)
+    return custom_resource.Updated(
+        data=data, reason=f"deployed web UI bundle {data['BundleId']}"
+    )
 
 
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     logged = {k: v for k, v in event.items() if k != "ResponseURL"}
     LOG.info("event: %s", json.dumps(logged, default=str))
-    try:
-        status, reason, data = handle(event)
-    except Exception as error:  # noqa: BLE001 - every failure must answer CloudFormation
-        LOG.exception("failed")
-        status, reason, data = FAILED, f"{type(error).__name__}: {error}", {}
-    send(event, status, reason, data, context)
-    return {"Status": status, "Reason": reason, "Data": data}
-
-
-def send(
-    event: Dict[str, Any],
-    status: str,
-    reason: str,
-    data: Dict[str, Any],
-    context: Any = None,
-) -> None:
-    """PUT the response to the pre-signed ``ResponseURL``, retrying a few times."""
-    url = str(event.get("ResponseURL") or "")
-    if not url:
-        LOG.info("no ResponseURL; result %s %s", status, reason)
-        return
-    if not url.startswith("https://"):
-        LOG.error("refusing a ResponseURL that is not https")
-        return
-    if context is not None and getattr(context, "log_stream_name", None):
-        reason = f"{reason} (log stream {context.log_stream_name})"
-    if len(reason) > MAX_REASON:
-        reason = reason[: MAX_REASON - 3] + "..."
-    body = json.dumps(
-        {
-            "Status": status,
-            "Reason": reason,
-            "PhysicalResourceId": physical_id(event),
-            "StackId": event.get("StackId"),
-            "RequestId": event.get("RequestId"),
-            "LogicalResourceId": event.get("LogicalResourceId"),
-            "NoEcho": False,
-            "Data": data,
-        }
-    ).encode()
-    request = urllib.request.Request(  # nosec B310 - https only, checked above
-        url,
-        data=body,
-        method="PUT",
-        headers={"Content-Type": "", "Content-Length": str(len(body))},
+    return custom_resource.run(
+        event,
+        context,
+        create=create,
+        update=update,
+        destroy=None,
+        remove_created=undo_create,
     )
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310
-                LOG.info("response sent: %s %s", status, response.status)
-                return
-        except (urllib.error.URLError, OSError) as error:
-            LOG.warning(
-                "sending the response failed (attempt %s): %s", attempt + 1, error
-            )
-            time.sleep(2**attempt)
-    LOG.error("could not send the response to CloudFormation")

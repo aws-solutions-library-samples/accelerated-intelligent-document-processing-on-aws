@@ -13,8 +13,10 @@ Design
   an already-migrated stack), return SUCCESS with nothing to do.
   Otherwise migrate in-Lambda with a ThreadPoolExecutor for parallel
   ``CopyObject`` calls. Fresh installs no-op immediately (empty bucket).
-- **On Delete:** no-op — the S3 files are managed by their bucket's own
-  retention policy.
+- **On Delete:** no-op in every stack status — the S3 files are managed by
+  their bucket's own retention policy. The custom-resource contract
+  (``idp_common.cfn.custom_resource``) answers every request; with no destroy
+  or remove_created callback, a Delete reads no stack status at all.
 
 Why inline (vs. Step Functions):
 - Common case is small (dev stacks: 0 files; test stacks: 10K-100K).
@@ -48,6 +50,7 @@ from typing import Iterator, Optional
 
 import boto3
 
+from idp_common.cfn import custom_resource
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # pyarrow comes from idp_common's `reporting` extra, which this function's
@@ -101,13 +104,22 @@ def handler(event, context):
         f"Custom Resource event: {json.dumps(sanitize_event_for_logging(event))}"
     )
 
-    request_type = event.get("RequestType", "")
-    if request_type == "Delete":
-        return _send(event, context, "SUCCESS", reason="Delete — no action needed")
+    return custom_resource.run(event, context, create=migrate, remove_created=None)
 
+
+def migrate(request):
+    """Create and Update: migrate the old layout, answering FAILED with the reason."""
+    outcome = _migrate_request(request.event, request.context)
+    if outcome["status"] != "SUCCESS":
+        raise custom_resource.CustomResourceError(outcome["reason"])
+    return custom_resource.Created(data=outcome["data"], reason=outcome["reason"])
+
+
+def _migrate_request(event, context):
+    """The outcome (``status``, ``reason``, ``data``) of one Create or Update."""
     bucket = event.get("ResourceProperties", {}).get("ReportingBucket")
     if not bucket:
-        return _send(
+        return _result(
             event,
             context,
             "FAILED",
@@ -118,7 +130,7 @@ def handler(event, context):
         # Fail loudly — this is a packaging problem (the image lacks the
         # reporting extra), not a data problem. Continuing would park every file at
         # hour=00 and lose hour precision on all historical data.
-        return _send(
+        return _result(
             event,
             context,
             "FAILED",
@@ -135,7 +147,7 @@ def handler(event, context):
         return _migrate(event, context, bucket)
     except Exception as e:
         logger.exception("Migration failed")
-        return _send(event, context, "FAILED", reason=f"Migration failed: {e}")
+        return _result(event, context, "FAILED", reason=f"Migration failed: {e}")
 
 
 def _migrate(event, context, bucket: str):
@@ -145,7 +157,7 @@ def _migrate(event, context, bucket: str):
     logger.info(f"Found {total} old-layout metering parquet files under s3://{bucket}/")
 
     if total == 0:
-        return _send(
+        return _result(
             event,
             context,
             "SUCCESS",
@@ -154,7 +166,7 @@ def _migrate(event, context, bucket: str):
         )
 
     if total > MAX_INLINE_FILES:
-        return _send(
+        return _result(
             event,
             context,
             "FAILED",
@@ -215,7 +227,7 @@ def _migrate(event, context, bucket: str):
                         # Best-effort drain; count is reported below.
                         pass
                 still_in_flight = sum(1 for f in futures if not f.done())
-                return _send(
+                return _result(
                     event,
                     context,
                     "FAILED",
@@ -262,7 +274,7 @@ def _migrate(event, context, bucket: str):
             executor.shutdown(wait=True)
 
     if errors:
-        return _send(
+        return _result(
             event,
             context,
             "FAILED",
@@ -276,7 +288,7 @@ def _migrate(event, context, bucket: str):
     # mis-placed file is unrescuable (the lister's /hour= exclusion won't
     # yield it on a re-run). Round-6+round-7 review fixes.
     if hour_fallbacks:
-        return _send(
+        return _result(
             event,
             context,
             "FAILED",
@@ -292,7 +304,7 @@ def _migrate(event, context, bucket: str):
     reason = f"Migrated {moved} metering parquet files into hour-partitioned layout"
     if skipped_stray:
         reason += f" ({skipped_stray} stray non-metering parquet key(s) skipped)"
-    return _send(
+    return _result(
         event,
         context,
         "SUCCESS",
@@ -645,67 +657,6 @@ def _new_key(old_key: str, hour: str) -> Optional[str]:
     return f"metering/date={date_part}/hour={hour}/{filename}"
 
 
-def _send(event, context, status: str, data=None, reason: str = ""):
-    """Send response to CloudFormation custom resource."""
-    import urllib3
-
-    response_url = event.get("ResponseURL", "")
-    if not response_url:
-        logger.warning("No ResponseURL in event — skipping CFN response")
-        return {"status": status, "reason": reason}
-
-    response_body = {
-        "Status": status,
-        "Reason": reason or f"See CloudWatch Log Stream: {context.log_stream_name}",
-        "PhysicalResourceId": event.get("LogicalResourceId", context.log_stream_name),
-        "StackId": event.get("StackId", ""),
-        "RequestId": event.get("RequestId", ""),
-        "LogicalResourceId": event.get("LogicalResourceId", ""),
-        "Data": data or {},
-    }
-
-    # Timeout on the PUT so a hung CFN presigned-S3 endpoint doesn't
-    # stall the Lambda until its 15-min ceiling. Round-6 review fix.
-    # 15s connect + 30s read is generous vs. S3's typical low-second
-    # response, and bounded well under Lambda's own timeout.
-    # Round-11 review fix: retry the PUT twice on transient failure
-    # before giving up. A silent single-shot failure left CFN waiting
-    # for the ServiceTimeout ceiling; retries recover from a flaky
-    # connection while still bounded to a few seconds.
-    http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=15.0, read=30.0))
-    last_error: Optional[BaseException] = None
-    for attempt in range(3):
-        try:
-            resp = http.request(
-                "PUT",
-                response_url,
-                body=json.dumps(response_body).encode("utf-8"),
-                headers={"Content-Type": ""},
-            )
-            # Round-13 review fix: urllib3 doesn't raise on HTTP error
-            # codes — a 4xx/5xx from the CFN presigned S3 endpoint used
-            # to look like success. Treat only 2xx as success; anything
-            # else is a real failure that should trigger the retry loop
-            # or surface via the final error log.
-            if 200 <= resp.status < 300:
-                logger.info(f"CFN response sent: {status} — {reason}")
-                return {"status": status, "reason": reason}
-            raise RuntimeError(
-                f"CFN response PUT returned HTTP {resp.status}: {resp.data[:512]!r}"
-            )
-        except Exception as e:
-            last_error = e
-            logger.warning(f"CFN response PUT failed (attempt {attempt + 1}/3): {e}")
-            if attempt < 2:
-                time.sleep(2 * (attempt + 1))  # 2s, 4s
-    # All three attempts failed. Log with maximum detail so the operator
-    # has enough to diagnose from CloudWatch when CFN eventually hits
-    # ServiceTimeout. We don't re-raise — the Lambda invocation is done
-    # regardless, and raising here would just show up as a Lambda error
-    # to CFN, which STILL waits for the ServiceTimeout ceiling.
-    logger.error(
-        f"CFN response PUT failed on all retries — CFN will wait for "
-        f"the ServiceTimeout ceiling before rolling back. Last error: "
-        f"{last_error!r}. Status was: {status}, reason: {reason}"
-    )
-    return {"status": status, "reason": reason}
+def _result(event, context, status: str, data=None, reason: str = ""):
+    """The outcome of a request, which ``migrate`` turns into the response."""
+    return {"status": status, "reason": reason, "data": data or {}}
