@@ -355,6 +355,32 @@ def _summarization(config: IDPConfig) -> None:
     )
 
 
+@driver("chat.model")
+def _chat(config: IDPConfig) -> None:
+    """The two calls the chat processor makes for a turn on a hooked profile.
+
+    The processor (``src/lambda/chat_with_document_processor``) reads the profile
+    as a dict, asks ``chat_lambda_hook_arn`` which function it names, and sends the
+    turn with ``invoke_chat_lambda_hook``; its own suite drives that branching,
+    with Bedrock as a mock that fails on use.
+    """
+    from idp_common.chat_models import chat_lambda_hook_arn, invoke_chat_lambda_hook
+
+    profile = config.model_dump(mode="python")
+    arn = chat_lambda_hook_arn(profile)
+    assert arn, "the hooked profile does not send chat to a hook"
+    chat = profile["chat"]
+    invoke_chat_lambda_hook(
+        lambda_arn=arn,
+        system_prompt=chat["system_prompt"],
+        user_text="document text\n\nThe user's question is: what is this?",
+        temperature=chat["temperature"],
+        top_p=chat["top_p"],
+        top_k=chat["top_k"],
+        max_tokens=chat["max_tokens"],
+    )
+
+
 @driver("evaluation.llm_method.model")
 def _evaluation(config: IDPConfig) -> None:
     from idp_common.evaluation.stickler_backend.comparators import (

@@ -31,8 +31,8 @@ The LambdaHook option is available for the settings in the table below. OCR,
 classification, extraction and assessment run only in **pipeline mode** —
 Blueprint mode performs OCR, classification and extraction inside a managed
 blueprint service, so those steps and their confidence pass are never reached and
-a hook configured on them never fires. Summarization, evaluation, rule
-validation and discovery run in both processing modes.
+a hook configured on them never fires. Summarization, Chat with Document,
+evaluation, rule validation and discovery run in both processing modes.
 
 Each row names the setting that selects the model and the
 `model_lambda_hook_arn` field its call reads. Set the model to `LambdaHook` and
@@ -49,6 +49,7 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Assessment** | `extraction.confidence.model` | `extraction.confidence.model_lambda_hook_arn` | Confidence scoring |
 | **Assessment** (escalation) | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` | Re-scoring the rows the confidence model left unscored |
 | **Summarization** | `summarization.model` | `summarization.model_lambda_hook_arn` | Document summarization |
+| **Chat with Document** | `chat.model` | `chat.model_lambda_hook_arn` | Answering a question in the document page's chat panel. The reply arrives in one piece rather than streamed, and the model chosen in the panel is ignored |
 | **Evaluation** (LLM method) | `evaluation.llm_method.model` | `evaluation.llm_method.model_lambda_hook_arn` | The LLM judge that compares an extracted value with the baseline |
 | **Rule validation** (fact extraction) | `rule_validation.fact_extraction.model` | `rule_validation.fact_extraction.model_lambda_hook_arn` | Fact extraction per rule, and the Z3 value extraction that reuses it in the pipeline |
 | **Rule validation** (summarization) | `rule_validation.rule_validation_orchestrator.model` | `rule_validation.rule_validation_orchestrator.model_lambda_hook_arn` | The per-rule verdict summary |
@@ -111,7 +112,6 @@ number will move to the tables above when that issue is done.
 
 | Setting or feature | Why it does not reach the hook | Issue |
 |--------------------|--------------------------------|-------|
-| `chat.model` | Chat with Document streams from Bedrock and does not read `chat.model_lambda_hook_arn` yet, and a request may name any offered model | [#2608](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2608) |
 | `classification.split_then_classify.section_classification.embeddings.model` | An embedding call; the hook protocol has no embedding operation | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
 | `discovery.multi_document.embedding_model_id` | An embedding call | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
 | SEMANTIC evaluation | An embedding call whose model comes from the schema's comparator settings | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
@@ -275,8 +275,9 @@ Your Lambda function receives a **Converse API-compatible** payload:
    `Assessment` or `Summarization` for the pipeline steps;
    `Evaluation`, `RuleValidation`, `Z3ValueExtraction`, `Z3RuleTranslation`,
    `ClassesDiscovery`, `ClassesDiscoveryWithGroundTruth`, `AutoDetectSections`,
-   `RulesDiscovery`, `discovery/reflection`, `CatalogMatch` and `SchemaAuthor` for
-   the others. ⚠️ Classification contributes **three**
+   `RulesDiscovery`, `discovery/reflection`, `CatalogMatch`, `SchemaAuthor` and
+   `ChatWithDocument` for the others. A Chat with Document turn is not added to the
+   document's metering, as with a Bedrock chat model. ⚠️ Classification contributes **three**
    possible values, because the context names the stage rather than the step. A
    `combined` configuration calls your hook with `Classification`; a
    `split_then_classify` configuration calls it with `Splitting` for the splitting call

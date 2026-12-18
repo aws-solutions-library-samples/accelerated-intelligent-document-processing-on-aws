@@ -811,7 +811,8 @@ in the staging bucket: the `lambda_hook_staging_bucket` constructor argument, el
 `WORKING_BUCKET`.
 
 - **Images** become `image.source.s3Location`. With no staging bucket, or a failed
-  upload, the image is sent inline with a warning.
+  upload, the image is sent inline with a warning. Content with no image is sent
+  as it is, with no warning, whether or not a staging bucket is set.
 - **Documents** become `document.source.s3Location`, keeping `format` and `name`.
   With no staging bucket, or a failed upload, the call raises `ValueError` instead:
   serialised inline, a document's bytes reach the hook as the text of a Python
@@ -824,6 +825,11 @@ cannot yet, is listed in `idp_common.config.lambda_hook_coverage`; a new
 `tests/unit/test_lambda_hook_zero_direct_calls.py` drives one call per hookable
 setting through this route with every model-runtime client replaced by one that
 fails on use.
+
+Chat with Document reaches this route through
+`idp_common.chat_models.invoke_chat_lambda_hook` (context `ChatWithDocument`) when
+the profile's `chat.model` is `LambdaHook`; `chat_lambda_hook_arn()` says which
+function a profile names, and `chat_enabled()` reads `chat.enabled`.
 
 ## Guardrail Support
 

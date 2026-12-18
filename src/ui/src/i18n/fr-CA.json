@@ -4079,6 +4079,14 @@
     "message": "Modèle",
     "sourceHash": "5e2c614c23f02239"
   },
+  "documents.chat.model.lambdaHook": {
+    "message": "Fonction Lambda personnalisée (LambdaHook)",
+    "sourceHash": "5f9290445aef22c1"
+  },
+  "documents.chat.model.lambdaHookDescription": {
+    "message": "Défini par le profil de configuration « {profile} ». Chaque réponse s’affiche lorsque la fonction la renvoie, et non mot par mot.",
+    "sourceHash": "941586df90d6727b"
+  },
   "documents.chat.model.pending": {
     "message": "(en attente)",
     "sourceHash": "6187bb0d6959f72e"
