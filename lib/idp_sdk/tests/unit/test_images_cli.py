@@ -105,7 +105,8 @@ def test_a_tree_an_enclosing_repository_ignores_reads_its_feature_templates(tmp_
     feature = tree / "feature-platform" / "thing"
     (feature / "src").mkdir(parents=True)
     (feature / "template.yaml").write_text(
-        "Resources:\n  Fn:\n    Type: AWS::Serverless::Function\n    Metadata:\n"
+        "Resources:\n  ImageRepository:\n    Type: AWS::ECR::Repository\n"
+        "  Fn:\n    Type: AWS::Serverless::Function\n    Metadata:\n"
         "      IdpImage: {source: feature-platform/thing/src, recipe: python}\n"
         "    Properties:\n      PackageType: Image\n"
         '      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:fn>"\n'
