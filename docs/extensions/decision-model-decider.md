@@ -32,9 +32,10 @@ activates it.
 The extension is listed in the **Extensions** catalog (**Browse catalog**). Choose
 **Install** and create the stack the console opens. Nothing is built during the
 install: the image the publish built is copied into the extension's own ECR
-repository, pinned by its digest. The project's public release builds and includes
-this image (see [How the image is built](#how-the-image-is-built)), as does a publish
-from your own checkout.
+repository, pinned by its digest. The project's release publish builds this image
+(see [How the image is built](#how-the-image-is-built)), but the publish does not yet
+upload the image layout to the release buckets, so until it does, install the
+extension from a stack published from your own checkout.
 
 From a checkout, the same install is:
 

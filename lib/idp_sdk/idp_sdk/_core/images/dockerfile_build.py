@@ -384,6 +384,16 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
     )
 
 
+def _layer_path(name: str) -> str:
+    """A layer entry's path relative to the image root: only a literal ``./`` prefix
+    and leading slashes are removed, so a root-level ``.wh.<name>`` whiteout or the
+    root ``.wh..wh..opq`` keeps its leading dot. ``.`` itself (the root) is empty."""
+    while name.startswith("./"):
+        name = name[2:]
+    name = name.lstrip("/").rstrip("/")
+    return "" if name == "." else name
+
+
 def image_paths(layers: list[Path]) -> set[str]:
     """The non-directory paths of an image whose layer blobs are ``layers``, base
     first: each layer's entries added, and its OCI whiteouts (``.wh.<name>`` and
@@ -396,7 +406,9 @@ def image_paths(layers: list[Path]) -> set[str]:
         with opener(blob, "rb") as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
             added: set[str] = set()
             for member in tar:
-                name = member.name.lstrip("./").rstrip("/")
+                name = _layer_path(member.name)
+                if not name:
+                    continue
                 parent, _, base = name.rpartition("/")
                 if base == ".wh..wh..opq":
                     prefix = f"{parent}/" if parent else ""

@@ -922,6 +922,33 @@ def test_image_paths_honours_whiteouts(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("whiteout", "expected"),
+    [
+        # A root-level whiteout removes the whole /licenses tree.
+        ([".wh.licenses"], {"etc/x"}),
+        (["./.wh.licenses"], {"etc/x"}),
+        (["licenses/.wh.llama.cpp"], {"etc/x"}),
+        # The root opaque marker hides every lower layer; the same layer's entries stay.
+        ([".wh..wh..opq", "etc/y"], {"etc/y"}),
+        (["./.wh..wh..opq", "./etc/y"], {"etc/y"}),
+    ],
+)
+def test_root_level_whiteouts_keep_their_leading_dot(tmp_path, whiteout, expected):
+    from idp_sdk._core.images import dockerfile_build
+
+    base = _layer(tmp_path / "1", ["licenses/llama.cpp/LICENSE", "etc/x"])
+    top = _layer(tmp_path / "2", whiteout)
+    assert dockerfile_build.image_paths([base, top]) == expected
+
+
+def test_a_root_entry_and_dot_prefixed_files_are_read_as_paths(tmp_path):
+    from idp_sdk._core.images import dockerfile_build
+
+    layer = _layer(tmp_path / "1", ["./", "./.hidden", "/abs/f", ".profile"])
+    assert dockerfile_build.image_paths([layer]) == {".hidden", "abs/f", ".profile"}
+
+
+@pytest.mark.parametrize(
     "value",
     [["licenses/LICENSE"], ["/a", "/a"], ["/a/../b"], ["/dir/"], "/a", [1]],
 )

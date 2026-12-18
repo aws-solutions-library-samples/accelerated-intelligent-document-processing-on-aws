@@ -10,7 +10,9 @@ set -x
 # them and the later ones reuse the local image cache. IDP_SKIP_DOCKERFILE_IMAGES=1
 # leaves them out on purpose; a value that is neither an opt-out nor empty is
 # refused, so a typo cannot change what the release contains.
-case "${IDP_SKIP_DOCKERFILE_IMAGES:-}" in
+# Compared lower-cased, as the publisher compares it.
+images_choice=$(printf '%s' "${IDP_SKIP_DOCKERFILE_IMAGES:-}" | tr '[:upper:]' '[:lower:]')
+case "$images_choice" in
 1 | true | yes | y | on)
 	export IDP_SKIP_DOCKERFILE_IMAGES=1
 	echo "dockerfile-recipe images: LEFT OUT (IDP_SKIP_DOCKERFILE_IMAGES is set)" >&2

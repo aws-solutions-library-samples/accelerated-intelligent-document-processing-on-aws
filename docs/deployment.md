@@ -159,7 +159,7 @@ For each such image that is not already in the local build cache, the publish ch
 - `always`: build every such image in CodeBuild, even on an arm64 host.
 - `never`: never use CodeBuild. Where the table says CodeBuild, the publish stops with an error that names the image, the reason and the alternatives. It does not skip the image silently.
 
-To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. The rest of the publish is unaffected, a warning names the images left out, and the extensions that use them cannot be deployed from that publish. The project's own release publish (`scripts/aws-release.sh`) builds both images and includes them in the release unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`; the CI publish always sets it.
+To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. The rest of the publish is unaffected, a warning names the images left out, and the extensions that use them cannot be deployed from that publish. The project's own release publish (`scripts/aws-release.sh`) builds both images unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1` (the release buckets receive them once the publish uploads the image layout, which it does not yet); the CI publish always sets it.
 
 **What the CodeBuild build is.** It runs in the account and Region you publish to, and only while the publish is building that image. Nothing is built in, or added to, the stack you deploy. The publish:
 
