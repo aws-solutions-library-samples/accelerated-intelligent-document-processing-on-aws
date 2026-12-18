@@ -1629,11 +1629,12 @@ the API Gateway REST API + dispatcher that the web UI calls (logical id
 `APIRESOLVERSTACK`). (This stack was historically named `nested/appsync` /
 `APPSYNCSTACK` when the UI used AWS AppSync, which has since been removed.)
 
-### Lambda Layer Dependencies
+### `idp_common` in function images
 
-Lambda functions reference the `idp_common_pkg` library:
+Lambda functions name the `idp_common_pkg` library in their `requirements.txt`, and the
+image build installs it into each function's image:
 - In `requirements.txt`: `../../lib/idp_common_pkg[extraction]`
-- Use modular installation to minimize package size
+- Use modular installation to minimize image size
 - The library path is relative from Lambda source directories
 
 ### UI Checksum Optimization

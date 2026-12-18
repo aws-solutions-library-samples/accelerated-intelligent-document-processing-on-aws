@@ -1770,7 +1770,7 @@ STDERR:
     def build_components_with_smart_detection(
         self, components_needing_rebuild, component_type, max_workers=None
     ):
-        """Build patterns or options with smart detection using Lambda Layers."""
+        """Build patterns or options with smart detection."""
         # Filter components by type
         components_to_build = []
         for item in components_needing_rebuild:
@@ -3263,7 +3263,6 @@ STDERR:
                     raise Exception("Python syntax validation failed")
 
                 # Build main template with progress indicator
-                # Lambda functions now use Lambda Layers instead of bundled dependencies
                 cmd = [
                     "sam",
                     "build",
@@ -3911,10 +3910,10 @@ STDERR:
         """Clear build cache for a specific component.
 
         For main component, only clears the 'build' subdirectory to preserve
-        the 'layers' subdirectory which contains Lambda layer zips.
+        the image layout and caches under .aws-sam/images.
         """
         if component == "main":
-            # For main, only clear the build subdirectory, NOT the layers directory
+            # For main, only clear the build subdirectory, NOT .aws-sam/images
             sam_build_dir = ".aws-sam/build"
             if os.path.exists(sam_build_dir):
                 self.log_verbose(

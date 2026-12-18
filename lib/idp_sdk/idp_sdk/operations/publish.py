@@ -288,9 +288,10 @@ class PublishOperation:
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
-        This runs the full publish pipeline: build Lambda functions, Lambda layers,
-        SAM templates, package UI, upload everything to S3. Optionally generates
-        a headless template variant.
+        This runs the full publish pipeline: build every Lambda image and upload
+        the image layout, build the SAM templates with the image digests stamped in,
+        package the UI, upload everything to S3. Optionally generates a headless
+        template variant.
 
         Args:
             source_dir: Path to the IDP project root directory.
