@@ -595,7 +595,51 @@ def test_without_a_configuration_table_nothing_is_refused(monkeypatch):
     monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
     hook_only.reset_cache()
     assert hook_only.active_profile_requires_lambda_hook() is False
+    # No provider is built, so nothing is read or logged per agent.
+    assert hook_only._providers == {}
     hook_only.reset_cache()
+
+
+# ---------------------------------------------------------------------------
+# Review round 1
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backend", ["BDA", " bda ", "Bda"])
+def test_a_capitalised_bda_backend_is_refused(backend):
+    """The OCR service lowercases ``ocr.backend``, so the rule must too."""
+    cfg = _compliant()
+    _set(cfg, "ocr.backend", backend)
+    assert "ocr.backend" in [v.setting for v in hook_only_violations(cfg)]
+
+
+@pytest.mark.parametrize("backend", ["Bedrock", "BEDROCK"])
+def test_a_capitalised_bedrock_backend_checks_the_ocr_model(backend):
+    cfg = _compliant()
+    _set(cfg, "ocr.backend", backend)
+    _set(cfg, "ocr.model_id", BEDROCK)
+    assert [v.setting for v in hook_only_violations(cfg)] == ["ocr.model_id"]
+
+
+def test_a_profile_without_the_section_does_not_inherit_hook_only_from_default(
+    manager,
+):
+    """A profile stored before the setting existed was never checked, so a
+    hook-only `default` must not make it hook-only when it is resolved."""
+    hooked_default = IDPConfig.model_validate(_compliant())
+    older = _defaults(require=False)
+    older.pop("model_routing")
+    resolved, _ = manager._resolve_against_default(
+        "older", older, hooked_default, lambda: None
+    )
+    assert resolved is not None
+    assert resolved.model_routing.require_lambda_hook is False
+    # A profile that holds the setting keeps its own value.
+    own = _defaults(require=True)
+    resolved, _ = manager._resolve_against_default(
+        "own", own, hooked_default, lambda: None
+    )
+    assert resolved is not None and resolved.model_routing.require_lambda_hook is True
 
 
 # ---------------------------------------------------------------------------

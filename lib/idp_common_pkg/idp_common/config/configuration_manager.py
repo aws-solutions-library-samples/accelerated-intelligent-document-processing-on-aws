@@ -788,6 +788,15 @@ class ConfigurationManager:
         # already put it in, and otherwise the field default stands.
         stored.setdefault("managed", IDPConfig.model_fields["managed"].default)
 
+        # Nor is `model_routing` (#2611). A hook-only profile is checked when it
+        # is saved, and a profile stored before the setting existed was not: if
+        # it inherited `require_lambda_hook: true` from a hook-only `default` it
+        # would become hook-only with none of its settings checked, the routes
+        # would refuse while its head reports it is not, and its next save would
+        # be refused over settings its editor never touched. A profile without
+        # the section is therefore not hook-only, whatever `default` says.
+        stored.setdefault("model_routing", {"require_lambda_hook": False})
+
         default_dict = default_config.model_dump(mode="python")
         merged_dict = deepcopy(default_dict)
         deep_update(merged_dict, stored)

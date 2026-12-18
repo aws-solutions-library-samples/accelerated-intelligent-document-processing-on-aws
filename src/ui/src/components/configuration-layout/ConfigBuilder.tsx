@@ -1942,7 +1942,8 @@ const ConfigBuilder = ({
     } else if (property.enum) {
       const labelFor = (opt: string): string => enumOptionLabel(property, opt);
       let choices = property.enum as string[];
-      if (hookRule?.kind === 'hookable') choices = [HOOK_ONLY_POLICY.lambdaHookModel];
+      // An empty escalation model calls no Bedrock model (the server accepts it), so it stays offered.
+      if (hookRule?.kind === 'hookable') choices = [...(hookRule.emptyAllowed ? [''] : []), HOOK_ONLY_POLICY.lambdaHookModel];
       else if (hookRule?.kind === 'rejected_option') choices = choices.filter((opt) => !isRejectedValue(hookRule, opt));
       input = (
         <Select

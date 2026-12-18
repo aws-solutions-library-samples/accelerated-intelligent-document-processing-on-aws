@@ -197,7 +197,10 @@ Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, an
   is refused. `rule_validation.z3_rule_translator.model` (YAML or JSON only) is
   checked, because **Generate RuleJSON** otherwise uses its packaged Bedrock model.
   `rule_validation.z3_value_extraction.model` is not, because only the notebook
-  or standalone Z3 engine reads it.
+  or standalone Z3 engine reads it. Apart from chat, a step that is turned off
+  (summarization, evaluation, rule validation) is still checked: the check skips a
+  setting only where it is sure no call is made, and it does not try to prove that
+  for those steps. Set them to `LambdaHook` as well.
 - **`LambdaHook` with no hook ARN**: each `model_lambda_hook_arn` that a
   `LambdaHook` setting reads must be set.
 - **A class-schema model override that is not `LambdaHook` or empty**: any of the
@@ -253,6 +256,10 @@ fails when this section and that module disagree.
 - **It is not an IAM control.** It is a check when the profile is saved and a
   refusal at the routes above. A deployment that must never reach Bedrock should
   also deny it in IAM.
+- **The setting is not inherited from `default`.** A profile is hook-only only
+  when its own configuration says so. A profile saved before the setting existed
+  stays as it is when `default` is made hook-only, because it was never checked;
+  save it with the setting on to make it hook-only.
 - **Reset to default and restoring a revision are not checked.** Both copy a
   configuration that was checked when it was saved, and both are how an
   administrator gets out of a bad profile.

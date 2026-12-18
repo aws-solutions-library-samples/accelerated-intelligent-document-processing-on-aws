@@ -1,4 +1,8 @@
 {
+  "emptyAllowed": [
+    "extraction.confidence.escalation_model",
+    "extraction.validation.escalation_model"
+  ],
   "hookableSchemaKeys": [
     "x-aws-idp-confidence-escalation-model",
     "x-aws-idp-evaluation-method-config.model",

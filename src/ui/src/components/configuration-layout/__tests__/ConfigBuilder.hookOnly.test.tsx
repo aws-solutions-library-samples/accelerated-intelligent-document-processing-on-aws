@@ -48,7 +48,10 @@ const SCHEMA = {
         model: { type: 'string', title: 'Extraction model', enum: MODELS },
         confidence: {
           type: 'object',
-          properties: { decision_model: { type: 'string', title: 'Decision model', enum: ['', 'arn:endpoint-a'] } },
+          properties: {
+            decision_model: { type: 'string', title: 'Decision model', enum: ['', 'arn:endpoint-a'] },
+            escalation_model: { type: 'string', title: 'Escalation model', enum: ['', ...MODELS] },
+          },
         },
       },
     },
@@ -145,6 +148,17 @@ describe('a model setting the hook can serve', () => {
       'Hook-only profile: enter LambdaHook and set its hook ARN.',
     );
     expect(renderBuilder(values(false)).text('Embeddings model', 'constraint')).toBeNull();
+  });
+});
+
+describe('an escalation model, which may be left empty', () => {
+  it('keeps the empty choice beside LambdaHook in a hook-only profile, with no warning for it', () => {
+    const page = renderBuilder(values(true));
+
+    // The empty choice's label is the enum's own label for '' (blank here).
+    expect(page.options('Escalation model')).toEqual(['', 'LambdaHook']);
+    expect(page.options('Extraction model')).toEqual(['LambdaHook']);
+    expect(page.text('Escalation model', 'warning')).toBeNull();
   });
 });
 

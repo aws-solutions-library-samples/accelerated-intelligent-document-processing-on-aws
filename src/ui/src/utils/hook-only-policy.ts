@@ -27,6 +27,8 @@ export interface HookOnlyPolicy {
   hookableSettings: Record<string, { hookField: string; step: string }>;
   /** Class-schema keys that name a model and can use the hook. */
   hookableSchemaKeys: string[];
+  /** Hookable settings for which an empty value calls no Bedrock model, so a hook-only profile may leave them blank. */
+  emptyAllowed: string[];
   /** Model settings with no hook path, and what a hook-only profile does about each. */
   uncoveredSettings: Record<string, { kind: string; reason: string; ref: string }>;
   /** Features refused while the active profile is hook-only, keyed by feature key. */
@@ -86,7 +88,7 @@ export const isHookOnlyProfile = (values: Record<string, unknown> | null | undef
  */
 export type HookOnlyFieldRule =
   | { kind: 'refused_feature'; feature: string }
-  | { kind: 'hookable' }
+  | { kind: 'hookable'; emptyAllowed: boolean }
   | { kind: 'rejected_option'; option: string; values: unknown[] };
 
 export const hookOnlyFieldRule = (path: string, policy: HookOnlyPolicy = HOOK_ONLY_POLICY): HookOnlyFieldRule | null => {
@@ -94,7 +96,8 @@ export const hookOnlyFieldRule = (path: string, policy: HookOnlyPolicy = HOOK_ON
   if (uncovered?.kind === 'refused_feature') return { kind: 'refused_feature', feature: uncovered.ref };
   const owner = Object.entries(policy.refusedFeatures).find(([, feature]) => feature.settings.includes(path));
   if (owner) return { kind: 'refused_feature', feature: owner[0] };
-  if (Object.prototype.hasOwnProperty.call(policy.hookableSettings, path)) return { kind: 'hookable' };
+  if (Object.prototype.hasOwnProperty.call(policy.hookableSettings, path))
+    return { kind: 'hookable', emptyAllowed: (policy.emptyAllowed ?? []).includes(path) };
   const rejected = Object.entries(policy.rejectedOptions).find(([, option]) => option.setting === path);
   if (rejected) return { kind: 'rejected_option', option: rejected[0], values: rejected[1].values };
   return null;

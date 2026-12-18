@@ -365,7 +365,14 @@ def _holds(config: dict[str, Any], condition: Condition) -> bool:
         value = _get(config, condition.setting)
     if any(isinstance(v, bool) for v in condition.values):
         value = flag_is_true(value)
-    found = value in condition.values
+        found = value in condition.values
+    else:
+        # The readers of these settings normalise case and whitespace
+        # (`ocr.backend: BDA` runs Bedrock Data Automation), so the rules must too.
+        def norm(v: Any) -> Any:
+            return v.strip().lower() if isinstance(v, str) else v
+
+        found = norm(value) in {norm(v) for v in condition.values}
     return not found if condition.negate else found
 
 
@@ -609,6 +616,11 @@ def active_profile_requires_lambda_hook(
     from .active_profile import ActiveProfileValue
 
     table = config_table_name or os.environ.get("CONFIGURATION_TABLE_NAME", "")
+    if not table:
+        # A process with no configuration table (a local agent, a test) has no
+        # active profile to read; answer without a provider so nothing is logged
+        # on every agent it builds.
+        return False
     with _providers_lock:
         provider = _providers.get(table)
         if provider is None:
@@ -681,6 +693,7 @@ def hook_only_policy_as_dict() -> dict[str, Any]:
             for path, s in sorted(HOOKABLE_SETTINGS.items())
         },
         "hookableSchemaKeys": sorted(HOOKABLE_SCHEMA_KEYS),
+        "emptyAllowed": sorted(EMPTY_IS_NOT_A_BEDROCK_CALL),
         "uncoveredSettings": {
             path: {
                 "reason": UNCOVERED_MODEL_SETTINGS[path].reason,
