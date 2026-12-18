@@ -16,7 +16,7 @@ of them back:
   token>``, runs on ``arm64`` only, and carries no layer, code location, runtime,
   handler or inline code;
 * its ``Metadata.IdpImage.source`` is a directory in this checkout, and a Python
-  image's ``requirements.txt`` names no layer it no longer has;
+  image whose code imports ``idp_common`` installs it from its ``requirements.txt``;
 * no CodeBuild project, ECR repository, Lambda layer or image-build custom
   resource is declared, and no parameter of the old build survives;
 * each stack declares ``ImageRepositoryUri``, the root passes it the root's
@@ -29,6 +29,7 @@ removed build, which that gate does not read.
 
 from __future__ import annotations
 
+import ast
 import functools
 from pathlib import Path
 from typing import Any
@@ -191,17 +192,64 @@ def _python_sources() -> list[str]:
     return sorted(found)
 
 
+def imports_idp_common(source: Path) -> bool:
+    """Whether any module the image ships imports ``idp_common`` (by syntax tree,
+    so a docstring or comment naming it does not count)."""
+    for path in source.rglob("*.py"):
+        parts = path.relative_to(source).parts
+        if any(p in ("tests", "test") for p in parts[:-1]) or parts[-1].startswith(
+            ("test_", "conftest")
+        ):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names = [node.module or ""]
+            if any(n == "idp_common" or n.startswith("idp_common.") for n in names):
+                return True
+    return False
+
+
+def names_idp_common(requirements: Path) -> bool:
+    """Whether a requirements file installs the checkout's ``lib/idp_common_pkg``."""
+    if not requirements.is_file():
+        return False
+    for line in requirements.read_text(encoding="utf-8").splitlines():
+        requirement = line.split("#", 1)[0].strip()
+        if requirement.split("[", 1)[0].rstrip("/").endswith("lib/idp_common_pkg"):
+            return True
+    return False
+
+
 @pytest.mark.parametrize("source", _python_sources())
-def test_no_requirements_file_says_a_layer_supplies_it(source) -> None:
-    """A requirements file that still says "comes from the layer" means a function
-    whose image would lack what the layer used to give it."""
-    path = REPO / source / "requirements.txt"
-    if not path.is_file():
-        return
-    text = path.read_text(encoding="utf-8").lower()
-    assert "from the idp common base layer" not in text
-    assert "come from the idp common base layer" not in text
-    assert "from lambda layers" not in text
+def test_an_image_whose_code_imports_idp_common_installs_it(source) -> None:
+    """With no layer, an image holds only what its requirements file installs, so a
+    handler importing ``idp_common`` from an image whose requirements omit it fails
+    on its first invocation."""
+    root = REPO / source
+    if imports_idp_common(root):
+        assert names_idp_common(root / "requirements.txt"), (
+            f"{source} imports idp_common, and its requirements.txt does not install "
+            "lib/idp_common_pkg"
+        )
+
+
+def test_the_idp_common_checks_are_not_vacuous(tmp_path) -> None:
+    """Both directions, on the real tree and on synthetic inputs."""
+    sources = [REPO / s for s in _python_sources()]
+    assert any(imports_idp_common(s) for s in sources)
+    assert any(not imports_idp_common(s) for s in sources)
+    (tmp_path / "index.py").write_text('"""Mirrors idp_common.ocr."""\nimport json\n')
+    assert not imports_idp_common(tmp_path)
+    (tmp_path / "handler.py").write_text("from idp_common.ocr import service\n")
+    assert imports_idp_common(tmp_path)
+    (tmp_path / "requirements.txt").write_text("# from the layer\nboto3\n")
+    assert not names_idp_common(tmp_path / "requirements.txt")
+    (tmp_path / "requirements.txt").write_text("../../lib/idp_common_pkg[ocr]  # x\n")
+    assert names_idp_common(tmp_path / "requirements.txt")
 
 
 # --------------------------------------------------------------------------- #

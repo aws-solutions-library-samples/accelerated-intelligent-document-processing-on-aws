@@ -260,8 +260,8 @@ RUN_ROOTS = [
     # it shares with the read resolver. The derivation it calls is tested in
     # idp_common; this suite pins that a sweep which does nothing fails (#1620).
     "src/lambda/test_run_sweeper",
-    # DockerBuildRun's ECR image verification: the bounded image-scan wait and the
-    # presence poll. An unbounded wait here fails the stack at CloudFormation's
+    # The CodeBuild-run handler (today only the root's UI build calls it), whose ECR
+    # image verification is the bounded image-scan wait and the presence poll. An unbounded wait here fails the stack at CloudFormation's
     # one-hour custom-resource limit with an error that names the cfn-response
     # path instead of image scanning (#1336, same terminal state as #1310).
     # `crhelper` is a Lambda-layer dependency and is stubbed by the suite.

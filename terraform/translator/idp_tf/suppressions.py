@@ -80,14 +80,6 @@ SUPPRESSION_EQUIVALENTS: dict[str, Equivalent] = {
         ("aws_lambda_function",),
         "both fail unless the function has a VPC configuration",
     ),
-    # cfn ECRImmutableTags.py: fails unless Properties/ImageTagMutability is
-    # IMMUTABLE. tf resource/aws/ECRImmutableTags.py: fails unless
-    # image_tag_mutability is IMMUTABLE.
-    "CKV_AWS_51": Equivalent(
-        "CKV_AWS_51",
-        ("aws_ecr_repository",),
-        "both fail unless image tags are IMMUTABLE",
-    ),
     # cfn ECRImageScanning.py: fails unless
     # Properties/ImageScanningConfiguration/ScanOnPush is true. tf
     # resource/aws/ECRImageScanning.py: fails unless

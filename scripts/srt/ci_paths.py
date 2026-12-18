@@ -159,15 +159,14 @@ _PACKAGED_SOURCE_RE = re.compile(
 #:
 #: Before this, `patterns/unified/template.yaml` declared 16 image-built functions and
 #: one `CodeUri` function, so 15 of the 16 source trees under `patterns/unified/src/`
-#: were invisible here and a `test_*.py` beside one of those handlers satisfied both
+#: were invisible here (those functions are now built at publish time and named by
+#: `Metadata.IdpImage`, below; the feature stacks' CodeBuild builds still use this) and a `test_*.py` beside one of those handlers satisfied both
 #: halves of :func:`is_test_only_path` — the premise that makes the test-shape
 #: heuristic safe, absent for the trees it was most needed on (#1389).
 #:
-#: The buildspec is resolved from this property rather than found by globbing, which is
-#: what `patterns/unified/tests/test_expected_images_match_the_buildspec.py` does and
-#: for the same reason: the sibling files `buildspec-bda.yml` and
-#: `buildspec-pipeline.yml` carry `export FUNCTION_` lines of their own, so a glob
-#: reads a different and wrong set, and retargeting the project moves this reader
+#: The buildspec is resolved from this property rather than found by globbing: a
+#: sibling buildspec carrying `export FUNCTION_` lines of its own would make a glob
+#: read a different and wrong set, and retargeting the project moves this reader
 #: with it.
 _BUILDSPEC_KEY = "BuildSpec"
 
@@ -237,11 +236,10 @@ def _resolve_candidates(value, base):
     """The two places a build-relative path can mean, repository root first.
 
     A CodeBuild project's source is a zip whose root is not always this
-    repository's root. `patterns/unified/template.yaml` names
-    `patterns/unified/buildspec.yml`, repository-relative, because its zip holds the
-    whole tree; `feature-platform/idp-data-generator/template.yaml` names a bare
-    `buildspec.yml` sitting beside it, because its zip root is that directory. Both
-    spellings are live in this tree, so both are tried and whichever exists wins.
+    repository's root. A zip that holds the whole tree names its buildspec
+    repository-relative; `feature-platform/idp-data-generator/template.yaml` names a
+    bare `buildspec.yml` sitting beside it, because its zip root is that directory.
+    Both spellings are valid, so both are tried and whichever exists wins.
     """
     candidates = []
     for candidate in (_repo_relative("", value), _repo_relative(base, value)):
