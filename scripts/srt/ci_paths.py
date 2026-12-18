@@ -536,6 +536,13 @@ def packaged_source_dirs(project_root):
             resolved = _repo_relative(base, value)
             if resolved and (root / resolved).is_dir():
                 found.add(resolved)
+        # A function that is a publish-built image names its tree in
+        # Metadata.IdpImage.source, repository-relative. Counted as packaged, so a
+        # test-shaped file there keeps gating as it did when the tree was a CodeUri.
+        for value in _idp_image_sources(text):
+            resolved = _repo_relative("", value)
+            if resolved and (root / resolved).is_dir():
+                found.add(resolved)
 
         image_dirs = _image_build_source_dirs(root, tracked, rel, text)
         if image_dirs is None:
@@ -550,6 +557,38 @@ def packaged_source_dirs(project_root):
         return None
 
     return frozenset(found)
+
+
+_IDP_IMAGE_RE = re.compile(r"^(?P<indent>[ \t]*)IdpImage:[ \t]*(?P<rest>.*)$")
+_FLOW_SOURCE_RE = re.compile(r"\bsource:\s*(?P<value>[^\s,}#]+)")
+_BLOCK_SOURCE_RE = re.compile(r"^[ \t]+source:[ \t]*(?P<value>[^\s#]+)")
+
+
+def _idp_image_sources(text):
+    """Every ``Metadata.IdpImage.source`` value in a template, block or flow form."""
+    lines = text.splitlines()
+    sources = []
+    for number, line in enumerate(lines):
+        match = _IDP_IMAGE_RE.match(line)
+        if not match:
+            continue
+        rest = match.group("rest").strip()
+        if rest.startswith("{"):
+            flow = _FLOW_SOURCE_RE.search(rest)
+            if flow:
+                sources.append(flow.group("value").strip("'\""))
+            continue
+        indent = len(match.group("indent"))
+        for following in lines[number + 1 :]:
+            if not following.strip() or following.lstrip().startswith("#"):
+                continue
+            if len(following) - len(following.lstrip()) <= indent:
+                break
+            block = _BLOCK_SOURCE_RE.match(following)
+            if block:
+                sources.append(block.group("value").strip("'\""))
+                break
+    return sources
 
 
 def _in_packaged_tree(rel, packaged):

@@ -190,9 +190,16 @@ def test_the_api_stack_hands_the_received_arn_to_the_resolver() -> None:
     resolvers = [
         logical_id
         for logical_id, resource in resources.items()
-        if str((resource.get("Properties") or {}).get("CodeUri", ""))
+        # A container image names its code in Metadata.IdpImage.source
+        # (repository-relative); a zip function in CodeUri (template-relative).
+        if str(
+            (resource.get("Properties") or {}).get("CodeUri")
+            or ((resource.get("Metadata") or {}).get("IdpImage") or {}).get("source")
+            or ""
+        )
         .strip()
         .removeprefix("./")
+        .removeprefix("nested/api-resolvers/")
         .rstrip("/")
         == RESOLVER_CODE
     ]

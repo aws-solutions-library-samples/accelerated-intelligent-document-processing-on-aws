@@ -59,6 +59,15 @@ def _inventory_module() -> ModuleType:
     return image_inventory
 
 
+def function_code_dir(template: str, resource: dict) -> Path | None:
+    """A function's code directory, from its ``CodeUri`` or its image's source.
+
+    ``scripts/image_inventory.function_code_dir``, re-exported here so a guard in
+    this directory reaches it with one import. ``template`` is repository-relative.
+    """
+    return _inventory_module().function_code_dir(template, resource, REPO_ROOT)
+
+
 def idp_common_extras(source: str, root: Path = REPO_ROOT) -> tuple[str, ...] | None:
     """The ``idp_common`` extras an image built from ``source`` installs, or None.
 

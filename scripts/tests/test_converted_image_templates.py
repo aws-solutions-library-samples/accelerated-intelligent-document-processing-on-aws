@@ -87,7 +87,8 @@ def _names(node) -> set[str]:
             elif key == "Fn::Sub":
                 text = value if isinstance(value, str) else value[0]
                 found.update(
-                    part.split("}")[0].split(".")[0] for part in str(text).split("${")[1:]
+                    part.split("}")[0].split(".")[0]
+                    for part in str(text).split("${")[1:]
                 )
                 if isinstance(value, list) and len(value) > 1:
                     found |= _names(value[1])
@@ -107,13 +108,19 @@ def function_problems(template: str, document: dict) -> list[str]:
         if key in globals_fn:
             problems.append(f"Globals.Function sets {key}")
     if "Architectures" in globals_fn and globals_fn["Architectures"] != ARM64:
-        problems.append(f"Globals.Function sets Architectures {globals_fn['Architectures']}")
+        problems.append(
+            f"Globals.Function sets Architectures {globals_fn['Architectures']}"
+        )
     bootstraps = _bootstraps(template)
     for logical_id, body in _functions(document).items():
         properties = body.get("Properties") or {}
-        architectures = properties.get("Architectures") or globals_fn.get("Architectures")
+        architectures = properties.get("Architectures") or globals_fn.get(
+            "Architectures"
+        )
         if architectures != ARM64:
-            problems.append(f"{logical_id}: Architectures is {architectures}, not [arm64]")
+            problems.append(
+                f"{logical_id}: Architectures is {architectures}, not [arm64]"
+            )
         if logical_id in bootstraps:
             continue
         package_type = properties.get("PackageType") or globals_fn.get("PackageType")
@@ -124,7 +131,9 @@ def function_problems(template: str, document: dict) -> list[str]:
                 problems.append(f"{logical_id}: carries {key}")
         code = properties.get("Code")
         if isinstance(code, dict) and set(code) - {"ImageUri"}:
-            problems.append(f"{logical_id}: Code holds {sorted(set(code) - {'ImageUri'})}")
+            problems.append(
+                f"{logical_id}: Code holds {sorted(set(code) - {'ImageUri'})}"
+            )
     for logical_id, body in (document.get("Resources") or {}).items():
         if isinstance(body, dict) and body.get("Type") == "AWS::Lambda::LayerVersion":
             problems.append(f"{logical_id}: declares a Lambda layer")
@@ -146,10 +155,14 @@ def wiring_problems(template: str, root: dict) -> list[str]:
     }
     if not stacks:
         return []
-    expected = ((root.get("Outputs") or {}).get("ImageRepositoryUri") or {}).get("Value")
+    expected = ((root.get("Outputs") or {}).get("ImageRepositoryUri") or {}).get(
+        "Value"
+    )
     problems: list[str] = []
     if expected is None:
-        problems.append("the root template has no ImageRepositoryUri output to compare with")
+        problems.append(
+            "the root template has no ImageRepositoryUri output to compare with"
+        )
     for logical_id in sorted(stacks):
         body = root["Resources"][logical_id]
         depends = body.get("DependsOn") or []
@@ -247,7 +260,11 @@ def test_the_good_shape_passes() -> None:
         (_F + ["Runtime"], "python3.12", "carries Runtime"),
         (_F + ["Handler"], "index.handler", "carries Handler"),
         (_F + ["CodeUri"], "./src", "carries CodeUri"),
-        (["Globals", "Function", "Runtime"], "python3.12", "Globals.Function sets Runtime"),
+        (
+            ["Globals", "Function", "Runtime"],
+            "python3.12",
+            "Globals.Function sets Runtime",
+        ),
         (["Globals", "Function", "Layers"], [], "Globals.Function sets Layers"),
         (
             ["Resources", "L"],
@@ -259,7 +276,11 @@ def test_the_good_shape_passes() -> None:
             {"Variables": {"X": {"Fn::Sub": "${IDPCommonAgentsLayerArn}"}}},
             "reference IDPCommonAgentsLayerArn",
         ),
-        (["Parameters", "IDPCommonBaseLayerArn"], {"Type": "String"}, "declares the parameter"),
+        (
+            ["Parameters", "IDPCommonBaseLayerArn"],
+            {"Type": "String"},
+            "declares the parameter",
+        ),
     ],
     ids=[
         "x86_64",
@@ -318,7 +339,9 @@ def _root_with(stack: dict) -> dict:
                 "DependsOn": ["ImageBootstrap"],
                 "Properties": {
                     "TemplateURL": "./x/.aws-sam/packaged.yaml",
-                    "Parameters": {"ImageRepositoryUri": {"Fn::GetAtt": "R.RepositoryUri"}},
+                    "Parameters": {
+                        "ImageRepositoryUri": {"Fn::GetAtt": "R.RepositoryUri"}
+                    },
                 },
             },
             None,
@@ -328,7 +351,9 @@ def _root_with(stack: dict) -> dict:
                 "DependsOn": "ImageBootstrapPreflight",
                 "Properties": {
                     "TemplateURL": "./x/.aws-sam/packaged.yaml",
-                    "Parameters": {"ImageRepositoryUri": {"Fn::GetAtt": "R.RepositoryUri"}},
+                    "Parameters": {
+                        "ImageRepositoryUri": {"Fn::GetAtt": "R.RepositoryUri"}
+                    },
                 },
             },
             "does not depend on ImageBootstrap",
@@ -354,7 +379,9 @@ def test_the_wiring_check_reports_each_gap(
     monkeypatch: pytest.MonkeyPatch, stack: dict, expected: str | None
 ) -> None:
     monkeypatch.setattr(
-        gate_premises, "nested_stack_sources", lambda *_a, **_k: {"S": "x/template.yaml"}
+        gate_premises,
+        "nested_stack_sources",
+        lambda *_a, **_k: {"S": "x/template.yaml"},
     )
     problems = wiring_problems("x/template.yaml", _root_with(stack))
     if expected is None:

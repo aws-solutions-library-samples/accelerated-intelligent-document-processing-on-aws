@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import config_profile_writers as writers
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -170,9 +171,9 @@ def _source_files(template: str, resource: Dict[str, Any]) -> Optional[List[Path
     """The Lambda's own code files, or None if they cannot be located."""
     props = resource.get("Properties") or {}
     base = (REPO_ROOT / template).parent
-    code_uri = props.get("CodeUri")
-    if isinstance(code_uri, str):
-        path = (base / code_uri).resolve()
+    # CodeUri, or a digest-form image's Metadata.IdpImage.source.
+    path = idp_common_carriers.function_code_dir(template, resource)
+    if path is not None:
         return writers.lambda_files(path) if path.is_dir() else None
     if props.get("PackageType") != "Image":
         return None
