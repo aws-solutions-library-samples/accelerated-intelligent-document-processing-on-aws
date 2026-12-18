@@ -637,10 +637,19 @@ class HookOnlyFeatureRefused(ValueError):
     ``feature_key`` is None for the agent backstop.
     """
 
-    def __init__(self, feature_key: Optional[str], *, pointer_missing: bool = False):
+    def __init__(
+        self,
+        feature_key: Optional[str],
+        *,
+        pointer_missing: bool = False,
+        default_missing: bool = False,
+    ):
         self.feature_key = feature_key
         self.pointer_missing = pointer_missing
-        if pointer_missing:
+        self.default_missing = default_missing
+        if default_missing:
+            message = DEFAULT_MISSING_MESSAGE.format(name=_feature_name(feature_key))
+        elif pointer_missing:
             message = POINTER_MISSING_MESSAGE.format(name=_feature_name(feature_key))
         elif feature_key:
             message = refusal_message(feature_key)
@@ -661,16 +670,59 @@ HOOK_ONLY_OFF = "not_hook_only"
 #: never do. Treated as hook-only: refusing is never the wrong direction.
 ACTIVE_PROFILE_UNKNOWN = "active_profile_unknown"
 
+#: The ``default`` profile, which a profile with nothing stored follows, cannot
+#: be found. Treated as hook-only, for the same reason.
+DEFAULT_PROFILE_MISSING = "default_profile_missing"
+
+#: The refusal while the default profile cannot be found.
+DEFAULT_MISSING_MESSAGE = (
+    "{name} is turned off because the default configuration profile cannot be "
+    "found, so it cannot be told whether the active profile is hook-only "
+    f"({REQUIRE_LAMBDA_HOOK_SETTING}). Update the stack to restore the default "
+    "profile, then retry."
+)
+
 #: The refusal while the active profile cannot be read by key.
 POINTER_MISSING_MESSAGE = (
-    "{name} is turned off because the active configuration profile could not be "
-    "read, so it cannot be told whether that profile is hook-only "
+    "{name} is turned off because this stack has no record of which configuration "
+    "profile is active, so it cannot be told whether that profile is hook-only "
     f"({REQUIRE_LAMBDA_HOOK_SETTING}). Activate a configuration profile once "
     "(Configuration Profiles, Set as active), then retry."
 )
 
 _cache: dict[str, tuple[float, str]] = {}
 _cache_lock = threading.Lock()
+
+
+def profile_hook_only_state(manager: Any, version: str) -> str:
+    """The hook-only state of profile ``version``, read with ``GetItem`` only.
+
+    A profile with nothing stored of its own (no record, or a record with no
+    settings, :func:`is_empty_profile_body`) is ``default`` in every respect, so
+    ``default`` is read for it, as the Configuration page shows it and as its
+    first save starts from. :data:`DEFAULT_PROFILE_MISSING` when ``default``
+    itself cannot be found. Read errors are raised to the caller.
+    """
+    from .constants import CONFIG_TYPE_CONFIG, DEFAULT_VERSION
+
+    raw = manager.get_raw_configuration(CONFIG_TYPE_CONFIG, version)
+    if version != DEFAULT_VERSION and is_empty_profile_body(raw):
+        version = DEFAULT_VERSION
+        raw = manager.get_raw_configuration(CONFIG_TYPE_CONFIG, version)
+    if not raw:
+        logger.warning(
+            "event=default_profile_missing setting=%s", REQUIRE_LAMBDA_HOOK_SETTING
+        )
+        return DEFAULT_PROFILE_MISSING
+    config = manager.get_merged_configuration(version)
+    if config is None:
+        logger.warning(
+            "event=profile_unresolved setting=%s version=%s",
+            REQUIRE_LAMBDA_HOOK_SETTING,
+            version,
+        )
+        return DEFAULT_PROFILE_MISSING
+    return HOOK_ONLY_ON if requires_lambda_hook(config) else HOOK_ONLY_OFF
 
 
 def _read_active_state(table: str, region: Optional[str] = None) -> str:
@@ -696,23 +748,7 @@ def _read_active_state(table: str, region: Optional[str] = None) -> str:
                 REQUIRE_LAMBDA_HOOK_SETTING,
             )
             return ACTIVE_PROFILE_UNKNOWN
-        from .constants import CONFIG_TYPE_CONFIG, DEFAULT_VERSION
-
-        if manager.get_raw_configuration(CONFIG_TYPE_CONFIG, version) is None:
-            # The pointer names a profile with no record: it has nothing of its
-            # own, so it is `default` (is_empty_profile_body), as the page shows
-            # it and as its first save starts from.
-            version = DEFAULT_VERSION
-        config = manager.get_merged_configuration(version)
-        if config is None:
-            # Not even `default` could be read: refuse rather than guess.
-            logger.warning(
-                "event=active_profile_unresolved setting=%s version=%s",
-                REQUIRE_LAMBDA_HOOK_SETTING,
-                version,
-            )
-            return ACTIVE_PROFILE_UNKNOWN
-        return HOOK_ONLY_ON if requires_lambda_hook(config) else HOOK_ONLY_OFF
+        return profile_hook_only_state(manager, version)
     except Exception as e:  # noqa: BLE001 - logged; a read error never stops the work
         logger.warning(
             "event=active_profile_setting_fallback setting=%s reason=%s",
@@ -790,7 +826,9 @@ def refuse_if_active_profile_is_hook_only(
         "event=hook_only_feature_refused feature=%s state=%s", feature_key, state
     )
     raise HookOnlyFeatureRefused(
-        feature_key, pointer_missing=state == ACTIVE_PROFILE_UNKNOWN
+        feature_key,
+        pointer_missing=state == ACTIVE_PROFILE_UNKNOWN,
+        default_missing=state == DEFAULT_PROFILE_MISSING,
     )
 
 
@@ -807,7 +845,11 @@ def refuse_direct_agent_if_active_profile_is_hook_only(
         return
     state = active_profile_hook_only_state(config_table_name)
     logger.info("event=hook_only_feature_refused feature=agent state=%s", state)
-    raise HookOnlyFeatureRefused(None, pointer_missing=state == ACTIVE_PROFILE_UNKNOWN)
+    raise HookOnlyFeatureRefused(
+        None,
+        pointer_missing=state == ACTIVE_PROFILE_UNKNOWN,
+        default_missing=state == DEFAULT_PROFILE_MISSING,
+    )
 
 
 def reset_cache() -> None:

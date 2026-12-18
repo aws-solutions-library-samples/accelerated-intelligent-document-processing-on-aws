@@ -805,15 +805,18 @@ def _multi_doc_source_buckets():
 def _target_profile_is_hook_only(version):
     """Whether the profile discovery would save into is hook-only.
 
-    An unreadable profile reads as not hook-only, with a WARNING, as the active
-    profile's reading does: the pipeline reads the same profile and fails there.
+    The same rule, and the same ``GetItem``-only read, as the active profile's
+    check (``hook_only.profile_hook_only_state``): a profile with nothing stored
+    of its own follows ``default``, and a missing ``default`` counts as hook-only.
+    A read error reads as not hook-only, with a WARNING, as the active profile's
+    reading does: the pipeline reads the same profile and fails there.
     """
     from idp_common.config.configuration_manager import ConfigurationManager
-    from idp_common.config.hook_only import requires_lambda_hook
+    from idp_common.config.hook_only import HOOK_ONLY_OFF, profile_hook_only_state
 
     try:
-        return requires_lambda_hook(
-            ConfigurationManager().get_merged_configuration(version)
+        return (
+            profile_hook_only_state(ConfigurationManager(), version) != HOOK_ONLY_OFF
         )
     except Exception as e:  # noqa: BLE001 - any failure reads as not hook-only
         logger.warning(

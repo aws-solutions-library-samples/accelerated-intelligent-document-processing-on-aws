@@ -247,6 +247,9 @@ def test_a_profile_with_nothing_stored_fails_closed_on_the_page_and_the_server(
 
     assert shown["model_routing"]["require_lambda_hook"] is True
     assert _server_state(stack, "unsaved") == hook_only.HOOK_ONLY_ON
+    if shape == "empty record":
+        # The profile list (the web UI's feature gating) agrees too.
+        assert _versions()["unsaved"]["requireLambdaHook"] is True
 
     # The page's save of an unrelated field: still hook-only, and checked.
     assert _save({"notes": "first save"}, version="unsaved")["success"]

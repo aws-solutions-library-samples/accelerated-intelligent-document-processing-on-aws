@@ -24,6 +24,7 @@ from idp_common.config.configuration_manager import (
     DISCOVERY_SAVE_ATTEMPTS,
     ConfigurationConflictError,
     ConfigurationManager,
+    ConfigurationValidationError,
     sleep_before_conflict_retry,
 )
 from idp_common.config.models import IDPConfig
@@ -589,9 +590,10 @@ class ClassesDiscovery:
                 ),
             }
 
-        except RevisionNotRecordedError:
-            # A refused profile save (#1778) is not a document-processing failure;
-            # keep its type and message for the job status.
+        except (RevisionNotRecordedError, ConfigurationValidationError):
+            # A refused profile save (#1778, or a hook-only profile the class
+            # would break, #2611) is not a document-processing failure; keep its
+            # type and message for the job status.
             raise
         except Exception as e:
             logger.error(
@@ -690,7 +692,7 @@ class ClassesDiscovery:
                 ),
             }
 
-        except RevisionNotRecordedError:
+        except (RevisionNotRecordedError, ConfigurationValidationError):
             raise
         except Exception as e:
             logger.error(

@@ -707,17 +707,35 @@ def test_making_default_hook_only_restricts_an_empty_active_profile_within_the_c
     assert str(excinfo.value) == hook_only.refusal_message("quick_start")
 
 
-def test_an_unreadable_default_behind_a_missing_profile_is_refused(
-    manager, monkeypatch
-):
-    manager._write_active_pointer("gone")
+def test_a_merge_that_returns_nothing_is_refused(manager, monkeypatch):
+    """Only the branch where resolving the profile returns no configuration; the
+    redirection of a missing profile to `default` is covered by the resolver tests
+    and by the missing-default test below."""
     monkeypatch.setattr(
         ConfigurationManager, "get_merged_configuration", lambda self, v: None
     )
     hook_only.reset_cache()
     assert (
-        hook_only.active_profile_hook_only_state() == hook_only.ACTIVE_PROFILE_UNKNOWN
+        hook_only.active_profile_hook_only_state() == hook_only.DEFAULT_PROFILE_MISSING
     )
+
+
+def test_a_missing_default_behind_a_profile_with_nothing_stored_is_refused(
+    manager,
+):
+    """The profile follows `default`; without `default` the check cannot tell,
+    so it refuses, with a remedy that applies (restore `default`)."""
+    manager.table.delete_item(Key={"Configuration": f"{CONFIG_TYPE_CONFIG}#default"})
+    manager._write_active_pointer("gone")
+    hook_only.reset_cache()
+    assert (
+        hook_only.active_profile_hook_only_state() == hook_only.DEFAULT_PROFILE_MISSING
+    )
+    with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+        hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+    assert excinfo.value.default_missing is True
+    assert "default configuration profile cannot be found" in str(excinfo.value)
+    assert "Update the stack" in str(excinfo.value)
 
 
 def test_the_deploy_backfills_the_pointer_once(manager):
@@ -794,13 +812,19 @@ def test_a_legacy_sparse_profile_does_not_inherit_hook_only_from_default(manager
     assert manager.handle_update_custom_configuration({"notes": "edited"}, "sparse")
     assert _listed(manager, "sparse")["requireLambdaHook"] is False
 
-    # Written raw (the discovery and Test Set Generator writers): the stored
-    # profile is not made hook-only behind its back with a Bedrock model in it.
-    manager.save_raw_configuration(CONFIG_TYPE_CONFIG, dict(sparse), version="raw")
-    assert _listed(manager, "raw")["requireLambdaHook"] is False
-    hook_only.reset_cache()
-    merged = manager.get_merged_configuration("raw")
-    assert merged is not None and merged.model_routing.require_lambda_hook is False
+    # Written raw into a profile with nothing stored (the discovery and Test Set
+    # Generator writers): it takes default's hook-only setting and is checked, so
+    # a Bedrock model in it refuses the save rather than storing it unchecked.
+    with pytest.raises(ConfigurationValidationError) as refused:
+        manager.save_raw_configuration(CONFIG_TYPE_CONFIG, dict(sparse), version="raw")
+    assert "'raw' was not saved" in str(refused.value)
+    assert "extraction.model" in str(refused.value)
+    assert manager.get_raw_configuration(CONFIG_TYPE_CONFIG, "raw") is None
+    # Into the sparse profile that has settings of its own: not inherited.
+    manager.save_raw_configuration(
+        CONFIG_TYPE_CONFIG, {**sparse, "notes": "raw"}, version="sparse"
+    )
+    assert _listed(manager, "sparse")["requireLambdaHook"] is False
 
 
 def test_a_profile_without_the_section_does_not_inherit_hook_only_from_default(

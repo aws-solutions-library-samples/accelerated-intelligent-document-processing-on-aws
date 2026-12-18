@@ -264,9 +264,14 @@ fails when this section and that module disagree.
   `default`'s setting, and the first of these is checked when it is saved. A
   profile with nothing stored of its own (a name with no record, or a record
   that holds no settings) is `default` in every respect: the Configuration page
-  shows `default`'s value, the routes read it, its first save starts from
-  `default` and is checked, and making `default` hook-only restricts it within the
-  15 seconds below.
+  shows `default`'s value, the profile list and the routes read it (multi-document
+  discovery's check of the profile it saves into too), and making `default`
+  hook-only restricts it within the 15 seconds below. Its first save starts from
+  `default` and is checked, whoever makes it: the Configuration page, classes
+  discovery, the BDA blueprint optimizer or `idp-cli bootstrap`. A class that one
+  of those writers would add with a model override other than `LambdaHook` is
+  refused, naming the profile and the setting, and the discovery job, the
+  optimization result or the command reports the refusal; nothing is written.
 - **Reset to default and restoring a revision are not checked.** Both copy a
   configuration that was checked when it was saved, and both are how an
   administrator gets out of a bad profile.
@@ -276,8 +281,10 @@ fails when this section and that module disagree.
   with the number of profiles. Every deployment writes the active-profile record
   if it is missing. Should it still be missing, the features above are refused
   with a message asking you to activate a configuration profile once, because
-  without it the check cannot tell that the active profile is not hook-only; the
-  same refusal applies if neither the active profile nor `default` can be found.
+  without it the check cannot tell that the active profile is not hook-only. The
+  features are refused too when the active profile has nothing stored and the
+  `default` profile it follows cannot be found, with a message asking you to update
+  the stack, which restores `default`.
   If a read fails (a throttle, for example), the features run as they would
   without the setting.
 - **The web UI decides from the profile list.** A user whose profile scope does
