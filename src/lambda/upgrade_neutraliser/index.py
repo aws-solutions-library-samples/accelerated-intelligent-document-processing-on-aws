@@ -98,10 +98,11 @@ WORKERS = int(os.environ.get("NEUTRALISER_WORKERS", "8"))
 #: How long one function update may take to settle.
 UPDATE_WAIT_SECONDS = 300
 UNDO_ATTEMPTS = 3
-#: Seconds kept back from the invocation's deadline. The work stops starting new
-#: function updates when only this much is left and fails the request itself, so the
-#: contract's own deadline answer (which a rollback reads as "made nothing") is never
-#: what answers a Create that has shimmed functions.
+#: Seconds kept back from the invocation's deadline. Every step after the first
+#: function update stops when only this much is left and fails the request itself, so
+#: the contract's own deadline answer (which a rollback reads as "made nothing")
+#: answers a Create that has shimmed functions only if one AWS call, retries
+#: included, outlasts this reserve.
 RESERVE_SECONDS = 120
 #: The deadline when the invocation's own cannot be read (tests, a direct call).
 DEFAULT_BUDGET_SECONDS = 780
@@ -497,9 +498,18 @@ def restore_one(lam: Any, name: str, marker: str) -> Optional[Dict[str, Any]]:
     raise NeutraliserError(f"{name} still carries the upgrade shim: {last_error}")
 
 
-def empty_bucket(s3: Any, bucket: str) -> int:
+def out_of_time(until: float) -> None:
+    if time.monotonic() > until:
+        raise NeutraliserError(
+            "the invocation's time ran short; the update rolls back and the "
+            "rollback restores every function this run shimmed"
+        )
+
+
+def empty_bucket(s3: Any, bucket: str, until: float = float("inf")) -> int:
     deleted = 0
     for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket):
+        out_of_time(until)
         batch = [
             {"Key": item["Key"], "VersionId": item["VersionId"]}
             for kind in ("Versions", "DeleteMarkers")
@@ -513,7 +523,11 @@ def empty_bucket(s3: Any, bucket: str) -> int:
 
 
 def legacy_cleanup(
-    s3: Any, root: Stack, logical_ids: Iterable[str], report: Report
+    s3: Any,
+    root: Stack,
+    logical_ids: Iterable[str],
+    report: Report,
+    until: float = float("inf"),
 ) -> None:
     wanted = set(logical_ids)
     for resource in root.resources:
@@ -524,7 +538,9 @@ def legacy_cleanup(
         ):
             bucket = resource["PhysicalResourceId"]
             try:
-                report.emptied[resource["LogicalResourceId"]] = empty_bucket(s3, bucket)
+                report.emptied[resource["LogicalResourceId"]] = empty_bucket(
+                    s3, bucket, until
+                )
             except ClientError as error:
                 if error.response.get("Error", {}).get("Code") != "NoSuchBucket":
                     raise
@@ -559,6 +575,7 @@ def neutralise(request: custom_resource.Request) -> Report:
     cfn, lam, s3 = _clients(request)
     tree = walk(cfn, request.stack_id)
     found = candidates(lam, tree, _list(props.get("Targets")), _self_name(request))
+    until = work_deadline(request.context)
     targets = check(lam, found, report)
     report.targets = [{"identity": t.identity, "name": t.name} for t in targets]
     if report.refusals:
@@ -572,7 +589,6 @@ def neutralise(request: custom_resource.Request) -> Report:
         )
         report.layer = layer_arn
         try:
-            until = work_deadline(request.context)
             with ThreadPoolExecutor(WORKERS) as pool:
                 records = list(
                     pool.map(lambda t: shim_one(lam, t, layer_arn, until), targets)
@@ -589,7 +605,11 @@ def neutralise(request: custom_resource.Request) -> Report:
                 "rolls back and the rollback restores them: "
                 + "; ".join(report.failures)
             )
-    legacy_cleanup(s3, tree[0], _list(props.get("LegacyCleanup")), report)
+    # Every step after the first function update checks the same deadline, so the
+    # request is always answered by this code (a failed Create says what it may have
+    # made, and its rollback restores it) rather than by the contract's deadline.
+    out_of_time(until)
+    legacy_cleanup(s3, tree[0], _list(props.get("LegacyCleanup")), report, until)
     report.seconds = round(time.monotonic() - started, 1)
     return report
 

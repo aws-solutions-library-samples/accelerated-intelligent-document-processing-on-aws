@@ -606,3 +606,28 @@ def test_an_update_whose_status_cannot_be_read_does_nothing(world, monkeypatch):
     assert response.status == cr.SUCCESS
     assert "cannot be read" in response.reason
     assert world.lam.calls == []
+
+
+def test_time_running_short_after_shimming_still_fails_the_create_itself(
+    world, monkeypatch
+):
+    """The deadline is checked after the shimming too (the legacy-bucket cleanup), and
+    the rollback of such a Create restores every function it shimmed."""
+
+    def slow_cleanup(s3, bucket, until):
+        index.out_of_time(0.0)
+
+    monkeypatch.setattr(index, "empty_bucket", slow_cleanup)
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, _event(world))
+    assert response.status == cr.FAILED
+    assert "time ran short" in response.reason
+    assert all(index.is_shimmed(world.lam.functions[n]) for n in world.old)
+    _base, companion = cr.split_physical_id(response.physical_id)
+    assert not companion.get("failed")
+    harness.status = ROLLBACK_CLEANUP
+    undo = harness.invoke(
+        index.handler, _event(world, "Delete", physical_id=response.physical_id)
+    )
+    assert undo.status == cr.SUCCESS
+    assert world.lam.functions == world.before
