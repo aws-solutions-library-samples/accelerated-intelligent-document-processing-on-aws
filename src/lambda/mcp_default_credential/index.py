@@ -18,9 +18,9 @@ contract (``idp_common.cfn.custom_resource``):
 * Create is adopt-or-create: a row that already exists (registered by the resource
   this one replaces, and perhaps narrowed by an Admin since) is adopted as it is.
 * ``destroy`` removes the row (only a row of that kind) on a stack delete, a failed
-  first create or a Terraform destroy, and ``update_cleanup`` keeps the contract's
-  default of destroying, so a downgrade to a release without this resource removes
-  it and the earlier interceptor resolves the client as it did before.
+  first create or a Terraform destroy, and ``update_cleanup`` is the contract's
+  default, destroy unless renamed, so a downgrade to a release without this resource
+  removes it (and a rename leaves it to the successor) and the earlier interceptor resolves the client as it did before.
 * ``remove_created`` is the same callback: a rollback Delete removes a row this
   resource's Create made, and leaves an adopted one, which the resource the rollback
   returns to still relies on (the audit's DESTRUCTIVE row).

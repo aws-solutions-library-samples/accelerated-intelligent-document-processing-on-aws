@@ -71,11 +71,15 @@ def event(
 
 
 def resource(
-    logical_id: str, resource_type: str, status: str = "UPDATE_COMPLETE"
+    logical_id: str,
+    resource_type: str,
+    status: str = "UPDATE_COMPLETE",
+    physical_id: str = "",
 ) -> Dict[str, Any]:
     """One ``ListStackResources`` summary, for :class:`Harness`'s ``resources``."""
     return {
         "LogicalResourceId": logical_id,
+        "PhysicalResourceId": physical_id or f"{logical_id}-id",
         "ResourceType": resource_type,
         "ResourceStatus": status,
     }
@@ -84,7 +88,7 @@ def resource(
 #: ``(the stack's resources, the classification)`` for a Delete of ``Resource`` of
 #: type ``Custom::Test`` in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS.
 CLEANUP_ROWS: Tuple[Tuple[Optional[List[Dict[str, Any]]], cr.Cleanup], ...] = (
-    ([resource("Resource", "Custom::Test")], cr.Cleanup.REPLACED),
+    ([resource("Resource", "Custom::Test", physical_id="new-id")], cr.Cleanup.REPLACED),
     ([resource("ResourceG2", "Custom::Test")], cr.Cleanup.RENAMED),
     ([resource("Other", "Custom::Other")], cr.Cleanup.REMOVED),
     (None, cr.Cleanup.UNKNOWN),
@@ -147,7 +151,7 @@ class Harness:
 def expected_action(
     kind: cr.DeleteKind,
     adopted: bool,
-    update_cleanup: cr.DeleteAction = cr.DeleteAction.DESTROY,
+    update_cleanup: cr.DeleteAction = cr.DeleteAction.DESTROY_UNLESS_RENAMED,
     cleanup: Optional[cr.Cleanup] = None,
 ) -> cr.DeleteAction:
     """What the contract's table says a Delete of this kind does.
@@ -168,7 +172,7 @@ def expected_action(
         )
     table = {
         cr.DeleteKind.STACK_DELETE: (destroy, destroy),
-        cr.DeleteKind.CREATE_ROLLBACK: (destroy, destroy),
+        cr.DeleteKind.CREATE_ROLLBACK: (keep, destroy),
         cr.DeleteKind.UPDATE_ROLLBACK: (keep, remove),
         cr.DeleteKind.UPDATE_CLEANUP: (update_cleanup, update_cleanup),
         cr.DeleteKind.TERRAFORM: (destroy, destroy),

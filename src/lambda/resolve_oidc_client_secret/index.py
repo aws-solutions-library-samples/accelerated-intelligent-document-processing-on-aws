@@ -14,7 +14,10 @@ from idp_common.cfn import custom_resource
 
 
 def handler(event, context):
-    return custom_resource.run(event, context, create=read_secret, remove_created=None)
+    # NoEcho: the secret is not shown in the resource's description or events.
+    return custom_resource.run(
+        event, context, create=read_secret, remove_created=None, no_echo=True
+    )
 
 
 def read_secret(request):

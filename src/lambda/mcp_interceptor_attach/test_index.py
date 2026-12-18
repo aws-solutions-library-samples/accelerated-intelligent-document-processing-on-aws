@@ -232,7 +232,7 @@ def test_delete_follows_the_table(attach, row, adopted):
 
 
 def test_the_rollback_delete_restores_the_previous_interceptor(attach):
-    """Design 7.6: emptying the list would leave the rolled-back release, whose own
+    """emptying the list would leave the rolled-back release, whose own
     attachment is not re-run, with no interceptor at all."""
     attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
     attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)

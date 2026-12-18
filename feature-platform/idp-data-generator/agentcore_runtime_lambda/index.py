@@ -21,8 +21,9 @@ adopt-or-create, because the runtime's name is fixed per host stack and the reso
 this one replaces may have made it. Delete removes the runtime on a stack delete; on
 a rollback only a runtime this resource's own Create made, by its recorded id and
 never by name, so the runtime the rolled-back resource still uses survives. A Delete
-when a later update removed or renamed the resource removes the runtime its physical
-id names (the contract's default).
+when a later update removed the resource removes the runtime its physical id names;
+one when it renamed the resource removes nothing, because the successor adopted the
+runtime (the contract's default cleanup).
 """
 
 import logging
@@ -100,7 +101,17 @@ def _create_or_update(props):
         resp = _create_with_slr_retry(client, name, kwargs)
         runtime_id = resp["agentRuntimeId"]
 
-    rt = _wait_ready(client, runtime_id)
+    try:
+        rt = _wait_ready(client, runtime_id)
+    except Exception as error:
+        # Say what was made, so the rollback Delete can remove it (by id) rather
+        # than leaving a runtime nothing owns.
+        raise custom_resource.CreateFailed(
+            f"{type(error).__name__}: {error}",
+            physical_id=runtime_id,
+            companion={} if adopted else {"made": True},
+            adopted=adopted,
+        ) from error
     return runtime_id, rt["agentRuntimeArn"], adopted
 
 

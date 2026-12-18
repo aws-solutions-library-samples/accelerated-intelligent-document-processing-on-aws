@@ -631,7 +631,7 @@ def deploy(request: custom_resource.Request) -> Dict[str, Any]:
         str(props.get("BundleBucket") or ""), str(props.get("BundleKey") or "")
     )
     record = read_record(bucket)
-    request_type = str(event.get("RequestType"))
+    request_type = custom_resource.Request(event).request_type
     pid = custom_resource.default_physical_id(event)
 
     # What a Create overwrites, so a rollback can put it back (see the module doc).

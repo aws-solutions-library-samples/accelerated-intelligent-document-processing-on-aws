@@ -321,9 +321,12 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
               - Effect: Allow
-                Action: cloudformation:DescribeStacks
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
                 Resource: !Ref AWS::StackId
               # CreateAgentRuntime / ListAgentRuntimes have no IAM resource type,
               # so they cannot be scoped below Resource '*'.
@@ -775,9 +778,12 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
               - Effect: Allow
-                Action: cloudformation:DescribeStacks
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
                 Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action: s3:GetObject

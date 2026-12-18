@@ -317,6 +317,12 @@ Resources:
         - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 30
+      Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -369,6 +375,12 @@ Resources:
         - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 30
+      Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -471,9 +483,12 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
               - Effect: Allow
-                Action: cloudformation:DescribeStacks
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
                 Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action:
@@ -659,9 +674,12 @@ Resources:
         PolicyDocument:
           Version: '2012-10-17'
           Statement:
-          # The contract's Delete reads the owning stack's status (idp_common.cfn).
+          # The custom-resource contract reads this stack's status (idp_common.cfn).
           - Effect: Allow
-            Action: cloudformation:DescribeStacks
+            Action:
+              - cloudformation:DescribeStacks
+              # Tells a rename from a removal in an update's cleanup.
+              - cloudformation:ListStackResources
             Resource: !Ref AWS::StackId
           - Effect: Allow
             Action:
@@ -1056,9 +1074,12 @@ Resources:
         - PolicyDocument:
             Version: 2012-10-17
             Statement:
-              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
               - Effect: Allow
-                Action: cloudformation:DescribeStacks
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
                 Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action:

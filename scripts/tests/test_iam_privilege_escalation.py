@@ -542,7 +542,7 @@ def _logs_calls_in_gateway_manager() -> tuple[set[str], list[str]]:
 
 
 def _gateway_manager_reads_stack_status() -> bool:
-    """Whether the handler hands a Delete callback to custom_resource.run."""
+    """Whether the handler hands a destroy callback to custom_resource.run."""
     tree = ast.parse(
         (REPO_ROOT / "src/lambda/agentcore_gateway_manager/index.py").read_text()
     )
@@ -553,7 +553,7 @@ def _gateway_manager_reads_stack_status() -> bool:
             and node.func.attr == "run"
         ):
             for keyword in node.keywords:
-                if keyword.arg in ("destroy", "remove_created") and not (
+                if keyword.arg == "destroy" and not (
                     isinstance(keyword.value, ast.Constant)
                     and keyword.value.value is None
                 ):
@@ -664,7 +664,9 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
                 f"path; got {statement.get('Resource')!r}"
             )
 
-        if "cloudformation:DescribeStacks" in _actions(statement):
+        if {"cloudformation:DescribeStacks", "cloudformation:ListStackResources"} & set(
+            _actions(statement)
+        ):
             assert statement.get("Resource") in (
                 {"Ref": "AWS::StackId"},
                 {"Fn::Ref": "AWS::StackId"},
@@ -674,8 +676,12 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     # The custom-resource contract (idp_common.cfn.custom_resource) reads the stack's
     # status before a Delete that has a destroy or remove_created callback to run.
     expected = {"bedrock-agentcore:*"} | logs_calls | _GATEWAY_MANAGER_RETAINED
+    # Every handler reads its status (a failed Create or Update during a rollback is
+    # answered by it); a destroy callback under the default, rename-aware cleanup also
+    # reads the stack's resource list.
+    expected.add("cloudformation:DescribeStacks")
     if _gateway_manager_reads_stack_status():
-        expected.add("cloudformation:DescribeStacks")
+        expected.add("cloudformation:ListStackResources")
     assert granted == expected, (
         "AgentCoreGatewayManagerFunction's grants no longer match what "
         "src/lambda/agentcore_gateway_manager/index.py calls. Extra: "

@@ -75,6 +75,19 @@ def test_an_unreadable_status_is_a_new_stack_create(deploy):
     manager.activate_version.assert_called_once_with("default")
 
 
+def test_a_create_never_resets_an_active_version(deploy):
+    """Review: with the status unreadable the Create takes the Create path, and it
+    must still leave the version a user activated alone."""
+    run, manager, _migrate = deploy
+    manager.list_config_versions.return_value = [
+        {"versionName": "default", "isActive": False},
+        {"versionName": "my-profile", "isActive": True},
+    ]
+    response = run(None, "Create", DEFAULT)
+    assert response.status == cr.SUCCESS, response.reason
+    manager.activate_version.assert_not_called()
+
+
 def test_the_schema_resource_is_created_the_same_way(deploy):
     run, manager, migrate = deploy
     response = run("UPDATE_IN_PROGRESS", "Create", {"Schema": {"type": "object"}})

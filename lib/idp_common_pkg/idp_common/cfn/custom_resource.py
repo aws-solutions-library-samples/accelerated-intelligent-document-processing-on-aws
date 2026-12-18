@@ -22,21 +22,34 @@ the Delete (:func:`classify_delete`), and calls the handler's ``destroy`` or
 Stack status when the Delete arrives                   adopted by its Create   created by its Create
 =====================================================  ======================  ======================
 ``DELETE_IN_PROGRESS`` (the stack is deleted)          destroy                 destroy
-``ROLLBACK_IN_PROGRESS`` (a failed first create)       destroy                 destroy
+``ROLLBACK_IN_PROGRESS`` (a failed first create)       keep: the state         destroy
+                                                       predates the stack
 any ``UPDATE_ROLLBACK*`` (in practice                  keep: the resource the  remove what it
 ``UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS``)      rollback returns to     created
                                                        owns the state
 ``UPDATE_COMPLETE_CLEANUP_IN_PROGRESS`` (a later       the handler's           the handler's
 update removed, renamed or replaced the resource)      ``update_cleanup``      ``update_cleanup``
-                                                       (destroy by default)    (destroy by default)
+                                                       (by default: destroy    (by default: destroy
+                                                       unless renamed)         unless renamed)
 the Terraform bridge (``StackId`` ending ``/terraform``)  destroy              destroy
 anything else, or a status that cannot be read         keep                    keep
 =====================================================  ======================  ======================
 
-With ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided by
-:func:`classify_cleanup`, from ``ListStackResources``: a replacement or a removal
-destroys; a rename (another resource of the same type in the stack), or a resource
-list that cannot be read, keeps.
+With the default ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided
+by :func:`classify_cleanup`, from ``ListStackResources``: a replacement (the logical id
+listed with another physical id) or a removal destroys; a rename (another resource of
+the same type, or one holding the same base physical id), or a resource list that
+cannot be read, keeps. ``DESTROY`` and ``KEEP`` are the fixed alternatives.
+
+A Create that fails is recorded in its physical id as ``{"failed": true}`` and treated
+as adopted by an update's rollback, which then removes nothing, because what it made
+is unknown; a ``create`` callback that knows raises :class:`CreateFailed` with the id
+and companion a success would have reported.
+
+A nested stack that its parent's update removes reports ``DELETE_IN_PROGRESS``, so its
+handlers read that Delete as a stack delete. That is right when the update removes the
+nested stack's resources for good, and wrong if a release renames the nested stack
+itself, which none does yet; the rename work owns that case.
 
 The last row matters as much as the first. A rollback reverts a role the update
 changed in place before CloudFormation sends the rollback Delete, so a permission the
@@ -164,6 +177,29 @@ class CustomResourceError(Exception):
     """A request that cannot be carried out; the message is the reason shown."""
 
 
+class CreateFailed(CustomResourceError):
+    """A Create that failed after making something its rollback Delete must remove.
+
+    Raise it from a ``create`` callback with the physical id and companion record a
+    successful Create would have reported, so ``remove_created`` can find what was
+    made. Any other exception from a Create is recorded as ``{"failed": true}`` in
+    the physical id, and an update's rollback then removes nothing, because what the
+    failed Create made, or adopted, is unknown.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        physical_id: Optional[str] = None,
+        companion: Optional[Mapping[str, Any]] = None,
+        adopted: bool = False,
+    ):
+        super().__init__(message)
+        self.physical_id = physical_id
+        self.companion = dict(companion or {})
+        self.adopted = adopted
+
+
 # --- AWS --------------------------------------------------------------------------
 
 _CLIENTS: Dict[str, Any] = {}
@@ -275,14 +311,20 @@ def classify_delete(
 def delete_action(
     kind: DeleteKind,
     adopted: bool,
-    update_cleanup: DeleteAction = DeleteAction.DESTROY,
+    update_cleanup: Optional["DeleteAction"] = None,
     cleanup: Optional["Cleanup"] = None,
 ) -> DeleteAction:
     """The table in this module's docstring, as a function.
 
-    ``cleanup`` is needed only for ``update_cleanup=DESTROY_UNLESS_RENAMED`` in
-    ``UPDATE_CLEANUP``; a rename, or a cleanup that could not be classified, keeps.
+    ``update_cleanup`` defaults to ``DESTROY_UNLESS_RENAMED``. ``cleanup`` is needed
+    only for that choice in ``UPDATE_CLEANUP``; a rename, or a cleanup that could not
+    be classified, keeps. State a first create adopted (it existed before the stack)
+    is kept when that create rolls back.
     """
+    if update_cleanup is None:
+        update_cleanup = DeleteAction.DESTROY_UNLESS_RENAMED
+    if kind is DeleteKind.CREATE_ROLLBACK and adopted:
+        return DeleteAction.KEEP
     if kind in DESTROY_KINDS:
         return DeleteAction.DESTROY
     if kind is DeleteKind.UPDATE_ROLLBACK:
@@ -325,23 +367,35 @@ def stack_resources(event: Mapping[str, Any]) -> Optional[list]:
 def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
     """Whether a cleanup Delete follows a replacement, a rename or a removal.
 
-    Read from the stack's resource list: the resource's own logical id still there
-    (and not being deleted) is a replacement; another resource of the same type is
-    a rename; neither is a removal. A stack holding two resources of one type that
-    loses one reads as a rename, which keeps: the safe direction.
+    Read from the stack's resource list, by physical id rather than by status, because
+    the status a resource being cleaned up is listed with is not something this
+    depends on. The resource's own logical id listed with a different physical id is
+    a replacement. Another resource, not being deleted, of the same type or holding
+    the same base physical id (a successor that adopted the state) is a rename.
+    Neither is a removal. A stack holding two resources of one type that loses one
+    reads as a rename, which keeps: the safe direction.
     """
     resources = stack_resources(event)
     if resources is None:
         return Cleanup.UNKNOWN
     logical_id = str(event.get("LogicalResourceId", ""))
     resource_type = str(event.get("ResourceType", ""))
+    own_id = str(event.get("PhysicalResourceId", ""))
+    own_base = split_physical_id(own_id)[0]
     renamed = False
     for resource in resources:
+        listed_id = str(resource.get("PhysicalResourceId", ""))
+        if resource.get("LogicalResourceId") == logical_id:
+            if listed_id and listed_id != own_id:
+                return Cleanup.REPLACED
+            continue
         if str(resource.get("ResourceStatus", "")).startswith("DELETE"):
             continue
-        if resource.get("LogicalResourceId") == logical_id:
-            return Cleanup.REPLACED
-        if resource_type and resource.get("ResourceType") == resource_type:
+        same_type = (
+            bool(resource_type) and resource.get("ResourceType") == resource_type
+        )
+        same_state = bool(own_base) and split_physical_id(listed_id)[0] == own_base
+        if same_type or same_state:
             renamed = True
     return Cleanup.RENAMED if renamed else Cleanup.REMOVED
 
@@ -446,6 +500,11 @@ class Request:
         return bool(self.companion.get("adopted"))
 
     @property
+    def failed_create(self) -> bool:
+        """Whether this resource's Create failed without saying what it made."""
+        return bool(self.companion.get("failed"))
+
+    @property
     def upgrade(self) -> bool:
         """A Create that is part of an update of an existing stack."""
         return self.request_type == "Create" and self.status == "UPDATE_IN_PROGRESS"
@@ -512,7 +571,7 @@ def run(
     update: Optional[Callable[[Request], Optional[Updated]]] = None,
     destroy: Optional[Callback] = None,
     remove_created: Any = SAME_AS_DESTROY,
-    update_cleanup: DeleteAction = DeleteAction.DESTROY,
+    update_cleanup: DeleteAction = DeleteAction.DESTROY_UNLESS_RENAMED,
     create_during_upgrade: str = "create",
     no_echo: bool = False,
 ) -> Dict[str, Any]:
@@ -563,7 +622,7 @@ def _handle(
 ) -> Response:
     if request.request_type == "Delete":
         if destroy is None and remove_created is None:
-            # Nothing to decide, so no status read and no permission for one.
+            # Nothing to decide, so no status read.
             reason = "Delete: this resource removes nothing on any Delete"
             LOG.info("%s %s", request.logical_id, reason)
             return Response(SUCCESS, _event_physical_id(request), reason)
@@ -573,10 +632,16 @@ def _handle(
         if (
             kind is DeleteKind.UPDATE_CLEANUP
             and update_cleanup is DeleteAction.DESTROY_UNLESS_RENAMED
+            and destroy is not None
         ):
             cleanup = classify_cleanup(request.event)
             LOG.info("cleanup Delete of %s: %s", request.logical_id, cleanup.value)
-        action = delete_action(kind, request.adopted, update_cleanup, cleanup)
+        # A Create that failed without saying what it made: an update's rollback
+        # removes nothing, since what it made or adopted is unknown.
+        adopted = request.adopted or (
+            request.failed_create and kind is DeleteKind.UPDATE_ROLLBACK
+        )
+        action = delete_action(kind, adopted, update_cleanup, cleanup)
         callback = {
             DeleteAction.DESTROY: destroy,
             DeleteAction.REMOVE_CREATED: remove_created,
@@ -638,6 +703,13 @@ def _failure(request: Request, error: BaseException) -> Response:
         else f"{type(error).__name__}: {error}"
     )
     physical = default_physical_id(request.event)
+    if request.request_type == "Create":
+        if isinstance(error, CreateFailed):
+            physical = physical_id_with(
+                error.physical_id or physical, error.adopted, error.companion
+            )
+        else:
+            physical = physical_id_with(physical, companion={"failed": True})
     if request.request_type == "Delete":
         kind = request.delete_kind or DeleteKind.UNKNOWN
         if kind not in DESTROY_KINDS:
@@ -761,7 +833,7 @@ def answer_delete(
     *,
     destroy: Optional[Callback] = None,
     remove_created: Any = SAME_AS_DESTROY,
-    update_cleanup: DeleteAction = DeleteAction.DESTROY,
+    update_cleanup: DeleteAction = DeleteAction.DESTROY_UNLESS_RENAMED,
 ) -> bool:
     """For a handler that dispatches Create and Update itself (``crhelper``): answer a
     Delete under the contract and return ``True``; return ``False`` for anything else.

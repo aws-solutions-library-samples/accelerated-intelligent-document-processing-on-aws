@@ -2816,6 +2816,11 @@ Resources:
         LogGroup:
           Ref: ConfigurationCopyFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - S3ReadPolicy:
             BucketName: "<ARTIFACT_BUCKET_TOKEN>"
         - S3WritePolicy:
@@ -3315,10 +3320,13 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref AgentCoreGatewayManagerLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
-              Action: cloudformation:DescribeStacks
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
               Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow
@@ -3490,10 +3498,13 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref McpInterceptorAttachLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
-              Action: cloudformation:DescribeStacks
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
               Resource: !Ref AWS::StackId
         - Statement:
             # The gateway's ARN embeds an id the service generates from the
@@ -3704,10 +3715,13 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref McpDefaultCredentialLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
-              Action: cloudformation:DescribeStacks
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
               Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow
@@ -3813,7 +3827,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref McpCredentialManagerLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status and resources (idp_common.cfn).
+        # The custom-resource contract reads this stack's status and resources (idp_common.cfn).
         - Statement:
             - Effect: Allow
               Action:
@@ -3969,6 +3983,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref ReadPreviousIDPPatternFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow
               Action: ssm:GetParameter
@@ -5170,7 +5189,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref TestSetBucketAutoDeleteFunctionLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
               Action: cloudformation:DescribeStacks
@@ -5283,6 +5302,11 @@ Resources:
               - VpceDnsName: !Ref S3VpcEndpointDnsNameOverride
             - !Ref AWS::NoValue
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - S3CrudPolicy:
             BucketName: !Ref TestSetBucket
         - DynamoDBCrudPolicy:
@@ -5379,6 +5403,11 @@ Resources:
           TESTSET_BUCKET: !Ref TestSetBucket
           TRACKING_TABLE: !Ref TrackingTable
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - S3CrudPolicy:
             BucketName: !Ref TestSetBucket
         - DynamoDBCrudPolicy:
@@ -5477,6 +5506,11 @@ Resources:
           TESTSET_BUCKET: !Ref TestSetBucket
           TRACKING_TABLE: !Ref TrackingTable
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - S3CrudPolicy:
             BucketName: !Ref TestSetBucket
         - DynamoDBCrudPolicy:
@@ -5568,6 +5602,11 @@ Resources:
           TESTSET_BUCKET: !Ref TestSetBucket
           TRACKING_TABLE: !Ref TrackingTable
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - S3CrudPolicy:
             BucketName: !Ref TestSetBucket
         - DynamoDBCrudPolicy:
@@ -5676,6 +5715,11 @@ Resources:
               - VpceDnsName: !Ref S3VpcEndpointDnsNameOverride
             - !Ref AWS::NoValue
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - S3CrudPolicy:
             BucketName: !Ref TestSetBucket
         - DynamoDBCrudPolicy:
@@ -7149,6 +7193,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref MeteringHourMigrationFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow
               Action:
@@ -8026,7 +8075,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DataMartMigrationDispatcherFunctionLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
               Action: cloudformation:DescribeStacks
@@ -8784,6 +8833,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref BackfillTriggerFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - DynamoDBReadPolicy:
             TableName: !Ref TrackingTable
         - Statement:
@@ -8899,7 +8953,7 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           CONCURRENCY_TABLE: !Ref ConcurrencyTable
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
               Action: cloudformation:DescribeStacks
@@ -9114,7 +9168,7 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: cloudformation:DescribeStacks
-              Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-*/*"
+              Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-PATTERNSTACK-*/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref ConfigurationTable
         - Statement:
@@ -9239,6 +9293,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref UpdateSettingsFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow
               Action:
@@ -13118,10 +13177,13 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref AWS::StackName
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
             - Effect: Allow
-              Action: cloudformation:DescribeStacks
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
               Resource: !Ref AWS::StackId
         - Version: "2012-10-17"
           Statement:
@@ -15447,7 +15509,7 @@ Resources:
           PolicyDocument:
             Version: 2012-10-17
             Statement:
-              # The contract's Delete reads the owning stack's status and resources (idp_common.cfn).
+              # The custom-resource contract reads this stack's status and resources (idp_common.cfn).
               - Effect: Allow
                 Action:
                   - cloudformation:DescribeStacks
@@ -15574,6 +15636,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref ResolveOIDCClientSecretFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - Version: "2012-10-17"
           Statement:
             - Effect: Allow
@@ -15824,6 +15891,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref GetDomainLambdaLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -16616,7 +16688,7 @@ Resources:
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       Policies:
-        # The contract's Delete reads the owning stack's status and resources (idp_common.cfn).
+        # The custom-resource contract reads this stack's status and resources (idp_common.cfn).
         - Statement:
             - Effect: Allow
               Action:

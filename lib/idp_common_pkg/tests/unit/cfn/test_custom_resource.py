@@ -145,7 +145,7 @@ def test_the_status_is_read_from_the_owning_stack_once_per_request(cfn):
     ids=["denied", "unreachable"],
 )
 def test_an_unreadable_status_is_none_and_a_delete_keeps(cfn, error):
-    """S2b: a rolled-back role may have lost DescribeStacks before the Delete arrives."""
+    """Measured: a rolled-back role may have lost DescribeStacks before the Delete arrives."""
     cfn.error = error
     event = testing.event("Delete", physical_id="p")
     assert cr.stack_status(event) is None
@@ -266,7 +266,7 @@ def test_run_calls_only_the_callback_the_table_names(monkeypatch, row, adopted):
 
 
 def test_a_handler_with_nothing_to_delete_reads_no_status(monkeypatch):
-    """No DescribeStacks, so a handler whose Delete removes nothing needs no grant."""
+    """No status read: a Delete with nothing to remove has nothing to decide."""
     harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
     response = harness.invoke(
         lambda e, c: cr.run(e, c, create=lambda r: None, remove_created=None),
@@ -416,9 +416,14 @@ def test_a_failed_create_or_update_answers_failed(monkeypatch, request_type):
     )
     assert response.status == cr.FAILED
     assert "RuntimeError: it broke" in response.reason
-    assert response.physical_id == (
-        "test-stack-Resource" if request_type == "Create" else "p"
-    )
+    if request_type == "Create":
+        # What the failed Create made is unknown, and the id says so.
+        assert cr.split_physical_id(response.physical_id) == (
+            "test-stack-Resource",
+            {"failed": True},
+        )
+    else:
+        assert response.physical_id == "p"
 
 
 @pytest.mark.parametrize(
@@ -650,7 +655,12 @@ def _cleanup_event():
         (
             [
                 [
-                    testing.resource("Resource", "Custom::Test", "DELETE_IN_PROGRESS"),
+                    testing.resource(
+                        "Resource",
+                        "Custom::Test",
+                        "DELETE_IN_PROGRESS",
+                        physical_id="p",
+                    ),
                     testing.resource("ResourceG2", "Custom::Test"),
                 ]
             ],
@@ -659,7 +669,12 @@ def _cleanup_event():
         (
             [
                 [
-                    testing.resource("Resource", "Custom::Test", "DELETE_IN_PROGRESS"),
+                    testing.resource(
+                        "Resource",
+                        "Custom::Test",
+                        "DELETE_IN_PROGRESS",
+                        physical_id="p",
+                    ),
                     testing.resource("Other", "Custom::Other"),
                 ]
             ],
@@ -726,9 +741,120 @@ def test_destroy_unless_renamed_keeps_only_a_renamed_or_unknown_resource(
 
 
 def test_the_resource_list_is_read_only_for_that_choice(monkeypatch):
+    """Read for the default, rename-aware choice; not for DESTROY or KEEP."""
     reads = []
     testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
     monkeypatch.setattr(cr, "stack_resources", lambda e: reads.append(1) or [])
     seen, callbacks = _calls()
-    cr.run(_cleanup_event(), None, **callbacks)
+    cr.run(_cleanup_event(), None, update_cleanup=cr.DeleteAction.DESTROY, **callbacks)
     assert seen == ["destroy"] and reads == []
+    seen.clear()
+    cr.run(_cleanup_event(), None, **callbacks)
+    assert reads == [1] and seen == ["destroy"]  # an empty list: a removal
+
+
+def test_the_resource_still_listed_under_its_own_id_is_not_a_replacement(monkeypatch):
+    """The resource being cleaned up may still be listed with its own physical id and
+    a status that is not DELETE_*; only another physical id under its logical id is a
+    replacement. With a same-type successor that is a rename, which keeps."""
+    fake = _ListingCfn(
+        [
+            [
+                testing.resource(
+                    "Resource", "Custom::Test", "UPDATE_COMPLETE", physical_id="p"
+                ),
+                testing.resource("ResourceG2", "Custom::Test"),
+            ]
+        ]
+    )
+    monkeypatch.setattr(cr, "client", lambda service, region="": fake)
+    assert cr.classify_cleanup(_cleanup_event()) is cr.Cleanup.RENAMED
+
+
+def test_a_successor_holding_the_same_state_is_a_rename_whatever_its_type(monkeypatch):
+    event = dict(
+        _cleanup_event(), PhysicalResourceId=cr.physical_id_with("gw-1", adopted=True)
+    )
+    fake = _ListingCfn(
+        [
+            [
+                testing.resource(
+                    "NewThing", "Custom::Other", physical_id=cr.physical_id_with("gw-1")
+                )
+            ]
+        ]
+    )
+    monkeypatch.setattr(cr, "client", lambda service, region="": fake)
+    assert cr.classify_cleanup(event) is cr.Cleanup.RENAMED
+
+
+def test_the_default_cleanup_keeps_state_a_renamed_successor_adopted(monkeypatch):
+    """The review's blocking case: a handler using the default must not destroy what
+    the renamed resource adopted."""
+    harness = testing.Harness(
+        monkeypatch,
+        "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS",
+        [testing.resource("ResourceG2", "Custom::Test")],
+    )
+    seen, callbacks = _calls()
+    harness.invoke(lambda e, c: cr.run(e, c, **callbacks), _cleanup_event())
+    assert seen == []
+
+
+def test_a_first_create_that_adopted_keeps_the_state_when_it_rolls_back(monkeypatch):
+    harness = testing.Harness(monkeypatch, "ROLLBACK_IN_PROGRESS")
+    seen, callbacks = _calls()
+    harness.invoke(
+        lambda e, c: cr.run(e, c, **callbacks),
+        testing.event("Delete", physical_id=testing.adopted_id("thing")),
+    )
+    assert seen == []
+    harness.invoke(
+        lambda e, c: cr.run(e, c, **callbacks),
+        testing.event("Delete", physical_id="thing"),
+    )
+    assert seen == ["destroy"]
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ("UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS", []),
+        ("ROLLBACK_IN_PROGRESS", ["destroy"]),
+        ("DELETE_IN_PROGRESS", ["destroy"]),
+    ],
+)
+def test_a_failed_create_removes_nothing_on_an_update_rollback(
+    monkeypatch, status, expected
+):
+    """What it made or adopted is unknown; an update's rollback keeps, while a real
+    deletion still destroys what the id names."""
+    harness = testing.Harness(monkeypatch, status)
+    seen, callbacks = _calls()
+    pid = cr.physical_id_with("test-stack-Resource", companion={"failed": True})
+    harness.invoke(
+        lambda e, c: cr.run(e, c, **callbacks), testing.event("Delete", physical_id=pid)
+    )
+    assert seen == expected
+
+
+def test_create_failed_carries_what_the_create_made(monkeypatch):
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+
+    def create(request):
+        raise cr.CreateFailed(
+            "step two broke", physical_id="runtime-1", companion={"made": True}
+        )
+
+    response = harness.invoke(
+        lambda e, c: cr.run(e, c, create=create), testing.event("Create")
+    )
+    assert response.status == cr.FAILED and response.reason == "step two broke"
+    assert cr.split_physical_id(response.physical_id) == ("runtime-1", {"made": True})
+    seen, callbacks = _calls()
+    harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    harness.invoke(
+        lambda e, c: cr.run(e, c, **callbacks),
+        testing.event("Delete", physical_id=response.physical_id),
+    )
+    assert seen == ["remove"]

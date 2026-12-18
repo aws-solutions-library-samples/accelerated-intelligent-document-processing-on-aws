@@ -9,7 +9,8 @@ against it.
 
 Install it with the `cfn` extra, by path, from the handler's `requirements.txt`, for
 example `../../../lib/idp_common_pkg[cfn]` from `src/lambda/<name>/`. The extra adds
-nothing to the base dependencies; the module uses only the standard library and boto3.
+nothing to `idp_common`'s base dependencies, which are installed with it; the module
+itself uses only the standard library and boto3.
 
 ## Why a Delete is not always a deletion
 
@@ -36,9 +37,9 @@ callbacks according to this table:
 | Stack status when the Delete arrives | Adopted by its Create | Created by its Create |
 |---|---|---|
 | `DELETE_IN_PROGRESS` | `destroy` | `destroy` |
-| `ROLLBACK_IN_PROGRESS` | `destroy` | `destroy` |
+| `ROLLBACK_IN_PROGRESS` | nothing: the state existed before the stack | `destroy` |
 | any `UPDATE_ROLLBACK*` | nothing: the resource the rollback returns to owns the state | `remove_created` |
-| `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` | `update_cleanup` (`DESTROY` by default) | `update_cleanup` |
+| `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` | `update_cleanup` (by default `destroy` unless renamed) | `update_cleanup` |
 | the Terraform bridge (`StackId` ending `/terraform`) | `destroy` | `destroy` |
 | any other status, or a status that cannot be read | nothing | nothing |
 
@@ -98,18 +99,30 @@ def handler(event, context):
 - **`destroy`** removes what the physical id names. **`remove_created`** removes what
   this resource's own Create made, for a rollback Delete of a resource that did not
   adopt; it defaults to `destroy`, and `None` means there is nothing to remove.
-  **`update_cleanup`** is `DeleteAction.DESTROY`, `DeleteAction.KEEP` or
-  `DeleteAction.DESTROY_UNLESS_RENAMED`. Choose `KEEP` when the state outlives the
-  resource (a bucket's contents, a counter the running workflows use). Choose
-  `DESTROY_UNLESS_RENAMED` when a rename must keep the state but a removal must still
-  clean up (credentials users issued, a bucket's notification trigger, callback URLs):
-  `classify_cleanup` reads the stack's resources with `ListStackResources` and calls
-  the Delete a replacement when the logical id is still there, a rename when another
-  resource of the same type is, and a removal otherwise. A rename, or a list that
-  cannot be read, keeps; that choice needs `cloudformation:ListStackResources` on the
-  owning stack as well. A handler with neither `destroy` nor
-  `remove_created` reads no stack status, so it needs no
-  `cloudformation:DescribeStacks` grant.
+  **`update_cleanup`** decides a Delete in `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS`. The
+  default, `DeleteAction.DESTROY_UNLESS_RENAMED`, destroys when the update replaced or
+  removed the resource and keeps when it renamed it, because a renamed resource's
+  successor has adopted the state: `classify_cleanup` reads the stack's resources with
+  `ListStackResources` and calls the Delete a replacement when the logical id is listed
+  with another physical id, a rename when another resource of the same type, or one
+  holding the same base physical id, is in the stack, and a removal otherwise. A list
+  that cannot be read keeps. Choose `KEEP` when the state outlives the resource even
+  on a removal (a bucket's contents, a counter the running workflows use). `DESTROY`
+  is not used by any handler, and the gate refuses it, since it destroys what a
+  renamed successor adopted.
+- **A failed Create says what it made.** A Create that raises is recorded in its
+  physical id as `{"failed": true}`, and an update's rollback then removes nothing,
+  because what it made or adopted is unknown. A `create` callback that knows raises
+  `custom_resource.CreateFailed(message, physical_id=..., companion=...)`, and the
+  rollback's `remove_created` finds what was made. A first create that adopted state
+  keeps it when the stack's creation rolls back, because that state existed before the
+  stack.
+- **The grants.** Every handler is granted `cloudformation:DescribeStacks` on its own
+  stack: a failed Create or Update during a rollback is answered by status, and a
+  Delete with callbacks is decided by it. A handler with a `destroy` callback under the
+  default cleanup also needs `cloudformation:ListStackResources`. Without them the
+  status reads as unknown and a real stack delete becomes "keep", silently, so
+  `test_custom_resource_contract.py` ties each handler's callbacks to its grants.
 - **A Create that is part of an update** (a resource added or renamed by the update)
   sees `request.upgrade` true. With `create_during_upgrade="update"`, `run` hands such a
   Create to `update` with no old properties, for a handler whose Create path would
@@ -127,11 +140,21 @@ def handler(event, context):
 
 The gate in `scripts/tests/test_custom_resource_contract.py` holds every handler to
 this: its entry function hands the request to `run` or `answer_delete`; no code in its
-directory compares anything with `"Delete"` or registers a `crhelper` Delete handler;
-no call whose name is destructive (`delete_*`, `remove_*`, `revoke_*`, `stop_*`, ...,
-and `put_bucket_notification_configuration` and `update_user_pool_client`) runs before
-the request reaches the contract; no code compares a status with
-`UPDATE_ROLLBACK_IN_PROGRESS`; and none calls `DescribeStackResources`.
+directory holds a `"Delete"` constant in any case, reads the `RequestType` key outside a
+log line, or registers a `crhelper` Delete handler; no call whose name is destructive
+(`delete_*`, `remove_*`, `revoke_*`, `stop_*`, ..., and
+`put_bucket_notification_configuration` and `update_user_pool_client`) is reachable,
+through the module's own functions and those it imports from its directory, from
+anything the entry function runs for a custom-resource request outside the contract's
+callbacks, before, after or around the call; no code compares a status with
+`UPDATE_ROLLBACK_IN_PROGRESS`; none calls `DescribeStackResources`; and each handler
+holds the grants its callbacks need.
+
+One case the table does not tell apart: a nested stack that its parent's update
+removes reports `DELETE_IN_PROGRESS`, so its handlers treat that Delete as a stack
+delete. That is right when the update removes the nested stack's resources for good,
+and wrong if a release renames the nested stack itself, which none does yet; the
+rename work owns that case.
 
 The one handler that cannot import this module is the image bootstrap, which is inline
 code limited to the standard library and boto3. It carries its own status read, does

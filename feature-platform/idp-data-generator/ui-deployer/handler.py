@@ -25,8 +25,9 @@ updated is adopted, because the feature was installed before. Delete removes the
 bundle and unregisters the feature on a stack delete, and on a rollback only when
 this resource's own Create installed it, so the version the rollback returns to stays
 registered; each unregister names this version (``featureVersion``) so the host can
-ignore a stale one. A Delete when a later update removed or renamed the resource
-unregisters (the contract's default).
+ignore a stale one. A Delete when a later update removed the resource unregisters; one
+when it renamed the resource unregisters nothing, because the renamed resource has
+registered the feature (the contract's default cleanup).
 """
 
 from __future__ import annotations

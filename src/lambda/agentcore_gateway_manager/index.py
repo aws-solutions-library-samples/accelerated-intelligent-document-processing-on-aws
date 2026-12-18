@@ -10,8 +10,9 @@ custom-resource contract (``idp_common.cfn.custom_resource``):
   (and its URL, which MCP clients are configured with). A region where AgentCore is
   unavailable answers with ``N/A`` values, and that Create makes nothing.
 * ``destroy`` deletes the gateway with its targets and observability resources on a
-  stack delete, a failed first create or a Terraform destroy; ``update_cleanup`` keeps
-  the contract's default of destroying, so switching MCP off removes it.
+  stack delete, a failed first create or a Terraform destroy; ``update_cleanup`` is
+  the contract's default, destroy unless renamed: switching MCP off removes it, and a
+  rename leaves it to the successor that adopted it.
 * ``remove_created`` is the same callback, and the contract runs it only for a
   rollback Delete of a Create that made the gateway: an adopted gateway is kept,
   because the resource the rollback returns to still serves it (the audit's

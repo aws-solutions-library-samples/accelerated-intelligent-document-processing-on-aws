@@ -39,10 +39,24 @@ FEATURES = (
     "sample-feature",
     "sample-health-insurance-review",
 )
-TEARDOWN_FIELDS = {
-    "unregisterFeature",
-    "unregisterFeatureHooks",
-    "removeFeatureConfigPreset",
+#: Each feature's teardown on a real deletion, in order: what its Delete did before
+#: the contract (handler_audit's part C), now only in the rows that destroy.
+TEARDOWN = {
+    "confbench-testset": ["unregisterFeature", "removeFeatureConfigPreset"],
+    "decision-model-decider": ["unregisterFeature", "removeFeatureConfigPreset"],
+    "feature-template": ["unregisterFeature"],
+    "idp-data-generator": ["unregisterFeature"],
+    "pii-anonymizer": [
+        "unregisterFeature",
+        "unregisterFeatureHooks",
+        "removeFeatureConfigPreset",
+    ],
+    "sample-feature": ["unregisterFeature"],
+    "sample-health-insurance-review": [
+        "unregisterFeature",
+        "unregisterFeatureHooks",
+        "removeFeatureConfigPreset",
+    ],
 }
 ENV = {
     "FEATURE_DISPLAY_NAME": "Feature",
@@ -160,8 +174,7 @@ def test_delete_follows_the_table(monkeypatch, feature, row, adopted):
     if not acted:
         assert fields == [] and s3.deletes == [], (kind, adopted)
         return
-    assert fields and set(fields) <= TEARDOWN_FIELDS
-    assert fields[0] == "unregisterFeature"
+    assert fields == TEARDOWN[feature], (feature, fields)
     for call in lam.calls:
         assert call["arguments"] == {"featureId": feature, "featureVersion": "1.2.3"}
     assert s3.deletes == [

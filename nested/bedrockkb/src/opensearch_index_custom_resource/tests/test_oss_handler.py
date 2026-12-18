@@ -3,7 +3,7 @@
 """InvokeCreateOSSIndexLambdaFunction under the custom-resource contract.
 
 Create adopts an index that already exists instead of failing after ten attempts
-(7.6), and Delete removes the index only where the contract's table says the
+(an adopt-or-create fix), and Delete removes the index only where the contract's table says the
 resource is really going away.
 """
 

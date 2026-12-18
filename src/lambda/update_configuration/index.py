@@ -1347,8 +1347,22 @@ def configure(
                     manager.save_configuration(config_key, config)
                     logger.info(f"Updated {config_key} configuration")
 
-        # For Create: Activate custom if Custom was provided, otherwise default if Default provided
+        # For Create: Activate custom if Custom was provided, otherwise default if
+        # Default provided -- unless a version is already active. A Create on an
+        # existing stack (the resource added or renamed by an upgrade) normally runs
+        # the Update path; this also covers the case where the stack's status could
+        # not be read, so the active version a user chose is never reset.
+        already_active = False
         if request_type == "Create":
+            try:
+                already_active = any(
+                    v.get("isActive") for v in manager.list_config_versions()
+                )
+            except Exception as e:  # noqa: BLE001 - only a guard on activation
+                logger.warning(f"Could not read the active version: {e}")
+            if already_active:
+                logger.info("A configuration version is already active; kept as it is")
+        if request_type == "Create" and not already_active:
             try:
                 # Check for custom configuration (Config#custom#...)
                 custom_configs = [

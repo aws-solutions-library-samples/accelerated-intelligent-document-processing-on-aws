@@ -115,3 +115,31 @@ def test_a_rollback_after_a_failed_create_does_not_delete_by_name(monkeypatch, m
         testing.event("Delete", PROPS, physical_id="test-stack-GeneratorAgentRuntime"),
     )
     client.delete_agent_runtime.assert_not_called()
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["made", "adopted"])
+def test_a_create_whose_runtime_never_becomes_ready_reports_it(
+    monkeypatch, module, existing
+):
+    """Review: a runtime the Create made and then gave up on must be removed by the
+    rollback, not leaked; one it adopted must not be."""
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    client = _client(monkeypatch, module, existing)
+    client.get_agent_runtime.return_value = {"status": "CREATE_FAILED"}
+    response = harness.invoke(module.handler, testing.event("Create", PROPS))
+    assert response.status == cr.FAILED
+    base, record = cr.split_physical_id(response.physical_id)
+    assert base == ("rt-old" if existing else "rt-new")
+
+    harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    client.get_agent_runtime.return_value = {
+        "status": "READY",
+        "agentRuntimeArn": "arn:rt",
+    }
+    harness.invoke(
+        module.handler, testing.event("Delete", PROPS, physical_id=response.physical_id)
+    )
+    if existing:
+        client.delete_agent_runtime.assert_not_called()
+    else:
+        client.delete_agent_runtime.assert_called_once_with(agentRuntimeId="rt-new")

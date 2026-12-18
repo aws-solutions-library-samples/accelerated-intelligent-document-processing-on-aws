@@ -27,7 +27,9 @@ def mock_client():
     import handler
 
     client = MagicMock()
-    client.exceptions.ResourceNotFoundException = type("ResourceNotFoundException", (Exception,), {})
+    client.exceptions.ResourceNotFoundException = type(
+        "ResourceNotFoundException", (Exception,), {}
+    )
     client.exceptions.ConflictException = type("ConflictException", (Exception,), {})
     with patch.object(handler, "CLIENT", client):
         yield client
@@ -90,8 +92,12 @@ def test_delete_tolerates_resource_not_found_on_stop(mock_client):
     paginator.paginate.return_value = _list_jobs_pages([{"ingestionJobId": "job-1"}])
     mock_client.get_paginator.return_value = paginator
 
-    mock_client.stop_ingestion_job.side_effect = mock_client.exceptions.ResourceNotFoundException()
-    mock_client.get_ingestion_job.side_effect = mock_client.exceptions.ResourceNotFoundException()
+    mock_client.stop_ingestion_job.side_effect = (
+        mock_client.exceptions.ResourceNotFoundException()
+    )
+    mock_client.get_ingestion_job.side_effect = (
+        mock_client.exceptions.ResourceNotFoundException()
+    )
 
     handler.stop_running_ingestion_jobs("kb-1", "ds-1")
 
@@ -103,7 +109,9 @@ def test_delete_tolerates_conflict_on_stop(mock_client):
     paginator.paginate.return_value = _list_jobs_pages([{"ingestionJobId": "job-1"}])
     mock_client.get_paginator.return_value = paginator
 
-    mock_client.stop_ingestion_job.side_effect = mock_client.exceptions.ConflictException()
+    mock_client.stop_ingestion_job.side_effect = (
+        mock_client.exceptions.ConflictException()
+    )
     mock_client.get_ingestion_job.return_value = {"ingestionJob": {"status": "STOPPED"}}
 
     handler.stop_running_ingestion_jobs("kb-1", "ds-1")
@@ -128,7 +136,9 @@ def test_delete_times_out_without_raising(mock_client):
     paginator.paginate.return_value = _list_jobs_pages([{"ingestionJobId": "job-1"}])
     mock_client.get_paginator.return_value = paginator
 
-    mock_client.get_ingestion_job.return_value = {"ingestionJob": {"status": "STOPPING"}}
+    mock_client.get_ingestion_job.return_value = {
+        "ingestionJob": {"status": "STOPPING"}
+    }
 
     monotonic = iter([0.0, 0.0] + [handler.MAX_WAIT_SECONDS + 1] * 100)
 
@@ -159,7 +169,9 @@ def test_lambda_handler_delete_always_sends_success(mock_client, monkeypatch):
     assert response.status == "SUCCESS"
 
 
-def test_lambda_handler_delete_recovers_ids_from_physical_resource_id(mock_client, monkeypatch):
+def test_lambda_handler_delete_recovers_ids_from_physical_resource_id(
+    mock_client, monkeypatch
+):
     import handler
 
     harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
@@ -184,7 +196,9 @@ def test_lambda_handler_create_starts_job(mock_client, monkeypatch):
     import handler
 
     harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
-    mock_client.start_ingestion_job.return_value = {"ingestionJob": {"ingestionJobId": "job-1"}}
+    mock_client.start_ingestion_job.return_value = {
+        "ingestionJob": {"ingestionJobId": "job-1"}
+    }
     response = harness.invoke(handler.lambda_handler, _cfn_event("Create", PROPS))
 
     mock_client.start_ingestion_job.assert_called_once()
@@ -202,10 +216,15 @@ def test_create_adopts_a_job_that_is_already_running(mock_client, monkeypatch):
     import handler
 
     harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
-    mock_client.start_ingestion_job.side_effect = mock_client.exceptions.ConflictException("running")
+    mock_client.start_ingestion_job.side_effect = (
+        mock_client.exceptions.ConflictException("running")
+    )
     response = harness.invoke(handler.lambda_handler, _cfn_event("Create", PROPS))
     assert response.status == "SUCCESS"
-    assert cr.split_physical_id(response.physical_id) == ("kb-1/ds-1", {"adopted": True})
+    assert cr.split_physical_id(response.physical_id) == (
+        "kb-1/ds-1",
+        {"adopted": True},
+    )
 
 
 @pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
@@ -225,11 +244,15 @@ def test_delete_follows_the_table(mock_client, monkeypatch, row, adopted):
     pid = cr.physical_id_with("kb-1/ds-1", adopted=adopted, companion=companion)
 
     response = harness.invoke(
-        handler.lambda_handler, _cfn_event("Delete", PROPS, physical_id=pid, stack_id=stack_id)
+        handler.lambda_handler,
+        _cfn_event("Delete", PROPS, physical_id=pid, stack_id=stack_id),
     )
     assert response.status == "SUCCESS"
-    stopped = {c.kwargs["ingestionJobId"] for c in mock_client.stop_ingestion_job.call_args_list}
-    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    stopped = {
+        c.kwargs["ingestionJobId"]
+        for c in mock_client.stop_ingestion_job.call_args_list
+    }
+    action = testing.expected_action(kind, adopted)
     expected = {
         cr.DeleteAction.DESTROY: {"job-other"},
         cr.DeleteAction.REMOVE_CREATED: {"job-mine"},
@@ -244,6 +267,41 @@ def test_the_cleanup_delete_does_not_stop_the_successors_job(mock_client, monkey
     import handler
 
     harness = testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
-    harness.invoke(handler.lambda_handler, _cfn_event("Delete", PROPS, physical_id="kb-1/ds-1"))
+    harness.invoke(
+        handler.lambda_handler, _cfn_event("Delete", PROPS, physical_id="kb-1/ds-1")
+    )
     mock_client.stop_ingestion_job.assert_not_called()
     mock_client.get_paginator.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "cleanup,stops",
+    [
+        (cr.Cleanup.REMOVED, True),
+        (cr.Cleanup.REPLACED, True),
+        (cr.Cleanup.RENAMED, False),
+        (cr.Cleanup.UNKNOWN, False),
+    ],
+    ids=lambda v: getattr(v, "value", str(v)),
+)
+def test_a_cleanup_delete_stops_jobs_only_when_the_data_source_goes(
+    mock_client, monkeypatch, cleanup, stops
+):
+    """Review: an update that removes the data source must still stop its running
+    jobs, or the data source cannot be deleted; a rename leaves the successor's job."""
+    import handler
+
+    testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+    monkeypatch.setattr(cr, "classify_cleanup", lambda _event: cleanup)
+    paginator = MagicMock()
+    paginator.paginate.return_value = _list_jobs_pages(
+        [{"ingestionJobId": "job-other", "status": "IN_PROGRESS"}]
+    )
+    mock_client.get_paginator.return_value = paginator
+    mock_client.get_ingestion_job.return_value = {"ingestionJob": {"status": "STOPPED"}}
+    handler.lambda_handler(_cfn_event("Delete", PROPS, physical_id="kb-1/ds-1"), None)
+    stopped = {
+        c.kwargs["ingestionJobId"]
+        for c in mock_client.stop_ingestion_job.call_args_list
+    }
+    assert stopped == ({"job-other"} if stops else set())

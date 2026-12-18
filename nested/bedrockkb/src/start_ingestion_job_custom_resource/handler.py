@@ -10,9 +10,11 @@ the custom-resource contract (``idp_common.cfn.custom_resource``):
   this Create starts is recorded in the physical id's companion record.
 * Delete stops every running job on a stack delete, because the data source cannot
   be deleted while one runs. On a rollback it stops only the job this resource's own
-  Create started. A Delete when an update removed or renamed the resource stops
-  nothing: the audit's finding was that Delete stopping the job a successor had just
-  started, and an ingestion job is never state a removed resource owns alone.
+  Create started. A Delete when an update renamed the resource stops nothing (the
+  old Delete stopping the job a successor had just started was the audit's finding);
+  one when an update removed it, or replaced it with another data source, stops the
+  running jobs as a stack delete does, so the data source can be deleted
+  (``update_cleanup`` is the contract's default, destroy unless renamed).
 """
 
 import json
@@ -206,5 +208,4 @@ def lambda_handler(event, context):
         update=start_job_again,
         destroy=stop_running_jobs,
         remove_created=stop_created_job,
-        update_cleanup=custom_resource.DeleteAction.KEEP,
     )

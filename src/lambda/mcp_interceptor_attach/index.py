@@ -20,13 +20,13 @@ cannot. Under the custom-resource contract (``idp_common.cfn.custom_resource``):
   it records the gateway's previous interceptor list (their function ARNs) in the
   physical id's companion record before replacing it.
 * ``destroy`` (stack delete, failed first create, Terraform destroy) detaches the
-  interceptor from the gateway the physical id names, and ``update_cleanup`` keeps the
-  contract's default of destroying, which is what a downgrade, or an Update that moved
-  to another gateway, relies on.
+  interceptor from the gateway the physical id names, and ``update_cleanup`` is the
+  contract's default, destroy unless renamed: a downgrade, or an Update that moved to
+  another gateway, detaches, and a rename leaves the attachment to the successor.
 * ``remove_created`` (a rollback Delete of a Create that changed the list) restores the
   recorded previous list instead of emptying it: the resource the rollback returns to
   is not re-run, so emptying would leave the restored release with no interceptor
-  (design 7.6). An adopted Create's rollback changes nothing.
+  . An adopted Create's rollback changes nothing.
 
 A Delete always reports success, so a detach that fails cannot block a stack
 deletion or a rollback; the gateway is either about to be deleted or is running a

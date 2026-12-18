@@ -100,7 +100,7 @@ domains.
 - **EventBridge**: `com.amazonaws.region.events` — workflow event routing
 - **CodeBuild**: `com.amazonaws.region.codebuild` — Docker image builds
 - **ECR API**: `com.amazonaws.region.ecr.api` — container registry
-- **CloudFormation**: `com.amazonaws.region.cloudformation` — the image bootstrap's preflight reads the stack's status and lists the stacks importing an export the release changes; without it a deployment in a VPC with no internet route fails at `ImageBootstrapPreflight`, naming this endpoint
+- **CloudFormation**: `com.amazonaws.region.cloudformation` — the image bootstrap's preflight reads the stack's status and lists the stacks importing an export the release changes; without it a deployment in a VPC with no internet route fails at `ImageBootstrapPreflight`, naming this endpoint. Every other custom-resource handler also reads its stack's status, and some its resource list, to decide what a Delete may remove; one that cannot reach CloudFormation removes nothing, so without this endpoint a stack delete leaves behind what those handlers would have cleaned up (the test-set bucket's contents, issued MCP credentials, the analytics gateway and similar)
 - **ECR Docker**: `com.amazonaws.region.ecr.dkr` — container image pulls
 - **Glue**: `com.amazonaws.region.glue` — reporting catalog
 - **Execute API**: `com.amazonaws.region.execute-api` — private API Gateway access

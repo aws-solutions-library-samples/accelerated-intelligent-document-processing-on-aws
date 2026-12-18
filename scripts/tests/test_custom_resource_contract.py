@@ -48,6 +48,7 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
@@ -379,17 +380,96 @@ def _reachable_calls(
     return calls
 
 
-def unguarded_destructive_calls(source: str, entry: str) -> List[Tuple[int, str]]:
-    """Destructive calls a Delete reaches without passing through the contract."""
+def _is_cfn_test(test: ast.AST) -> bool:
+    return any(
+        isinstance(n, ast.Call) and _call_name(n) == "is_custom_resource_event"
+        for n in ast.walk(test)
+    )
+
+
+def _cfn_path(statements: List[ast.stmt], skip: Set[int]) -> List[ast.AST]:
+    """Everything in ``statements`` a custom-resource request can run, recursively:
+    a block stops at an ``if is_custom_resource_event(...)`` whose body hands the
+    request to the contract, because what follows it (its ``else`` and the
+    statements after it) serves other traffic. ``skip`` is the routing call."""
+    roots: List[ast.AST] = []
+    for statement in statements:
+        if isinstance(statement, ast.If) and _is_cfn_test(statement.test):
+            roots.append(statement.test)
+            roots += _cfn_path(statement.body, skip)
+            return roots
+        children = [
+            getattr(statement, name)
+            for name in ("body", "orelse", "finalbody", "handlers")
+            if isinstance(getattr(statement, name, None), list)
+        ]
+        if children and not isinstance(statement, (ast.FunctionDef, ast.ClassDef)):
+            # the statement's own expressions (a with's items, a try's handlers' types)
+            for field_name, value in ast.iter_fields(statement):
+                if field_name in ("body", "orelse", "finalbody", "handlers"):
+                    continue
+                if isinstance(value, ast.AST):
+                    roots.append(value)
+                elif isinstance(value, list):
+                    roots += [v for v in value if isinstance(v, ast.AST)]
+            for block in children:
+                inner = [b for b in block if isinstance(b, ast.stmt)]
+                for handler in [b for b in block if isinstance(b, ast.ExceptHandler)]:
+                    inner += handler.body
+                roots += _cfn_path(inner, skip)
+            continue
+        roots.append(statement)
+    return roots
+
+
+def _sibling_functions(
+    directory: Optional[Path], tree: ast.Module
+) -> Dict[str, ast.AST]:
+    """Functions the module imports from sibling files of its directory, by the name
+    the module calls them (``from helpers import wipe``, ``helpers.wipe``)."""
+    found: Dict[str, ast.AST] = {}
+    if directory is None:
+        return found
+    for node in tree.body:
+        modules: List[Tuple[str, Optional[str], Optional[List[ast.alias]]]] = []
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules.append((node.module, None, node.names))
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                modules.append((alias.name, alias.asname or alias.name, None))
+        for module, bound, names in modules:
+            path = directory / (module.replace(".", "/") + ".py")
+            if not path.is_file():
+                continue
+            sibling = _functions(ast.parse(path.read_text(encoding="utf-8")))
+            if names is None:
+                for name, fn in sibling.items():
+                    found[f"{bound}.{name}"] = fn
+                    found.setdefault(name, fn)
+            else:
+                for alias in names:
+                    if alias.name in sibling:
+                        found[alias.asname or alias.name] = sibling[alias.name]
+    return found
+
+
+def unguarded_destructive_calls(
+    source: str, entry: str, directory: Optional[Path] = None
+) -> List[Tuple[int, str]]:
+    """Destructive calls a Delete reaches without passing through the contract: from
+    anywhere in the entry function a custom-resource request runs (before, after or
+    around the call to the contract), through the module's own functions and those it
+    imports from its own directory. A callback handed to the contract is a name in
+    the call's keywords, not a call, so it is not followed from there; the same
+    function called directly is."""
     tree = ast.parse(source)
-    functions = _functions(tree)
-    routing, before, callbacks = entry_routing(tree, entry)
-    roots: List[ast.AST] = list(before)
-    if isinstance(routing, ast.If):
-        roots.append(routing.test)
+    functions = {**_sibling_functions(directory, tree), **_functions(tree)}
+    entry_fn = _functions(tree).get(entry)
+    assert isinstance(entry_fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+    roots = _cfn_path(entry_fn.body, set())
     found = [
         (line, name)
-        for line, name in _reachable_calls(roots, functions, set(callbacks))
+        for line, name in _reachable_calls(roots, functions, set())
         if is_destructive(name)
     ]
     # Module-level statements run on every cold start, whatever the request.
@@ -406,15 +486,39 @@ def unguarded_destructive_calls(source: str, entry: str) -> List[Tuple[int, str]
     return sorted(set(found))
 
 
+_LOGGING_CALLS = frozenset(
+    {"debug", "info", "warning", "error", "exception", "log", "print"}
+)
+
+
+def _inside_logging(node: ast.AST, parents: Dict[ast.AST, ast.AST]) -> bool:
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, ast.Call) and _call_name(node) in _LOGGING_CALLS:
+            return True
+    return False
+
+
 def self_dispatch_sites(source: str) -> List[str]:
-    """Where code decides on a Delete itself: a ``"Delete"`` constant, or a
-    ``crhelper`` ``@<helper>.delete`` decorator."""
+    """Where code could decide on a Delete itself: a ``"Delete"`` constant in any case,
+    the ``RequestType`` key read anywhere but in a log line (with ``run`` doing the
+    dispatch, a handler has no reason to read it), or a ``crhelper``
+    ``@<helper>.delete`` decorator."""
     tree = ast.parse(source)
-    sites = [
-        f"line {line}: 'Delete'"
-        for line, value in code_constants(tree)
-        if value == "Delete"
-    ]
+    parents = {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+    skip = _docstring_ids(tree)
+    sites = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        if id(node) in skip:
+            continue
+        if node.value.lower() == "delete":
+            sites.append(f"line {node.lineno}: {node.value!r}")
+        elif node.value == "RequestType" and not _inside_logging(node, parents):
+            sites.append(f"line {node.lineno}: reads 'RequestType'")
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:
@@ -472,6 +576,121 @@ def every_handler_source() -> List[Tuple[str, str]]:
                     (str(path.relative_to(REPO)), path.read_text(encoding="utf-8"))
                 )
     return sorted(set(found))
+
+
+# --- the grants a handler's contract needs ---------------------------------------------
+
+
+def _branches(value: Any) -> List[Any]:
+    """Both legs of an ``Fn::If`` (recursively), or the value itself."""
+    if (
+        isinstance(value, dict)
+        and "Fn::If" in value
+        and isinstance(value["Fn::If"], list)
+    ):
+        _condition, yes, no = value["Fn::If"]
+        return _branches(yes) + _branches(no)
+    return [value]
+
+
+def _statements_of_document(document: Any) -> List[Dict[str, Any]]:
+    found: List[Dict[str, Any]] = []
+    for doc in _branches(document):
+        if not isinstance(doc, dict):
+            continue
+        statements = doc.get("Statement")
+        statements = statements if isinstance(statements, list) else [statements]
+        for statement in statements:
+            for leg in _branches(statement):
+                if isinstance(leg, dict) and leg.get("Effect") == "Allow":
+                    found.append(leg)
+    return found
+
+
+def granted_statements(template: str, lid: str) -> List[Dict[str, Any]]:
+    """Every Allow statement the function's role carries: SAM ``Policies`` items, its
+    ``Role``'s inline policies, and any ``AWS::IAM::Policy`` attached to that role."""
+    resources = _resources(template)
+    props = (resources.get(lid) or {}).get("Properties") or {}
+    found: List[Dict[str, Any]] = []
+    for item in props.get("Policies") or []:
+        for leg in _branches(item):
+            if isinstance(leg, dict) and "Statement" in leg:
+                found += _statements_of_document(leg)
+    role = _getatt_target(props.get("Role"))
+    role_name = role or f"{lid}Role"
+    if role and isinstance(resources.get(role), dict):
+        for policy in (resources[role].get("Properties") or {}).get("Policies") or []:
+            for leg in _branches(policy):
+                if isinstance(leg, dict):
+                    found += _statements_of_document(leg.get("PolicyDocument"))
+    for body in resources.values():
+        if not isinstance(body, dict) or body.get("Type") != "AWS::IAM::Policy":
+            continue
+        roles = (body.get("Properties") or {}).get("Roles") or []
+        if any(
+            isinstance(r, dict) and r.get("Ref", r.get("Fn::Ref")) == role_name
+            for r in roles
+        ):
+            found += _statements_of_document(
+                (body.get("Properties") or {}).get("PolicyDocument")
+            )
+    return found
+
+
+def _names_a_stack(resource: Any) -> bool:
+    """A resource expression naming this stack (or a stack named from it)."""
+    for leg in _branches(resource):
+        for item in leg if isinstance(leg, list) else [leg]:
+            if (
+                isinstance(item, dict)
+                and item.get("Ref", item.get("Fn::Ref")) == "AWS::StackId"
+            ):
+                return True
+            text = str(item)
+            if ":stack/${AWS::StackName}" in text:
+                return True
+    return False
+
+
+def granted_stack_actions(template: str, lid: str) -> Set[str]:
+    actions: Set[str] = set()
+    for statement in granted_statements(template, lid):
+        if not _names_a_stack(statement.get("Resource")):
+            continue
+        listed = statement.get("Action")
+        actions.update([listed] if isinstance(listed, str) else list(listed or []))
+    return actions
+
+
+def needed_stack_actions(source: str, entry: str) -> Set[str]:
+    """What the contract calls for this handler: DescribeStacks always (a failed Create
+    or Update during a rollback is answered by status), and ListStackResources when a
+    ``destroy`` callback runs under the rename-aware cleanup (the default)."""
+    tree = ast.parse(source)
+    routing, _before, _callbacks = entry_routing(tree, entry)
+    needed = {"cloudformation:DescribeStacks"}
+    for call in (
+        [n for n in ast.walk(routing) if isinstance(n, ast.Call) and _is_entry_call(n)]
+        if routing
+        else []
+    ):
+        keywords = {k.arg: k.value for k in call.keywords}
+        destroy = keywords.get("destroy")
+        callbacks = (
+            [destroy]
+            if destroy is not None
+            and not (isinstance(destroy, ast.Constant) and destroy.value is None)
+            else []
+        )
+        cleanup = keywords.get("update_cleanup")
+        fixed = isinstance(cleanup, ast.Attribute) and cleanup.attr in (
+            "KEEP",
+            "DESTROY",
+        )
+        if callbacks and not fixed:
+            needed.add("cloudformation:ListStackResources")
+    return needed
 
 
 PACKAGED = packaged()
@@ -575,11 +794,40 @@ def test_nothing_in_the_handler_decides_on_a_delete_itself(template, lid):
 @pytest.mark.parametrize("template,lid", PACKAGED, ids=PACKAGED_IDS)
 def test_no_destructive_call_is_reachable_outside_the_guarded_callbacks(template, lid):
     _directory, entry_file, entry = handler_paths(template, lid)
-    found = unguarded_destructive_calls(entry_file.read_text(encoding="utf-8"), entry)
+    found = unguarded_destructive_calls(
+        entry_file.read_text(encoding="utf-8"), entry, entry_file.parent
+    )
     assert not found, (
         f"{entry_file.relative_to(REPO)}: {found} run for a Delete before the "
         "contract decides; move them into the destroy or remove_created callback"
     )
+
+
+@pytest.mark.parametrize("template,lid", PACKAGED, ids=PACKAGED_IDS)
+def test_the_handler_is_granted_what_its_contract_reads(template, lid):
+    """A missing grant is silent: the status reads as unknown and a real stack delete
+    becomes "keep". So the grant is tied to what the handler passes the contract."""
+    _directory, entry_file, entry = handler_paths(template, lid)
+    needed = needed_stack_actions(entry_file.read_text(encoding="utf-8"), entry)
+    granted = granted_stack_actions(template, lid)
+    missing = sorted(needed - granted)
+    assert not missing, (
+        f"{template}:{lid} needs {missing} on its own stack (idp_common.cfn reads the "
+        "stack's status, and its resources for the rename-aware cleanup)"
+    )
+
+
+@pytest.mark.parametrize("template,lid", PACKAGED, ids=PACKAGED_IDS)
+def test_no_handler_overrides_the_rename_aware_cleanup_with_destroy(template, lid):
+    """DESTROY in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS destroys what a renamed successor
+    adopted; a handler chooses KEEP or the default, never DESTROY."""
+    _directory, entry_file, _entry = handler_paths(template, lid)
+    tree = ast.parse(entry_file.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "update_cleanup":
+            assert not (
+                isinstance(node.value, ast.Attribute) and node.value.attr == "DESTROY"
+            ), f"{entry_file.relative_to(REPO)} passes update_cleanup=DESTROY"
 
 
 @pytest.mark.parametrize("name,source", SOURCES, ids=SOURCE_IDS)
@@ -667,7 +915,10 @@ def test_the_destructive_rule_finds_module_level_calls():
 
 
 def test_the_self_dispatch_rule_finds_a_delete_branch_and_a_crhelper_decorator():
-    assert self_dispatch_sites(_SELF) == ["line 3: 'Delete'"]
+    assert sorted(self_dispatch_sites(_SELF)) == [
+        "line 3: 'Delete'",
+        "line 3: reads 'RequestType'",
+    ]
     assert self_dispatch_sites(_CRHELPER) == ["line 3: @helper.delete"]
     assert self_dispatch_sites('"""Delete"""\nx = "Deleted"\n') == []
 
@@ -710,3 +961,126 @@ def test_the_routing_rule_needs_a_contract_call():
 )
 def test_the_destructive_names(name, expected):
     assert is_destructive(name) is expected
+
+
+_GRANTS = {
+    "AWSTemplateFormatVersion": "2010-09-09",
+    "Resources": {
+        "Fn": {
+            "Type": "AWS::Serverless::Function",
+            "Properties": {
+                "Policies": [
+                    {
+                        "Statement": [
+                            {
+                                "Effect": "Allow",
+                                "Action": ["cloudformation:DescribeStacks"],
+                                "Resource": {"Ref": "AWS::StackId"},
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+    },
+}
+
+
+def test_the_grant_rule_reads_what_the_handler_passes():
+    run_destroy = "def handler(e, c):\n    return custom_resource.run(e, c, create=f, destroy=g)\n"
+    run_keep = (
+        "def handler(e, c):\n    return custom_resource.run(e, c, create=f, destroy=g, "
+        "update_cleanup=custom_resource.DeleteAction.KEEP)\n"
+    )
+    run_none = "def handler(e, c):\n    return custom_resource.run(e, c, create=f, remove_created=None)\n"
+    assert needed_stack_actions(run_destroy, "handler") == {
+        "cloudformation:DescribeStacks",
+        "cloudformation:ListStackResources",
+    }
+    assert needed_stack_actions(run_keep, "handler") == {
+        "cloudformation:DescribeStacks"
+    }
+    assert needed_stack_actions(run_none, "handler") == {
+        "cloudformation:DescribeStacks"
+    }
+
+
+def test_the_grant_rule_reads_a_sam_policy_on_the_stack(monkeypatch):
+    monkeypatch.setattr(
+        sys.modules[__name__], "_resources", lambda t: _GRANTS["Resources"]
+    )
+    assert granted_stack_actions("t", "Fn") == {"cloudformation:DescribeStacks"}
+
+
+_AFTER = """
+from idp_common.cfn import custom_resource
+def handler(event, context):
+    answer = custom_resource.run(event, context, create=make)
+    s3.delete_bucket(Bucket="b")
+    return answer
+"""
+
+_AROUND = """
+from idp_common.cfn import custom_resource
+def handler(event, context):
+    try:
+        with lock():
+            return custom_resource.run(event, context, create=make)
+    finally:
+        table.delete_item(Key={})
+"""
+
+_CALLBACK_CALLED = """
+from idp_common.cfn import custom_resource
+def wipe(request):
+    s3.delete_object(Bucket="b", Key="k")
+def handler(event, context):
+    wipe(None)
+    return custom_resource.run(event, context, create=make, destroy=wipe)
+"""
+
+
+def test_the_destructive_rule_sees_a_callback_called_directly():
+    assert unguarded_destructive_calls(_CALLBACK_CALLED, "handler") == [
+        (4, "delete_object")
+    ]
+
+
+_SIBLING = """
+from idp_common.cfn import custom_resource
+from helpers import tidy
+def handler(event, context):
+    tidy()
+    return custom_resource.run(event, context, create=make)
+"""
+
+
+def test_the_destructive_rule_sees_a_call_after_or_around_the_contract():
+    assert unguarded_destructive_calls(_AFTER, "handler") == [(5, "delete_bucket")]
+    assert unguarded_destructive_calls(_AROUND, "handler") == [(8, "delete_item")]
+
+
+def test_the_destructive_rule_follows_a_helper_in_a_sibling_file(tmp_path):
+    (tmp_path / "helpers.py").write_text(
+        "def tidy():\n    ssm.delete_parameter(Name='n')\n"
+    )
+    assert unguarded_destructive_calls(_SIBLING, "handler", tmp_path) == [
+        (2, "delete_parameter")
+    ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'if event["RequestType"].lower() == "delete":\n    pass\n',
+        'if event["RequestType"] not in ("Create", "Update"):\n    pass\n',
+        'if event.get("RequestType", "").startswith("Del"):\n    pass\n',
+    ],
+    ids=["lowercase", "not-create-or-update", "startswith"],
+)
+def test_the_self_dispatch_rule_sees_other_spellings(code):
+    assert self_dispatch_sites(code)
+
+
+def test_reading_the_request_type_in_a_log_line_is_allowed():
+    assert self_dispatch_sites('logger.info("%s", event.get("RequestType"))\n') == []

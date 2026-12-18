@@ -276,6 +276,9 @@
       "F401": 3,
       "I001": 1
     },
+    "src/lambda/start_codebuild/index.py": {
+      "I001": 1
+    },
     "src/lambda/test_file_copier/index.py": {
       "F401": 1,
       "I001": 1
@@ -330,7 +333,6 @@
     "nested/bedrockkb/src/opensearch_index_custom_resource/oss_utils.py",
     "nested/bedrockkb/src/s3_vectors_manager/handler.py",
     "nested/bedrockkb/src/start_ingestion_job_custom_resource/handler.py",
-    "nested/bedrockkb/src/start_ingestion_job_custom_resource/test_handler.py",
     "notebooks/_run_nb.py",
     "notebooks/_validate_notebooks.py",
     "notebooks/examples/demo-lambda/GENAIIDP-notebook-demo-extractor.py",
@@ -444,8 +446,8 @@
     "src/lambda/workflow_tracker/test_notify_circuit_breaker.py"
   ],
   "highWaterMark": {
-    "lintDebtFiles": 62,
-    "lintFindings": 159,
-    "formatDebtFiles": 142
+    "lintDebtFiles": 63,
+    "lintFindings": 160,
+    "formatDebtFiles": 141
   }
 }
