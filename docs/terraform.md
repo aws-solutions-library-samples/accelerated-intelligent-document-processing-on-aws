@@ -1443,7 +1443,7 @@ as a cfn_nag `rules_to_suppress` entry in its `Metadata`. The module carries a
 checkov suppression over as `#checkov:skip=<rule>:<reason>` inside every Terraform
 resource block generated from that CloudFormation resource, with the same reason,
 when checkov's Terraform rule inspects the same setting and fails in the same cases
-as its CloudFormation rule. That covers the Lambda dead-letter, concurrency and VPC
+as its CloudFormation rule. That covers the Lambda dead-letter and concurrency
 rules, the ECR, DynamoDB, CloudWatch Logs, CloudFront, WAF and S3 access-logging
 rules the templates suppress, and the IAM write-access rule, which checkov numbers
 `CKV_AWS_111` for CloudFormation and `CKV_AWS_290` for Terraform. The list of

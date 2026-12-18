@@ -704,16 +704,17 @@ Things to know before relying on it:
   mean giving every function its own role. A function with its own role gets the same
   policy under `!If [DeployInVPC, ...]`, so with `DeployInVPC=false` that role carries
   no network-interface grant.
-- **Deleting the stack takes longer.** Lambda shares one network interface per subnet
-  and security group among the functions that use them, and CloudFormation's deletion
-  of the last function on each pair waits until Lambda has released that interface.
-  In a live test with the workflows stack enabled (131 functions, 16 of them on the
-  egress subnets), deleting the stack took 31 minutes. The other functions were
-  deleted in seconds; the two functions left on the egress subnets took 20 and 25
-  minutes, and they decided the total. Delete the IDP stack, and wait for it to
-  finish, before deleting the endpoints stack, the security groups or the subnets:
-  they cannot be deleted while an interface Lambda has not released is still in
-  them.
+- **Deleting the stack can take longer.** Lambda shares one network interface per
+  subnet and security group among the functions that use them, and CloudFormation can
+  wait for Lambda to release it while deleting a function. In a live test in December
+  2026 with the workflows stack enabled (131 functions, 16 of them on the egress
+  subnets), deleting the stack took 31 minutes. Almost every function was deleted in
+  about 6 seconds and the last one on the Lambda subnets in 99 seconds, but the two
+  functions left on the egress subnets took 20 and 25 minutes, and they decided the
+  total. Why that pair waited so much longer was not established, so treat the figure
+  as one measurement, not a bound. Delete the IDP stack, and wait for it to finish,
+  before deleting the endpoints stack, the security groups or the subnets: they
+  cannot be deleted while an interface Lambda has not released is still in them.
 
 ### Monaco editor CDN egress (browser-only consideration)
 
@@ -787,7 +788,7 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 - **Web UI bucket policy** → APIGateway branch restricts reads to the `WebUIProxyRole` (API Gateway S3 proxy)
 - **App bucket policies** → `aws:sourceVpce` condition restricts access to the BYO S3 VPCE when `S3PresignedUrlViaVpcEndpoint=true`
 - **CodeBuild projects** (WebUI build, Docker image builds, SDLC pipeline) → placed in VPC with `LambdaSecurityGroup`; requires NAT or internal artifact repository for dependency resolution
-- **Lambda functions** → every function is placed in the VPC; the API resolvers use `LambdaSubnetIds` with `LambdaSecurityGroup`, the others `PrivateSubnetIds` with `LambdaSecurityGroupId` (see [Every function runs in the VPC](#every-function-runs-in-the-vpc))
+- **Lambda functions** → every function is placed in the VPC; the API resolvers use `LambdaSubnetIds` with the stack's `LambdaVpcSecurityGroup`, the others `PrivateSubnetIds` with `LambdaSecurityGroupId`, and the functions that need a public endpoint `EgressSubnetIds` when it is set, the API resolvers among them (see [Every function runs in the VPC](#every-function-runs-in-the-vpc))
 - **`S3_ENDPOINT_URL` env** injected on presigner Lambdas (only when `S3PresignedUrlViaVpcEndpoint=true` or BYO endpoint override is set):
   - `UploadResolverFunction` (browser presigned POST)
   - `DiscoveryUploadResolverFunction`
