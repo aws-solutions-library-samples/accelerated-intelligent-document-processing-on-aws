@@ -9815,6 +9815,10 @@
     "message": "Profil réservé au LambdaHook : LambdaHook est le seul modèle proposé. Indiquez l’ARN de son point d’ancrage ci-dessous.",
     "sourceHash": "a73c3c6b0bbbe7b8"
   },
+  "hookOnly.field.lambdaHookOrEmpty": {
+    "message": "Profil réservé au LambdaHook : choisissez LambdaHook ou laissez le champ vide, ce qui n’appelle aucun autre modèle.",
+    "sourceHash": "6028178b7a576e00"
+  },
   "hookOnly.field.schemaOverride": {
     "message": "Profil réservé au LambdaHook : un remplacement ne peut être que LambdaHook, ou vide pour utiliser le paramètre global.",
     "sourceHash": "2030f7003bcbbe7f"

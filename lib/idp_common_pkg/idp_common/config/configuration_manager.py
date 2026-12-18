@@ -795,7 +795,12 @@ class ConfigurationManager:
         # would refuse while its head reports it is not, and its next save would
         # be refused over settings its editor never touched. A profile without
         # the section is therefore not hook-only, whatever `default` says.
-        stored.setdefault("model_routing", {"require_lambda_hook": False})
+        from .hook_only import with_own_model_routing
+
+        # A section without the key (`model_routing: {}`) gets it too.
+        if isinstance(stored.get("model_routing"), dict):
+            stored["model_routing"] = dict(stored["model_routing"])
+        with_own_model_routing(stored)
 
         default_dict = default_config.model_dump(mode="python")
         merged_dict = deepcopy(default_dict)

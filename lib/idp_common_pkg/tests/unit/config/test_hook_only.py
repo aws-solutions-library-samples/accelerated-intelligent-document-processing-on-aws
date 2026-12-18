@@ -627,13 +627,16 @@ def test_a_profile_without_the_section_does_not_inherit_hook_only_from_default(
     """A profile stored before the setting existed was never checked, so a
     hook-only `default` must not make it hook-only when it is resolved."""
     hooked_default = IDPConfig.model_validate(_compliant())
-    older = _defaults(require=False)
-    older.pop("model_routing")
-    resolved, _ = manager._resolve_against_default(
-        "older", older, hooked_default, lambda: None
-    )
-    assert resolved is not None
-    assert resolved.model_routing.require_lambda_hook is False
+    for section in (None, {}):
+        older = _defaults(require=False)
+        older.pop("model_routing")
+        if section is not None:
+            older["model_routing"] = section
+        resolved, _ = manager._resolve_against_default(
+            "older", older, hooked_default, lambda: None
+        )
+        assert resolved is not None
+        assert resolved.model_routing.require_lambda_hook is False, section
     # A profile that holds the setting keeps its own value.
     own = _defaults(require=True)
     resolved, _ = manager._resolve_against_default(

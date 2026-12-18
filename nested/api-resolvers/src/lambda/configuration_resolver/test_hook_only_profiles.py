@@ -147,3 +147,56 @@ def test_with_the_setting_off_the_same_bedrock_profile_saves(stack):
 
     assert result["success"] is True, result
     assert _versions()[PROFILE]["requireLambdaHook"] is False
+
+
+def _deep_merge(base, over):
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+@pytest.mark.parametrize("section", [None, {}])
+def test_the_page_and_the_server_agree_on_a_profile_saved_before_the_setting(
+    stack, section
+):
+    """A hook-only `default` does not make an older profile hook-only on the
+    server, so the Configuration page (Default merged with Custom) must not show
+    it as hook-only either."""
+    assert _call(
+        "updateConfiguration",
+        {"versionName": "default", "customConfig": json.dumps(_hooked_delta())},
+    )["success"]
+    stack.save_configuration(
+        CONFIG_TYPE_CONFIG, IDPConfig(notes="older"), version="older"
+    )
+    # Every write through the models now stores the section, so take it out of
+    # the stored item to get the body a profile saved before it existed has.
+    item = stack._read_item(CONFIG_TYPE_CONFIG, "older")
+    assert item is not None and "model_routing" in item
+    item.pop("model_routing")
+    if section is not None:
+        item["model_routing"] = section
+    stack.table.put_item(Item=stack._compress_item(item))
+    assert (
+        "model_routing"
+        not in (stack.get_raw_configuration(CONFIG_TYPE_CONFIG, "older") or {})
+        or section is not None
+    )
+
+    page = _call("getConfigVersion", {"versionName": "older"})
+    shown = _deep_merge(page["Default"], page["Custom"])
+    server = stack.get_merged_configuration("older")
+
+    assert page["Default"]["model_routing"]["require_lambda_hook"] is True
+    assert shown["model_routing"]["require_lambda_hook"] is False
+    assert server.model_routing.require_lambda_hook is False
+
+
+def test_the_page_shows_a_profile_s_own_hook_only_setting(stack):
+    assert _save(_hooked_delta())["success"]
+    page = _call("getConfigVersion", {"versionName": PROFILE})
+    assert page["Custom"]["model_routing"]["require_lambda_hook"] is True

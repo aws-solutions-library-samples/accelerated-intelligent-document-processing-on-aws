@@ -119,7 +119,15 @@ const hookOnlyNotes = (
   }
   const named = value !== undefined && value !== null && String(value) !== '' ? String(value) : null;
   return {
-    constraint: <FormattedMessage {...(hasChoices ? hookOnlyFieldMessages.lambdaHookOnly : hookOnlyFieldMessages.enterLambdaHook)} />,
+    constraint: (
+      <FormattedMessage
+        {...(!hasChoices
+          ? hookOnlyFieldMessages.enterLambdaHook
+          : rule.emptyAllowed
+            ? hookOnlyFieldMessages.lambdaHookOrEmpty
+            : hookOnlyFieldMessages.lambdaHookOnly)}
+      />
+    ),
     warning:
       named && named !== HOOK_ONLY_POLICY.lambdaHookModel ? (
         <FormattedMessage {...hookOnlyFieldMessages.valueNotAllowed} values={{ value: named }} />

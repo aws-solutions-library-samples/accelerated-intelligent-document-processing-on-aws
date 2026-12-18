@@ -197,7 +197,7 @@ Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, an
   is refused. `rule_validation.z3_rule_translator.model` (YAML or JSON only) is
   checked, because **Generate RuleJSON** otherwise uses its packaged Bedrock model.
   `rule_validation.z3_value_extraction.model` is not, because only the notebook
-  or standalone Z3 engine reads it. Apart from chat, a step that is turned off
+  or standalone Z3 engine reads it. Apart from chat and confidence, a step that is turned off
   (summarization, evaluation, rule validation) is still checked: the check skips a
   setting only where it is sure no call is made, and it does not try to prove that
   for those steps. Set them to `LambdaHook` as well.

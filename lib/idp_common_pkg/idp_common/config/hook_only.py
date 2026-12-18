@@ -358,6 +358,24 @@ def requires_lambda_hook(config: Any) -> bool:
     return flag_is_true(_get(config, REQUIRE_LAMBDA_HOOK_SETTING))
 
 
+def with_own_model_routing(stored: dict[str, Any]) -> dict[str, Any]:
+    """``stored`` with ``model_routing.require_lambda_hook`` filled in as ``False``.
+
+    The setting is not inherited from ``default``: a profile is hook-only only
+    when its own stored configuration says so, because a profile stored without
+    the setting was never checked. Every place that resolves a profile against
+    ``default`` applies this first: the runtime merge in ``ConfigurationManager``
+    and the Configuration page's view (``getConfiguration``), so the page and the
+    server agree. Modifies and returns ``stored``.
+    """
+    section = stored.get("model_routing")
+    if not isinstance(section, dict):
+        section = {}
+        stored["model_routing"] = section
+    section.setdefault("require_lambda_hook", False)
+    return stored
+
+
 def _holds(config: dict[str, Any], condition: Condition) -> bool:
     if condition.setting == "use_aws_blueprints":
         value: Any = flag_is_true(blueprint_mode_value(config))

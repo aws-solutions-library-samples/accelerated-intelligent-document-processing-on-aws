@@ -153,12 +153,38 @@ describe('a model setting the hook can serve', () => {
 
 describe('an escalation model, which may be left empty', () => {
   it('keeps the empty choice beside LambdaHook in a hook-only profile, with no warning for it', () => {
-    const page = renderBuilder(values(true));
+    const page = renderBuilder(
+      values(true, {
+        extraction: { model: 'LambdaHook', confidence: { decision_model: '', escalation_model: '' } },
+      }),
+    );
 
     // The empty choice's label is the enum's own label for '' (blank here).
     expect(page.options('Escalation model')).toEqual(['', 'LambdaHook']);
     expect(page.options('Extraction model')).toEqual(['LambdaHook']);
     expect(page.text('Escalation model', 'warning')).toBeNull();
+    expect(page.text('Escalation model', 'constraint')).toBe(
+      'Hook-only profile: choose LambdaHook, or leave it empty, which calls no other model.',
+    );
+    expect(page.text('Extraction model', 'constraint')).toContain('LambdaHook is the only model offered');
+  });
+
+  it('still flags an escalation model that names a Bedrock model', () => {
+    const page = renderBuilder(
+      values(true, {
+        extraction: { model: 'LambdaHook', confidence: { decision_model: '', escalation_model: 'us.anthropic.claude-sonnet-5' } },
+      }),
+    );
+
+    expect(page.text('Escalation model', 'warning')).toContain('us.anthropic.claude-sonnet-5 is not allowed');
+  });
+});
+
+describe('a rejected option stored in another case', () => {
+  it('is flagged as the server refuses it', () => {
+    const page = renderBuilder(values(true, { ocr: { backend: 'BDA' } }));
+
+    expect(page.text('OCR backend', 'warning')).toContain('Bedrock Data Automation is not offered in a hook-only profile');
   });
 });
 

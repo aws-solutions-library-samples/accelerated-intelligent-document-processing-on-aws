@@ -96,6 +96,7 @@ export const hookOnlySettingMessages = defineMessages<
 /** The model settings of a hook-only profile, which offer only LambdaHook. */
 export const hookOnlyFieldMessages = defineMessages<{
   lambdaHookOnly: NoMessageValues;
+  lambdaHookOrEmpty: NoMessageValues;
   enterLambdaHook: NoMessageValues;
   valueNotAllowed: { readonly value: string };
   schemaOverride: NoMessageValues;
@@ -105,6 +106,12 @@ export const hookOnlyFieldMessages = defineMessages<{
     defaultMessage: 'Hook-only profile: LambdaHook is the only model offered. Set its hook ARN below.',
     description:
       'Under a model setting on the Configuration page when the profile is hook-only, so the picker offers only LambdaHook (a custom Lambda function). Keep LambdaHook and ARN as they are.',
+  },
+  lambdaHookOrEmpty: {
+    id: 'hookOnly.field.lambdaHookOrEmpty',
+    defaultMessage: 'Hook-only profile: choose LambdaHook, or leave it empty, which calls no other model.',
+    description:
+      'Under an escalation model setting on the Configuration page when the profile is hook-only: the picker offers LambdaHook (a custom Lambda function) and an empty choice. Keep LambdaHook as it is.',
   },
   enterLambdaHook: {
     id: 'hookOnly.field.enterLambdaHook',

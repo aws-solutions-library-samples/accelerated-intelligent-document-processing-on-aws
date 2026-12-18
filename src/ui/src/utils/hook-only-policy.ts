@@ -55,6 +55,11 @@ const TRUE_SPELLINGS = ['true', 'yes', 'on', '1', 't', 'y'];
 /** A configuration value compared the way the backend compares it (booleans after `flag_is_true`). */
 const sameValue = (actual: unknown, expected: unknown): boolean => {
   if (typeof expected === 'boolean') return flagIsTrue(actual) === expected;
+  // Strings case- and space-insensitively, as the backend's rules read them
+  // (`ocr.backend: BDA` runs Bedrock Data Automation).
+  if (typeof actual === 'string' && typeof expected === 'string') {
+    return actual.trim().toLowerCase() === expected.trim().toLowerCase();
+  }
   return actual === expected;
 };
 
