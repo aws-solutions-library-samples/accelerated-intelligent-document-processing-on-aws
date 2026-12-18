@@ -2120,8 +2120,9 @@ Resources:
   #   ImageRepository (or, with ExternalImageRepositoryUri, checks that they are
   #   there), keeping two generations by digest set.
   #
-  # Functions do not yet pull from ImageRepository; the template conversion
-  # makes each one depend on ImageBootstrap and use ImageRepositoryUri.
+  # The functions of APIRESOLVERSTACK and FeaturePlatformStack pull from it:
+  # both stacks depend on ImageBootstrap and receive ImageRepositoryUri. The
+  # root's own functions, and the other nested stacks, are not converted yet.
   ##########################################################################
 
   ImageBootstrapRole:
@@ -2310,7 +2311,13 @@ Resources:
       # the update; the preflight refuses at the start instead. An export is listed
       # by the change that changes its value, and only then: listed early, the
       # refusal blocks every update of a stack with an importer for nothing.
-      ExportsChangingThisRelease: []
+      # The feature platform's three host-function exports change because their
+      # functions became images (FeaturePlatformStack); an extension still on a
+      # release that imports them has to be updated first.
+      ExportsChangingThisRelease:
+        - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
+        - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
+        - !Sub "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"
       ReleaseVersion: "<VERSION>"
 
   ImageRepository:
