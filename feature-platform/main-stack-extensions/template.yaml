@@ -715,6 +715,12 @@ Resources:
         recipe: python
     Properties:
       PackageType: Image
+      # Fixed name, and the export below is built from it rather than read with
+      # !GetAtt. The export is a contract with independently deployed extension
+      # stacks, and CloudFormation cannot change an export's value while a stack
+      # imports it, so the value must never move again. A later release cannot
+      # replace this function without giving it a new name (and a new export).
+      FunctionName: !Sub "${MainStackName}-fp-register-feature"
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:register-feature>"
       Architectures: [arm64]
       Role: !GetAtt RegisterFeatureFunctionRole.Arn
@@ -923,6 +929,8 @@ Resources:
     Condition: HasConfigurationTable
     Properties:
       PackageType: Image
+      # Fixed name: see RegisterFeatureFunction.
+      FunctionName: !Sub "${MainStackName}-fp-register-feature-hooks"
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:register-feature-hooks>"
       Architectures: [arm64]
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -930,6 +938,9 @@ Resources:
       Environment:
         Variables:
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
+          # Read by the version guard of the removal operation (GetItem, already
+          # granted to FeaturePlatformLambdaRole).
+          INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           LOG_LEVEL: !Ref LogLevel
 
   # applyFeatureConfigPreset / removeFeatureConfigPreset resolver. Writes a
@@ -947,6 +958,8 @@ Resources:
     Condition: HasConfigurationTable
     Properties:
       PackageType: Image
+      # Fixed name: see RegisterFeatureFunction.
+      FunctionName: !Sub "${MainStackName}-fp-apply-feature-config-preset"
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:apply-feature-config-preset>"
       Architectures: [arm64]
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -963,6 +976,9 @@ Resources:
           # history as DISABLED and silently records nothing - the same trap the
           # SDK hit before it exported this variable.
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
+          # Read by the version guard of the removal operation (GetItem, already
+          # granted to FeaturePlatformLambdaRole).
+          INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           LOG_LEVEL: !Ref LogLevel
 
   ###########################################################################
@@ -1065,12 +1081,16 @@ Outputs:
   # are NOT served by the host's HTTP API dispatcher - they are called by the
   # feature stack's own ui-deployer custom resource, which passes the AppSync
   # resolver event shape {info:{fieldName}, arguments, identity}.
+  #
+  # Each value is the ARN BUILT from the function's fixed name, not
+  # !GetAtt <Function>.Arn: an importing stack pins the value, so it has to
+  # be a constant of the name. See the note on RegisterFeatureFunction.
   # ----------------------------------------------------------------------- #
   RegisterFeatureFunctionArn:
     Description: ARN of the registerFeature/unregisterFeature resolver Lambda.
       Feature stacks grant lambda:InvokeFunction to their RegisterFeature
       custom-resource role and invoke it directly with the resolver event shape.
-    Value: !GetAtt RegisterFeatureFunction.Arn
+    Value: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature"
     Export:
       Name: !Sub '${MainStackName}-RegisterFeatureFunctionArn'
 
@@ -1079,7 +1099,7 @@ Outputs:
     Description: ARN of the registerFeatureHooks/unregisterFeatureHooks resolver
       Lambda. Feature stacks that register pipeline hooks at install invoke this
       directly with the resolver event shape.
-    Value: !GetAtt RegisterFeatureHooksFunction.Arn
+    Value: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature-hooks"
     Export:
       Name: !Sub '${MainStackName}-RegisterFeatureHooksFunctionArn'
 
@@ -1088,7 +1108,7 @@ Outputs:
     Description: ARN of the applyFeatureConfigPreset/removeFeatureConfigPreset
       resolver Lambda. Feature stacks that bundle a config preset invoke this
       directly with the resolver event shape.
-    Value: !GetAtt ApplyFeatureConfigPresetFunction.Arn
+    Value: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-apply-feature-config-preset"
     Export:
       Name: !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn'
 
