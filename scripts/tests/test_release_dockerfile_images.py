@@ -116,7 +116,7 @@ def test_release_py_and_aws_release_sh_accept_the_same_values():
     def values(pattern: str) -> tuple[str, ...]:
         return tuple(v.strip().strip('"') for v in pattern.split("|"))
 
-    assert values(skip.group(1)) == release.SKIP_VALUES
+    assert values(skip.group(1)) == release.LEAVE_OUT_VALUES
     assert values(include.group(1)) == release.INCLUDE_VALUES
 
 

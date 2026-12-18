@@ -627,7 +627,7 @@ def phase_post(version: str, skip_docs: bool = False, skip_bump: bool = False) -
     say("\nDone. Still to run: the live validation battery (release-validation skill).")
 
 
-SKIP_VALUES = ("1", "true", "yes", "y", "on")
+LEAVE_OUT_VALUES = ("1", "true", "yes", "y", "on")
 INCLUDE_VALUES = ("", "0", "false", "no", "n", "off")
 
 
@@ -635,7 +635,7 @@ def dockerfile_images_skipped() -> bool:
     """Whether IDP_SKIP_DOCKERFILE_IMAGES leaves the decider and generator images out
     of the release (they are in it by default); the values aws-release.sh accepts."""
     value = os.environ.get("IDP_SKIP_DOCKERFILE_IMAGES", "")
-    if value in SKIP_VALUES:
+    if value in LEAVE_OUT_VALUES:
         return True
     if value in INCLUDE_VALUES:
         return False
