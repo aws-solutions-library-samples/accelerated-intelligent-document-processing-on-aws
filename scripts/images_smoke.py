@@ -140,6 +140,7 @@ def layer_findings(store_dir: Path, records: list) -> list[str]:
     for record in records:
         names: set[str] = set()
         hashes: dict[str, str] = {}
+        sizes: dict[str, int] = {}
         record_files: dict[str, bytes] = {}
         for layer in record["layers"]:
             path = blob_dir / layer["digest"].split(":", 1)[1]
@@ -155,6 +156,7 @@ def layer_findings(store_dir: Path, records: list) -> list[str]:
                     hashes[name] = "sha256=" + base64.urlsafe_b64encode(digest).rstrip(
                         b"="
                     ).decode("ascii")
+                    sizes[name] = len(data)
                     if name.endswith(".dist-info/RECORD"):
                         record_files[name] = data
                     for marker in host:
@@ -181,6 +183,11 @@ def layer_findings(store_dir: Path, records: list) -> list[str]:
                     found.append(
                         f"{record['key']}: {record_name} lists {row[0]} with a hash "
                         "its content does not have"
+                    )
+                elif row[2] and row[2] != str(sizes[listed]):
+                    found.append(
+                        f"{record['key']}: {record_name} lists {row[0]} with size "
+                        f"{row[2]}, and it holds {sizes[listed]} bytes"
                     )
         for pin in (record.get("lock") or {}).get("pins", []):
             name, _, version = pin.partition("==")

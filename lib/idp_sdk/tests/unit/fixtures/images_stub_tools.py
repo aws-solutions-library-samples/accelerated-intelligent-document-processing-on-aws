@@ -290,9 +290,8 @@ def uv(argv):
     if argv[:2] == ["pip", "install"]:
         target = option(argv, "--target")
         os.makedirs(os.path.join(target, "bin"), exist_ok=True)
-        with open(os.path.join(target, "bin", "tool"), "w") as script:
-            script.write(f"#!{sys.executable}\nimport sys\n")
-        # What uv writes instead when the interpreter's path is longer than a shebang
+        # A console script as uv writes it with a short interpreter path, and what uv
+        # writes instead when the interpreter's path is longer than a shebang
         # line may be, as it is under a CI checkout: a /bin/sh launcher whose second
         # line, also a Python string literal, names the interpreter. Once as a console
         # script and once as a .py script, whose bytecode would carry the path too.

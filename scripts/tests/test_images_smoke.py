@@ -137,6 +137,25 @@ def test_a_record_row_left_as_uv_wrote_it_is_found(smoke, tmp_path):
     ]
 
 
+def test_a_record_row_with_the_right_hash_and_a_wrong_size_is_found(smoke, tmp_path):
+    wrong_size = _record().replace(
+        f",{len(SCRIPT_BYTES)}\n".encode(), f",{len(SCRIPT_BYTES) + 1}\n".encode(), 1
+    )
+    layers = _store(
+        tmp_path,
+        {
+            "var/task/bin/tool": SCRIPT_BYTES,
+            "var/task/boto3-1.0.dist-info/METADATA": METADATA,
+            "var/task/boto3-1.0.dist-info/RECORD": wrong_size,
+        },
+    )
+    record = {"key": "k", "recipe": "python", "layers": layers, "lock": {}}
+    assert smoke.layer_findings(tmp_path, [record]) == [
+        "k: var/task/boto3-1.0.dist-info/RECORD lists bin/tool with size "
+        f"{len(SCRIPT_BYTES) + 1}, and it holds {len(SCRIPT_BYTES)} bytes"
+    ]
+
+
 def test_a_record_row_naming_a_file_the_image_lacks_is_found(smoke, tmp_path):
     layers = _store(
         tmp_path,
