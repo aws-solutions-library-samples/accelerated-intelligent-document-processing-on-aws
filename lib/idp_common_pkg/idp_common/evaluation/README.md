@@ -495,10 +495,19 @@ A score that floating-point rounding leaves within 1e-10 below its threshold cou
   - `EXACT`: Default comparator for exact string matching (after normalization)
   - `FUZZY`: Fuzzy string matching with configurable threshold
   - `NUMERIC`: Numeric comparison after normalizing currency symbols and formats
-- `SEMANTIC`: Semantic similarity comparison using Bedrock embeddings (Stickler's `SemanticComparator` default model, `amazon.titan-embed-text-v2:0`; set `model_id` in `x-aws-idp-evaluation-method-config` to change it). Each distinct value is embedded once per document — see below.
+- `SEMANTIC`: Semantic similarity comparison using Bedrock embeddings (Stickler's `SemanticComparator` default model, `amazon.titan-embed-text-v2:0`; set `evaluation.semantic_method.model_id` for every SEMANTIC field, or `model_id` in a field's `x-aws-idp-evaluation-method-config`, to change it). Each distinct value is embedded once per document — see below.
 - `LLM`: LLM-based evaluation using Bedrock models (Claude or Titan) for semantically comparable values with detailed explanations. **Not supported on fields inside a structured list — see below.**
 
 #### `SEMANTIC` embeds each distinct value once per document
+
+`evaluation.semantic_method` (`model_id`, `model_lambda_hook_arn`) is laid under
+every `SEMANTIC` field's method config by `SticklerConfigMapper._lay_semantic_config`,
+so a field's own `model_id` wins and an empty value lays nothing: with the block
+unset each field keeps its own model, else Stickler's default. With `model_id:
+LambdaHook` each request goes to `model_lambda_hook_arn` as a protocol version 2
+`embed` request (`idp_common.bedrock.lambda_hook_protocol`), under the
+`Evaluation` context, metered as `Evaluation/lambda_hook/<function>`; the cache
+keys a hook's vectors by its ARN.
 
 The mapper emits `IDPSemanticComparator` for `SEMANTIC`, registered by
 `register_idp_comparators()` from `stickler_backend/comparators.py`. It is Stickler's
@@ -652,6 +661,12 @@ hook that runs and returns an error, or a reply that cannot be used scores 0.0
 or falls back. A denied Lambda `Invoke` of the hook itself counts as a denial, and
 its reason says the hook function could not be invoked. Inside the
 switch a SEMANTIC comparison makes no more embedding requests than outside it.
+A SEMANTIC request on the hook route whose reply breaks protocol version 2
+(`LambdaHookProtocolError`) or whose hook is not configured
+(`LambdaHookConfigurationError`: no ARN, or not a `GENAIIDP-` function) is
+converted to `ModelCallFailed` inside the switch as well
+(`_as_hook_reply_failure`), since its string-equality fallback would read as a
+valid score; a hook that runs and raises keeps the fallback.
 With no hookable setting on `LambdaHook`, the switch is off and both comparators
 behave exactly as described below.
 

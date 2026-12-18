@@ -241,10 +241,35 @@ def nested_schema_model_slots() -> set[str]:
     from idp_common.config import schema_constants
 
     names = re.findall(
-        r"\{(X_AWS_IDP_[A-Z_]+)\}\.model",
+        r"\{(X_AWS_IDP_[A-Z_]+)\}\.model\b",
         MODEL_SLOT_VALIDATOR.read_text(encoding="utf-8"),
     )
-    return {f"{getattr(schema_constants, name)}.model" for name in names}
+    return {f"{getattr(schema_constants, name)}.model" for name in names} | (
+        method_config_model_slots()
+    )
+
+
+def method_config_model_slots() -> set[str]:
+    """``x-aws-idp-evaluation-method-config.<p>`` for each model parameter of the
+    comparators IDP registers with Stickler.
+
+    The mapper forwards a field's method config to its comparator's constructor
+    verbatim, so every constructor parameter named like a model setting is a
+    class-schema slot that names a model (``model`` on the LLM judge, ``model_id``
+    on the SEMANTIC comparator), whether or not the configuration validator
+    checks it.
+    """
+    import inspect
+
+    from idp_common.config.schema_constants import X_AWS_IDP_EVALUATION_METHOD_CONFIG
+    from idp_common.evaluation.stickler_backend import comparators
+
+    slots = set()
+    for comparator in (comparators.LLMComparator, comparators.IDPSemanticComparator):
+        for name in inspect.signature(comparator.__init__).parameters:
+            if MODEL_FIELD_NAME.match(name):
+                slots.add(f"{X_AWS_IDP_EVALUATION_METHOD_CONFIG}.{name}")
+    return slots
 
 
 def unaccounted_schema_keys(keys: set[str]) -> list[str]:
@@ -261,6 +286,7 @@ def test_every_schema_model_key_is_hookable_or_names_no_model_call():
     keys = schema_model_keys() | nested_schema_model_slots()
     assert "x-aws-idp-extraction-model" in keys
     assert "x-aws-idp-evaluation-method-config.model" in keys
+    assert "x-aws-idp-evaluation-method-config.model_id" in keys
     assert not unaccounted_schema_keys(keys), unaccounted_schema_keys(keys)
     listed = set(coverage.HOOKABLE_SCHEMA_KEYS) | set(
         coverage.SCHEMA_KEYS_NOT_A_MODEL_CALL

@@ -188,6 +188,9 @@ class MultiDocumentDiscovery:
             bedrock_client=self.bedrock_client,
             model_id=self.embedding_model_id,
             max_concurrent=self.max_concurrent_embeddings,
+            # Read when embedding_model_id is LambdaHook; the reflection report
+            # reads the same field when analysis_model_id is.
+            model_lambda_hook_arn=self.config.get("model_lambda_hook_arn"),
         )
         self.clustering_service = ClusteringService(
             min_cluster_size=self.min_cluster_size,

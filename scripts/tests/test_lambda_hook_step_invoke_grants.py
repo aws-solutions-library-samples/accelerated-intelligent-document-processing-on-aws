@@ -46,6 +46,9 @@ FUNCTIONS = {
     ("nested/multi-doc-discovery/template.yaml", "MultiDocDiscoverySaveFunction"): (
         "discovery.multi_document reflection report"
     ),
+    ("nested/multi-doc-discovery/template.yaml", "MultiDocDiscoveryEmbedFunction"): (
+        "discovery.multi_document.embedding_model_id (embed requests)"
+    ),
     # Chat with Document (#2608): the REST path's asynchronous processor, and the
     # streaming Function URL, which runs the vendored copy of the same processor.
     ("template.yaml", "ChatWithDocumentProcessorFunction"): "chat (REST path)",

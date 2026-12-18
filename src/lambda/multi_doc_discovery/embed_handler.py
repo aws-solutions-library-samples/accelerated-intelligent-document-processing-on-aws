@@ -19,6 +19,7 @@ import numpy as np
 from idp_common.bedrock.client import BedrockClient
 from idp_common.config import ConfigurationReader
 from idp_common.discovery.embedding_service import EmbeddingService
+from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
 from idp_common.discovery.regional_defaults import default_embedding_model_id
 
 from appsync_status import update_status
@@ -63,7 +64,13 @@ def handler(event, context):
     config = _get_multi_doc_config(config_version)
 
     # Initialize embedding service
-    bedrock_client = BedrockClient(region=os.environ.get("AWS_REGION"))
+    # With embedding_model_id LambdaHook, each page image is staged for the hook
+    # under temp/lambdahook/ in the discovery bucket (this function has no
+    # WORKING_BUCKET); see discovery_lambda_hook_staging_bucket.
+    bedrock_client = BedrockClient(
+        region=os.environ.get("AWS_REGION"),
+        lambda_hook_staging_bucket=discovery_lambda_hook_staging_bucket(),
+    )
     # _get_multi_doc_config returns {} when the config cannot be read, so the
     # fallback must be callable from this Region, not the US default.
     embedding_model_id = config.get("embedding_model_id") or default_embedding_model_id(
@@ -76,6 +83,7 @@ def handler(event, context):
         model_id=embedding_model_id,
         max_concurrent=max_concurrent,
         input_type="clustering",  # Use clustering input type for discovery embeddings
+        model_lambda_hook_arn=config.get("model_lambda_hook_arn"),
     )
 
     # Generate embeddings

@@ -368,7 +368,11 @@ labelled it, which is how a run's fallback rate is read back.
 
 Model calls go through `BedrockClient.generate_embedding`, whose `usage` argument
 returns the `x-amzn-bedrock-input-token-count` header, and are metered under
-`SectionClassification/bedrock/<model>`. A failed call fails its section; one the
+`SectionClassification/bedrock/<model>`. With `embeddings.model: LambdaHook` each
+call is an `embed` request to `embeddings.model_lambda_hook_arn`
+(`idp_common.bedrock.lambda_hook_protocol`), metered under
+`SectionClassification/lambda_hook/<function>` from the reply's `usage`, and the
+reference cache keys the hook's vectors by its ARN. A failed call fails its section; one the
 client still raises as transient after its own retries reaches the section pool's
 transient handling, so the step is retried, and the LLM is not called instead. Reference vectors are cached
 for the process (`REFERENCE_CACHE_SIZE`, least recently used out) keyed on the

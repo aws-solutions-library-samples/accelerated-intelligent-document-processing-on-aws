@@ -1230,7 +1230,7 @@ def _load_valid_bedrock_models() -> set:
 # Every model-ID field outside classification that names a Bedrock model
 # ``config_library/pricing.yaml`` prices, as a dotted path into the merged config.
 # Classification is read per call by ``_classification_calls``, and the per-class
-# overrides are read in ``_validate_model_ids``. Three model fields are deliberately
+# overrides are read in ``_validate_model_ids``. Four model fields are deliberately
 # absent, each for its own reason:
 #
 # - ``classification.split_then_classify.section_classification.embeddings.model``
@@ -1238,7 +1238,9 @@ def _load_valid_bedrock_models() -> set:
 #   pricing.yaml prices the Cohere Embed v4 profiles the defaults resolve to, but
 #   both fields also take Titan Multimodal Embeddings, which the embeddings client
 #   supports and pricing.yaml does not list, so checking either would refuse a
-#   supported configuration.
+#   supported configuration. ``evaluation.semantic_method.model_id`` names the
+#   SEMANTIC fields' embedding model, whose default is a Titan Text Embeddings
+#   model pricing.yaml does not list either.
 # - The per-class ``x-aws-idp-evaluation-model-name`` is the name of the Stickler
 #   model class the evaluator builds, not a Bedrock model.
 #

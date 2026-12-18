@@ -1104,20 +1104,56 @@ def cache_evaluation_embeddings() -> Iterator[None]:
         _ACTIVE_EMBEDDING_CACHE.reset(token)
 
 
-def _record_embedding_metering(model_id: str, input_tokens: Optional[int]) -> None:
+def _record_embedding_metering(
+    model_id: str,
+    input_tokens: Optional[int],
+    model_lambda_hook_arn: Optional[str] = None,
+) -> None:
     """Record one embedding request in the evaluation's metering collector."""
     collector = _ACTIVE_METERING.get()
     if collector is None:
         return
-    from idp_common.bedrock.model_utils import metering_model_id
+    from idp_common.bedrock.client import embedding_metering_key
 
     units: Dict[str, Any] = {"requests": 1}
     if input_tokens is not None:
         units["inputTokens"] = input_tokens
         units["totalTokens"] = input_tokens
     collector.add(
-        {f"{EVALUATION_METERING_CONTEXT}/bedrock/{metering_model_id(model_id)}": units}
+        {
+            embedding_metering_key(
+                EVALUATION_METERING_CONTEXT, model_id, model_lambda_hook_arn
+            ): units
+        }
     )
+
+
+def _as_hook_reply_failure(exc: BaseException) -> Optional[BaseException]:
+    """A ``ModelCallFailed`` for a hook that was misconfigured or broke the protocol.
+
+    Inside ``surface_model_call_errors``, a SEMANTIC embedding request to a
+    LambdaHook that is not configured (no ARN, not a ``GENAIIDP-`` function) or
+    whose reply does not follow protocol version 2 (a version 1 hook, a missing
+    or wrong ``embeddings`` list) is an error, not a comparison: falling back to
+    string equality would record exact-match scores that read as a valid
+    evaluation. None for any other failure, which keeps its handling.
+    """
+    from idp_common.bedrock.lambda_hook_protocol import (
+        LambdaHookConfigurationError,
+        LambdaHookProtocolError,
+    )
+
+    if not _MODEL_CALL_ERRORS_SURFACE.get() or isinstance(exc, ModelCallFailed):
+        return None
+    if isinstance(exc, LambdaHookProtocolError):
+        return ModelCallFailed(
+            f"The SEMANTIC comparator's LambdaHook reply was refused: {exc}"
+        )
+    if isinstance(exc, LambdaHookConfigurationError):
+        return ModelCallFailed(
+            f"The SEMANTIC comparator's LambdaHook is not configured: {exc}"
+        )
+    return None
 
 
 def _scorable(vector: Any, model_id: str) -> List[float]:
@@ -1131,25 +1167,39 @@ def _scorable(vector: Any, model_id: str) -> List[float]:
     return values
 
 
-def _call_embedding_model(text: str, model_id: str) -> List[float]:
-    """One Bedrock embedding request, metered, returning a scorable vector."""
+def _call_embedding_model(
+    text: str, model_id: str, model_lambda_hook_arn: Optional[str] = None
+) -> List[float]:
+    """One embedding request, metered, returning a scorable vector.
+
+    With ``model_id`` ``LambdaHook`` the request goes to ``model_lambda_hook_arn``
+    as an ``embed`` request, under the ``Evaluation`` context.
+    """
     usage: Dict[str, int] = {}
     try:
         vector = _get_embedding_client().generate_embedding(
-            text=text, model_id=model_id, usage=usage
+            text=text,
+            model_id=model_id,
+            usage=usage,
+            model_lambda_hook_arn=model_lambda_hook_arn,
+            context=EVALUATION_METERING_CONTEXT,
         )
     except Exception as e:
-        failure = _as_model_call_failure(
+        failure = _as_hook_reply_failure(e) or _as_model_call_failure(
             e, f"The SEMANTIC comparator's embedding call ({model_id})"
         )
         if failure is e:
             raise
         raise failure from e
-    _record_embedding_metering(model_id, usage.get("inputTokens"))
+    _record_embedding_metering(
+        model_id, usage.get("inputTokens"), model_lambda_hook_arn
+    )
     return _scorable(vector, model_id)
 
 
-def embed_for_evaluation(text: Any, model_id: str) -> List[float]:
+def embed_for_evaluation(
+    text: Any, model_id: str, model_lambda_hook_arn: Optional[str] = None
+) -> List[float]:
     """The embedding of ``text``, from the evaluation's cache when it has one.
 
     Follows the contract of Stickler's ``generate_bedrock_embedding``: an empty
@@ -1159,15 +1209,21 @@ def embed_for_evaluation(text: Any, model_id: str) -> List[float]:
         return []
     cache = _ACTIVE_EMBEDDING_CACHE.get()
     if cache is None:
-        return _call_embedding_model(text, model_id)
+        return _call_embedding_model(text, model_id, model_lambda_hook_arn)
     # Both clients send the whitespace-normalised text, so two values differing
-    # only in whitespace are one request.
-    key = (model_id, " ".join(text.split()))
+    # only in whitespace are one request. Two hooks may embed differently, so on
+    # the hook route the hook is part of the model's identity.
+    model_key = (
+        f"{model_id}:{model_lambda_hook_arn}"
+        if model_id == "LambdaHook" and model_lambda_hook_arn
+        else model_id
+    )
+    key = (model_key, " ".join(text.split()))
     cached = cache.get(key)
     if cached is not None:
         return cached
     try:
-        vector = _call_embedding_model(text, model_id)
+        vector = _call_embedding_model(text, model_id, model_lambda_hook_arn)
     except Exception as e:
         cache.put_failure(key, e)
         raise
@@ -1222,7 +1278,12 @@ class IDPSemanticComparator(SticklerSemanticComparator):  # type: ignore[misc, v
         model_id: str = _SEMANTIC_DEFAULT_MODEL,
         sim_function: str = _SEMANTIC_DEFAULT_SIM_FUNCTION,
         threshold: Optional[float] = None,
+        model_lambda_hook_arn: Optional[str] = None,
     ):
+        # ``model_lambda_hook_arn`` is read when ``model_id`` is ``LambdaHook``
+        # (``evaluation.semantic_method``, laid under the field's method config by
+        # the mapper); it is not a Stickler parameter.
+        self.model_lambda_hook_arn = model_lambda_hook_arn or None
         super().__init__(  # type: ignore[call-arg]
             model_id=model_id,
             sim_function=sim_function,
@@ -1234,7 +1295,7 @@ class IDPSemanticComparator(SticklerSemanticComparator):  # type: ignore[misc, v
         self.similarity_function = _finite_similarity(self.similarity_function)
 
     def _embed(self, text: Any) -> List[float]:
-        return embed_for_evaluation(text, self.model_id)
+        return embed_for_evaluation(text, self.model_id, self.model_lambda_hook_arn)
 
     def _compare(self, str1: Any, str2: Any) -> float:
         """Stickler's comparison, except that a failed embedding request can raise.

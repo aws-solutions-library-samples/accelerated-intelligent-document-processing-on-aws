@@ -482,6 +482,54 @@ def lambda_hook_metering_name(lambda_arn: str) -> str:
     return name.split(":")[0]
 
 
+def embedding_metering_key(
+    context: str, model_id: str, model_lambda_hook_arn: Optional[str] = None
+) -> str:
+    """The metering key of one embedding request made by ``generate_embedding``.
+
+    ``{context}/lambda_hook/{function name}`` when ``model_id`` is ``LambdaHook``,
+    the same key a hook's Converse call is metered under, and
+    ``{context}/bedrock/{model}`` otherwise.
+    """
+    if model_id == LAMBDA_HOOK_MODEL_ID and model_lambda_hook_arn:
+        return (
+            f"{context}/lambda_hook/{lambda_hook_metering_name(model_lambda_hook_arn)}"
+        )
+    from .model_utils import metering_model_id
+
+    return f"{context}/bedrock/{metering_model_id(model_id)}"
+
+
+def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
+    """``lambda_arn`` when it names a function a hook call may invoke.
+
+    Raises:
+        ValueError: When it is empty, or is an ARN whose function name does not
+            start with ``GENAIIDP-`` (the prefix the stack's invoke grants are
+            scoped to). A bare function name is not checked, as before.
+    """
+    from .lambda_hook_protocol import LambdaHookConfigurationError
+
+    if not lambda_arn:
+        raise LambdaHookConfigurationError(
+            "model_lambda_hook_arn is required when model is 'LambdaHook'. "
+            "Configure the Lambda function ARN in the configuration."
+        )
+    # The ARN -> function-name parse is lambda_hook_metering_name's, not a
+    # second copy of it: two copies of one rule is how the UI's copy of the
+    # pricing lookup drifted from the backend's (see PR #952). The
+    # ':function:' guard is kept so this validation's scope is unchanged — a
+    # bare function name is still not checked here.
+    if ":function:" in lambda_arn:
+        func_name = lambda_hook_metering_name(lambda_arn)
+        if not func_name.startswith("GENAIIDP-"):
+            raise LambdaHookConfigurationError(
+                f"Lambda function name must start with 'GENAIIDP-'. "
+                f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
+            )
+    return lambda_arn
+
+
 def is_claude_effort_model(model_id: str) -> bool:
     """True if the Claude model accepts output_config.effort.
 
@@ -2679,6 +2727,8 @@ class BedrockClient:
         image_bytes: Optional[bytes] = None,
         input_type: Optional[str] = "search_document",
         usage: Optional[Dict[str, int]] = None,
+        model_lambda_hook_arn: Optional[str] = None,
+        context: str = "Embedding",
     ) -> List[float]:
         """
         Generate an embedding vector for text and/or image using Amazon Bedrock.
@@ -2688,6 +2738,11 @@ class BedrockClient:
         - Amazon Titan Multimodal Embedding (text + image)
         - Cohere Embed v3/v4 (a text or an image per call, never both: a
           Cohere call given both raises ``ValueError``)
+        - ``LambdaHook``: the request goes to the ``GENAIIDP-`` function in
+          ``model_lambda_hook_arn`` as a protocol version 2 ``embed`` request
+          (``idp_common.bedrock.lambda_hook_protocol``), through the same retry
+          ladder as a hook's Converse call, and no Bedrock model is called. An
+          image is passed by S3 reference, staged like a Converse image.
 
         Args:
             text: The text to generate embeddings for (optional if image_bytes provided)
@@ -2703,6 +2758,11 @@ class BedrockClient:
                    ``x-amzn-bedrock-input-token-count`` response header (absent
                    when the response carries no such header). A caller that meters
                    the call reads it from here; the return value is unchanged.
+                   On the hook route it is the reply's ``usage.inputTokens``.
+            model_lambda_hook_arn: The hook to call when ``model_id`` is
+                   ``LambdaHook``; required then, ignored otherwise.
+            context: The ``context`` the hook receives, naming the caller. Not
+                   sent to Bedrock.
 
         Returns:
             List of floats representing the embedding vector
@@ -2715,6 +2775,22 @@ class BedrockClient:
         effective_max_retries = (
             max_retries if max_retries is not None else self.max_retries
         )
+
+        if model_id == LAMBDA_HOOK_MODEL_ID:
+            hook_text = " ".join(text.split()) if text else None
+            if not hook_text and image_bytes is None:
+                # Whitespace only: an input with neither text nor image is not a
+                # request the protocol allows, and an empty input embeds to [].
+                return []
+            return self._generate_embedding_via_lambda_hook(
+                lambda_arn=model_lambda_hook_arn,
+                text=hook_text,
+                image_bytes=image_bytes,
+                input_type=input_type,
+                context=context,
+                max_retries=effective_max_retries,
+                usage=usage,
+            )
 
         # Track total embedding requests
         self._put_metric("BedrockEmbeddingRequestsTotal", 1)
@@ -2748,6 +2824,8 @@ class BedrockClient:
         max_concurrent: int = 5,
         input_type: Optional[str] = "search_document",
         progress_callback: Optional[Any] = None,
+        model_lambda_hook_arn: Optional[str] = None,
+        context: str = "Embedding",
     ) -> List[Optional[List[float]]]:
         """
         Generate embeddings for a batch of items with concurrency control.
@@ -2762,6 +2840,9 @@ class BedrockClient:
             max_concurrent: Maximum concurrent embedding requests
             input_type: Input type for Cohere models
             progress_callback: Optional callable(completed, total) for progress updates
+            model_lambda_hook_arn: The hook each item goes to when ``model_id`` is
+                ``LambdaHook`` (see ``generate_embedding``)
+            context: The ``context`` the hook receives
 
         Returns:
             List of embedding vectors (None for failed items)
@@ -2781,6 +2862,8 @@ class BedrockClient:
                     max_retries=max_retries,
                     image_bytes=item.get("image_bytes"),
                     input_type=input_type,
+                    model_lambda_hook_arn=model_lambda_hook_arn,
+                    context=context,
                 )
                 return (index, embedding)
             except Exception as e:
@@ -2905,6 +2988,91 @@ class BedrockClient:
         if isinstance(embeddings_obj, dict):
             embeddings_obj = embeddings_obj.get("float") or []
         return embeddings_obj[0] if embeddings_obj else []
+
+    @staticmethod
+    def _image_format(image_bytes: bytes) -> str:
+        """The Converse image format of ``image_bytes``, read from its magic bytes."""
+        if image_bytes.startswith(b"\xff\xd8"):
+            return "jpeg"
+        if image_bytes.startswith(b"GIF8"):
+            return "gif"
+        if image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+            return "webp"
+        return "png"
+
+    def _generate_embedding_via_lambda_hook(
+        self,
+        lambda_arn: Optional[str],
+        text: Optional[str],
+        image_bytes: Optional[bytes],
+        input_type: Optional[str],
+        context: str,
+        max_retries: int,
+        usage: Optional[Dict[str, int]] = None,
+    ) -> List[float]:
+        """One ``embed`` request to a LambdaHook, returning its one vector.
+
+        The request is protocol version 2 with ``operation: embed``; its one input
+        carries the text, the image as an S3 reference, or both. The hook is
+        invoked through ``_invoke_lambda_hook_with_retry``, the ladder a hook's
+        Converse call takes, and its reply must echo ``protocolVersion: 2`` and
+        carry one vector (``lambda_hook_protocol.parse_embed_reply``).
+
+        Raises:
+            ValueError: When the ARN is missing or not a ``GENAIIDP-`` function,
+                or an image cannot be staged in S3 (a JSON payload cannot carry
+                its bytes).
+            LambdaHookProtocolError: When the reply does not follow the protocol.
+        """
+        from .lambda_hook_protocol import build_embed_payload, parse_embed_reply
+
+        lambda_arn = validate_lambda_hook_arn(lambda_arn)
+        self._put_metric("LambdaHookRequestsTotal", 1)
+
+        embed_input: Dict[str, Any] = {}
+        if text:
+            embed_input["text"] = text
+        if image_bytes is not None:
+            staged = self._convert_images_to_s3_refs(
+                [
+                    {
+                        "image": {
+                            "format": self._image_format(image_bytes),
+                            "source": {"bytes": image_bytes},
+                        }
+                    }
+                ]
+            )
+            image_block = staged[0]["image"]
+            if "s3Location" not in image_block.get("source", {}):
+                # Unlike a Converse image, which falls back to inline bytes, an
+                # embed image is refused: serialised, the bytes reach the hook as
+                # the text of a Python bytes literal it cannot use.
+                raise ValueError(
+                    "A LambdaHook embedding request carries an image, and it could "
+                    "not be staged in S3 to pass it to the hook by reference (set "
+                    "WORKING_BUCKET, or the client's lambda_hook_staging_bucket)."
+                )
+            embed_input["image"] = image_block
+
+        payload = build_embed_payload(
+            inputs=[embed_input], input_type=input_type, context=context
+        )
+        result = self._invoke_lambda_hook_with_retry(
+            lambda_arn=lambda_arn,
+            lambda_payload=payload,
+            retry_count=0,
+            max_retries=max_retries,
+            request_start_time=time.time(),
+            context=context,
+        )
+        reply = result.get("response")
+        (vector,) = parse_embed_reply(reply, lambda_arn, expected=1)
+        if usage is not None and isinstance(reply, dict):
+            tokens = (reply.get("usage") or {}).get("inputTokens")
+            if isinstance(tokens, (int, float)) and not isinstance(tokens, bool):
+                usage["inputTokens"] = int(tokens)
+        return vector
 
     def _generate_embedding_with_retry(
         self,
@@ -3332,25 +3500,7 @@ class BedrockClient:
             ValueError: If lambda_arn is not provided or invalid
             Exception: If Lambda invocation fails after retries
         """
-        if not lambda_arn:
-            raise ValueError(
-                "model_lambda_hook_arn is required when model is 'LambdaHook'. "
-                "Configure the Lambda function ARN in the configuration."
-            )
-
-        # Validate Lambda function name starts with GENAIIDP-.
-        # The ARN -> function-name parse is lambda_hook_metering_name's, not a
-        # second copy of it: two copies of one rule is how the UI's copy of the
-        # pricing lookup drifted from the backend's (see PR #952). The
-        # ':function:' guard is kept so this validation's scope is unchanged — a
-        # bare function name is still not checked here.
-        if ":function:" in lambda_arn:
-            func_name = lambda_hook_metering_name(lambda_arn)
-            if not func_name.startswith("GENAIIDP-"):
-                raise ValueError(
-                    f"Lambda function name must start with 'GENAIIDP-'. "
-                    f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
-                )
+        lambda_arn = validate_lambda_hook_arn(lambda_arn)
 
         self._put_metric("LambdaHookRequestsTotal", 1)
 
@@ -3781,7 +3931,14 @@ class BedrockClient:
                 )
 
                 # Extract usage/metering from the Lambda response
-                usage = response_payload.get("usage", {})
+                # A reply that is JSON but not an object (a bare list, null) has
+                # no usage; it is returned for the caller to refuse, not retried
+                # as an unexpected error that every attempt would repeat.
+                usage = (
+                    response_payload.get("usage", {})
+                    if isinstance(response_payload, dict)
+                    else {}
+                )
                 if not usage:
                     # Provide default metering if Lambda doesn't return usage
                     usage = {

@@ -405,7 +405,7 @@ class DocumentEvaluationResult:
         elif failure_type == "model_call_failed":
             steps = [
                 "1. The profile sends model calls to a LambdaHook, and an evaluation model call above was denied. If it says the LambdaHook function could not be invoked, give the evaluation function `lambda:InvokeFunction` on that function (its name must start with `GENAIIDP-`)",
-                "2. Otherwise it was a direct model call: for an LLM-judged field, set `evaluation.llm_method.model` (or the field's method-config `model`) to `LambdaHook` with its hook ARN; for a SEMANTIC field (no hook route yet), use an evaluation method that calls no model",
+                "2. Otherwise it was a direct model call: for an LLM-judged field, set `evaluation.llm_method.model` (or the field's method-config `model`) to `LambdaHook` with its hook ARN; for a SEMANTIC field, set `evaluation.semantic_method.model_id` (or the field's method-config `model_id`) to `LambdaHook` with its hook ARN",
                 "3. Re-run the evaluation",
             ]
         elif failure_type == "schema_configuration_error":
