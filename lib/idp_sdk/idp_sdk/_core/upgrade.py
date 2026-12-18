@@ -490,4 +490,25 @@ def restore_shims(
         record["status"] = config.get("LastUpdateStatus")
         if function.code_sha256 and config.get("CodeSha256") != function.code_sha256:
             record["status"] = "code changed"
+    if restored and all(r.get("status") == "Successful" for r in restored):
+        delete_shim_layer_versions(lam, stack_name)
     return restored
+
+
+def delete_shim_layer_versions(lam: Any, stack_name: str) -> List[int]:
+    """Delete the versions of ``<stack>-idp-upgrade-shim`` an interrupted run left.
+
+    A function that still uses a deleted version keeps it, so this runs only once
+    every shimmed function has been restored."""
+    name = f"{stack_name}{SHIM_LAYER_SUFFIX}"
+    deleted: List[int] = []
+    try:
+        for page in lam.get_paginator("list_layer_versions").paginate(LayerName=name):
+            for version in page.get("LayerVersions") or []:
+                lam.delete_layer_version(
+                    LayerName=name, VersionNumber=version["Version"]
+                )
+                deleted.append(int(version["Version"]))
+    except (ClientError, BotoCoreError):
+        pass  # the functions are restored; a leftover version holds nothing
+    return deleted

@@ -34,6 +34,11 @@ class FakeLambda:
         self.tags: Dict[str, Dict[str, str]] = {}
         self.enforce: set = set()
         self.updates: List[Dict[str, Any]] = []
+        self.layer_versions = {1, 2}
+
+    def delete_layer_version(self, LayerName, VersionNumber):  # noqa: N803 - boto3's names
+        assert LayerName == "idp-idp-upgrade-shim"
+        self.layer_versions.discard(VersionNumber)
 
     def add(
         self,
@@ -58,8 +63,19 @@ class FakeLambda:
         }
 
     def get_paginator(self, name):
-        assert name == "list_functions"
         fake = self
+        if name == "list_layer_versions":
+
+            class _L:
+                def paginate(self, LayerName):  # noqa: N803 - boto3's names
+                    yield {
+                        "LayerVersions": [
+                            {"Version": v} for v in sorted(fake.layer_versions)
+                        ]
+                    }
+
+            return _L()
+        assert name == "list_functions"
 
         class _P:
             def paginate(self):
@@ -346,6 +362,8 @@ def test_restore_shims_puts_back_the_handler_and_layers(lam):
     assert lam.updates == [
         {"FunctionName": name, "Handler": "sub/x_y.handler", "Layers": [BASE_LAYER]}
     ]
+    # Every function restored: the leftover shim layer versions go too.
+    assert lam.layer_versions == set()
 
 
 def test_restore_shims_refuses_while_the_stack_is_updating(lam):
