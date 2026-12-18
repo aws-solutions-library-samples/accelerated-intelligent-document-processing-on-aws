@@ -854,3 +854,72 @@ def test_an_extension_template_is_uploaded_stamped_from_its_own_scope(
     assert f"r@{DIGEST_B}" in body and DIGEST_A not in body
     assert image_publish.unresolved_tokens(body) == []
     assert pub.stamped_image_keys == {"pii-anonymizer/hook"}
+
+
+def test_the_upload_bakes_the_extensions_own_image_bootstrap(tmp_path, monkeypatch, s3):
+    """Through the real upload: the bootstrap's code, list, bucket and prefix are set.
+
+    An extension stack copies its own images, so the uploaded template must carry the
+    inline bootstrap code (built from the checkout) and name the release's
+    content-addressed image list; any token left would make the publish refuse it.
+    """
+    from types import SimpleNamespace
+
+    from idp_sdk._core import image_bootstrap_inline
+
+    feature_dir = tmp_path / "feature-platform" / "sample-feature"
+    packaged = _write(
+        feature_dir,
+        ".aws-sam/packaged.yaml",
+        "Resources:\n"
+        "  ImageBootstrapFunction:\n    Properties:\n      Code:\n"
+        "        ZipFile: '<IMAGE_BOOTSTRAP_CODE_TOKEN>'\n"
+        "  ImageBootstrap:\n    Properties:\n"
+        "      SourceBucket: '<ARTIFACT_BUCKET_TOKEN>'\n"
+        "      ManifestKey: '<IMAGES_MANIFEST_KEY_TOKEN>'\n"
+        "      ManifestSha256: '<IMAGES_MANIFEST_SHA256_TOKEN>'\n"
+        "      Read: 'arn:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*'\n"
+        "      V: '<FEATURE_VERSION_TOKEN>'\n",
+    )
+    bundle = _write(feature_dir, "feature-ui/dist/ui-bundle.js", 'v="1.0.0"\n')
+    manifest = SimpleNamespace(
+        featureId="sample-feature",
+        version="1.0.0",
+        template=SimpleNamespace(path="template.yaml"),
+        displayName="Sample",
+        description="",
+        iconUrl="",
+        capabilities=[],
+        defaultParameters={},
+        marketplace=SimpleNamespace(productCode="", listingUrl=""),
+        configPreset=None,
+        agentSource=None,
+    )
+    pub = _publisher(s3)
+    pub.image_digests = {}
+    key = f"{PREFIX_AND_VERSION}/images/manifests/sha256-{'c' * 64}.json"
+    pub.layout_upload = image_publish.LayoutUploadResult(
+        prefix=f"{PREFIX_AND_VERSION}/images", manifest_key=key, manifest_sha256="c" * 64
+    )
+    # The inline code is built from the checkout being published.
+    monkeypatch.chdir(REPO)
+
+    pub._upload_sample_feature_artifacts(
+        feature_dir, manifest, bundle, packaged_template_path=packaged
+    )
+
+    body = (
+        s3.get_object(Bucket=BUCKET, Key="idp/extensions/sample-feature/template.yaml")[
+            "Body"
+        ]
+        .read()
+        .decode()
+    )
+    resources = load_cfn_yaml(body)["Resources"]
+    code = resources["ImageBootstrapFunction"]["Properties"]["Code"]["ZipFile"]
+    assert code == image_bootstrap_inline.build_inline_code(REPO)
+    props = resources["ImageBootstrap"]["Properties"]
+    assert props["SourceBucket"] == BUCKET
+    assert props["ManifestKey"] == key
+    assert props["ManifestSha256"] == "c" * 64
+    assert props["Read"] == f"arn:s3:::{BUCKET}/idp/*/images/*"

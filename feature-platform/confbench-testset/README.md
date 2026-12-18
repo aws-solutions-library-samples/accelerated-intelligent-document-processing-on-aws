@@ -96,8 +96,6 @@ Uses only existing exports — **no main-stack changes**:
 | `<MainStackName>-CustomerManagedEncryptionKeyArn` | the TestSet bucket is SSE-KMS |
 | `<MainStackName>-UserPoolId` / `-UserPoolClientId` | the API's JWT authorizer |
 | `<MainStackName>-WebUIBucketName` | the UI bundle |
-| `<MainStackName>-RegisterFeatureFunctionArn` | registration |
-| `<MainStackName>-ApplyFeatureConfigPresetFunctionArn` | the config preset |
 
 IAM is scoped to `confbench*` and `_confbench_jobs/*` in the shared TestSet
 bucket — never the whole bucket. `DELETE /dataset` additionally validates the id

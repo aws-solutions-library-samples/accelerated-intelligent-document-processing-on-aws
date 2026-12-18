@@ -180,7 +180,7 @@ extension's `installedVersion` first.
 
 Stable interface owned by the accelerator (must not break):
 - Host exports via `Fn::ImportValue ${MainStackName}-X`: `ConfigurationTableName`,
-  `WorkingBucketName`, `TestSetBucketName`, `RegisterFeatureFunctionArn`,
+  `WorkingBucketName`, `TestSetBucketName`,
   `CustomerManagedEncryptionKeyArn`, `WebUIBucketName`, `UserPoolId`,
   `UserPoolClientId`, `ConfigurationBucketName`. (`TestSetBucketName` and
   `ConfigurationBucketName` are re-exported by the host's FeaturePlatformStack —
