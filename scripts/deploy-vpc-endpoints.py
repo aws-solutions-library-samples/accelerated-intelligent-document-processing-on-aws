@@ -21,6 +21,7 @@ Usage:
         [--subnet-ids subnet-a,subnet-b] \\
         [--region us-east-1] \\
         [--profile <aws-profile>] \\
+        [--optional-endpoints sns,servicequotas] \\
         [--dry-run]
 
 Requirements:
@@ -77,6 +78,33 @@ REQUIRED_ENDPOINTS = {
     "CreateMonitoringEndpoint":      "monitoring",
 }
 
+# Interface endpoints vpc-endpoints.yaml offers but creates only when asked
+# (parameter default "false"), named with --optional-endpoints by their service
+# short name. Each is needed only when the feature that calls the service runs in
+# the VPC without an egress route; scripts/vpc_endpoint_inventory.yaml names the
+# functions behind each one, and the tests check both maps against it.
+OPTIONAL_ENDPOINTS = {
+    "CreateCodeBuildEndpoint":                     "codebuild",
+    "CreateEcrApiEndpoint":                        "ecr.api",
+    "CreateEcrDkrEndpoint":                        "ecr.dkr",
+    "CreateGlueEndpoint":                          "glue",
+    "CreateSnsEndpoint":                           "sns",
+    "CreateServiceQuotasEndpoint":                 "servicequotas",
+    "CreateCloudFormationEndpoint":                "cloudformation",
+    "CreateTaggingEndpoint":                       "tagging",
+    "CreateBedrockDataAutomationEndpoint":         "bedrock-data-automation",
+    "CreateBedrockDataAutomationRuntimeEndpoint":  "bedrock-data-automation-runtime",
+    "CreateBedrockEndpoint":                       "bedrock",
+    "CreateBedrockAgentEndpoint":                  "bedrock-agent",
+    "CreateBedrockAgentRuntimeEndpoint":           "bedrock-agent-runtime",
+    "CreateBedrockAgentCoreControlEndpoint":       "bedrock-agentcore-control",
+    "CreateBedrockAgentCoreEndpoint":              "bedrock-agentcore",
+    "CreateRdsDataEndpoint":                       "rds-data",
+    "CreateSageMakerRuntimeEndpoint":              "sagemaker.runtime",
+    "CreateWafv2Endpoint":                         "wafv2",
+    "CreateXrayEndpoint":                          "xray",
+}
+
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -107,7 +135,25 @@ def parse_args():
         action="store_true",
         help="Check and print what would be deployed without actually deploying",
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--optional-endpoints",
+        default="",
+        help="Comma-separated optional interface endpoints to create as well, by "
+             "service short name (for example sns,servicequotas,cloudformation). "
+             f"One of: {', '.join(sorted(OPTIONAL_ENDPOINTS.values()))}. Once created "
+             "by this stack, an optional endpoint is kept on later runs that do not "
+             "name it.",
+    )
+    args = parser.parse_args()
+    by_service = {service: param for param, service in OPTIONAL_ENDPOINTS.items()}
+    requested = [s.strip() for s in args.optional_endpoints.split(",") if s.strip()]
+    unknown = sorted(set(requested) - set(by_service))
+    if unknown:
+        parser.error(
+            f"--optional-endpoints: not an optional endpoint: {', '.join(unknown)}"
+        )
+    args.optional_params = {by_service[s]: s for s in requested}
+    return args
 
 
 def get_boto3_session(profile, region):
@@ -275,6 +321,17 @@ def main():
             create_list.append(service)
             create_params.append(param)
 
+    enable_params = []  # optional CFN params to pass as "true"
+    for param, service in sorted(args.optional_params.items()):
+        full = f"com.amazonaws.{region}.{service}"
+        if endpoint_exists(ec2, args.vpc_id, region, service):
+            print(f"   ✅ {full:<50} already exists — will skip (optional)")
+            skip_list.append(service)
+        else:
+            print(f"   ➕ {full:<50} missing — will create (optional)")
+            enable_params.append(param)
+            create_list.append(service)
+
     # ── Warn if Cognito endpoints exist (they break login) ───────────────
     cognito_found = []
     for service in ("cognito-idp", "cognito-identity"):
@@ -391,10 +448,18 @@ def main():
     # "false" (the endpoint existed then and has since been deleted).
     for param in create_params:
         parameters.append({"ParameterKey": param, "ParameterValue": "true"})
+    # Optional endpoints this run asked for and that are missing are enabled.
+    # Optional endpoints default to "false", so on an UPDATE an omitted one would
+    # be deleted if an earlier run enabled it; the loop below keeps the stack's
+    # previous value for it, and a parameter the stack predates has no previous
+    # value, so its default is right.
+    for param in sorted(OPTIONAL_ENDPOINTS):
+        if param in enable_params:
+            parameters.append({"ParameterKey": param, "ParameterValue": "true"})
     # On update, keep every other parameter the stack already has (for example
-    # RouteTableIds and EnvironmentTag) rather than letting it fall back to the
-    # template default, which for RouteTableIds would delete the gateway
-    # endpoints.
+    # RouteTableIds, EnvironmentTag and the optional endpoint flags) rather than
+    # letting it fall back to the template default, which for RouteTableIds
+    # would delete the gateway endpoints.
     if stack_exists:
         named = {p["ParameterKey"] for p in parameters}
         for key in sorted(previous_params):

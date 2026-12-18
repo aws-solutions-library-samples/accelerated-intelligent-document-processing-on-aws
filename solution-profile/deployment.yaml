@@ -141,7 +141,7 @@ options:
     evidence:
       - docs/deployment-private-network.md
       - docs/deployment-private-network.md#two-deployment-models
-      - docs/deployment-private-network.md#cognito-idp-egress-browser-only-consideration
+      - docs/deployment-private-network.md#cognito-idp-egress
       - docs/apigateway-hosting.md#configuration
     status: ga
     partitions: [aws]

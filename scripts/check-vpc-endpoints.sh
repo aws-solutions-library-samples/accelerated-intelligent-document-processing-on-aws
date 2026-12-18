@@ -15,7 +15,8 @@
 #     --endpoints-stack-name <endpoints-stack-name> \
 #     [--subnet-ids <subnet1,subnet2>] \
 #     [--region <region>] \
-#     [--profile <aws-profile>]
+#     [--profile <aws-profile>] \
+#     [--optional-endpoints <sns,servicequotas,...>]
 #
 # If --subnet-ids is omitted, the script reads LambdaSubnetIds from the IDP stack.
 # If --endpoints-stack-name is omitted, defaults to "<stack-name>-VPCEndpoints".
@@ -39,6 +40,7 @@ ENDPOINTS_STACK_NAME=""
 SUBNET_IDS=""
 REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 PROFILE=""
+OPTIONAL_REQUESTED=""
 
 # ──────────────────────────────────────────────────────────
 # Parse arguments
@@ -51,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --subnet-ids)          SUBNET_IDS="$2";            shift 2 ;;
     --region)              REGION="$2";                shift 2 ;;
     --profile)             PROFILE="$2";               shift 2 ;;
+    --optional-endpoints)  OPTIONAL_REQUESTED="$2";    shift 2 ;;
     -h|--help)
       sed -n '/^# Usage:/,/^#$/p' "$0" | sed 's/^# \?//'
       exit 0
@@ -169,6 +172,48 @@ declare -A ENDPOINTS=(
   [CreateStsEndpoint]="sts"
 )
 
+# Optional interface endpoints: vpc-endpoints.yaml creates them only when their
+# parameter is "true", so they are checked only when named with
+# --optional-endpoints (by service short name). Each is needed only when the
+# feature that calls it runs in the VPC without an egress route;
+# scripts/vpc_endpoint_inventory.yaml names the functions behind each one.
+declare -A OPTIONAL_ENDPOINTS=(
+  [CreateCodeBuildEndpoint]="codebuild"
+  [CreateEcrApiEndpoint]="ecr.api"
+  [CreateEcrDkrEndpoint]="ecr.dkr"
+  [CreateGlueEndpoint]="glue"
+  [CreateSnsEndpoint]="sns"
+  [CreateServiceQuotasEndpoint]="servicequotas"
+  [CreateCloudFormationEndpoint]="cloudformation"
+  [CreateTaggingEndpoint]="tagging"
+  [CreateBedrockDataAutomationEndpoint]="bedrock-data-automation"
+  [CreateBedrockDataAutomationRuntimeEndpoint]="bedrock-data-automation-runtime"
+  [CreateBedrockEndpoint]="bedrock"
+  [CreateBedrockAgentEndpoint]="bedrock-agent"
+  [CreateBedrockAgentRuntimeEndpoint]="bedrock-agent-runtime"
+  [CreateBedrockAgentCoreControlEndpoint]="bedrock-agentcore-control"
+  [CreateBedrockAgentCoreEndpoint]="bedrock-agentcore"
+  [CreateRdsDataEndpoint]="rds-data"
+  [CreateSageMakerRuntimeEndpoint]="sagemaker.runtime"
+  [CreateWafv2Endpoint]="wafv2"
+  [CreateXrayEndpoint]="xray"
+)
+
+# Resolve --optional-endpoints service names to their parameters.
+OPTIONAL_PARAMS=""
+for WANTED in ${OPTIONAL_REQUESTED//,/ }; do
+  FOUND=""
+  for PARAM in "${!OPTIONAL_ENDPOINTS[@]}"; do
+    [[ "${OPTIONAL_ENDPOINTS[$PARAM]}" == "$WANTED" ]] && FOUND="$PARAM"
+  done
+  if [[ -z "$FOUND" ]]; then
+    echo "Error: --optional-endpoints: not an optional endpoint: $WANTED" >&2
+    echo "One of: $(printf '%s\n' "${OPTIONAL_ENDPOINTS[@]}" | sort | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  OPTIONAL_PARAMS="$OPTIONAL_PARAMS $FOUND"
+done
+
 # ──────────────────────────────────────────────────────────
 # Check each endpoint
 # ──────────────────────────────────────────────────────────
@@ -177,18 +222,51 @@ echo "🔍 Checking existing VPC endpoints in $VPC_ID..." >&2
 echo "" >&2
 
 SKIP_PARAMS=""
+ENABLE_PARAMS=""
 SKIP_COUNT=0
 CREATE_COUNT=0
+
+# Does the endpoints stack already exist? If it does, an endpoint found in the VPC
+# may be one this stack created, and passing its parameter as "false" would make
+# CloudFormation DELETE it on the update. `aws cloudformation deploy` keeps the
+# previous value of every parameter not overridden, so on an update the command
+# names only the endpoints to switch on.
+ENDPOINTS_STACK_STATUS=$(aws cloudformation describe-stacks $AWS_FLAGS \
+  --stack-name "$ENDPOINTS_STACK_NAME" \
+  --query 'Stacks[0].StackStatus' --output text 2>/dev/null) || ENDPOINTS_STACK_STATUS=""
+ENDPOINTS_STACK_EXISTS=false
+if [[ -n "$ENDPOINTS_STACK_STATUS" && "$ENDPOINTS_STACK_STATUS" != "None" \
+      && "$ENDPOINTS_STACK_STATUS" != "ROLLBACK_COMPLETE" ]]; then
+  ENDPOINTS_STACK_EXISTS=true
+  echo "   Endpoints stack $ENDPOINTS_STACK_NAME exists ($ENDPOINTS_STACK_STATUS): existing parameter values are kept." >&2
+fi
 
 # Sort for deterministic output
 for PARAM in $(echo "${!ENDPOINTS[@]}" | tr ' ' '\n' | sort); do
   SERVICE="${ENDPOINTS[$PARAM]}"
   if endpoint_exists "$SERVICE"; then
     printf "   %-35s ✅ already exists — will skip\n" "com.amazonaws.<region>.$SERVICE" >&2
-    SKIP_PARAMS="$SKIP_PARAMS $PARAM=false"
+    $ENDPOINTS_STACK_EXISTS || SKIP_PARAMS="$SKIP_PARAMS $PARAM=false"
     ((SKIP_COUNT++)) || true
   else
     printf "   %-35s ➕ missing — will create\n" "com.amazonaws.<region>.$SERVICE" >&2
+    # On an existing stack its stored value may be "false" (an earlier run found
+    # the endpoint elsewhere), and deploy would keep that, so switch it on.
+    $ENDPOINTS_STACK_EXISTS && ENABLE_PARAMS="$ENABLE_PARAMS $PARAM=true"
+    ((CREATE_COUNT++)) || true
+  fi
+done
+
+# Optional endpoints: an existing one needs no parameter (its default is "false");
+# a missing one is switched on.
+for PARAM in $(echo "$OPTIONAL_PARAMS" | tr ' ' '\n' | sort -u); do
+  SERVICE="${OPTIONAL_ENDPOINTS[$PARAM]}"
+  if endpoint_exists "$SERVICE"; then
+    printf "   %-35s ✅ already exists — will skip (optional)\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ((SKIP_COUNT++)) || true
+  else
+    printf "   %-35s ➕ missing — will create (optional)\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ENABLE_PARAMS="$ENABLE_PARAMS $PARAM=true"
     ((CREATE_COUNT++)) || true
   fi
 done
@@ -209,7 +287,7 @@ echo "📋 Run this command to deploy the missing endpoints:" >&2
 echo "" >&2
 
 PROFILE_FLAG=""
-[[ -n "$PROFILE" ]] && PROFILE_FLAG=" \\\n  --profile $PROFILE"
+[[ -n "$PROFILE" ]] && PROFILE_FLAG=$' \\\n  --profile '"$PROFILE"
 
 # The VPC's primary CIDR. vpc-endpoints.yaml declares VpcCidr with no Default — it
 # feeds the endpoint security group's ingress and egress rules — so a printed command
@@ -222,14 +300,15 @@ VPC_CIDR=$(aws ec2 describe-vpcs $AWS_FLAGS \
 [[ -z "$VPC_CIDR" || "$VPC_CIDR" == "None" ]] && VPC_CIDR="<vpc-primary-cidr>"
 
 # Build parameter-overrides string
-PARAM_OVERRIDES="IDPStackName=$IDP_STACK_NAME \\\n"
-PARAM_OVERRIDES+="    VpcId=$VPC_ID \\\n"
-PARAM_OVERRIDES+="    VpcCidr=$VPC_CIDR \\\n"
-PARAM_OVERRIDES+="    SubnetIds=$SUBNET_IDS \\\n"
-PARAM_OVERRIDES+="    LambdaSecurityGroupId=$LAMBDA_SG"
+CONT=$' \\\n    '
+PARAM_OVERRIDES="IDPStackName=$IDP_STACK_NAME${CONT}"
+PARAM_OVERRIDES+="VpcId=$VPC_ID${CONT}"
+PARAM_OVERRIDES+="VpcCidr=$VPC_CIDR${CONT}"
+PARAM_OVERRIDES+="SubnetIds=$SUBNET_IDS${CONT}"
+PARAM_OVERRIDES+="LambdaSecurityGroupId=$LAMBDA_SG"
 
-for PARAM in $SKIP_PARAMS; do
-  PARAM_OVERRIDES+=" \\\n    $PARAM"
+for PARAM in $SKIP_PARAMS $ENABLE_PARAMS; do
+  PARAM_OVERRIDES+="${CONT}$PARAM"
 done
 
 cat <<EOF
@@ -237,9 +316,9 @@ aws cloudformation deploy \\
   --stack-name ${ENDPOINTS_STACK_NAME} \\
   --template-file scripts/vpc-endpoints.yaml \\
   --capabilities CAPABILITY_IAM \\
-  --region ${REGION}$(printf "%b" "$PROFILE_FLAG") \\
+  --region ${REGION}${PROFILE_FLAG} \\
   --parameter-overrides \\
-    $(printf "%b" "$PARAM_OVERRIDES")
+    ${PARAM_OVERRIDES}
 EOF
 
 # ──────────────────────────────────────────────────────────
