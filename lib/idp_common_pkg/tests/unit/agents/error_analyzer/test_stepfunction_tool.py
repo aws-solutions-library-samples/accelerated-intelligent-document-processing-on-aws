@@ -1144,7 +1144,7 @@ class TestTheMisattributionPopulationIsDerivedFromTheWorkflow:
         # failure is the last TaskFailed in the history, so `failing_state`
         # attributes it to the policy step (or, on the Choice route, to the hook
         # state whose dispatch faulted), which is where it happened.
-        assert len(to_fail) == 15, (
+        assert len(to_fail) == 16, (
             "the set of states whose caught failure ends the execution changed; "
             f"if that is intended, update this count. Currently: {to_fail}"
         )

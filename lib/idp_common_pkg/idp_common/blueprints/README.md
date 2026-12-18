@@ -89,6 +89,23 @@ bda_service.wait_data_automation_invocation(invocationArn=invocation_arn)
 result = bda_service.get_data_automation_invocation(invocationArn=invocation_arn)
 ```
 
+`get_data_automation_invocation` reads a finished job and reports anything other
+than a success as `failed`. To ask what a job is doing now without waiting, use
+`get_invocation_status`, which returns the service's own status word, so an
+unfinished job reads as unfinished (`IN_PROGRESS` from Textract Insights,
+`InProgress` from Bedrock Data Automation), with `error_type` and `error_message`
+when the service gives them:
+
+```python
+status = bda_service.get_invocation_status(invocationArn=invocation_arn)
+# {"status": "FAILED", "error_type": "InternalServerError", "error_message": "..."}
+```
+
+`timed_out_job_reason(service, job_arn, status, timeout_seconds)` turns that into
+the sentence Blueprint mode fails with when its wait for a job's result ends
+(`BlueprintJobTimedOut`, the step error of `DescribeDataAutomationTimeoutStep`),
+and `service_name_for_project_arn` names the service from the project ARN.
+
 ### Processing BDA Results
 
 The `BlueprintJobResults` class simplifies working with BDA output:

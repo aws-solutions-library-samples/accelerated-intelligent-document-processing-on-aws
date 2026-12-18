@@ -857,7 +857,7 @@ storyboards:
           - Turn Show real values off; the ZIP field now reads [PII_ZIP_0002].
     closing: >-
       That's tokenize and restore. Models see tokens, and the real values stay with
-      the people allowed to see them. Read more in the PII
+      the people allowed to see them. See the PII
       Anonymization guide, under Tokenize and restore mode.
     takeaways:
       - Personal data is found after OCR with Comprehend and regex, so no model is needed
@@ -877,3 +877,151 @@ storyboards:
     last_recorded:
       date: '2026-12-15'
       version: 0.6.19.dev1
+
+  - id: textract-insights-config-results-test-studio
+    title: Amazon Textract Insights in the IDP Accelerator
+    source: CHANGELOG [Unreleased] Added — Blueprint mode runs on Amazon Bedrock Data Automation
+      or Amazon Textract Insights; Textract Insights is an OCR backend in Pipeline mode
+    audience: Solution builders choosing a processing service for their documents
+    hook: Amazon Textract Insights is now built into the accelerator. We'll turn it on in a
+      configuration and look at a document it processed. Then we'll use Test Studio to compare
+      it with Amazon Bedrock Data Automation on accuracy and cost.
+    persona: Admin
+    duration_target: '3:45'
+    fixtures:
+    - The stack-managed lending-package-textract-insights profile, synced to a Textract Insights
+      project, and samples/lending_package.pdf processed under it (textract-insights/ prefix).
+    - 'realkie-fcc-verified-blueprint-bda and realkie-fcc-verified-blueprint-textract-insights:
+      copies of realkie-fcc-verified with use_aws_blueprints true and blueprint_service set,
+      each synced (Textract Insights from the UI, since the CLI needs botocore 1.44.8 or later).'
+    - One finished RealKIE-FCC-Verified run under each, with 'Blueprint mode' in the context
+      so the run list can be filtered to them.
+    - realkie-fcc-verified-textract-insights (Pipeline mode, ocr.backend textract-insights)
+      for the last segment.
+    - 'Display-only scripts installed after every reload: one replaces the signed-in email and
+      the account id, one draws the highlight box and arrow.'
+    recording_method: 'See Recording in .claude/skills/product-demo/SKILL.md: one mark per beat
+      listed in the steps, set up and highlighted while paused, mark before resume.'
+    chapters:
+    - label: Choose the blueprint service
+      say: Blueprint mode hands a whole document to an AWS managed service. The service splits
+        it, classifies it and extracts its fields in one step. A new setting, Blueprint service,
+        chooses that service. It can be Amazon Bedrock Data Automation or Amazon Textract Insights.
+        This lending profile uses Textract Insights.
+      do:
+      - 'Beat ''Blueprint mode'' (one mark, saying: Blueprint mode hands a whole document to
+        an AWS managed service. The service splits it, classifies it and extracts its fields
+        in one step.): Configuration → lending-package-textract-insights; highlight the Use
+        AWS managed blueprints field.'
+      - 'Beat ''Choose the blueprint service'' (one mark, saying: A new setting, Blueprint service,
+        chooses that service. It can be Amazon Bedrock Data Automation or Amazon Textract Insights.
+        This lending profile uses Textract Insights.): Open the Blueprint service dropdown;
+        highlight the field with withListbox so the box covers both options.'
+    - label: One blueprint per document class
+      say: Sync blueprints creates a Textract Insights project for the profile, with one blueprint
+        for each document class. This profile's project is linked and synced. We run the sync
+        from the Actions menu, and run it again whenever the classes change.
+      do:
+      - 'Beat ''One blueprint per document class'' (one mark, saying: Sync blueprints creates
+        a Textract Insights project for the profile, with one blueprint for each document class.
+        This profile''s project is linked and synced.): Scroll to top; highlight the Blueprint
+        project linked banner.'
+      - 'Beat ''Sync from the Actions menu'' (one mark, saying: We run the sync from the Actions
+        menu, and run it again whenever the classes change.): Open Actions; highlight Sync blueprints
+        to project. Do not run it.'
+    - label: A processed document
+      say: This lending package was processed on that profile. Its details name the service
+        that processed it. Textract Insights split the package into six documents and classified
+        each one.
+      do:
+      - 'Beat ''A processed lending package'' (one mark, saying: This lending package was processed
+        on that profile. Its details name the service that processed it.): Open textract-insights/lending_package.pdf;
+        highlight Blueprint service in Document Details.'
+      - 'Beat ''Split and classified'' (one mark, saying: Textract Insights split the package
+        into six documents and classified each one.): Highlight the Document Sections table.'
+    - label: Confidence and location
+      say: Each extracted value has a confidence score and a location on the page. Here the
+        employer name is outlined on the W-2. A value below its confidence threshold is shown
+        in red, so a reviewer knows to check it.
+      do:
+      - 'Beat ''Confidence and location'' (one mark, saying: Each extracted value has a confidence
+        score and a location on the page. Here the employer name is outlined on the W-2.): Section
+        5 (W2) → Edit Data; click Highlight employer_name; highlight the field and the red box
+        on the image.'
+      - 'Beat ''Low confidence is flagged'' (one mark, saying: A value below its confidence
+        threshold is shown in red, so a reviewer knows to check it.): Highlight the employer_address
+        confidence line.'
+    - label: What it cost
+      say: The estimated cost lists the pages under Textract Insights' own metering keys. All
+        six pages matched a blueprint, so they're billed at the custom rate.
+      do:
+      - 'Beat ''What it cost'' (one mark, saying: The estimated cost lists the pages under Textract
+        Insights'' own metering keys. All six pages matched a blueprint, so they''re billed
+        at the custom rate.): Reports → Estimated Cost; highlight the two TextractInsights rows.'
+    - label: Two services, one test set
+      say: To compare the two services, we use Test Studio with Real K I E. It's a public test
+        set of seventy-five invoices from the Federal Communications Commission, with verified
+        labels. We made two Blueprint mode copies of the Real K I E profile. One runs on Bedrock
+        Data Automation and the other on Textract Insights, and we ran the test set once under
+        each. Bedrock Data Automation finished all seventy-five documents. Textract Insights
+        finished seventy-four, because one long invoice did not complete.
+      do:
+      - 'Beat ''The Real K I E test set'' (one mark, saying: To compare the two services, we
+        use Test Studio with Real K I E. It''s a public test set of seventy-five invoices from
+        the Federal Communications Commission, with verified labels.): Test Executions → choose
+        RealKIE-FCC-Verified; highlight Select Test Set.'
+      - 'Beat ''Two profiles, one per service'' (one mark, saying: We made two Blueprint mode
+        copies of the Real K I E profile. One runs on Bedrock Data Automation and the other
+        on Textract Insights, and we ran the test set once under each.): Open Configuration
+        Profile; highlight the two realkie-fcc-verified-blueprint options.'
+      - 'Beat ''Both runs finished'' (one mark, saying: Bedrock Data Automation finished all
+        seventy-five documents. Textract Insights finished seventy-four, because one long invoice
+        did not complete.): Filter Test Results by ''Blueprint mode''; highlight both rows.
+        Narration states the run counts recorded on this stack; update it on a re-record.'
+    - label: Compare accuracy and cost
+      say: We select both runs and open the comparison. Because one run has a document fewer,
+        cost per page is the fair measure. Both services cost about four cents a page. On this
+        test set, Textract Insights scored slightly higher. Its weighted overall score is 0.806,
+        against 0.798 for Bedrock Data Automation, and its average confidence is higher too.
+        The configuration comparison confirms that the blueprint service is the only processing
+        setting that changed between the two runs.
+      do:
+      - 'Beat ''Compare the runs'' (one mark, saying: We select both runs and open the comparison.):
+        Select both rows; highlight Test Comparison (2).'
+      - 'Beat ''Cost per page'' (one mark, saying: Because one run has a document fewer, cost
+        per page is the fair measure. Both services cost about four cents a page.): Open the
+        comparison (load ~40 s, while paused); highlight Avg Cost/Page.'
+      - 'Beat ''Accuracy and confidence'' (one mark, saying: On this test set, Textract Insights
+        scored slightly higher. Its weighted overall score is 0.806, against 0.798 for Bedrock
+        Data Automation, and its average confidence is higher too.): Highlight Average Weighted
+        Overall Score and Average Confidence. Figures are from the recorded runs; re-read them
+        on a re-record.'
+      - 'Beat ''Only the service differs'' (one mark, saying: The configuration comparison confirms
+        that the blueprint service is the only processing setting that changed between the two
+        runs.): Scroll to Configuration Comparison; highlight the blueprint_service row.'
+    - label: Also an OCR backend
+      say: Textract Insights can also run just the OCR step in Pipeline mode. That takes one
+        setting, the OCR backend.
+      do:
+      - 'Beat ''Also an OCR backend'' (one mark, saying: Textract Insights can also run just
+        the OCR step in Pipeline mode. That takes one setting, the OCR backend.): Configuration
+        → realkie-fcc-verified-textract-insights → OCR; highlight OCR backend.'
+    closing: Textract Insights is one setting away, as the service behind Blueprint mode or
+      as an OCR backend. Test Studio measures what it does for your own documents. See the Amazon
+      Textract Insights page of the documentation.
+    takeaways:
+    - Blueprint service chooses Bedrock Data Automation or Amazon Textract Insights per profile
+    - Sync blueprints turns your existing classes into a Textract Insights project
+    - Results keep per-field confidence and locations, and pages are metered per service
+    - Test Studio compares the two services on your documents, on accuracy and cost
+    - Textract Insights can also be the OCR step of Pipeline mode
+    not_shown:
+    - 'ExtractBench Pro: Test Studio cannot show cost or accuracy for its runs yet (#2663).'
+    - The Textract Insights concurrent-job limit failing documents in large Pipeline-mode OCR
+      runs (#2662).
+    - Region availability and account access for Textract Insights (in the docs).
+    docs: docs/textract-insights.md
+    category: Configuration & Management
+    last_recorded:
+      date: '2026-12-17'
+      version: 0.6.19.dev2
