@@ -228,6 +228,26 @@ def test_scaffold_points_the_image_sources_at_the_new_project(
     assert "feature-template" not in text
 
 
+def test_the_checkout_root_is_found_in_either_layout(tmp_path: Path) -> None:
+    from idp_feature_sdk.scaffold import _checkout_root
+
+    assert (
+        _checkout_root(tmp_path / "feature-platform" / "feature-template") == tmp_path
+    )
+    legacy = (
+        tmp_path / "subscription-features" / "feature-platform" / "feature-template"
+    )
+    assert _checkout_root(legacy) == tmp_path
+    assert _checkout_root(tmp_path / "loose" / "feature-template") == tmp_path / "loose"
+
+
+def test_a_scaffold_without_a_template_is_left_alone(tmp_path: Path) -> None:
+    from idp_feature_sdk.scaffold import _retarget_image_sources
+
+    _retarget_image_sources(tmp_path / "template.yaml", tmp_path, tmp_path / "p")
+    assert not (tmp_path / "template.yaml").exists()
+
+
 def test_the_real_scaffold_names_its_own_image_sources() -> None:
     """The retargeting above has something to retarget in the real scaffold."""
     real = Path(__file__).resolve().parents[3] / "feature-platform" / "feature-template"
