@@ -204,7 +204,7 @@ describe('loadRuntimeConfig and getRuntimeConfig', () => {
 });
 
 describe('write-runtime-config.mjs', () => {
-  /** The VITE_* environment UICodeBuildProject sets for a stack with no external IdP. */
+  /** A VITE_* environment for a stack with no external IdP, as the UX harnesses' .env.production.local holds it. */
   const codeBuildEnv = (): Record<string, string> => ({
     VITE_SETTINGS_PARAMETER: 'IDP-SettingsParameter-abc',
     VITE_USER_POOL_ID: 'us-west-2_EXAMPLE1',

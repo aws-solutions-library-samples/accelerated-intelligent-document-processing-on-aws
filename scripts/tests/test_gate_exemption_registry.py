@@ -119,7 +119,9 @@ RATCHETS = {
 #: ``ALLOW``. Each of the twelve names what is unprotected in its own ``ratchetGap``; that
 #: is the state the tree was already in, now written down. What this budget still refuses
 #: is a NEW exemption arriving with `ratchet: none` and no such reason beside it.
-MAX_UNRATCHETED = 69
+#: Lowered from 69 to 67 when the web UI's CodeBuild rebuild-trigger test was
+#: retired with the build, taking its two unratcheted entries with it.
+MAX_UNRATCHETED = 67
 
 #: Entries whose premise is computable but whose gate does not yet call the predicate.
 #: Same ratchet direction, same reason: this state must not become a comfortable place

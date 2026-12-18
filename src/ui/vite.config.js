@@ -137,9 +137,9 @@ export default defineConfig(({ mode }) => ({
     // cheaper; a real hang still fails, just later.
     testTimeout: 10000,
     // Extension code a host test drives (feature-config-wire-shape.test.ts). Defined
-    // for Vitest only: the deployed stack builds the web UI from src/ui alone, where
-    // feature-platform/ does not exist, so nothing the build lints or type-checks
-    // may resolve it; src/test-utils/feature-platform.d.ts declares what tests import.
+    // for Vitest only: the web UI is its own npm project (the publisher's bundle
+    // stage builds it from src/ui), so nothing the build lints or type-checks may
+    // resolve it; src/test-utils/feature-platform.d.ts declares what tests import.
     alias: {
       '@feature-platform': resolve(__dirname, '../../feature-platform'),
     },

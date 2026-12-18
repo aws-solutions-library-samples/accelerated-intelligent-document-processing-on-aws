@@ -5225,6 +5225,11 @@ Resources:
             ContentHandling: CONVERT_TO_BINARY
             ResponseParameters:
               method.response.header.Content-Type: "integration.response.header.Content-Type"
+              # The object's Cache-Control, which WebUIDeployment sets per file:
+              # immutable for the hashed assets, no-cache for index.html and
+              # runtime-config.json. Without this mapping API Gateway drops the
+              # header, and those classes take effect only under CloudFront.
+              method.response.header.Cache-Control: "integration.response.header.Cache-Control"
               # Security headers on served SPA assets too (ServeWebUI mode, no
               # CloudFront in front). Same static values as WebUIRootMethod's 302. The
               # OPTIONS preflight and the gateway responses carry the other four
@@ -5293,6 +5298,7 @@ Resources:
         - StatusCode: "200"
           ResponseParameters:
             method.response.header.Content-Type: true
+            method.response.header.Cache-Control: true
             method.response.header.Content-Security-Policy: true
             method.response.header.X-Content-Type-Options: true
             method.response.header.Strict-Transport-Security: true
@@ -5357,7 +5363,10 @@ Resources:
   # V7 -> V8: WebUIRootMethod became a MOCK 302 to /<stage>/index.html (the UI
   # is built with relative asset URLs, which do not resolve from /api without
   # a trailing slash). A method/integration change, so the snapshot is re-cut.
-  HttpApiDeploymentWithWebUIV8:
+  # V8 -> V9: WebUIProxyMethod forwards the object's Cache-Control, so the cache
+  # classes WebUIDeployment writes reach the browser under API Gateway hosting.
+  # An integration-response change, so the snapshot is re-cut.
+  HttpApiDeploymentWithWebUIV9:
     Type: AWS::ApiGateway::Deployment
     Condition: ServeWebUICondition
     DependsOn:
@@ -5369,7 +5378,7 @@ Resources:
       RestApiId: !Ref HttpApi
       Description: !Sub "Dispatcher API deployment for ${StackName} (CORS + Web UI proxy)"
 
-  HttpApiDeploymentNoWebUIV8:
+  HttpApiDeploymentNoWebUIV9:
     Type: AWS::ApiGateway::Deployment
     Condition: DoNotServeWebUICondition
     DependsOn:
@@ -5470,8 +5479,8 @@ Resources:
       RestApiId: !Ref HttpApi
       DeploymentId: !If
         - ServeWebUICondition
-        - !Ref HttpApiDeploymentWithWebUIV8
-        - !Ref HttpApiDeploymentNoWebUIV8
+        - !Ref HttpApiDeploymentWithWebUIV9
+        - !Ref HttpApiDeploymentNoWebUIV9
       StageName: api
       # JSON access-log format: request metadata only, never bodies. The error
       # and authorizer fields are what diagnose requests that never reach the

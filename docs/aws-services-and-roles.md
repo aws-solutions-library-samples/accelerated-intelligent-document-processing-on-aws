@@ -28,7 +28,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon ECR** | Stores container images for the pattern processing Lambda functions (OCR, classification, extraction, etc., which are deployed as container images) | ✓ | ✓ |
 | **AWS CloudFormation** | Deploys and manages the solution infrastructure | ✓ | |
 | **AWS SAM** | Simplifies serverless application deployment | ✓ | |
-| **AWS CodeBuild** | Builds and packages the web UI assets and pattern container images | ✓ | |
+| **AWS CodeBuild** | Builds the nested stacks' container images (the web UI is built when a release is published, not in the stack) | ✓ | |
 | **AWS Systems Manager (Parameter Store)** | Stores and retrieves runtime configuration/settings parameters | ✓ | ✓ |
 
 ### AI/ML Services
@@ -520,12 +520,20 @@ The solution creates various IAM roles to run different components of the system
   * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
 
 #### Build & Optional Feature Roles
-* **CodeBuild Roles** (UI build and pattern container-image build):
+* **Web UI Deployer Role** (`WebUIDeployerFunction`, the handler of `WebUIDeployment`, which copies the release's prebuilt web UI into `WebUIBucket` and writes `runtime-config.json`):
+  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a rollback from a stack delete
+  * `s3:GetObject` on `<artifacts bucket>/<prefix>/*/webui/*` only, the published UI bundles (a rollback reads the previous version's); `kms:Decrypt` on `ArtifactsBucketKmsKeyArn` only when that key is supplied
+  * `s3:GetObject`, `s3:GetObjectVersion`, `s3:PutObject` and `s3:DeleteObject` on `WebUIBucket`'s objects and `s3:ListBucket` on the bucket, with an explicit deny of `s3:PutObject` and `s3:DeleteObject` under `features/`, which the feature stacks own. It deletes only files of the generation two deployments back that it wrote itself
+  * `kms:GenerateDataKey` and `kms:Decrypt` on the stack's key
+  * `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation` on the stack's distribution, under CloudFront hosting only
+  * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
+
+* **CodeBuild Roles** (the nested stacks' container-image builds):
   * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (artifacts)
-  * `ecr:*` (push/scan container images), `cloudfront:CreateInvalidation` (UI)
+  * `ecr:*` (push/scan container images)
   * `logs:CreateLogStream`, `logs:PutLogEvents` on the project's own log group, `/<StackName>/codebuild/<ProjectLogicalId>`, which the stack creates with `LogRetentionDays` retention and the customer-managed key. No `logs:CreateLogGroup`
   * `ec2:*` networking actions (when deploying into a VPC)
-  * The UI build runs with CodeBuild privileged mode off; only the two container-image builds, which run `docker build`, have it on
+  * Only the two container-image builds, which run `docker build`, have privileged mode on
 
 * **Malware Scan Role** (optional malware scanning, `MalwareScanning: CREATE_PLAN`) — assumed by `malware-protection-plan.guardduty.<url-suffix>`, never by a Lambda:
   * `s3:GetObject`, `s3:GetObjectVersion` on the input bucket's objects — reading what it scans.
