@@ -32,7 +32,9 @@ rather than reported as covered.
 
 The check creates the profile ``pii-tokenize-live-<tag>`` and one document under
 ``pii-tokenize-live-<tag>/`` in the Input bucket, and removes both, and the
-document's restored results, when it ends, whatever the outcome. ``--install``
+document's restored results, when it ends, whatever the outcome. The restricted
+bucket is versioned, so a removed restored result leaves a noncurrent version that
+the bucket's lifecycle rule expires a day later. ``--install``
 installs the extension from this checkout when the host does not have it, or has
 a version other than this checkout's ``feature.yaml``. ``--uninstall`` deletes
 the extension stack afterwards, only if this run installed it, and then empties
@@ -681,10 +683,13 @@ class LiveCheck:
                 self.report.add(f"cleanup-{name}", ERROR, str(e))
 
         if self.keep:
-            print(
-                f"  --keep: left {self.document_key or 'no document'}, its restored "
-                f"results and profile {self.profile} in place; nothing was removed"
-            )
+            kept = f"{self.document_key or 'no document'}, its restored results and profile {self.profile}"
+            if self.installed_here:
+                kept += (
+                    f", and the extension stack {self.extension_stack} this run installed"
+                    " with its retained buckets (--keep overrides --uninstall)"
+                )
+            print(f"  --keep: nothing was removed; left {kept}")
             return
         if self.document_key:
             attempt(

@@ -433,9 +433,12 @@ def test_a_report_with_no_checks_is_not_a_pass():
     assert m.Report().exit_code() == 2
 
 
-def test_keep_removes_nothing_and_still_reports():
+def test_keep_removes_nothing_and_still_reports(capsys):
     account = Account(ext=None)
     code, checks = run(account, install=True, uninstall=True, keep=True)
+    assert "host-feature-pii-anonymizer" in capsys.readouterr().out, (
+        "a kept extension stack must be named, or nobody tears it down"
+    )
     assert code == 0 and len(checks) == 4
     assert not any(
         isinstance(c, tuple) and c[0] in ("delete_document", "delete_profile")
