@@ -28,7 +28,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon ECR** | Stores container images for the pattern processing Lambda functions (OCR, classification, extraction, etc., which are deployed as container images) | ✓ | ✓ |
 | **AWS CloudFormation** | Deploys and manages the solution infrastructure | ✓ | |
 | **AWS SAM** | Simplifies serverless application deployment | ✓ | |
-| **AWS CodeBuild** | Not used by a deployed stack: container images and the web UI are built when a release is published. A publish from source may use it in the publishing account for two optional images (see [Publishing from source](#publishing-from-source-not-part-of-a-deployed-stack)), and an in-place upgrade of a stack created before 0.7 deletes that stack's old CodeBuild projects | (upgrade only) | |
+| **AWS CodeBuild** | Not used by a deployed stack: container images and the web UI are built when a release is published. A publish from source may use it in the publishing account for two optional images (see [Publishing from source](#publishing-from-source-not-part-of-a-deployed-stack)), and an in-place upgrade of a stack created before 0.7 deletes that stack's old CodeBuild projects (a Terraform re-apply of the previous module recreates them) | (upgrade only) | |
 | **AWS Systems Manager (Parameter Store)** | Stores and retrieves runtime configuration/settings parameters | ✓ | ✓ |
 
 ### AI/ML Services
@@ -532,7 +532,7 @@ The solution creates various IAM roles to run different components of the system
   * `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation` on the stack's distribution, under CloudFront hosting only
   * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
 
-* **No CodeBuild roles.** A deployed stack has no CodeBuild project and no role for one: every image is built when the release is published and copied into the stack's own ECR repository by its image bootstrap. A stack created before 0.7 had them; an in-place upgrade deletes them, which is the only CodeBuild access the deployment service role keeps (see `iam-roles/cloudformation-management/README.md`).
+* **No CodeBuild roles.** A deployed stack has no CodeBuild project and no role for one: every image is built when the release is published and copied into the stack's own ECR repository by its image bootstrap. A stack created before 0.7 had them; an in-place upgrade deletes them, and a Terraform re-apply of the previous module recreates them, so the deployment service role keeps the CodeBuild project lifecycle and nothing else (see `iam-roles/cloudformation-management/README.md`).
 
 * **Malware Scan Role** (optional malware scanning, `MalwareScanning: CREATE_PLAN`) — assumed by `malware-protection-plan.guardduty.<url-suffix>`, never by a Lambda:
   * `s3:GetObject`, `s3:GetObjectVersion` on the input bucket's objects — reading what it scans.

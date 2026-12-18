@@ -52,7 +52,8 @@ The build process:
   CodeBuild arm64 build in the publishing account** (the remote arm64 builder,
   `lib/idp_sdk/idp_sdk/_core/images/remote.py` and `_core/remote_arm64_builder.py`),
   which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there
-  (`iam-roles/publisher/IDP-Publisher-Role.yaml` is a least-privilege publisher role holding everything a publish
+  (`iam-roles/publisher/IDP-Publisher-Role.yaml` is a least-privilege publisher role with no IAM write:
+  it creates the builder's service role itself, for `IDP_REMOTE_ARM64_ROLE_ARN`, and holds everything a publish
   calls, tied to the code by `scripts/tests/test_publisher_role.py`);
   `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
   leaves them out (the CI publish sets it, and the release script does unless

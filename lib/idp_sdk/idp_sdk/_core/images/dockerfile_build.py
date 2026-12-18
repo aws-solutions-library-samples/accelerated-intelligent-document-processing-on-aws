@@ -422,6 +422,12 @@ def stage_added_files(
     for to, kind, value, digest in descriptor.add_files:
         if kind == "context":
             path = Path(build_context) / value
+            root = Path(build_context).resolve()
+            if path.is_symlink() or root not in path.resolve().parents:
+                raise BuildError(
+                    f"{descriptor.source}/{DESCRIPTOR}: addFiles names {value}, "
+                    "which is a link or leads outside the build context"
+                )
             if not path.is_file():
                 raise BuildError(
                     f"{descriptor.source}/{DESCRIPTOR}: addFiles names {value}, "
@@ -545,6 +551,16 @@ def stage_tree(source_dir: Path, relative: str, cache: Path) -> tuple[Path, str]
             f"{relative} has no files to send to the build; if it holds files, git "
             "reports them as ignored, and an ignored file is never put in an image"
         )
+    # The copy below reads through links, so a link out of the directory would put
+    # the file it names (anything on the publishing host) into the image.
+    resolved_root = root.resolve()
+    for name in files:
+        target = root / name
+        if target.is_symlink() and resolved_root not in target.resolve().parents:
+            raise BuildError(
+                f"{relative}/{name} is a link to {os.readlink(target)}, outside "
+                f"{relative}; a build context sends only files inside it"
+            )
     content = tree_hash(root, files)
     final = cache / "contexts" / content
     # Two images can name the same tree (lib/idp_common_pkg), so one stages it.

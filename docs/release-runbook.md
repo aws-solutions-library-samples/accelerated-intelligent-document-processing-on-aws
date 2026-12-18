@@ -213,7 +213,9 @@ earlier copy of an overwritten key if you ever need to.
 
 **With `RELEASE_DOCKERFILE_IMAGES=include` from an x86_64 host**, the identity also
 needs what the remote arm64 builder calls: `codebuild:` project, build and log
-actions on its own project, `iam:` actions on its own role (including
+actions on its own project, `iam:` actions on its own role, or only `iam:PassRole`
+of a role created for it in advance (`IDP_REMOTE_ARM64_ROLE_ARN`, which the
+publisher role below sets up) (including
 `iam:PassRole` to CodeBuild), `logs:` actions on its own log group,
 `s3:DeleteObject` on the bucket's `idp-remote-arm64-builds/` prefix and
 `s3:GetEncryptionConfiguration` on the bucket. The full list is in

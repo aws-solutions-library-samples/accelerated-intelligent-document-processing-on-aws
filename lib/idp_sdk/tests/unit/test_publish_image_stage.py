@@ -499,7 +499,10 @@ def test_the_main_template_gets_an_image_repository_when_it_declares_an_image(
     publisher = make_publisher()
     publisher.bucket, publisher.prefix_and_version = "b-us-west-2", "p/1.0"
     publisher.account_id, publisher.region = "123456789012", "us-west-2"
+    checked = []
+    publisher.confirm_bucket_owner_before_external_upload = checked.append
     cmd = publisher.main_package_command("idp-main.yaml")
+    assert checked == ["sam package"]  # the owner is confirmed first
     assert cmd[:4] == ["sam", "package", "--template-file", "idp-main.yaml"]
     if image:
         assert cmd[cmd.index("--image-repository") + 1] == (

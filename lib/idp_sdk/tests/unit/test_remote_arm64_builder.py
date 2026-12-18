@@ -1372,3 +1372,76 @@ def test_a_line_delivered_late_with_an_earlier_timestamp_is_printed_once():
 def test_a_build_with_only_public_images_grants_no_ecr():
     with Clients() as c:
         c.builder()._grant_registries([], lambda _l: None)  # no IAM call queued
+
+
+# --------------------------------------------------------------------------- #
+# A service role created outside the publish (iam-roles/publisher)
+# --------------------------------------------------------------------------- #
+
+MANAGED = f"arn:aws:iam::{ACCOUNT}:role/{ROLE}"
+
+
+def _record_iam(c: Clients) -> list[str]:
+    calls: list[str] = []
+    c.clients["iam"].meta.events.register(
+        "before-call.iam.*", lambda model, **_: calls.append(model.name)
+    )
+    return calls
+
+
+def test_with_a_managed_role_the_builder_makes_no_iam_call():
+    """The publisher role holds no IAM write; the template made this role."""
+    with Clients() as c:
+        calls = _record_iam(c)
+        seen = {}
+        c.clients["codebuild"].meta.events.register(
+            "provide-client-params.codebuild.CreateProject",
+            lambda params, **_: seen.update(params),
+        )
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.codebuild.add_response("create_project", {"project": {"name": NAME}}, None)
+        c.builder(environ={rab.ROLE_VARIABLE: MANAGED}).ensure(lambda _l: None)
+    assert calls == []
+    assert seen["serviceRole"] == MANAGED
+
+
+def test_with_a_managed_role_ecr_images_are_noted_not_granted(tmp_path):
+    ecr = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"
+    request = remote.RemoteBuildRequest(
+        key="f/x",
+        context=tmp_path,
+        contexts={},
+        command=("docker", "buildx", "build", str(remote.REMOTE_CONTEXT)),
+        buildkit_image=f"{ecr}/mirror/moby/buildkit@sha256:" + "b" * 64,
+        timeout_minutes=10,
+    )
+    (tmp_path / "Dockerfile").write_text("FROM x\n")
+    with Clients() as c:
+        calls = _record_iam(c)
+        builder = _ready(c.builder(role_arn=MANAGED, expected_bucket_owner=ACCOUNT))
+        c.codebuild.add_client_error("start_build", "AccessDeniedException")
+        expect_cleanup(c)
+        logged: list[str] = []
+        with pytest.raises(BuildError):
+            builder.build(request, tmp_path / "o.tar", logged.append)
+    assert calls == []
+    assert any(
+        "mirror/moby/buildkit" in line and "must allow it" in line for line in logged
+    )
+
+
+def test_delete_leaves_a_managed_role_alone():
+    with Clients() as c:
+        calls = _record_iam(c)
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.logs.add_client_error("list_tags_for_resource", "ResourceNotFoundException")
+        assert c.builder(role_arn=MANAGED).delete(lambda _l: None) == []
+    assert calls == []
+
+
+@pytest.mark.parametrize("value", ["role/x", f"arn:aws:iam::{ACCOUNT}:policy/x"])
+def test_a_managed_role_that_is_not_a_role_arn_is_refused(value):
+    with pytest.raises(BuildError, match=rab.ROLE_VARIABLE):
+        rab.CodeBuildArm64Builder(REGION, BUCKET, environ={rab.ROLE_VARIABLE: value})

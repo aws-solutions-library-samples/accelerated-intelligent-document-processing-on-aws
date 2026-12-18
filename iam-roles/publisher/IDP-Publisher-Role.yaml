@@ -5,6 +5,14 @@ AWSTemplateFormatVersion: '2010-09-09'
 # arm64 builder; it cannot deploy a stack. To deploy, see
 # iam-roles/cloudformation-management/.
 #
+# The publisher role holds NO action that creates or changes an IAM permission.
+# The remote arm64 builder's own role, which a publish would otherwise create and
+# re-permission at run time, is created HERE, with fixed policies, and the publish
+# is told to use it as it is (IDP_REMOTE_ARM64_ROLE_ARN, the RemoteBuilderRoleArn
+# output). The publisher may only pass that one role to CodeBuild. A role that could
+# create or edit roles could give itself any permission
+# (scripts/tests/test_iam_privilege_escalation.py).
+#
 # Every action below is one the publisher calls. scripts/tests/test_publisher_role.py
 # derives the calls from the publisher's code and fails if this template lacks one or
 # grants one nothing calls, so the two cannot drift. README.md beside this file says,
@@ -13,8 +21,9 @@ Description: >
   OPTIONAL least-privilege role for publishing the IDP Accelerator from source
   (idp-cli publish): the artifacts bucket, CloudFormation template validation, an
   optional push to an ECR repository you own, and the remote arm64 builder (an AWS
-  CodeBuild build the publish creates in this account for images whose build steps
-  need native arm64). It cannot deploy a stack.
+  CodeBuild build the publish runs in this account for images whose build steps
+  need native arm64), whose service role this template creates. The publisher role
+  cannot create or change IAM permissions and cannot deploy a stack.
 
 Parameters:
   TrustedPrincipalArn:
@@ -50,23 +59,32 @@ Parameters:
     Default: enabled
     AllowedValues: [enabled, disabled]
     Description: >-
-      enabled lets the publish create, use and delete the remote arm64 builder's
-      CodeBuild project, IAM role and log group. disabled is for publishing with
-      --remote-arm64-builder never or IDP_SKIP_DOCKERFILE_IMAGES=1.
+      enabled creates the remote arm64 builder's service role and lets the publish
+      create, use and delete its CodeBuild project and log group. disabled is for
+      publishing with --remote-arm64-builder never or IDP_SKIP_DOCKERFILE_IMAGES=1.
   RemoteArm64BuilderName:
     Type: String
     Default: idp-publish-arm64
     Description: >-
       IDP_REMOTE_ARM64_BUILDER_NAME, if you set it. The builder's project is named
-      this, its role <name>-<Region>, its log group /aws/codebuild/<name>.
+      this and its log group /aws/codebuild/<name>; the role this template creates
+      is <name>-<Region>.
     AllowedPattern: '^[A-Za-z][A-Za-z0-9_-]{0,39}$'
+  RemoteArm64BuilderMirrorRepositoryArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: >-
+      ARNs (wildcards allowed, for example
+      arn:<partition>:ecr:<region>:<account>:repository/my-mirror/*) of the private ECR
+      repositories a --registry-mirror points the remote build at, for the BuildKit
+      image and the base images. Leave empty when the build pulls from public
+      registries only.
   RemoteArm64BuilderBoundaryArn:
     Type: String
     Default: ''
     Description: >-
-      IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY, if your account requires a permissions
-      boundary on new roles. When set, this role may create or re-permission the
-      builder's role only with exactly this boundary.
+      Optional permissions boundary for the remote arm64 builder's service role, if
+      your account requires one on every role.
     AllowedPattern: '^$|^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/.+$'
   PermissionsBoundaryArn:
     Type: String
@@ -79,8 +97,10 @@ Conditions:
   HasBucketKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, '']]
   HasEcrRepository: !Not [!Equals [!Ref EcrRepositoryArn, '']]
   HasRemoteBuilder: !Equals [!Ref RemoteArm64Builder, enabled]
-  HasRemoteBuilderBoundary: !Not [!Equals [!Ref RemoteArm64BuilderBoundaryArn, '']]
+  HasMirrors: !Not [!Equals [!Join ['', !Ref RemoteArm64BuilderMirrorRepositoryArns], '']]
   HasRemoteBuilderAndBucketKey: !And [!Condition HasRemoteBuilder, !Condition HasBucketKey]
+  HasRemoteBuilderAndMirrors: !And [!Condition HasRemoteBuilder, !Condition HasMirrors]
+  HasRemoteBuilderBoundary: !Not [!Equals [!Ref RemoteArm64BuilderBoundaryArn, '']]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
 
 Resources:
@@ -99,9 +119,8 @@ Resources:
         Version: '2012-10-17'
         Statement:
           # The artifacts bucket: created when missing, versioned, given the
-          # EnforceSSLOnly policy, and listed by `aws s3 sync`, HeadBucket and the
-          # remote builder's leftover sweep; its encryption is read so the remote
-          # builder can be granted a customer managed key.
+          # EnforceSSLOnly policy, listed by `aws s3 sync`, HeadBucket and the remote
+          # builder's leftover sweep.
           - Sid: ArtifactsBucket
             Effect: Allow
             Action:
@@ -110,7 +129,6 @@ Resources:
               - s3:PutBucketVersioning
               - s3:GetBucketPolicy
               - s3:PutBucketPolicy
-              - s3:GetEncryptionConfiguration
               - s3:ListBucketMultipartUploads
             Resource: !Sub
               - 'arn:${AWS::Partition}:s3:::${Basename}-*'
@@ -163,7 +181,8 @@ Resources:
               Resource: !Ref EcrRepositoryArn
             - !Ref AWS::NoValue
           # The remote arm64 builder (idp_sdk/_core/remote_arm64_builder.py): its own
-          # project, role and log group, by name, and the staged objects of its builds.
+          # project and log group by name, the staged objects of its builds, and
+          # passing the role below to CodeBuild. No IAM write.
           - !If
             - HasRemoteBuilder
             - Sid: RemoteBuilderProject
@@ -180,40 +199,10 @@ Resources:
             - !Ref AWS::NoValue
           - !If
             - HasRemoteBuilder
-            - Sid: RemoteBuilderRoleRead
-              Effect: Allow
-              Action:
-                - iam:GetRole
-                - iam:ListRolePolicies
-                - iam:DeleteRolePolicy
-                - iam:DeleteRole
-                - iam:UpdateAssumeRolePolicy
-                - iam:PutRolePolicy
-                - iam:TagRole
-              Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RemoteArm64BuilderName}-*'
-            - !Ref AWS::NoValue
-          # Creating the builder's role, and setting its boundary, are confined to
-          # the boundary you name when you name one.
-          - !If
-            - HasRemoteBuilder
-            - Sid: RemoteBuilderRoleCreate
-              Effect: Allow
-              Action:
-                - iam:CreateRole
-                - iam:PutRolePermissionsBoundary
-              Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RemoteArm64BuilderName}-*'
-              Condition: !If
-                - HasRemoteBuilderBoundary
-                - StringEquals:
-                    iam:PermissionsBoundary: !Ref RemoteArm64BuilderBoundaryArn
-                - !Ref AWS::NoValue
-            - !Ref AWS::NoValue
-          - !If
-            - HasRemoteBuilder
             - Sid: RemoteBuilderRolePass
               Effect: Allow
               Action: iam:PassRole
-              Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RemoteArm64BuilderName}-*'
+              Resource: !GetAtt RemoteBuilderRole.Arn
               Condition:
                 StringEquals:
                   iam:PassedToService: !Sub 'codebuild.${AWS::URLSuffix}'
@@ -242,15 +231,93 @@ Resources:
                 - 'arn:${AWS::Partition}:s3:::${Basename}-*/idp-remote-arm64-builds/*'
                 - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
             - !Ref AWS::NoValue
-          # A bucket key named by alias or id is resolved to its ARN for the
-          # builder's role.
-          - !If
-            - HasRemoteBuilderAndBucketKey
-            - Sid: RemoteBuilderBucketKey
-              Effect: Allow
-              Action: kms:DescribeKey
-              Resource: !Ref ArtifactsBucketKmsKeyArn
-            - !Ref AWS::NoValue
+
+  # The remote arm64 builder's CodeBuild service role, with fixed permissions:
+  # its own log group, reading the staged inputs and writing the outputs of its
+  # builds, and, when given, the bucket's key through S3 and pull from your ECR
+  # mirrors. Only the builder's own project in this account may assume it. The
+  # publish uses it as it is (IDP_REMOTE_ARM64_ROLE_ARN) and makes no IAM call.
+  RemoteBuilderRole:
+    Type: AWS::IAM::Role
+    Condition: HasRemoteBuilder
+    Properties:
+      RoleName: !Sub '${RemoteArm64BuilderName}-${AWS::Region}'
+      Description: Service role of the idp-cli publish remote arm64 builder (iam-roles/publisher).
+      PermissionsBoundary: !If [HasRemoteBuilderBoundary, !Ref RemoteArm64BuilderBoundaryArn, !Ref AWS::NoValue]
+      MaxSessionDuration: 3600
+      Tags:
+        - Key: idp:remote-arm64-builder
+          Value: !Ref RemoteArm64BuilderName
+        - Key: idp:created-by
+          Value: iam-roles/publisher
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !Sub 'codebuild.${AWS::URLSuffix}'
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/${RemoteArm64BuilderName}'
+      Policies:
+        - PolicyName: build
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WriteOwnLogGroup
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}:*'
+              - Sid: ReadBuildInput
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Basename}-${AWS::Region}/idp-remote-arm64-builds/*/input/*'
+                  - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
+              - Sid: WriteBuildOutput
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub
+                  - 'arn:${AWS::Partition}:s3:::${Basename}-${AWS::Region}/idp-remote-arm64-builds/*/output/*'
+                  - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
+              - !If
+                - HasRemoteBuilderAndBucketKey
+                - Sid: UseTheBucketKeyThroughS3
+                  Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                    - kms:GenerateDataKey
+                  Resource: !Ref ArtifactsBucketKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub 's3.${AWS::Region}.${AWS::URLSuffix}'
+                - !Ref AWS::NoValue
+              - !If
+                - HasRemoteBuilderAndMirrors
+                - Sid: SignInToTheRegistry
+                  Effect: Allow
+                  Action: ecr:GetAuthorizationToken
+                  Resource: '*'
+                - !Ref AWS::NoValue
+              - !If
+                - HasRemoteBuilderAndMirrors
+                - Sid: PullFromYourMirrors
+                  Effect: Allow
+                  Action:
+                    - ecr:BatchGetImage
+                    - ecr:GetDownloadUrlForLayer
+                    - ecr:BatchCheckLayerAvailability
+                    - ecr:BatchImportUpstreamImage
+                    - ecr:CreateRepository
+                  Resource: !Ref RemoteArm64BuilderMirrorRepositoryArns
+                - !Ref AWS::NoValue
 
   PublisherRole:
     Type: AWS::IAM::Role
@@ -275,3 +342,7 @@ Outputs:
   PublisherPolicyArn:
     Description: The policy, to attach to a role or user of your own instead.
     Value: !Ref PublisherPolicy
+  RemoteBuilderRoleArn:
+    Condition: HasRemoteBuilder
+    Description: Set IDP_REMOTE_ARM64_ROLE_ARN to this when you publish.
+    Value: !GetAtt RemoteBuilderRole.Arn

@@ -18,8 +18,14 @@ What it creates, once per account and Region, named from :attr:`name`
   project in this account (``aws:SourceAccount``, ``aws:SourceArn``). Its inline
   policies grant writing that log group and, per artifacts bucket it has been used
   with, reading ``<staging prefix>/*/input/*`` and writing
-  ``<staging prefix>/*/output/*`` of that bucket. Nothing else: no ECR, no KMS, no
-  other prefix;
+  ``<staging prefix>/*/output/*`` of that bucket. Two more are added when a build
+  needs them and then kept: the bucket's customer managed KMS key through S3 only,
+  when the bucket is encrypted with one, and ECR pull (with pull-through-cache
+  import, and ``ecr:GetAuthorizationToken``, which takes no resource) on the
+  private repositories a registry mirror points the build at. Nothing else: no
+  push, no IAM, no other prefix. With ``IDP_REMOTE_ARM64_ROLE_ARN`` (the role
+  ``iam-roles/publisher`` creates, with fixed policies), the builder creates and
+  changes no role at all and makes no IAM call;
 * a CodeBuild project ``<name>``: ``ARM_CONTAINER``, the pinned Amazon Linux arm64
   standard image, privileged (Docker runs BuildKit), no source and no artifacts of
   its own; the buildspec comes from ``remote.BUILDSPEC``.
@@ -94,6 +100,11 @@ _POLICY_ARN = re.compile(r"^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/[\w+=,.@/-]+
 #: An IAM managed policy ARN attached to the role as its permissions boundary,
 #: for accounts whose policy requires one on every role created.
 BOUNDARY_VARIABLE = "IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY"
+#: The ARN of a service role created outside the publish (the RemoteBuilderRoleArn
+#: output of iam-roles/publisher). Set, the builder uses it as it is and makes
+#: no IAM call, so the publishing identity needs no IAM write permission.
+ROLE_VARIABLE = "IDP_REMOTE_ARM64_ROLE_ARN"
+_ROLE_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]+$")
 #: Random hex digits in each build's staging key. The role cannot list the bucket,
 #: so another build's output key can only be guessed, which these make infeasible.
 TOKEN_HEX_DIGITS = 32
@@ -141,6 +152,7 @@ class CodeBuildArm64Builder:
         name: str | None = None,
         compute_type: str | None = None,
         permissions_boundary: str | None = None,
+        role_arn: str | None = None,
         environ: Mapping[str, str] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -170,6 +182,17 @@ class CodeBuildArm64Builder:
                 "(arn:<partition>:iam::<account>:policy/<name>)"
             )
         self.permissions_boundary = boundary or None
+        managed = (
+            role_arn if role_arn is not None else environ.get(ROLE_VARIABLE, "")
+        ).strip()
+        if managed and not _ROLE_ARN.match(managed):
+            raise BuildError(
+                f"{ROLE_VARIABLE} {managed!r} is not an IAM role ARN "
+                "(arn:<partition>:iam::<account>:role/<name>)"
+            )
+        #: A service role created outside the publish, used as it is; ``None``
+        #: means the builder creates and maintains its own.
+        self.managed_role_arn = managed or None
         self._session = session
         self._clients = dict(clients or {})
         self._sleep = sleep
@@ -351,7 +374,11 @@ class CodeBuildArm64Builder:
             if self._ready:
                 return
             self._ensure_log_group(log)
-            role_arn = self._ensure_role(log)
+            if self.managed_role_arn:
+                # Created outside the publish (iam-roles/publisher): no IAM call.
+                role_arn = self.managed_role_arn
+            else:
+                role_arn = self._ensure_role(log)
             self._ensure_project(role_arn, log)
             self._ready = True
 
@@ -538,6 +565,18 @@ class CodeBuildArm64Builder:
         repos = ", ".join(sorted({r for _h, _a, _r, r in images}))
         log(f"  remote arm64 builder: the build may pull from ECR repositories {repos}")
 
+    def _note_registries(
+        self, images: list[tuple[str, str, str, str]], log: Callable[[str], None]
+    ) -> None:
+        """With a role managed outside the publish, say what it must allow."""
+        if images:
+            repos = ", ".join(sorted({r for _h, _a, _r, r in images}))
+            log(
+                "  remote arm64 builder: the build pulls from ECR repositories "
+                f"{repos}; {self.managed_role_arn} must allow it "
+                "(RemoteArm64BuilderMirrorRepositoryArns in iam-roles/publisher)"
+            )
+
     def _project_is_ours(self) -> bool:
         """Whether the project exists (and is ours); refuses if it is not ours."""
         try:
@@ -599,7 +638,10 @@ class CodeBuildArm64Builder:
     ) -> remote.RemoteBuildResult:
         self._raise_if_cancelled(request.key)
         self.ensure(log)
-        self._grant_registries(request.ecr_images(), log)
+        if self.managed_role_arn:
+            self._note_registries(request.ecr_images(), log)
+        else:
+            self._grant_registries(request.ecr_images(), log)
         token = re.sub(r"[^A-Za-z0-9-]+", "-", request.key).strip("-")[:60]
         token = f"{token}-{secrets.token_hex(TOKEN_HEX_DIGITS // 2)}"
         base = f"{STAGING_PREFIX}/{token}"
@@ -912,12 +954,13 @@ class CodeBuildArm64Builder:
         if projects:
             tags = {t["key"]: t["value"] for t in projects[0].get("tags", [])}
             self._owned(tags, f"the CodeBuild project {self.name}")
-        try:
-            role = iam.get_role(RoleName=self.role_name)["Role"]
-        except ClientError as error:
-            if _error_code(error) != "NoSuchEntity":
-                raise
-            role = None
+        role = None
+        if not self.managed_role_arn:  # a managed role is not the builder's to delete
+            try:
+                role = iam.get_role(RoleName=self.role_name)["Role"]
+            except ClientError as error:
+                if _error_code(error) != "NoSuchEntity":
+                    raise
         if role is not None:
             tags = {t["Key"]: t["Value"] for t in role.get("Tags", [])}
             self._owned(tags, f"the IAM role {self.role_name}")

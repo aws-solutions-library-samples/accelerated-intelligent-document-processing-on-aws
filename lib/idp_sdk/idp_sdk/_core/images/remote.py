@@ -412,12 +412,18 @@ def stage_input(request: RemoteBuildRequest, path: Path) -> str:
                 _add_bytes(archive, "run.sh", run_script(request).encode(), 0o755)
                 _add_bytes(archive, "result.py", RESULT_SCRIPT.encode(), 0o644)
                 if request.dockerfile is not None:
+                    dockerfile = Path(request.dockerfile)
                     _add_bytes(
-                        archive,
-                        "dockerfile/Dockerfile",
-                        Path(request.dockerfile).read_bytes(),
-                        0o644,
+                        archive, "dockerfile/Dockerfile", dockerfile.read_bytes(), 0o644
                     )
+                    ignore = dockerfile.with_name(dockerfile.name + ".dockerignore")
+                    if ignore.is_file():
+                        _add_bytes(
+                            archive,
+                            "dockerfile/Dockerfile.dockerignore",
+                            ignore.read_bytes(),
+                            0o644,
+                        )
                 _add_tree(archive, request.context, "context")
                 for name in sorted(request.contexts):
                     _add_tree(archive, request.contexts[name], f"contexts/{name}")

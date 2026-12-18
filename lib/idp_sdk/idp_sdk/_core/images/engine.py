@@ -474,7 +474,11 @@ def _stop_remote_builds_on_sigterm(options: BuildOptions) -> Callable[[], None]:
         raise KeyboardInterrupt(f"signal {signum}")
 
     previous = signal.signal(signal.SIGTERM, interrupt)
-    return lambda: signal.signal(signal.SIGTERM, previous)
+
+    def restore() -> None:
+        signal.signal(signal.SIGTERM, previous)
+
+    return restore
 
 
 def _common_command(spec: ImageSpec) -> tuple[str, ...] | None:
@@ -541,11 +545,26 @@ def _build_image(
             text = dockerfile_build.with_added_files(
                 dockerfile_path.read_text(encoding="utf-8")
             )
+            # BuildKit reads <Dockerfile>.dockerignore beside the Dockerfile it is
+            # given, so a Dockerfile-specific ignore file moves with it.
+            own_ignore = dockerfile_path.with_name(
+                dockerfile_path.name + ".dockerignore"
+            )
+            ignore = (
+                own_ignore.read_text(encoding="utf-8") if own_ignore.is_file() else None
+            )
             generated_dockerfile = (
-                cache / "dockerfiles" / key_of("dockerfile", text) / "Dockerfile"
+                cache
+                / "dockerfiles"
+                / key_of("dockerfile", text, ignore)
+                / "Dockerfile"
             )
             generated_dockerfile.parent.mkdir(parents=True, exist_ok=True)
             generated_dockerfile.write_text(text, encoding="utf-8")
+            if ignore is not None:
+                generated_dockerfile.with_name("Dockerfile.dockerignore").write_text(
+                    ignore, encoding="utf-8"
+                )
             dockerfile_path = generated_dockerfile
         base = dockerfile_build.base_image(
             descriptor, images, options.settings.registry_mirrors

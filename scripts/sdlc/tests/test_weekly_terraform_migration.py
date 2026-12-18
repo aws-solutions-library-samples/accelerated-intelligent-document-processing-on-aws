@@ -285,6 +285,7 @@ def _deploy_role_statements():
     subs = {
         "AWS::Partition": "aws",
         "AWS::AccountId": "123456789012",
+        "AWS::Region": "us-east-1",
         "ManagedStackNamePrefix": cbd.MANAGED_STACK_NAME_PREFIX,
         "AWS::StackName": "idp-1111-235959-iam",
     }

@@ -110,6 +110,28 @@ NOT_CALLED_BY_PUBLISH = {
     "BatchDeleteImage": "oci_ecr.garbage_collect, run by the stack's image bootstrap "
     "to drop old generations; the publish push never deletes an image",
 }
+#: Calls the remote arm64 builder makes only when it creates and maintains its own
+#: service role. The template creates that role instead, and the publish is told
+#: to use it (IDP_REMOTE_ARM64_ROLE_ARN), so a publish with this role makes none
+#: of them: tests/unit/test_remote_arm64_builder.py::
+#: test_with_a_managed_role_the_builder_makes_no_iam_call and the two after it
+#: record every IAM call and assert there is none. Granting them would let the
+#: publisher create a role with any permission (test_iam_privilege_escalation.py).
+NOT_CALLED_WITH_THE_TEMPLATES_ROLE = {
+    "iam:GetRole",
+    "iam:CreateRole",
+    "iam:TagRole",
+    "iam:UpdateAssumeRolePolicy",
+    "iam:PutRolePolicy",
+    "iam:PutRolePermissionsBoundary",
+    "iam:ListRolePolicies",
+    "iam:DeleteRolePolicy",
+    "iam:DeleteRole",
+    # Read to grant the bucket's key to a role the builder writes itself; the
+    # template grants the key (ArtifactsBucketKmsKeyArn) instead.
+    "s3:GetEncryptionConfiguration",
+    "kms:DescribeKey",
+}
 #: Needed by the publish but made by no boto3 call in these modules.
 IMPLIED = {
     "s3:PutObject": "sam package and aws s3 sync upload with their own clients",
@@ -213,15 +235,28 @@ def granted() -> set[str]:
 
 
 def test_the_template_grants_every_action_the_publish_calls():
-    missing = (code_actions() | set(IMPLIED)) - granted()
+    needed = code_actions() - NOT_CALLED_WITH_THE_TEMPLATES_ROLE
+    missing = (needed | set(IMPLIED)) - granted()
     assert not missing, f"the publisher role lacks {sorted(missing)}"
 
 
 def test_the_template_grants_nothing_the_publish_does_not_call():
-    unused = granted() - code_actions() - set(IMPLIED)
+    needed = code_actions() - NOT_CALLED_WITH_THE_TEMPLATES_ROLE
+    unused = granted() - needed - set(IMPLIED)
     assert not unused, (
         f"the publisher role grants {sorted(unused)}, which nothing calls"
     )
+
+
+def test_the_publisher_holds_no_iam_write():
+    """Only passing the builder's role to CodeBuild; nothing that edits IAM."""
+    iam = {a for a in granted() if a.startswith("iam:")}
+    assert iam == {"iam:PassRole"}
+
+
+def test_every_excluded_call_is_one_the_code_makes():
+    """An exclusion for a call nothing makes is dead, and would hide a new one."""
+    assert NOT_CALLED_WITH_THE_TEMPLATES_ROLE <= code_actions()
 
 
 def test_only_template_validation_is_on_every_resource():
@@ -256,3 +291,64 @@ def test_an_unmapped_call_on_the_publish_path_fails(call, monkeypatch, tmp_path)
 def test_every_publish_module_exists():
     for path in PUBLISH_MODULES:
         assert path.is_file(), path
+
+
+def _builder_role_actions() -> set[str]:
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    role = template["Resources"]["RemoteBuilderRole"]["Properties"]
+    actions: set[str] = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            if "Action" in value and "Effect" in value:
+                found = value["Action"]
+                actions.update({found} if isinstance(found, str) else found)
+                return
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(role["Policies"])
+    return actions
+
+
+def test_the_templates_builder_role_grants_what_the_builder_would_grant_itself():
+    """The role this template creates replaces the one the builder would create
+    and re-permission at run time; it must carry the same actions, with the
+    optional bucket key and ECR mirrors, and nothing more."""
+    from idp_sdk._core.remote_arm64_builder import CodeBuildArm64Builder
+
+    class Identity:
+        def get_caller_identity(self):
+            return {"Account": "111122223333", "Arn": "arn:aws:sts::111122223333:x/y"}
+
+    builder = CodeBuildArm64Builder(
+        "us-east-1", "b-us-east-1", clients={"sts": Identity()}, environ={}
+    )
+    expected: set[str] = set()
+    image = ("h", "111122223333", "us-east-1", "mirror/x")
+    for policy in (
+        builder.logs_policy(),
+        builder.staging_policy("arn:aws:kms:us-east-1:111122223333:key/k"),
+        builder.registry_policy([image]),
+    ):
+        for statement in policy["Statement"]:
+            found = statement["Action"]
+            expected.update({found} if isinstance(found, str) else found)
+    assert _builder_role_actions() == expected
+
+
+def test_the_templates_builder_role_is_named_and_trusted_as_the_builder_expects():
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    role = template["Resources"]["RemoteBuilderRole"]["Properties"]
+    # CodeBuildArm64Builder.role_name is "<name>-<region>".
+    assert role["RoleName"] == "${RemoteArm64BuilderName}-${AWS::Region}"
+    (statement,) = role["AssumeRolePolicyDocument"]["Statement"]
+    assert statement["Condition"]["StringEquals"] == {
+        "aws:SourceAccount": "AWS::AccountId"
+    }
+    assert statement["Condition"]["ArnLike"]["aws:SourceArn"].endswith(
+        ":project/${RemoteArm64BuilderName}"
+    )

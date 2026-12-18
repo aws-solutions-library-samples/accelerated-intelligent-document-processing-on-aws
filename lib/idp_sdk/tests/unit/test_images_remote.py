@@ -905,6 +905,62 @@ def test_added_files_reach_a_remote_build_as_a_native_build_would(
     assert report.records == native.records
 
 
+def test_the_dockerfiles_own_ignore_file_moves_with_the_generated_dockerfile(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    """BuildKit reads <Dockerfile>.dockerignore beside the Dockerfile it is given;
+    without the companion, the whole context is sent (the decider's upstream keeps
+    its context to a few paths that way)."""
+    image = checkout / "features/f/runtime"
+    (image / "Dockerfile.dockerignore").write_text("*\n!runtime/\n")
+    _with_added_files(checkout, monkeypatch)
+    _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+    argv = tools("docker", ["buildx", "build"])[0]["argv"]
+    generated = Path(argv[argv.index("--file") + 1])
+    assert (
+        generated.with_name("Dockerfile.dockerignore").read_text() == "*\n!runtime/\n"
+    )
+
+    builder = LocalStandIn(tmp_path / "standin")
+    _build(
+        checkout,
+        tmp_path,
+        "two",
+        arm64_execution=lambda: "emulated",
+        remote_builder=builder,
+    )
+    (request,) = builder.requests
+    staged = tmp_path / "staged.tar.gz"
+    remote.stage_input(request, staged)
+    with tarfile.open(staged) as archive:
+        names = archive.getnames()
+        ignore = archive.extractfile("dockerfile/Dockerfile.dockerignore").read()
+    assert "dockerfile/Dockerfile" in names
+    assert ignore == b"*\n!runtime/\n"
+
+
+def test_an_added_context_file_that_is_a_link_is_refused(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    outside = tmp_path / "secret.txt"
+    outside.write_text("not for the image\n")
+    image = checkout / "features/f/runtime"
+    (image / "LICENSE-link").symlink_to(outside)
+    _with_added_files(
+        checkout,
+        monkeypatch,
+        extra=[{"to": "/licenses/linked", "context": "LICENSE-link"}],
+    )
+    with pytest.raises(BuildError, match="is a link to .*outside features/f/runtime"):
+        _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+
+
 @pytest.mark.parametrize(
     ("entry", "message"),
     [

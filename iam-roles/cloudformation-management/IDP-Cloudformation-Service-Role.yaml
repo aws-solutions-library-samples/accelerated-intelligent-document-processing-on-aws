@@ -345,7 +345,7 @@ Resources:
                       - !Sub 'cloudfront.${AWS::URLSuffix}'
                       - !Sub 'cloudwatch.${AWS::URLSuffix}'
                       # UPGRADE-ONLY: the CodeBuild delete handler declares
-                      # iam:PassRole (see LegacyCodeBuildProjectRemoval).
+                      # iam:PassRole (see LegacyCodeBuildProjectLifecycle).
                       - !Sub 'codebuild.${AWS::URLSuffix}'
                       - !If
                         - IsGovCloudWest
@@ -615,25 +615,35 @@ Resources:
               # declares an AWS::CodeBuild::Project any more: container images
               # and the web UI are built when a release is published, and a stack
               # builds nothing. A stack created by a release before 0.7 does hold
-              # CodeBuild projects, and an in-place update deletes them in its
-              # cleanup phase, through this role, so it keeps exactly what
-              # CloudFormation's AWS::CodeBuild::Project delete and read handlers
-              # declare (`aws cloudformation describe-type --type-name
-              # AWS::CodeBuild::Project`: DeleteProject, BatchGetProjects,
-              # DeleteWebhook, and iam:PassRole, which is why codebuild stays in
-              # the PassedToService list above). Create and Update are not kept:
-              # CloudFormation deletes a removed resource only after the update
-              # succeeded, so no rollback recreates one, and nothing creates or
-              # updates a project. Projects are named per account and Region (an
-              # older template gave some generated names without the stack name),
-              # so the resource is the account's projects in this Region.
-              # Remove this statement once upgrades from before 0.7 are no longer
-              # supported.
-              - Sid: LegacyCodeBuildProjectRemoval
+              # CodeBuild projects, so this keeps their LIFECYCLE and nothing else:
+              # the actions CloudFormation's AWS::CodeBuild::Project handlers
+              # declare for create, update, read and delete (`aws cloudformation
+              # describe-type --type-name AWS::CodeBuild::Project`), with
+              # iam:PassRole through the PassedToService list above. No build is
+              # started, read or stopped through this role, and nothing else in
+              # CodeBuild is granted. Create and Update stay because:
+              #   * an in-place CloudFormation upgrade deletes the old projects in
+              #     its cleanup phase (Delete, BatchGetProjects), but a Terraform
+              #     deployment has no automatic rollback: going back is applying
+              #     the previous module again, which recreates them;
+              #   * deploying a release from before 0.7 with this role, which the
+              #     weekly Terraform upgrade test does with a role derived from this
+              #     one (scripts/sdlc/codebuild_deployment.py,
+              #     terraform_deploy_role_template), creates them.
+              # Projects are named per account and Region (an older template gave
+              # some generated names without the stack name), so the resource is
+              # the account's projects in this Region. Remove this statement once
+              # releases from before 0.7 are no longer deployed or upgraded from.
+              - Sid: LegacyCodeBuildProjectLifecycle
                 Effect: Allow
                 Action:
+                  - codebuild:CreateProject
+                  - codebuild:UpdateProject
                   - codebuild:BatchGetProjects
                   - codebuild:DeleteProject
+                  - codebuild:UpdateProjectVisibility
+                  - codebuild:CreateWebhook
+                  - codebuild:UpdateWebhook
                   - codebuild:DeleteWebhook
                 Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/*'
               # UPGRADE-ONLY. No current template declares an AWS::AppSync::*

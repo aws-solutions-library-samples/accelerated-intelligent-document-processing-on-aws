@@ -867,8 +867,10 @@ STDERR:
         that declares a container-image function gets a placeholder
         ``--image-repository``: ``sam package`` refuses such a template without one,
         although it builds and pushes nothing for it (the publish builds the images
-        itself, and the functions name them by the digest token).
+        itself, and the functions name them by the digest token). ``sam package``
+        uploads with its own client, so the bucket's owner is confirmed first.
         """
+        self.confirm_bucket_owner_before_external_upload("sam package")
         cmd = [
             "sam",
             "package",
@@ -3209,7 +3211,6 @@ STDERR:
                     check_template_file(nested_path)
 
                 # Package the template from the build directory with progress indicator
-                self.confirm_bucket_owner_before_external_upload("sam package")
                 original_cwd = os.getcwd()
                 os.chdir(".aws-sam/build")
                 cmd = self.main_package_command("idp-main.yaml")
