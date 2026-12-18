@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  sample-health-insurance-review v<FEATURE_VERSION_TOKEN> — advanced sample of the IDP
+  sample-health-insurance-review v<FEATURE_VERSION_TOKEN> - advanced sample of the IDP
   Accelerator Feature Platform contract. Healthcare claims review vertical:
   ships a prior-auth config preset (applied at install as a non-active config
   version), a postRuleValidation pipeline hook deriving a deterministic claim
@@ -17,7 +17,7 @@ Parameters:
   # which substitutes the literal string `<FEATURE_VERSION_TOKEN>` (see below)
   # with the value from feature.yaml -> version. Why bake it in instead of
   # using a CFN Parameter? CloudFormation Console's "Update stack" wizard
-  # ignores `param_*` query-string overrides — admins clicking "Update" from
+  # ignores `param_*` query-string overrides - admins clicking "Update" from
   # the IDP nav would otherwise stay on the old version. By making the new
   # template literally contain the new version string, CFN sees a real
   # template change and the update applies cleanly without UI gymnastics.
@@ -69,7 +69,7 @@ Globals:
 Resources:
 
   ###########################################################################
-  # ClaimsStatus table — OWNED by this feature. Populated by the
+  # ClaimsStatus table - OWNED by this feature. Populated by the
   # postRuleValidation hook; read by the feature API. One row per document,
   # GSI ByStatus for the dashboard's status filter.
   ###########################################################################
@@ -107,7 +107,7 @@ Resources:
   ###########################################################################
   # Pipeline hook: invoked by the host's pipeline-hooks dispatcher at
   # postRuleValidation. The dispatcher's IAM policy only allows invoking
-  # Lambdas tagged `idp:feature-id` — the Tags below are REQUIRED, not
+  # Lambdas tagged `idp:feature-id` - the Tags below are REQUIRED, not
   # decorative. This hook's ARN reaches the host inside the config preset the
   # ui-deployer applies, NOT through the host's registerFeatureHooks mutation:
   # that mutation writes into whichever profile is active at install time, so the
@@ -118,7 +118,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       # SAM auto-generates this function's execution role. Set the boundary on
-      # the function so it flows onto that generated role — otherwise install
+      # the function so it flows onto that generated role - otherwise install
       # fails in accounts whose SCP requires a boundary on every IAM role.
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       CodeUri: hook/
@@ -140,7 +140,7 @@ Resources:
               Action: dynamodb:PutItem
               Resource: !GetAtt ClaimsStatusTable.Arn
             # Compressed document state (Working) + consolidated summary
-            # (Output). GetObject only — never list.
+            # (Output). GetObject only - never list.
             - Effect: Allow
               Action: s3:GetObject
               Resource:
@@ -172,7 +172,7 @@ Resources:
       # which rejects them (no Authorization header on preflight) and the
       # browser shows "Failed to fetch" before it can ever send the GET.
       # API Gateway HTTP APIs handle OPTIONS entirely inside the gateway when
-      # CorsConfiguration is set — preflight never reaches the authorizer or
+      # CorsConfiguration is set - preflight never reaches the authorizer or
       # the backend Lambda.
       #
       # AllowOrigins='*' is safe here because the API uses Bearer JWT
@@ -214,7 +214,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       # SAM auto-generates this function's execution role. Set the boundary on
-      # the function so it flows onto that generated role — otherwise install
+      # the function so it flows onto that generated role - otherwise install
       # fails in accounts whose SCP requires a boundary on every IAM role.
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       CodeUri: feature-api/
@@ -257,7 +257,7 @@ Resources:
       Events:
         # NOTE: Method must NOT be ANY. When the route is `ANY /{proxy+}`, it
         # matches OPTIONS too, so API Gateway's built-in CORS preflight
-        # handler (enabled via CorsConfiguration above) is bypassed — the
+        # handler (enabled via CorsConfiguration above) is bypassed - the
         # OPTIONS preflight ends up at the JWT authorizer, which rejects it
         # with 401 and the browser reports "Failed to fetch". Listing only the
         # methods the handler actually serves lets the gateway answer OPTIONS
@@ -268,7 +268,7 @@ Resources:
             ApiId: !Ref FeatureApi
             Path: /{proxy+}
             Method: GET
-        # DELETE /claims/{docId} — claim-row deletion (Admin/Author enforced in
+        # DELETE /claims/{docId} - claim-row deletion (Admin/Author enforced in
         # the handler). Listed explicitly (not ANY) to keep OPTIONS preflight
         # on the gateway's built-in CORS handler; see the NOTE above.
         Delete:
@@ -281,7 +281,7 @@ Resources:
         LogGroup: !Ref FeatureApiFunctionLogGroup
 
   ###########################################################################
-  # CloudWatch Log Groups — explicit retention to avoid never-expire default
+  # CloudWatch Log Groups - explicit retention to avoid never-expire default
   ###########################################################################
   FeatureApiFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -325,7 +325,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # GetObject only — the FeatureBucket (the host's artifacts bucket
+              # GetObject only - the FeatureBucket (the host's artifacts bucket
               # for OSS) is GetObject-only by contract; we never list it. Scoped
               # to this extension's version-free base (baked at publish time);
               # the ui-deployer reads <version>/ui-bundle.js and
@@ -392,13 +392,13 @@ Resources:
         Variables:
           FEATURE_ID: !Ref FeatureId
           FEATURE_DISPLAY_NAME: !Ref FeatureDisplayName
-          # Version is substituted at publish time — see top-of-file note
+          # Version is substituted at publish time - see top-of-file note
           # on why this is not a CFN parameter.
           FEATURE_VERSION: '<FEATURE_VERSION_TOKEN>'
           MAIN_STACK_NAME: !Ref MainStackName
           WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
           FEATURE_BUCKET: !Ref FeatureBucket
-          # Baked at publish time (see top-of-file note) — NOT a CFN param.
+          # Baked at publish time (see top-of-file note) - NOT a CFN param.
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
           REGISTER_FEATURE_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
           REGISTER_FEATURE_HOOKS_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureHooksFunctionArn' }
@@ -416,7 +416,7 @@ Resources:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
-      # FeatureVersion changes between releases — including it as a property
+      # FeatureVersion changes between releases - including it as a property
       # on the custom resource ensures CFN re-runs the resource on update
       # (custom resources are only re-invoked when at least one property
       # changes). Substituted at publish time.

@@ -65,7 +65,7 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^$|^arn:(aws|aws-cn|aws-us-gov|aws-iso|aws-iso-b):iam::[0-9]{12}:role/[\\w+=,.@\\-/]+$"
-    ConstraintDescription: "Must be empty or a valid IAM role ARN. The ARN must NOT contain spaces — pass ExternalId via the separate BedrockHubRoleExternalId parameter."
+    ConstraintDescription: "Must be empty or a valid IAM role ARN. The ARN must NOT contain spaces - pass ExternalId via the separate BedrockHubRoleExternalId parameter."
     Description: >
       (Optional) ARN of an IAM role in a centralized hub account to assume for all
       Bedrock invocations. When set, Lambdas use sts:AssumeRole and route Bedrock
@@ -157,7 +157,7 @@ Resources:
       # policy at function CREATE time; it is NOT reapplied when a function is
       # updated (e.g. an env-var/IAM change), so the image re-pull on update
       # fails with "The function does not have permission to access the
-      # specified image" and the function never stabilizes — breaking stack
+      # specified image" and the function never stabilizes - breaking stack
       # updates. Scoped to Lambda functions in this account/region.
       RepositoryPolicyText:
         Version: "2012-10-17"

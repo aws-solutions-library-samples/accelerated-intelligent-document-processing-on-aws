@@ -757,6 +757,7 @@
         "idp_sdk/_core/stack.py": 99.8,
         "idp_sdk/_core/stack_info.py": 100.0,
         "idp_sdk/_core/stop_workflows.py": 100.0,
+        "idp_sdk/_core/template_ascii.py": 88.14,
         "idp_sdk/_core/template_transform.py": 99.9,
         "idp_sdk/_core/tenancy_policies.py": 84.48,
         "idp_sdk/_core/tenancy_verify.py": 78.49,

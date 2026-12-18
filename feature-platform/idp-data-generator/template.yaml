@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  idp-data-generator v<FEATURE_VERSION_TOKEN> — IDP Accelerator Feature Platform
+  idp-data-generator v<FEATURE_VERSION_TOKEN> - IDP Accelerator Feature Platform
   extension. Hosts the SEED synthetic-document generator on an Amazon Bedrock
-  AgentCore Runtime (built at install via CodeBuild → ECR), with a bootstrap
+  AgentCore Runtime (built at install via CodeBuild -> ECR), with a bootstrap
   SQS queue + tracking table + processor and a Cognito-authorized FeatureApi.
   Generates labeled test sets into the host's TestSet bucket, which the host's
   Test Studio auto-discovers. Modeled on sample-health-insurance-review (the
@@ -20,7 +20,7 @@ Parameters:
     Type: String
     Description: Name of the deployed IDP Accelerator host stack to attach to.
 
-  # No FeatureVersion / artifact-prefix CFN parameters — both are baked into
+  # No FeatureVersion / artifact-prefix CFN parameters - both are baked into
   # this template at publish time (<FEATURE_VERSION_TOKEN> /
   # <FEATURE_ARTIFACT_PREFIX_TOKEN>) because the CFN console "Update stack"
   # wizard drops param overrides on a template change. Same rationale as
@@ -107,7 +107,7 @@ Globals:
 Resources:
 
   ###########################################################################
-  # ECR repository — holds the linux/arm64 generator image built at install.
+  # ECR repository - holds the linux/arm64 generator image built at install.
   ###########################################################################
   ECRRepository:
     Type: AWS::ECR::Repository
@@ -138,7 +138,7 @@ Resources:
         KmsKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
   ###########################################################################
-  # CodeBuild — builds the ARM64 image from the published agent-source.zip and
+  # CodeBuild - builds the ARM64 image from the published agent-source.zip and
   # pushes it to ECR. Source.Location points at this version's agent-source.zip
   # (the publisher uploads it; the artifact prefix is baked at publish time).
   ###########################################################################
@@ -231,7 +231,7 @@ Resources:
       EncryptionKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
   ###########################################################################
-  # CodeBuild trigger custom resource — starts the build at install/update and
+  # CodeBuild trigger custom resource - starts the build at install/update and
   # waits for completion before the AgentCore runtime is created.
   ###########################################################################
   DockerBuildRunFunctionRole:
@@ -356,7 +356,7 @@ Resources:
       BuildVersion: '<FEATURE_VERSION_TOKEN>'
 
   ###########################################################################
-  # AgentCore Runtime execution role — assumed by the runtime to run the agent.
+  # AgentCore Runtime execution role - assumed by the runtime to run the agent.
   # Host buckets/table referenced via Fn::ImportValue (extension installs after
   # the host; it imports host exports, never the reverse).
   ###########################################################################
@@ -611,8 +611,8 @@ Resources:
         # Retry transient Bedrock faults in botocore, beneath every library in this
         # container. The generator reaches Bedrock through SEED, which calls it through
         # strands, so our own retry decorators are never on that path: a single
-        # `internalServerException` from ConverseStream — the kind whose own message
-        # says "Try your request again" — surfaced as a strands EventLoopException and
+        # `internalServerException` from ConverseStream - the kind whose own message
+        # says "Try your request again" - surfaced as a strands EventLoopException and
         # discarded a 78-minute run. Retrying at the SDK layer covers every caller
         # regardless of which library makes the call. Adaptive mode also backs off on
         # throttling, which matters when documents generate concurrently.
@@ -623,7 +623,7 @@ Resources:
         BYPASS_TOOL_CONSENT: "true"
 
   ###########################################################################
-  # Bootstrap job plumbing — OWNED by this extension. The FeatureApi enqueues
+  # Bootstrap job plumbing - OWNED by this extension. The FeatureApi enqueues
   # jobs; the processor authors/stages the schema and invokes the AgentCore
   # runtime, which writes the test set into the host TestSet bucket. Job status
   # lives in BootstrapTrackingTable, read back via the FeatureApi (GET /jobs/{id}).
@@ -706,7 +706,7 @@ Resources:
   BootstrapProcessorFunction:
     Type: AWS::Serverless::Function
     # checkov:skip=CKV_AWS_116: "DLQ handled at the SQS source mapping"
-    # requirements.txt installs ./idp_common_pkg[synthesis] — a copy staged into
+    # requirements.txt installs ./idp_common_pkg[synthesis] - a copy staged into
     # this CodeUri by package_agent_source.sh at publish time (the sibling
     # lib/idp_common_pkg can't be referenced by relative path once SAM copies the
     # CodeUri to a scratch dir). The staged dir is git-ignored.
@@ -822,7 +822,7 @@ Resources:
       KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
   ###########################################################################
-  # Feature API — HttpApi + Lambda, Cognito-authorized against the host User
+  # Feature API - HttpApi + Lambda, Cognito-authorized against the host User
   # Pool. Called by the host web UI's Test Studio (discovered via
   # listInstalledFeatures.featureApiEndpoint). Enqueues to
   # BootstrapQueue. Host Quick Start does not call it: it sends jobs to
@@ -871,7 +871,7 @@ Resources:
         - DynamoDBReadPolicy:
             TableName: !Ref BootstrapTrackingTable
         - Statement:
-            # UpdateItem (and only UpdateItem — no delete, no batch write) so
+            # UpdateItem (and only UpdateItem - no delete, no batch write) so
             # _reap_dead_jobs can fail a job whose runtime stopped heartbeating.
             # Without this the reaper's broad except swallows AccessDenied and the
             # job stays IN_PROGRESS forever.
@@ -907,7 +907,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
       Events:
         # Explicit methods (NOT ANY) so API Gateway answers OPTIONS preflight
-        # itself before the JWT authorizer — same rationale as the sample.
+        # itself before the JWT authorizer - same rationale as the sample.
         Post:
           Type: HttpApi
           Properties:
@@ -931,7 +931,7 @@ Resources:
       KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
   ###########################################################################
-  # UI deployer — copies the UMD bundle to the host WebUIBucket and registers
+  # UI deployer - copies the UMD bundle to the host WebUIBucket and registers
   # the feature (registerFeature) with its featureApiEndpoint.
   ###########################################################################
   UiDeployerRole:
@@ -978,7 +978,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # AppSync transport was removed — register/unregister by invoking
+              # AppSync transport was removed - register/unregister by invoking
               # the host's registerFeature resolver Lambda directly.
               - Effect: Allow
                 Action: lambda:InvokeFunction

@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  pii-anonymizer v<FEATURE_VERSION_TOKEN> — PII Anonymization extension for the
+  pii-anonymizer v<FEATURE_VERSION_TOKEN> - PII Anonymization extension for the
   IDP Accelerator. Adds a `preprocessing` pipeline hook that detects and redacts
   PII from source documents BEFORE the classification/extraction models see them,
   writing a de-identified copy that is re-processed under a companion config
@@ -15,7 +15,7 @@ Parameters:
     Type: String
 
   # Version is baked in at publish time (see sample-health-insurance-review
-  # template for the rationale — CFN Console "Update" drops param overrides).
+  # template for the rationale - CFN Console "Update" drops param overrides).
 
   FeatureId:
     Type: String
@@ -71,7 +71,7 @@ Globals:
 Resources:
 
   ###########################################################################
-  # Redaction audit table — OWNED by this feature. One row per redacted
+  # Redaction audit table - OWNED by this feature. One row per redacted
   # document (metadata only, NO PII): pii_count, mode, redacted key, companion
   # version. Populated by the hook; read by the feature API for the Redaction
   # Report tab. GSI ByCreatedAt for the report list.
@@ -108,16 +108,16 @@ Resources:
           Value: !Ref FeatureId
 
   ###########################################################################
-  # Redaction MAPPING table — OWNED by this feature. Holds the original->
+  # Redaction MAPPING table - OWNED by this feature. Holds the original->
   # synthetic value map (a RE-IDENTIFICATION KEY containing real PII), keyed by
   # documentId, only when store_mapping is enabled. Deliberately a feature-owned
-  # DynamoDB table — NOT the host Output/Working buckets — because none of the
+  # DynamoDB table - NOT the host Output/Working buckets - because none of the
   # controls on the host's object-read path (getFileContents /
   # getFilePresignedUrl / getFilePresignedUrls) makes the decision this record
   # needs: the group floor is satisfied by every one of the five Cognito groups,
   # the bucket allow-list bounds which bucket rather than which object, and the
   # per-document check matches the OWNING document's ConfigVersion against the
-  # caller's allowedConfigVersions — a no-op for a caller whose scope is unset
+  # caller's allowedConfigVersions - a no-op for a caller whose scope is unset
   # (opt-in per user, so the default) and, where it applies, a decision about
   # that document's profile and not about who may re-identify PII, which only
   # the ORIGINAL document's config version answers. Reachable
@@ -142,17 +142,17 @@ Resources:
           Value: !Ref FeatureId
 
   ###########################################################################
-  # Preprocessing hook — invoked FIRST by the host's pipeline-hooks dispatcher
+  # Preprocessing hook - invoked FIRST by the host's pipeline-hooks dispatcher
   # (before BDA/pipeline routing). The dispatcher only invokes Lambdas tagged
-  # `idp:feature-id` — the Tags below are REQUIRED. Heavy timeout/memory:
+  # `idp:feature-id` - the Tags below are REQUIRED. Heavy timeout/memory:
   # vision/LLM detection over a multi-page document is expensive.
   ###########################################################################
   PiiAnonymizerHookFunction:
     Type: AWS::Serverless::Function
     # makefile build, not the default PythonPipBuilder: that builder requests the
     # single `manylinux2014_aarch64` platform tag, which Pillow >= 12.3.0 no
-    # longer publishes. hook/Makefile names `manylinux_2_28_aarch64` instead —
-    # correct for AL2023 — so the hook can carry the patched Pillow. See
+    # longer publishes. hook/Makefile names `manylinux_2_28_aarch64` instead -
+    # correct for AL2023 - so the hook can carry the patched Pillow. See
     # hook/Makefile for the full rationale.
     Metadata:
       BuildMethod: makefile
@@ -161,7 +161,7 @@ Resources:
       CodeUri: hook/
       Handler: handler.lambda_handler
       # 870, not 900: the host's PipelineHooksDispatcher fronts this hook
-      # synchronously and is capped at the Lambda max (900s) — the hook must
+      # synchronously and is capped at the Lambda max (900s) - the hook must
       # finish (or time out) with margin for the dispatcher to return the
       # failure cleanly instead of being killed mid-invoke itself.
       Timeout: 870
@@ -205,7 +205,7 @@ Resources:
               Resource: !Sub
                 - 'arn:${AWS::Partition}:s3:::${Bucket}/pii_scratch/*'
                 - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
-            # Write ONLY redacted copies into Input — keys whose name contains
+            # Write ONLY redacted copies into Input - keys whose name contains
             # the REDACTED marker. Scoped by an S3 ARN wildcard so the hook can
             # never overwrite an arbitrary source document.
             - Effect: Allow
@@ -451,7 +451,7 @@ Resources:
                 'aws:SecureTransport': 'false'
 
   ###########################################################################
-  # Tokenizer hook — one function at three hook points of a tokenize-mode
+  # Tokenizer hook - one function at three hook points of a tokenize-mode
   # profile: preprocessing (refuse a profile this mode cannot protect),
   # postOcr (tokenize the OCR artifacts, protect the page images) and
   # postprocessing (write the restored extraction results). Each is
@@ -573,7 +573,7 @@ Resources:
     Properties:
       # CORS AllowOrigins='*' is safe here: every route requires a Cognito
       # Bearer JWT (Authorization header), never cookies/credentials, so the
-      # browser same-origin policy does not gate access — the JWT authorizer +
+      # browser same-origin policy does not gate access - the JWT authorizer +
       # server-side config-version RBAC do. The sensitive PII mapping is gated
       # server-side regardless of Origin. (The host does not export its
       # CloudFront origin for features to pin, so a specific origin isn't
@@ -676,7 +676,7 @@ Resources:
         LogGroup: !Ref FeatureApiFunctionLogGroup
 
   ###########################################################################
-  # CloudWatch Log Groups — explicit retention.
+  # CloudWatch Log Groups - explicit retention.
   ###########################################################################
   PiiAnonymizerHookFunctionLogGroup:
     Type: AWS::Logs::LogGroup
