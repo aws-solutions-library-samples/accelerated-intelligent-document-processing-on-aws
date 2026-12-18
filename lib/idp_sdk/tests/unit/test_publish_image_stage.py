@@ -64,43 +64,32 @@ _SPECS = [
 ]
 
 
-def test_a_host_without_arm64_execution_leaves_out_only_the_dockerfile_images():
+def test_without_the_opt_out_every_image_is_handed_to_the_engine():
+    """Where the arm64 steps run is the engine's decision, which refuses rather than
+    skips; the publisher leaves nothing out on its own (no silent skip)."""
     publisher = make_publisher()
-
-    def refuse():
-        raise images.BuildError("this x86_64 host cannot run the arm64 build steps")
-
-    kept = publisher._buildable_image_specs(_SPECS, refuse, environ={})
-
-    assert [s.key for s in kept] == ["fn"]
-    assert publisher.images_left_out == ["f/decider"]
-    output = publisher.console.file.getvalue()  # type: ignore[attr-defined]
-    assert "not building f/decider" in output and "cannot run" in output
-
-
-@pytest.mark.parametrize("answer", ["native", "emulated"])
-def test_a_host_that_runs_arm64_steps_builds_every_image(answer):
-    publisher = make_publisher()
-    assert (
-        publisher._buildable_image_specs(_SPECS, lambda: answer, environ={}) == _SPECS
-    )
+    assert publisher._buildable_image_specs(_SPECS, environ={}) == _SPECS
     assert publisher.images_left_out == []
+    output = publisher.console.file.getvalue()  # type: ignore[attr-defined]
+    assert "not building" not in output
 
 
 @pytest.mark.parametrize(
     ("value", "skipped"), [("1", True), ("true", True), ("0", False), ("", False)]
 )
-def test_the_opt_out_leaves_out_the_dockerfile_images_even_where_they_build(
-    value, skipped
-):
-    """Under QEMU the decider takes hours, so a developer can leave it out."""
+def test_the_opt_out_leaves_out_the_dockerfile_images(value, skipped):
+    """A release publish leaves them out on purpose, and the warning says so."""
     publisher = make_publisher()
     kept = publisher._buildable_image_specs(
-        _SPECS, lambda: "emulated", environ={"IDP_SKIP_DOCKERFILE_IMAGES": value}
+        _SPECS, environ={"IDP_SKIP_DOCKERFILE_IMAGES": value}
     )
 
     assert [s.key for s in kept] == (["fn"] if skipped else ["fn", "f/decider"])
     assert publisher.images_left_out == (["f/decider"] if skipped else [])
+    output = publisher.console.file.getvalue()  # type: ignore[attr-defined]
+    assert ("not building f/decider" in output) is skipped
+    if skipped:
+        assert "IDP_SKIP_DOCKERFILE_IMAGES is set" in output
 
 
 @pytest.mark.parametrize("skip", [True, False])
@@ -391,6 +380,197 @@ def test_the_sdk_forwards_every_mirror_setting_to_the_publisher(monkeypatch, tmp
     assert args[args.index("--registry-mirror") + 1] == "x=y"
     assert args[args.index("--buildkit-image") + 1] == "r/b"
     assert "--node-mirror" not in args
+
+
+@pytest.mark.parametrize("mode", [None, "auto", "always", "never"])
+def test_the_sdk_forwards_the_remote_arm64_builder_mode(monkeypatch, tmp_path, mode):
+    recorded = {}
+
+    class Recording:
+        def __init__(self, verbose=False):
+            self.headless = self.govcloud = None
+
+        def run(self, args):
+            recorded["args"] = args
+
+    monkeypatch.setattr("idp_sdk._core.publish.IDPPublisher", Recording)
+    (tmp_path / "VERSION").write_text("0.7.0\n")
+    from idp_sdk import IDPClient
+
+    IDPClient(region="us-west-2").publish.build(
+        source_dir=str(tmp_path), bucket="b", remote_arm64_builder=mode
+    )
+    args = recorded["args"]
+    if mode is None:
+        assert "--remote-arm64-builder" not in args
+    else:
+        assert args[args.index("--remote-arm64-builder") + 1] == mode
+
+
+def test_the_sdk_refuses_an_unknown_remote_arm64_builder_mode(tmp_path):
+    from idp_sdk import IDPClient
+    from idp_sdk.exceptions import IDPValidationError
+
+    with pytest.raises(IDPValidationError, match="'auto', 'always' or 'never'"):
+        IDPClient(region="us-west-2").publish.build(
+            source_dir=str(tmp_path), bucket="b", remote_arm64_builder="sometimes"
+        )
+
+
+@pytest.mark.parametrize("value", ["auto", "always", "never", "NEVER"])
+def test_the_remote_arm64_builder_flag_is_parsed(project, value):
+    publisher = make_publisher()
+    publisher.check_parameters(
+        ["bucket", "prefix", "us-east-1", "--remote-arm64-builder", value]
+    )
+    assert publisher.remote_arm64_builder == value.lower()
+
+
+@pytest.mark.parametrize(
+    "argv", [["--remote-arm64-builder"], ["--remote-arm64-builder", "x"]]
+)
+def test_a_bad_remote_arm64_builder_flag_stops_the_publish(project, argv):
+    publisher = make_publisher()
+    with pytest.raises(SystemExit):
+        publisher.check_parameters(["bucket", "prefix", "us-east-1", *argv])
+    assert "--remote-arm64-builder" in publisher.console.file.getvalue()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("flag", "environ", "expected"),
+    [(None, None, "auto"), ("always", "never", "always"), (None, "never", "never")],
+)
+def test_the_image_stage_hands_the_engine_its_mode_and_the_codebuild_builder(
+    monkeypatch, flag, environ, expected
+):
+    from idp_sdk._core.remote_arm64_builder import CodeBuildArm64Builder
+
+    seen = {}
+
+    def fake_build(specs, options):
+        seen["options"] = options
+        return images.BuildReport([], Path("images.json"), [], [], 0.0, 0, 0)
+
+    monkeypatch.setattr(images, "build_images", fake_build)
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(_SPECS))
+    monkeypatch.delenv("IDP_SKIP_DOCKERFILE_IMAGES", raising=False)
+    if environ:
+        monkeypatch.setenv("IDP_REMOTE_ARM64_BUILDER", environ)
+    else:
+        monkeypatch.delenv("IDP_REMOTE_ARM64_BUILDER", raising=False)
+    publisher = make_publisher()
+    publisher.mirror_settings = images.MirrorSettings()
+    publisher.log_verbose = lambda *_a, **_k: None
+    publisher.remote_arm64_builder = flag
+    publisher.region, publisher.bucket = "us-west-2", "artifacts-us-west-2"
+    publisher.expected_bucket_owner = "123456789012"
+    publisher.build_container_images()
+
+    options = seen["options"]
+    assert options.remote_arm64_builder == expected
+    if expected == "never":
+        assert options.remote_builder is None
+        assert "forbidden" in options.remote_unavailable
+    else:
+        builder = options.remote_builder
+        assert isinstance(builder, CodeBuildArm64Builder)
+        assert (builder.region, builder.bucket, builder.expected_bucket_owner) == (
+            "us-west-2",
+            "artifacts-us-west-2",
+            "123456789012",
+        )
+    options.progress("  [codebuild] a line with [brackets]")
+    assert "[brackets]" in publisher.console.file.getvalue()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("image", [True, False])
+def test_the_main_template_gets_an_image_repository_when_it_declares_an_image(
+    tmp_path, monkeypatch, image
+):
+    """sam package refuses a template with an image function and no repository
+    (measured live: "Missing option '--image-repositories'" on the main template)."""
+    function = (
+        "    Type: AWS::Lambda::Function\n    Properties:\n      PackageType: Image\n"
+        if image
+        else "    Type: AWS::Lambda::Function\n    Properties:\n      Runtime: python3.12\n"
+    )
+    (tmp_path / "idp-main.yaml").write_text(f"Resources:\n  Fn:\n{function}")
+    monkeypatch.chdir(tmp_path)
+    publisher = make_publisher()
+    publisher.bucket, publisher.prefix_and_version = "b-us-west-2", "p/1.0"
+    publisher.account_id, publisher.region = "123456789012", "us-west-2"
+    checked = []
+    publisher.confirm_bucket_owner_before_external_upload = checked.append
+    cmd = publisher.main_package_command("idp-main.yaml")
+    assert checked == ["sam package"]  # the owner is confirmed first
+    assert cmd[:4] == ["sam", "package", "--template-file", "idp-main.yaml"]
+    if image:
+        assert cmd[cmd.index("--image-repository") + 1] == (
+            "123456789012.dkr.ecr.us-west-2.amazonaws.com/placeholder"
+        )
+    else:
+        assert "--image-repository" not in cmd
+
+
+def test_a_remote_build_line_is_flushed_as_it_is_printed():
+    """Redirected to a file or a CI log, the build's log would otherwise sit in a
+    block buffer for the length of the build."""
+
+    class Recording(io.StringIO):
+        flushes = 0
+
+        def flush(self):
+            Recording.flushes += 1
+            super().flush()
+
+    publisher = IDPPublisher()
+    publisher.console = Console(file=Recording(), no_color=True, width=200)
+    publisher._print_remote_progress("  [codebuild k] #5 RUN make")
+    assert Recording.flushes >= 1
+    assert "#5 RUN make" in publisher.console.file.getvalue()  # type: ignore[attr-defined]
+
+
+def test_the_images_cli_flushes_each_line(capsys):
+    from idp_sdk._core.images import __main__ as cli
+
+    cli._print_flushed("  [codebuild k] line")
+    assert capsys.readouterr().out == "  [codebuild k] line\n"
+
+
+def test_a_publish_without_a_bucket_has_no_remote_builder():
+    publisher = make_publisher()
+    assert publisher._remote_arm64_builder("auto") is None
+
+
+def test_a_bad_remote_arm64_builder_environment_value_fails_the_image_stage(
+    monkeypatch,
+):
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(_SPECS))
+    monkeypatch.setenv("IDP_REMOTE_ARM64_BUILDER", "sometimes")
+    monkeypatch.delenv("IDP_SKIP_DOCKERFILE_IMAGES", raising=False)
+    publisher = make_publisher()
+    with pytest.raises(Exception, match="Container image build failed: .*sometimes"):
+        publisher.build_container_images()
+
+
+def test_a_publish_that_builds_no_dockerfile_image_never_reads_the_mode(monkeypatch):
+    """With the images left out, a bad remote-builder setting cannot fail it."""
+    seen = {}
+
+    def fake_build(specs, options):
+        seen["options"] = options
+        return images.BuildReport([], Path("images.json"), [], [], 0.0, 0, 0)
+
+    monkeypatch.setattr(images, "build_images", fake_build)
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(_SPECS))
+    monkeypatch.setenv("IDP_SKIP_DOCKERFILE_IMAGES", "1")
+    monkeypatch.setenv("IDP_REMOTE_ARM64_BUILDER", "sometimes")
+    publisher = make_publisher()
+    publisher.mirror_settings = images.MirrorSettings()
+    publisher.log_verbose = lambda *_a, **_k: None
+    publisher.region, publisher.bucket = "us-west-2", "artifacts-us-west-2"
+    publisher.build_container_images()
+    assert seen["options"].remote_builder is None
 
 
 def test_every_sdk_mirror_setting_is_a_publisher_flag():

@@ -116,6 +116,7 @@ class TestPublishOptionTranslation:
             "lambda_adapter_image": None,
             "buildkit_image": None,
             "registry_mirrors": None,
+            "remote_arm64_builder": None,
         }
 
     def test_every_flag_reaches_the_build_call(self, runner, tmp_path):
@@ -170,6 +171,8 @@ class TestPublishOptionTranslation:
                     "m.example.com/buildkit:1",
                     "--registry-mirror",
                     "public.ecr.aws=m.example.com/ecr",
+                    "--remote-arm64-builder",
+                    "never",
                 ],
             )
 
@@ -204,6 +207,7 @@ class TestPublishOptionTranslation:
             "lambda_adapter_image": "m.example.com/lwa:1",
             "buildkit_image": "m.example.com/buildkit:1",
             "registry_mirrors": ["public.ecr.aws=m.example.com/ecr"],
+            "remote_arm64_builder": "never",
         }
 
     def test_an_image_push_is_reported(self, runner, tmp_path):

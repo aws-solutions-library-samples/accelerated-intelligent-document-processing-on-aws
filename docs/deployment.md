@@ -141,6 +141,50 @@ You need to have the following packages installed on your computer:
 
 > Run `make check-build-tools` from the repository root to see every tool the publish script needs, with the install command for your host. `make setup` and `make setup-venv` install the buildx plugin for your user and create the builder; Docker itself you install with your system's package manager or Docker Desktop. Deploying an already-published template needs none of these tools.
 
+### Images whose build runs arm64 code (the remote arm64 builder)
+
+Almost every container image the publish builds only stacks files, so an x86_64 workstation builds it for arm64 without running any arm64 code. Two images are different, because their Dockerfiles run commands while they build: the [Decision Model: Strands Decider](./extensions/decision-model-decider.md) image, which compiles llama.cpp and converts and quantizes a model, and the Test Set Generator's AgentCore container, which installs Debian packages. Those are the images of the `dockerfile` recipe, and each one's `image.json` says whether its commands are known to work under QEMU emulation (`"qemuSafe": true`). The generator's are; the decider's are not, because PyTorch crashes under QEMU during the model conversion.
+
+For each such image that is not already in the local build cache, the publish chooses where its commands run:
+
+| Publishing host | Image declared `qemuSafe` | Image not declared `qemuSafe` (the decider) |
+|---|---|---|
+| arm64 Linux | built locally, natively | built locally, natively |
+| x86_64 with QEMU registered for arm64 | built locally under QEMU (slow) | built in **AWS CodeBuild** in your account |
+| x86_64 without QEMU | built in **AWS CodeBuild** in your account | built in **AWS CodeBuild** in your account |
+
+`--remote-arm64-builder` changes that choice; it defaults from `IDP_REMOTE_ARM64_BUILDER`, then `auto`:
+
+- `auto` (the default): as in the table.
+- `always`: build every such image in CodeBuild, even on an arm64 host.
+- `never`: never use CodeBuild. Where the table says CodeBuild, the publish stops with an error that names the image, the reason and the alternatives. It does not skip the image silently.
+
+To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. The rest of the publish is unaffected, a warning names the images left out, and the extensions that use them cannot be deployed from that publish. The project's own release publish (`scripts/aws-release.sh`) builds both images unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1` (the release buckets receive them once the publish uploads the image layout, which it does not yet); the CI publish always sets it.
+
+**What the CodeBuild build is.** It runs in the account and Region you publish to, and only while the publish is building that image. Nothing is built in, or added to, the stack you deploy. The publish:
+
+1. creates, the first time, a CloudWatch Logs group `/aws/codebuild/idp-publish-arm64` (14-day retention), an IAM role `idp-publish-arm64-<region>` that only that CodeBuild project can assume, and a CodeBuild project `idp-publish-arm64` on an arm64 compute type (`BUILD_GENERAL1_LARGE`, the `aws/codebuild/amazonlinux-aarch64-standard:3.0` image, privileged so that it can run BuildKit). Later publishes find them by name and update them in place. Each carries the tag `idp:remote-arm64-builder`, and the publish refuses to use or change a project, role or log group of that name without that tag;
+2. uploads the image's build context (the pinned upstream source or the checkout directory, and any named contexts) to `s3://<artifacts bucket>/idp-remote-arm64-builds/<build>/input/`;
+3. starts one build, which runs the same `docker buildx build` command a local build runs, with the same pinned BuildKit image, build arguments and base image pins (after your `--buildkit-image` and `--registry-mirror` settings), and exports the image as an OCI tarball to `.../output/`;
+4. prints the build's log as it runs, each line prefixed `[codebuild <image key>]`, and, when it succeeds, downloads the tarball, checks its SHA-256 against the one the build reported, imports it into the local image layout and checks the manifest digest. `images.json` and the template digests are then exactly as if the image had been built on an arm64 host;
+5. deletes the staged objects, whether the build succeeded or not, and stops the build if the publish is interrupted or another image fails to build (the publish then fails, so the remote image would not be used).
+
+A failed build stops the publish with the CodeBuild build id, the failed phase, the last lines of its log and the log group and stream that hold the rest. The build's timeout is the image's `timeoutMinutes` (at most CodeBuild's 36 hours); the decider took about 8 minutes end to end on the default compute type in December 2026 (7 minutes of build time), and the Test Set Generator about 3. The role can write only its own log group, read only `.../input/` objects and write only `.../output/` objects under `idp-remote-arm64-builds/` of the artifacts buckets it was used with; it has no other permission, except two it is given when a build first needs them, and keeps afterwards: the use of the artifacts bucket's customer managed KMS key through S3, when the bucket is encrypted with one (the publish reads the bucket's default encryption; the key's policy must let the role use it, which a key policy delegating to IAM does), and pull from the private ECR repositories a build's images come from, when a registry mirror points there (with `ecr:GetAuthorizationToken`, which takes no resource). It cannot list the bucket, so one build cannot find another build's objects (each build's key carries 128 random bits). The publish's checks of the downloaded image's SHA-256 and manifest digest against the build's own report catch a truncated or corrupted transfer, not a build that replaced both. Anyone with `codebuild:StartBuild` on the project can run a buildspec of their own as that role, so grant it only to identities that publish. Set `IDP_REMOTE_ARM64_BUILDER_NAME` to use another name, `IDP_REMOTE_ARM64_COMPUTE_TYPE` for another arm64 compute type, and `IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY` to an IAM managed policy ARN where your account requires a permissions boundary on every role it creates (the publish then sets it on the role, and needs `iam:PutRolePermissionsBoundary` to set it on an existing one). The role keeps one small inline policy per artifacts bucket it is used with; if it ever reaches IAM's size limit, the publish says so and the `delete` command below resets it. To remove the project, role and log group (only those tagged as the builder's), run:
+
+```bash
+python -m idp_sdk._core.remote_arm64_builder delete --region <region> [--bucket <artifacts bucket>]
+```
+
+`--bucket` also deletes any staged objects an interrupted publish left behind and aborts any unfinished upload there; an object it cannot delete is reported as an error. The command needs `codebuild:DeleteProject`, `iam:ListRolePolicies`, `iam:DeleteRolePolicy`, `iam:DeleteRole` and `logs:DeleteLogGroup`, and with `--bucket` also `s3:ListBucket`, `s3:ListBucketMultipartUploads` and `s3:AbortMultipartUpload`.
+
+**A role you create instead.** The publish creates and maintains the builder's role itself only when it may write IAM. To publish with no IAM write permission, create the role in advance with fixed policies, which [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) does (its `RemoteBuilderRoleArn` output), and set `IDP_REMOTE_ARM64_ROLE_ARN` to its ARN. The publish then uses it as it is and makes no IAM call: it needs only `iam:PassRole` of that role to CodeBuild, the bucket key and mirror repositories are granted by the role's own policies, and `delete` leaves the role alone.
+
+**What it needs.** With the default `auto`, a publish from an x86_64 host that is not told to leave these images out now depends on this, whether or not you install the two extensions; set `IDP_SKIP_DOCKERFILE_IMAGES=1` if you do not need them. The identity you publish with needs, in that account, on the builder's own resources: `codebuild:BatchGetProjects`, `CreateProject`, `UpdateProject`, `StartBuild`, `BatchGetBuilds` and `StopBuild`; `logs:CreateLogGroup`, `TagResource`, `ListTagsForResource`, `PutRetentionPolicy` and `FilterLogEvents`; `s3:PutObject`, `GetObject` and `DeleteObject` under `idp-remote-arm64-builds/` of the artifacts bucket; and `iam:PassRole` of the builder's service role to `codebuild.amazonaws.com`. That role can come from either of two places. **Created in advance** (recommended): [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) creates it with fixed policies, together with a least-privilege publisher role that holds what a publish calls and no IAM write; set `IDP_REMOTE_ARM64_ROLE_ARN` to its ARN and the publish makes no IAM call. **Created by the publish**, when `IDP_REMOTE_ARM64_ROLE_ARN` is unset: the identity also needs `iam:GetRole`, `CreateRole`, `TagRole`, `UpdateAssumeRolePolicy` and `PutRolePolicy` on that role (and `PutRolePermissionsBoundary` with `IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY`), `s3:GetEncryptionConfiguration` on the bucket, and `kms:DescribeKey` when the bucket's default key is named by alias or id. An identity that may create and edit roles can grant itself anything, which is why the first is recommended. A denied call stops the publish naming these lists and both remedies. The build itself needs outbound internet access from CodeBuild (it runs outside any VPC) to everything the image's Dockerfile downloads, for the decider `github.com`, `huggingface.co`, `public.ecr.aws`, PyPI and the PyTorch package index, and to Docker Hub for the BuildKit image unless `--buildkit-image` or a `docker.io=` registry mirror points elsewhere. In an environment where CodeBuild cannot reach those or a mirror of them, publish these images from an arm64 host that can, or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`. The CodeBuild charge is per build minute of the arm64 compute type; see [AWS CodeBuild pricing](https://aws.amazon.com/codebuild/pricing/).
+
+**The build's own steps cannot reach the build's credentials.** A Dockerfile's `RUN` steps run in BuildKit containers on Docker's bridge inside the CodeBuild build. Before it creates the builder, the build installs firewall rules that reject their traffic to the CodeBuild container credentials endpoint (`169.254.170.2`) and the instance metadata service (`169.254.169.254`, and `fd00:ec2::254` where Docker's bridge carries IPv6), and it refuses to build if it cannot install the IPv4 rules. Measured in December 2026: without the rules a `RUN` step reached the credentials endpoint (though not the path that serves this build's credentials, which it is not told), and with them it reaches neither address, while its internet access and the build's own S3 and ECR calls are unaffected.
+
+The cache key of an image does not depend on where it was built, so a second publish from the same checkout, including one for another Region, reuses an image the remote builder built and starts no build. The BuildKit version in that key is the local `idp-publish` builder's; the remote build always uses the pinned BuildKit image (after your overrides), which is the image `idp-publish` is created from, so the two differ only for a builder created from another image.
+
 For guidance on setting up a development environment, see:
 
 - [Development Environment Setup Guide on Linux](./setup-development-env-linux.md)
@@ -242,7 +286,7 @@ When completed, the command displays:
 - The CloudFormation template's S3 URL
 - A 1-click URL for launching the stack creation in the CloudFormation console
 
-> **Note**: `idp-cli publish` requires Docker with buildx and Node.js 26 or later on your workstation (see [Dependencies](#dependencies)). AWS CodeBuild builds the Lambda container images in the cloud during the subsequent CloudFormation stack deployment.
+> **Note**: `idp-cli publish` requires Docker with buildx and Node.js 26 or later on your workstation (see [Dependencies](#dependencies)). The publish builds the Lambda container images (two optional ones possibly in an AWS CodeBuild build in your account, as described in [Images whose build runs arm64 code](#images-whose-build-runs-arm64-code-the-remote-arm64-builder)); the CloudFormation stack deployment builds nothing.
 
 **Troubleshooting Build Issues:**
 If the build fails, use the `--verbose` flag to see detailed error messages:
@@ -316,12 +360,11 @@ After deployment, check the Outputs tab in the CloudFormation console to find li
 
 ## Container-Based Lambda Deployment
 
-The solution **automatically** deploys the processing functions whose dependencies do not fit a ZIP package as container images — no manual configuration is required. Those are the functions declared with `PackageType: Image` in `patterns/unified/template.yaml` and `nested/multi-doc-discovery/template.yaml`; every other function is deployed as a ZIP package. During stack deployment, CodeBuild builds a Docker image for each of them, pushes it to ECR, and configures the function to use it.
+The solution **automatically** deploys the processing functions whose dependencies do not fit a ZIP package as container images — no manual configuration is required. Those are the functions declared with `PackageType: Image` in `patterns/unified/template.yaml` and `nested/multi-doc-discovery/template.yaml`; every other function is deployed as a ZIP package. `idp-cli publish` builds an image for each of them and records its digest in the published templates; the stack deployment builds nothing.
 
 ### Prerequisites
 
-- `idp-cli publish` requires Docker with buildx on the publishing machine (see [Dependencies](#dependencies)). The Lambda container images themselves are built by AWS CodeBuild in the cloud during stack deployment.
-- Your AWS credentials must have **ECR permissions** (for CodeBuild to push images during deployment)
+- `idp-cli publish` requires Docker with buildx on the publishing machine (see [Dependencies](#dependencies)), which builds the Lambda container images; two optional images may be built in an AWS CodeBuild build in the publishing account instead (see [Images whose build runs arm64 code](#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
 
 ### How It Works
 

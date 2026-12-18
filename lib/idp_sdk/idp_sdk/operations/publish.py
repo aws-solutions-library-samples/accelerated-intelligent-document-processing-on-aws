@@ -226,6 +226,7 @@ class PublishOperation:
         lambda_adapter_image: Optional[str] = None,
         buildkit_image: Optional[str] = None,
         registry_mirrors: Optional[List[str]] = None,
+        remote_arm64_builder: Optional[str] = None,
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
@@ -280,6 +281,15 @@ class PublishOperation:
             registry_mirrors: ``PREFIX=REPLACEMENT`` rewrites applied to every
                 image reference above, keeping its digest (default
                 ``IDP_REGISTRY_MIRRORS``, comma-separated).
+            remote_arm64_builder: ``"auto"``, ``"always"`` or ``"never"``: where an
+                image whose build steps need native arm64 execution (a
+                ``dockerfile``-recipe image) is built. ``auto`` builds it on an
+                arm64 host, under QEMU when its ``image.json`` declares it
+                ``qemuSafe``, and otherwise in an AWS CodeBuild arm64 build in the
+                publishing account; ``always`` builds it in CodeBuild everywhere;
+                ``never`` refuses where the host cannot build it. Default
+                ``IDP_REMOTE_ARM64_BUILDER``, then ``auto``. Setting
+                ``IDP_SKIP_DOCKERFILE_IMAGES=1`` leaves those images out instead.
 
         Returns:
             PublishResult with template paths, URLs, and status.
@@ -347,6 +357,13 @@ class PublishOperation:
             publish_args.append("--clean-build")
         if not lint:
             publish_args.extend(["--lint", "off"])
+        if remote_arm64_builder:
+            if remote_arm64_builder not in ("auto", "always", "never"):
+                raise IDPValidationError(
+                    "remote_arm64_builder must be 'auto', 'always' or 'never', not "
+                    f"{remote_arm64_builder!r}"
+                )
+            publish_args.extend(["--remote-arm64-builder", remote_arm64_builder])
         publish_args.extend(
             _mirror_args(
                 {

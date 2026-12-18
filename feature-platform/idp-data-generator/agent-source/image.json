@@ -1,13 +1,22 @@
 {
   "schemaVersion": 1,
-  "about": "The Test Set Generator's AgentCore Runtime container, built at publish time by the dockerfile recipe (lib/idp_sdk/idp_sdk/_core/images/dockerfile_build.py) from Dockerfile in this directory. The build context is this directory, and lib/idp_common_pkg is the named context idp_common_pkg; both are the files git tracks there. The Debian Python base is pinned by digest here (a --registry-mirror rewrites its host). The Dockerfile's RUN steps install Debian packages and Python wheels for arm64, so the build needs an arm64 host or QEMU.",
+  "about": "The Test Set Generator's AgentCore Runtime container, built at publish time by the dockerfile recipe (lib/idp_sdk/idp_sdk/_core/images/dockerfile_build.py) from Dockerfile in this directory. The build context is this directory, and lib/idp_common_pkg is the named context idp_common_pkg; both are the files git tracks there. The Debian Python base is pinned by digest here (a --registry-mirror rewrites its host). The Dockerfile's RUN steps install Debian packages and Python wheels for arm64, so the build needs an arm64 host, QEMU (it is qemuSafe: it built under QEMU in December 2026, in 663 s) or the remote arm64 builder. requiredFiles names the LICENSE and NOTICE that the pinned seed-data wheel installs into its dist-info (the path carries the Python and seed-data versions the Dockerfile pins), so a build whose image lacks either is refused.",
   "dockerfile": "Dockerfile",
-  "context": {"path": "."},
-  "contexts": {"idp_common_pkg": "lib/idp_common_pkg"},
+  "context": {
+    "path": "."
+  },
+  "contexts": {
+    "idp_common_pkg": "lib/idp_common_pkg"
+  },
   "baseImage": {
     "arg": "BASE_IMAGE",
     "ref": "public.ecr.aws/docker/library/python:3.12-slim-bookworm",
     "digest": "sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64"
   },
+  "requiredFiles": [
+    "/usr/local/lib/python3.12/site-packages/seed_data-0.0.7.dist-info/licenses/LICENSE",
+    "/usr/local/lib/python3.12/site-packages/seed_data-0.0.7.dist-info/licenses/NOTICE"
+  ],
+  "qemuSafe": true,
   "timeoutMinutes": 120
 }

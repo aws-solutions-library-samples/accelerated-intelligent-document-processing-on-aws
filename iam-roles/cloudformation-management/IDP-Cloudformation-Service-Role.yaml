@@ -344,6 +344,8 @@ Resources:
                       - !Sub 'cloudformation.${AWS::URLSuffix}'
                       - !Sub 'cloudfront.${AWS::URLSuffix}'
                       - !Sub 'cloudwatch.${AWS::URLSuffix}'
+                      # UPGRADE-ONLY: the CodeBuild delete handler declares
+                      # iam:PassRole (see LegacyCodeBuildProjectLifecycle).
                       - !Sub 'codebuild.${AWS::URLSuffix}'
                       - !If
                         - IsGovCloudWest
@@ -572,7 +574,6 @@ Resources:
                   - sqs:*
                   - ssm:*
                   - secretsmanager:*
-                  - codebuild:*
                   - scheduler:*
                   - ec2:*
                   - ecr:*
@@ -610,6 +611,42 @@ Resources:
                   # "Enabling it".
                   - guardduty:*
                 Resource: '*'
+              # UPGRADE-ONLY, like the AppSync statement below. No template
+              # declares an AWS::CodeBuild::Project any more: container images
+              # and the web UI are built when a release is published, and a stack
+              # builds nothing. A stack created by a release before 0.7 does hold
+              # CodeBuild projects, so this keeps their LIFECYCLE and nothing else:
+              # the actions CloudFormation's AWS::CodeBuild::Project handlers
+              # declare for create, update, read and delete (`aws cloudformation
+              # describe-type --type-name AWS::CodeBuild::Project`), with
+              # iam:PassRole through the PassedToService list above. No build is
+              # started, read or stopped through this role, and nothing else in
+              # CodeBuild is granted. Create and Update stay because:
+              #   * an in-place CloudFormation upgrade deletes the old projects in
+              #     its cleanup phase (Delete, BatchGetProjects), but a Terraform
+              #     deployment has no automatic rollback: going back is applying
+              #     the previous module again, which recreates them;
+              #   * deploying a release from before 0.7 with this role, which the
+              #     weekly Terraform upgrade test does with a role derived from this
+              #     one (scripts/sdlc/codebuild_deployment.py,
+              #     terraform_deploy_role_template), creates them.
+              # Projects are named per account and Region (an older template gave
+              # some generated names without the stack name), so the resource is
+              # the account's projects, in every Region, like the role's other
+              # statements (it has no Region condition). Remove this statement once
+              # releases from before 0.7 are no longer deployed or upgraded from.
+              - Sid: LegacyCodeBuildProjectLifecycle
+                Effect: Allow
+                Action:
+                  - codebuild:CreateProject
+                  - codebuild:UpdateProject
+                  - codebuild:BatchGetProjects
+                  - codebuild:DeleteProject
+                  - codebuild:UpdateProjectVisibility
+                  - codebuild:CreateWebhook
+                  - codebuild:UpdateWebhook
+                  - codebuild:DeleteWebhook
+                Resource: !Sub 'arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/*'
               # UPGRADE-ONLY. No current template declares an AWS::AppSync::*
               # resource, so a first-time deployment of 0.6.0 or later never
               # exercises this statement. It exists because an IN-PLACE update

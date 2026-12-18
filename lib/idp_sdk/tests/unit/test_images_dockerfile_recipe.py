@@ -77,6 +77,7 @@ def _descriptor(image: Path, **changes) -> None:
         "contexts": {"pkg": "lib/pkg"},
         "baseImage": {"arg": "BASE_IMAGE", "lock": "lambda-python"},
         "buildArgs": {"MODE": "fast"},
+        "qemuSafe": True,
     }
     document.update(changes)
     (image / dockerfile_build.DESCRIPTOR).write_text(json.dumps(document))
@@ -221,7 +222,9 @@ def test_no_arm64_execution_fails_before_anything_is_built(
     def refuse():
         raise BuildError("this x86_64 host cannot run the arm64 build steps")
 
-    with pytest.raises(BuildError, match="f/runtime: .*cannot run the arm64 build"):
+    with pytest.raises(
+        BuildError, match="f/runtime needs native arm64.*cannot run the arm64 build"
+    ):
         _build(checkout, tmp_path, "one", arm64_execution=refuse)
     assert tools("docker", ["buildx", "build"]) == []
 

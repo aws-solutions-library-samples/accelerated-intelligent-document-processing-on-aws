@@ -487,7 +487,12 @@ def run_variant(
         # the transform, so publish → transform → deploy is all under test. The
         # CLI itself handles the per-variant parameter differences (notably
         # dropping AdminEmail for --headless, which the template does not define).
+        # The dockerfile-recipe images are left out, as in the CI publish
+        # (codebuild_deployment.build_publish_command): no extension is deployed
+        # here, and the publish would otherwise build them in AWS CodeBuild on
+        # every run. The release builds them (scripts/aws-release.sh); CI does not.
         cmd = (
+            "IDP_SKIP_DOCKERFILE_IMAGES=1 "
             f"idp-cli deploy --stack-name {stack_name} {variant.cli_flag} "
             f"--from-code . --region {region} --wait --role-arn {role_arn} "
             f'--parameters "{params}"'

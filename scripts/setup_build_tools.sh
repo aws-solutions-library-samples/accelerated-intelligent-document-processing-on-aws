@@ -332,6 +332,30 @@ if [ "$daemon" = yes ] && [ -n "${client:-}" ]; then
 	fi
 fi
 
+# -- arm64 build steps ---------------------------------------------------------
+# Two images (the decision-model decider and the Test Set Generator's container) run
+# arm64 commands while they build. This is reported, never a problem: where this host
+# cannot run them, publish builds them in AWS CodeBuild in the publishing account
+# (lib/idp_sdk/idp_sdk/_core/images/remote.py), or IDP_SKIP_DOCKERFILE_IMAGES=1 leaves
+# them out.
+case "$(uname -m 2>/dev/null)" in
+aarch64 | arm64)
+	ok "arm64 host: images whose build steps run arm64 code are built natively"
+	;;
+*)
+	if [ "$(head -n 1 /proc/sys/fs/binfmt_misc/qemu-aarch64 2>/dev/null)" = enabled ]; then
+		echo "  · QEMU is registered for arm64: images declared qemuSafe build here under emulation;"
+	else
+		echo "  · this $(uname -m 2>/dev/null) host cannot run arm64 build steps;"
+	fi
+	echo "    the decision-model decider (and any image not declared qemuSafe) is built by publish"
+	echo "    in an AWS CodeBuild arm64 build in your account (--remote-arm64-builder auto|always|never),"
+	echo "    which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there; see"
+	echo "    docs/deployment.md, and iam-roles/publisher/ for a least-privilege publisher role."
+	echo "    IDP_SKIP_DOCKERFILE_IMAGES=1 leaves those images out instead."
+	;;
+esac
+
 # -- Node, npm and uv ----------------------------------------------------------
 if command -v node >/dev/null 2>&1; then
 	node_version=$(node --version 2>/dev/null | sed 's/^v//')

@@ -575,5 +575,6 @@ def test_every_external_uploader_in_the_publisher_follows_an_owner_check():
     assert {name for name, _ in uploaders} == {
         "build_and_package_template",
         "upload_config_library",
-        "build_main_template",
+        # The main template's command is built by main_package_command (#2681).
+        "main_package_command",
     }, uploaders

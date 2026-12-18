@@ -28,7 +28,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon ECR** | Stores container images for the pattern processing Lambda functions (OCR, classification, extraction, etc., which are deployed as container images) | ✓ | ✓ |
 | **AWS CloudFormation** | Deploys and manages the solution infrastructure | ✓ | |
 | **AWS SAM** | Simplifies serverless application deployment | ✓ | |
-| **AWS CodeBuild** | Builds the nested stacks' container images (the web UI is built when a release is published, not in the stack) | ✓ | |
+| **AWS CodeBuild** | Not used by a deployed stack: container images and the web UI are built when a release is published. A publish from source may use it in the publishing account for two optional images (see [Publishing from source](#publishing-from-source-not-part-of-a-deployed-stack)), and an in-place upgrade of a stack created before 0.7 deletes that stack's old CodeBuild projects (a Terraform re-apply of the previous module recreates them) | (upgrade only) | |
 | **AWS Systems Manager (Parameter Store)** | Stores and retrieves runtime configuration/settings parameters | ✓ | ✓ |
 
 ### AI/ML Services
@@ -117,6 +117,10 @@ aws cloudformation deploy \
 ```
 
 When no permissions boundary is specified, roles deploy normally, ensuring backward compatibility.
+
+### Publishing from source (not part of a deployed stack)
+
+`idp-cli publish` may also use AWS CodeBuild in the **publishing** account: an image whose build steps need native arm64 (the Strands Decider image, and the Test Set Generator's container on a host without QEMU) is built there when the publishing host cannot build it, by a CodeBuild project and a CloudWatch Logs group the publish creates once per Region and reuses, running as an IAM service role. That role is created either in advance by [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) (named to the publish with `IDP_REMOTE_ARM64_ROLE_ARN`, so the publish needs no IAM write) or by the publish itself. It can be assumed only by that project, and can only write its own log group, read staged build inputs and write build outputs under `idp-remote-arm64-builds/` of the artifacts bucket. [`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md) also creates a least-privilege publisher role for publishing, this builder included. The permissions the publishing identity needs for it, and how to remove the three resources, are in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder). A deployed stack creates and needs none of it.
 
 ### Deployment Roles
 
@@ -537,12 +541,7 @@ The solution creates various IAM roles to run different components of the system
   * `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation` on the stack's distribution, under CloudFront hosting only
   * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
 
-* **CodeBuild Roles** (the nested stacks' container-image builds):
-  * `s3:GetObject`, `s3:PutObject`, `s3:ListBucket` (artifacts)
-  * `ecr:*` (push/scan container images)
-  * `logs:CreateLogStream`, `logs:PutLogEvents` on the project's own log group, `/<StackName>/codebuild/<ProjectLogicalId>`, which the stack creates with `LogRetentionDays` retention and the customer-managed key. No `logs:CreateLogGroup`
-  * `ec2:*` networking actions (when deploying into a VPC)
-  * Only the two container-image builds, which run `docker build`, have privileged mode on
+* **No CodeBuild roles.** A deployed stack has no CodeBuild project and no role for one: every image is built when the release is published and copied into the stack's own ECR repository by its image bootstrap. A stack created before 0.7 had them; an in-place upgrade deletes them, and a Terraform re-apply of the previous module recreates them, so the deployment service role keeps the CodeBuild project lifecycle and nothing else (see `iam-roles/cloudformation-management/README.md`).
 
 * **Malware Scan Role** (optional malware scanning, `MalwareScanning: CREATE_PLAN`) — assumed by `malware-protection-plan.guardduty.<url-suffix>`, never by a Lambda:
   * `s3:GetObject`, `s3:GetObjectVersion` on the input bucket's objects — reading what it scans.

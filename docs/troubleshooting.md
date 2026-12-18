@@ -677,11 +677,14 @@ content does, and that is what moves the Lambda functions onto a new image. A
 `DockerBuildRun` resource in each stack starts the build and waits up to
 CloudFormation's one-hour custom-resource limit for it.
 
-⚠️ **Those images are built in CodeBuild during stack deployment, not on your
-machine.** Publishing checks that a local Docker daemon, buildx and a
-docker-container builder are present, and stops if they are not, but it needs no ECR
-login. So a Docker or ECR problem seen during a deployment is a problem in the
-CodeBuild build, and its log is where the error is — not your local environment.
+⚠️ **From this release the images are built by `idp-cli publish`, not during stack
+deployment.** Publishing checks that a local Docker daemon, buildx and a
+docker-container builder are present, and stops if they are not; the two images
+whose build steps need native arm64 may be built in an AWS CodeBuild build in the
+publishing account, whose failure stops the publish naming the build id (see
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
+The `DockerBuildProject` and `DockerBuildRun` rows below apply to a stack still on
+an earlier release, and to the rollback of an upgrade from one.
 
 | Issue | Resolution |
 |-------|------------|
