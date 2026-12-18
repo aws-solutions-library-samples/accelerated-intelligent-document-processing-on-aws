@@ -295,6 +295,19 @@ The escape is applied in `_create_base_blueprint_structure` and reversed in `tra
 
 `CreateBlueprint` rejects `"type": "integer"` wherever it appears: on a leaf, on an array's `items`, and on a member of a definition. It accepts `number` in each of those places (measured; catalog blueprints use only `string`, `number` and `boolean`). Four classes of the shipped `ocr-benchmark` preset were rejected over it (issue #1755). `_convert_integer_types` runs over the finished blueprint and sends each one as `number`, appending `(a whole number)` to a leaf's instruction, or `(whole numbers)` to an array's, so the meaning reaches BDA. It visits only schema positions, so a property named `type` is not rewritten. An array of integers counts as a primitive array inside a definition (`_PRIMITIVE_ARRAY_ITEM_TYPES`), because it is sent as an array of numbers. A BDA → IDP sync reads such a field back as `number`, with the note in its description.
 
+### A nullable type becomes a single type
+
+A class field declared in JSON Schema's nullable form, such as
+`"type": ["string", "null"]`, is sent with its one non-null type (`"string"`).
+`collapse_nullable_types` does this at the start of
+`_transform_json_schema_to_bedrock_blueprint`, before any step that compares a
+field's `type` to one name, so `["array", "null"]` is converted as an array. A
+blueprint field is always nullable already, because a value that is not on the
+page comes back empty. A list with more than one non-null type has no blueprint
+equivalent and becomes `"string"`. Bedrock Data Automation rejects a list-valued
+`type` as an invalid schema; `to_textract_schema` collapses one the same way, so a
+schema that reaches it by another route cannot raise on it.
+
 ### A class with nothing to send is skipped, with a warning
 
 `CreateBlueprint` rejects a blueprint with no properties: an empty `properties`, none at all, or only `definitions` (measured). A class with no fields, or whose every field is dropped as unrepresentable, was sent anyway and failed. Three shipped preset classes did (issue #1755). `_skip_if_nothing_to_send` converts the class first, in its own drop recording, and when the blueprint would be empty it creates and updates nothing. The class's result is a `success` whose `warnings` carry the drops that emptied it and a final `empty_blueprint` entry naming the class, so it reaches the caller on the same channel as a dropped property. `classes_not_sent(statuses)` names such classes from a status list (by the `EMPTY_BLUEPRINT_WARNING` type), and every caller counts them apart from synced classes: the sync resolver names them in a `WARNING` sentence in each outcome's message, and the SDK returns them in `ConfigSyncBdaResult.unsent_classes` and `ConfigActivateResult.bda_unsent_classes`, which the CLI prints. Because no blueprint is created or updated for the class, a replace-mode sync removes a blueprint synced for it earlier, as it does for a deleted class; a merge-mode sync leaves it as it was. When the class is not skipped, the trial recording is discarded, so its drops are reported once, by the create or update that follows.

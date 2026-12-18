@@ -131,6 +131,12 @@ def _field_to_textract(node: Any) -> Any:
         if key in ("instruction", "description") or key not in _FIELD_KEYS:
             continue
         if key == "type":
+            if isinstance(value, list):
+                # The nullable form, ["string", "null"]. The blueprint sync
+                # collapses it before this runs; a schema that reaches here
+                # another way must not fail on an unhashable type.
+                kinds = [k for k in value if k != "null"]
+                value = kinds[0] if len(kinds) == 1 else "string"
             out["type"] = "number" if value == "integer" else value
             if out["type"] not in _TEXTRACT_TYPES:
                 out["type"] = "string"

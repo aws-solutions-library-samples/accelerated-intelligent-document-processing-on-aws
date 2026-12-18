@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 from botocore.exceptions import ClientError
 from deepdiff import DeepDiff
@@ -125,6 +125,27 @@ _WHOLE_NUMBERS_HINT = "(whole numbers)"
 # The warning ``type`` of a class that was not sent to BDA at all, because its
 # blueprint would have had no properties (see _skip_if_nothing_to_send).
 EMPTY_BLUEPRINT_WARNING = "empty_blueprint"
+
+
+def collapse_nullable_types(node: Any) -> None:
+    """Replace every list-valued ``type`` with a single type, in place.
+
+    ``["string", "null"]`` becomes ``"string"``: a blueprint field is always
+    nullable, because a value that is not on the page comes back empty, so the
+    ``null`` member adds nothing a blueprint can express. A list with more than
+    one non-null type has no blueprint equivalent and becomes ``"string"``,
+    which holds any of them as text; a list of only ``"null"`` does too.
+    """
+    if isinstance(node, dict):
+        value = node.get("type")
+        if isinstance(value, list):
+            kinds = [k for k in value if k != "null"]
+            node["type"] = kinds[0] if len(kinds) == 1 else "string"
+        for child in node.values():
+            collapse_nullable_types(child)
+    elif isinstance(node, list):
+        for child in node:
+            collapse_nullable_types(child)
 
 
 def classes_not_sent(statuses: object) -> list:
@@ -1161,6 +1182,12 @@ class BlueprintService:
         # This MUST happen before transformation to prevent x-aws-idp-*, format,
         # and required fields from leaking into the BDA blueprint schema
         self._strip_idp_extension_fields(schema_copy)
+
+        # A blueprint field has one type. JSON Schema's nullable form
+        # (``"type": ["string", "null"]``) is rejected by BDA as an invalid
+        # schema, and every later step compares ``type`` to a single name, so it
+        # is collapsed here, before any of them runs.
+        collapse_nullable_types(schema_copy)
 
         # Restore $id so _create_base_blueprint_structure can use it for the "class" field
         if ID_FIELD not in schema_copy:

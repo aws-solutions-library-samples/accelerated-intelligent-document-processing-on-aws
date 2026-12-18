@@ -59,6 +59,7 @@ schema dialect Textract Insights accepts:
 | `definitions`, `#/definitions/...` | `$defs`, `#/$defs/...` |
 | `instruction` on a field | `description` on a field |
 | `integer` | `number` |
+| `["string", "null"]` (a nullable type) | `string` (also for BDA) |
 | `format` | removed |
 
 A field description is limited to 600 characters, and a longer one is shortened.
