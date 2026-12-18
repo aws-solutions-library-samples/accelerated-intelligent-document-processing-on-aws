@@ -2315,8 +2315,9 @@ Resources:
       # by the change that changes its value, and only then: listed early, the
       # refusal blocks every update of a stack with an importer for nothing.
       # The feature platform's three host-function exports change because their
-      # functions became images (FeaturePlatformStack); an extension still on a
-      # release that imports them has to be updated first.
+      # functions became images and took fixed names (FeaturePlatformStack); an
+      # extension still on a release that imports them has to be updated first.
+      # The values are built from those names, so they do not change again.
       ExportsChangingThisRelease:
         - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
         - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"

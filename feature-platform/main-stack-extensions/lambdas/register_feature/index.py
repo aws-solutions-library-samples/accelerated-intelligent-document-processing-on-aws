@@ -35,6 +35,10 @@ status and approval; one that adds a principal or a role goes back to `pending` 
 the catalog declares it. `unregisterFeature` deletes the row, and the registration with
 it; the Workflow API stops admitting the role within its 60-second cache bound.
 
+An `unregisterFeature` call that names a `featureVersion` older than the row's
+`installedVersion` is a stale removal from an upgrade's replaced release: it is
+acknowledged and nothing is deleted (feature_version_guard.py, and `_unregister`).
+
 Environment:
     INSTALLED_FEATURES_TABLE   DynamoDB table name
     CONFIGURATION_BUCKET       The stack's ConfigurationBucket (catalog.json lives here)
@@ -51,6 +55,7 @@ from typing import Any, Dict, List, Optional
 
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
+from feature_version_guard import is_stale_removal, requested_version
 from log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
@@ -374,14 +379,61 @@ def _register(payload: Dict[str, Any], context: Any = None) -> Dict[str, Any]:
     }
 
 
-def _unregister(feature_id: str) -> bool:
+def _unregister(feature_id: str, requested: Any = None) -> bool:
+    """Delete the feature's row, unless the call is a stale removal.
+
+    `requested` is the call's `featureVersion`. With none (an extension release
+    older than the version guard) the row is deleted unconditionally, as it always
+    was. With one, the row is read first: a removal naming an older release than
+    the registered one is acknowledged and ignored (see feature_version_guard.py),
+    and otherwise the delete is conditional on the row still holding the version
+    that was read, so a registration landing between the read and the delete is
+    not removed. A failed condition means that registration won, which is the same
+    ignore case.
+    """
     if not feature_id:
         raise ValueError("unregisterFeature requires a featureId")
     table = _dynamodb.Table(_INSTALLED_FEATURES_TABLE)
-    # delete_item is a no-op if the item doesn't exist — return True either way
-    # so a feature-stack's delete CR can idempotently retry.
-    table.delete_item(Key={"featureId": feature_id})
-    logger.info("Unregistered feature %s", feature_id)
+    if requested is None:
+        # delete_item is a no-op if the item doesn't exist — return True either way
+        # so a feature-stack's delete CR can idempotently retry.
+        table.delete_item(Key={"featureId": feature_id})
+        logger.info("Unregistered feature %s", feature_id)
+        return True
+
+    item = table.get_item(Key={"featureId": feature_id}, ConsistentRead=True).get(
+        "Item"
+    )
+    installed = (item or {}).get("installedVersion")
+    if is_stale_removal("unregisterFeature", feature_id, requested, installed, logger):
+        return True
+    if item is None:
+        condition: Dict[str, Any] = {
+            "ConditionExpression": "attribute_not_exists(featureId)"
+        }
+    elif installed is None:
+        condition = {"ConditionExpression": "attribute_not_exists(installedVersion)"}
+    else:
+        condition = {
+            "ConditionExpression": "installedVersion = :read",
+            "ExpressionAttributeValues": {":read": installed},
+        }
+    try:
+        table.delete_item(Key={"featureId": feature_id}, **condition)
+    except ClientError as exc:
+        if (
+            exc.response.get("Error", {}).get("Code")
+            != "ConditionalCheckFailedException"
+        ):
+            raise
+        logger.warning(
+            "unregisterFeature(%s): ignored, because a registration replaced version "
+            "%s between reading the row and deleting it; that registration is kept",
+            feature_id,
+            installed,
+        )
+        return True
+    logger.info("Unregistered feature %s (version %s)", feature_id, requested)
     return True
 
 
@@ -399,6 +451,6 @@ def handler(event: Dict[str, Any], context: Any) -> Any:
     if field == "registerFeature":
         return _register(args.get("input", {}) or {}, context)
     if field == "unregisterFeature":
-        return _unregister(args.get("featureId", ""))
+        return _unregister(args.get("featureId", ""), requested_version(args))
 
     raise ValueError(f"Unknown field for register_feature handler: {field!r}")
