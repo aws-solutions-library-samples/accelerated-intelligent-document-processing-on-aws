@@ -399,17 +399,32 @@ def images_manifest_problems(version: str) -> list[str]:
     Each Region's publish stamps the digests of its own build into its templates, and
     the image build does not depend on the Region, so the Regions' manifests differ
     only when a build was not reproducible or a Region published another tree. Its
-    key is ``<prefix>/<version>/images/images.json``, which a stack's image
-    bootstrap reads.
+    key is ``<prefix>/<version>/images/images.json``. Each Region must also serve
+    the same bytes under ``images/manifests/sha256-<hex>.json``, the
+    content-addressed key the templates name as ``ManifestKey`` and a stack's image
+    bootstrap reads: a Region without it serves templates whose stacks cannot copy
+    their images.
     """
     problems = []
     hashes: dict[str, str] = {}
     for region, basename, prefix in publish_targets():
-        url = f"{base_url(region, basename, prefix)}/{version}/images/images.json"
+        images = f"{base_url(region, basename, prefix)}/{version}/images"
+        url = f"{images}/images.json"
         try:
             hashes[region] = hashlib.sha256(fetch(url).encode()).hexdigest()
         except Exception as e:  # noqa: BLE001 - reported, not raised
             problems.append(f"{region}: could not read {url} ({e})")
+            continue
+        content_url = f"{images}/manifests/sha256-{hashes[region]}.json"
+        try:
+            content = hashlib.sha256(fetch(content_url).encode()).hexdigest()
+        except Exception as e:  # noqa: BLE001 - reported, not raised
+            problems.append(f"{region}: could not read {content_url} ({e})")
+            continue
+        if content != hashes[region]:
+            problems.append(
+                f"{region}: {content_url} does not hold the bytes of images.json"
+            )
     if len(set(hashes.values())) > 1:
         listed = ", ".join(f"{r} {h[:12]}" for r, h in sorted(hashes.items()))
         problems.append(
