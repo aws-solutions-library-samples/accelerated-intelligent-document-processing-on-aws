@@ -16,9 +16,9 @@ import index
 import pytest
 from botocore.stub import Stubber
 from conftest import OLD_EVENTS, PATTERN_ID, ROOT, ROOT_ID
+
 from idp_common.cfn import custom_resource as cr
-from idp_common.cfn import testing
-from idp_common.cfn import upgrade_shim
+from idp_common.cfn import testing, upgrade_shim
 
 pytestmark = pytest.mark.unit
 
@@ -51,9 +51,7 @@ def test_create_shims_exactly_the_old_target_functions(world, monkeypatch):
     harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
     response = harness.invoke(index.handler, _event(world))
     assert response.status == cr.SUCCESS, response.reason
-    shimmed = sorted(
-        n for n, c in world.lam.functions.items() if index.is_shimmed(c)
-    )
+    shimmed = sorted(n for n, c in world.lam.functions.items() if index.is_shimmed(c))
     assert shimmed == sorted(world.old)
     for name in world.old:
         before = world.before[name]
@@ -62,8 +60,14 @@ def test_create_shims_exactly_the_old_target_functions(world, monkeypatch):
             before["Handler"]
         )
         # The original layers keep their order, and the shim comes last.
-        assert world.lam.layers_of(name)[:-1] == [l["Arn"] for l in before["Layers"]]
-        assert world.lam.layers_of(name)[-1].startswith(
+        assert world.lam.layers_of(name)[:-1] == [
+            layer["Arn"] for layer in before["Layers"]
+        ]
+        assert world.lam.layers_of(
+            name
+        )[
+            -1
+        ].startswith(
             f"arn:aws:lambda:us-east-1:123456789012:layer:{ROOT}-idp-upgrade-shim:"  # arn-partition-ok: a test fixture
         )
         assert after["CodeSha256"] == before["CodeSha256"]
@@ -75,13 +79,17 @@ def test_create_shims_exactly_the_old_target_functions(world, monkeypatch):
     # One layer version, published and deleted; every target probed once.
     assert len(_calls(world, "PublishLayerVersion")) == 1
     assert world.lam.layers[f"{ROOT}-idp-upgrade-shim"] == {}
-    assert sorted(p["FunctionName"] for p in _calls(world, "Invoke")) == sorted(world.old)
+    assert sorted(p["FunctionName"] for p in _calls(world, "Invoke")) == sorted(
+        world.old
+    )
     assert "shimmed 3" in response.reason
     assert OLD_EVENTS == [], "the probe must not reach the old handler"
 
 
 def test_the_layer_carries_the_shim_and_the_pass_list(world, monkeypatch):
-    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     import zipfile
 
     archive = zipfile.ZipFile(io.BytesIO(world.lam.published[1]))
@@ -89,21 +97,35 @@ def test_the_layer_carries_the_shim_and_the_pass_list(world, monkeypatch):
         "python/idp_upgrade_shim.py",
         "python/idp_upgrade_shim_pass.json",
     ]
-    assert json.loads(archive.read("python/idp_upgrade_shim_pass.json")) == ["CodeBuildRun"]
+    assert json.loads(archive.read("python/idp_upgrade_shim_pass.json")) == [
+        "CodeBuildRun"
+    ]
     with open(upgrade_shim.__file__, "rb") as handle:
         assert archive.read("python/idp_upgrade_shim.py") == handle.read()
 
 
-def test_a_shimmed_old_function_answers_the_cleanup_delete_without_acting(world, monkeypatch):
-    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+def test_a_shimmed_old_function_answers_the_cleanup_delete_without_acting(
+    world, monkeypatch
+):
+    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     sent = []
     monkeypatch.setattr(
-        upgrade_shim.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or io.BytesIO()
+        upgrade_shim.urllib.request,
+        "urlopen",
+        lambda req, timeout: sent.append(req) or io.BytesIO(),
     )
     name = f"{ROOT}-UpdateConfigurationFunction-OLD"
-    delete = testing.event("Delete", logical_id="UpdateSchemaConfig", physical_id="Schema")
+    delete = testing.event(
+        "Delete", logical_id="UpdateSchemaConfig", physical_id="Schema"
+    )
     module = world.lam._shim_module(1)
-    monkeypatch.setattr(module.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or io.BytesIO())
+    monkeypatch.setattr(
+        module.urllib.request,
+        "urlopen",
+        lambda req, timeout: sent.append(req) or io.BytesIO(),
+    )
     getattr(module, world.lam.handler_of(name).split(".", 1)[1])(delete, None)
     assert OLD_EVENTS == []
     assert json.loads(sent[0].data)["Status"] == "SUCCESS"
@@ -122,7 +144,10 @@ def test_a_rerun_is_a_no_op(world, monkeypatch):
     harness.invoke(index.handler, _event(world))
     after_first = json.loads(json.dumps(world.lam.functions))
     world.lam.calls.clear()
-    response = harness.invoke(index.handler, _event(world, "Update", physical_id="p", old_properties=world.properties()))
+    response = harness.invoke(
+        index.handler,
+        _event(world, "Update", physical_id="p", old_properties=world.properties()),
+    )
     assert response.status == cr.SUCCESS
     assert world.lam.functions == after_first
     assert _calls(world, "PublishLayerVersion") == []
@@ -142,25 +167,33 @@ def test_a_new_stack_has_nothing_to_do(world, monkeypatch):
 
 
 def test_legacy_buckets_are_emptied(world, monkeypatch):
-    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     assert world.s3.buckets["idpstack-engineartifactbucket-abc"] == []
 
 
 def test_a_legacy_bucket_already_gone_is_not_an_error(world, monkeypatch):
     world.s3.buckets.clear()
-    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     assert response.status == cr.SUCCESS
 
 
 def test_the_walk_paginates_and_skips_a_deleted_nested_stack(world, monkeypatch):
-    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     walked = [p["StackName"] for op, p in world.cfn.calls if op == "ListStackResources"]
     assert walked == [ROOT_ID, PATTERN_ID]
 
 
 def test_update_conflicts_are_retried(world, monkeypatch):
     world.lam.conflict_once.add(world.old[0])
-    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     assert response.status == cr.SUCCESS
     assert index.is_shimmed(world.lam.functions[world.old[0]])
 
@@ -171,16 +204,28 @@ def test_update_conflicts_are_retried(world, monkeypatch):
 @pytest.mark.parametrize(
     "setup, message",
     [
-        (lambda w: w.lam.functions[w.old[0]].update(Layers=[{"Arn": f"l{i}"} for i in range(5)]), "already has 5 layers"),
+        (
+            lambda w: w.lam.functions[w.old[0]].update(
+                Layers=[{"Arn": f"l{i}"} for i in range(5)]
+            ),
+            "already has 5 layers",
+        ),
         (lambda w: w.lam.signing.update({w.old[1]: "Enforce"}), "enforces signatures"),
-        (lambda w: w.lam.functions[w.old[2]].update(Handler="m." + "x" * 120), "characters"),
+        (
+            lambda w: w.lam.functions[w.old[2]].update(Handler="m." + "x" * 120),
+            "characters",
+        ),
     ],
     ids=["five-layers", "code-signing-enforced", "handler-too-long"],
 )
-def test_a_target_that_cannot_be_shimmed_refuses_before_any_change(world, monkeypatch, setup, message):
+def test_a_target_that_cannot_be_shimmed_refuses_before_any_change(
+    world, monkeypatch, setup, message
+):
     setup(world)
     before = json.loads(json.dumps(world.lam.functions))
-    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     assert response.status == cr.FAILED
     assert message in response.reason
     assert world.lam.functions == before
@@ -189,21 +234,27 @@ def test_a_target_that_cannot_be_shimmed_refuses_before_any_change(world, monkey
 
 def test_code_signing_that_only_warns_is_shimmed(world, monkeypatch):
     world.lam.signing[world.old[1]] = "Warn"
-    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     assert response.status == cr.SUCCESS
     assert index.is_shimmed(world.lam.functions[world.old[1]])
 
 
 def test_a_non_python_target_is_skipped_not_refused(world, monkeypatch):
     world.lam.functions[world.old[2]]["Runtime"] = "java21"
-    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(index.handler, _event(world))
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
     assert response.status == cr.SUCCESS
     assert not index.is_shimmed(world.lam.functions[world.old[2]])
     assert index.is_shimmed(world.lam.functions[world.old[0]])
 
 
 @pytest.mark.parametrize("failure", ["probe", "update"])
-def test_a_failed_shim_fails_the_create_and_its_rollback_undoes_every_shim(world, monkeypatch, failure):
+def test_a_failed_shim_fails_the_create_and_its_rollback_undoes_every_shim(
+    world, monkeypatch, failure
+):
     if failure == "probe":
         world.lam.probe_error.add(world.old[1])
     else:
@@ -218,7 +269,9 @@ def test_a_failed_shim_fails_the_create_and_its_rollback_undoes_every_shim(world
     assert not companion.get("failed")
     assert world.lam.layers[f"{ROOT}-idp-upgrade-shim"] == {}
     harness.status = ROLLBACK_CLEANUP
-    undo = harness.invoke(index.handler, _event(world, "Delete", physical_id=response.physical_id))
+    undo = harness.invoke(
+        index.handler, _event(world, "Delete", physical_id=response.physical_id)
+    )
     assert undo.status == cr.SUCCESS
     # A failed update leaves LastUpdateStatus Failed, as Lambda does; what the shim
     # changes is the handler and the layers, and the code must never change.
@@ -227,7 +280,11 @@ def test_a_failed_shim_fails_the_create_and_its_rollback_undoes_every_shim(world
 
 def _shape(functions):
     return {
-        n: (c.get("Handler"), [l["Arn"] for l in c.get("Layers") or []], c.get("CodeSha256"))
+        n: (
+            c.get("Handler"),
+            [layer["Arn"] for layer in c.get("Layers") or []],
+            c.get("CodeSha256"),
+        )
         for n, c in functions.items()
     }
 
@@ -253,7 +310,11 @@ def test_delete_follows_the_contract(world, monkeypatch, row):
         ),
     )
     assert response.status == cr.SUCCESS
-    undoes = kind in (cr.DeleteKind.STACK_DELETE, cr.DeleteKind.CREATE_ROLLBACK, cr.DeleteKind.UPDATE_ROLLBACK)
+    undoes = kind in (
+        cr.DeleteKind.STACK_DELETE,
+        cr.DeleteKind.CREATE_ROLLBACK,
+        cr.DeleteKind.UPDATE_ROLLBACK,
+    )
     if undoes:
         assert world.lam.functions == world.before, kind
     else:
@@ -265,7 +326,9 @@ def test_the_rollback_restores_handler_layers_and_code_exactly(world, monkeypatc
     created = harness.invoke(index.handler, _event(world))
     harness.status = ROLLBACK_CLEANUP
     world.lam.calls.clear()
-    response = harness.invoke(index.handler, _event(world, "Delete", physical_id=created.physical_id))
+    response = harness.invoke(
+        index.handler, _event(world, "Delete", physical_id=created.physical_id)
+    )
     assert response.status == cr.SUCCESS, response.reason
     assert "restored 3" in response.reason
     assert world.lam.functions == world.before
@@ -278,10 +341,16 @@ def test_the_rollback_restores_handler_layers_and_code_exactly(world, monkeypatc
 
 def test_an_update_during_a_rollback_undoes(world, monkeypatch):
     harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
-    harness.invoke(index.handler, _event(world, "Update", physical_id="p", old_properties=world.properties()))
+    harness.invoke(
+        index.handler,
+        _event(world, "Update", physical_id="p", old_properties=world.properties()),
+    )
     assert all(index.is_shimmed(world.lam.functions[n]) for n in world.old)
     harness.status = "UPDATE_ROLLBACK_IN_PROGRESS"
-    response = harness.invoke(index.handler, _event(world, "Update", physical_id="p", old_properties=world.properties()))
+    response = harness.invoke(
+        index.handler,
+        _event(world, "Update", physical_id="p", old_properties=world.properties()),
+    )
     assert response.status == cr.SUCCESS
     assert world.lam.functions == world.before
 
@@ -306,7 +375,9 @@ def test_an_undo_that_cannot_restore_says_so(world, monkeypatch):
     created = harness.invoke(index.handler, _event(world))
     world.lam.fail_update[world.old[0]] = index.UNDO_ATTEMPTS
     harness.status = ROLLBACK_CLEANUP
-    response = harness.invoke(index.handler, _event(world, "Delete", physical_id=created.physical_id))
+    response = harness.invoke(
+        index.handler, _event(world, "Delete", physical_id=created.physical_id)
+    )
     # A rollback must complete, so the contract answers SUCCESS, with the error.
     assert response.status == cr.SUCCESS
     assert "still carries the upgrade shim" in response.reason
@@ -321,9 +392,14 @@ def test_an_undo_retries_a_failed_restore(world, monkeypatch):
     created = harness.invoke(index.handler, _event(world))
     world.lam.fail_update[world.old[0]] = index.UNDO_ATTEMPTS - 1
     harness.status = ROLLBACK_CLEANUP
-    response = harness.invoke(index.handler, _event(world, "Delete", physical_id=created.physical_id))
+    response = harness.invoke(
+        index.handler, _event(world, "Delete", physical_id=created.physical_id)
+    )
     assert "still carries" not in response.reason
-    assert world.lam.functions[world.old[0]]["Handler"] == world.before[world.old[0]]["Handler"]
+    assert (
+        world.lam.functions[world.old[0]]["Handler"]
+        == world.before[world.old[0]]["Handler"]
+    )
 
 
 def test_terraform_does_nothing(world, monkeypatch):
@@ -359,17 +435,34 @@ def test_shim_one_makes_exactly_these_calls():
         stub.add_response(
             "update_function_configuration",
             {"FunctionName": "s-F-1"},
-            {"FunctionName": "s-F-1", "Handler": "idp_upgrade_shim.h_index_dhandler", "Layers": [base, layer]},
+            {
+                "FunctionName": "s-F-1",
+                "Handler": "idp_upgrade_shim.h_index_dhandler",
+                "Layers": [base, layer],
+            },
         )
         stub.add_response(
             "get_function_configuration",
-            {"FunctionName": "s-F-1", "LastUpdateStatus": "Successful", "CodeSha256": "abc", "CodeSize": 10},
+            {
+                "FunctionName": "s-F-1",
+                "LastUpdateStatus": "Successful",
+                "CodeSha256": "abc",
+                "CodeSize": 10,
+            },
             {"FunctionName": "s-F-1"},
         )
         stub.add_response(
             "invoke",
-            {"StatusCode": 200, "Payload": io.BytesIO(b'{"idpUpgradeShim": "ok", "original": "index.handler"}')},
-            {"FunctionName": "s-F-1", "Payload": json.dumps({"idpUpgradeShimProbe": True}).encode()},
+            {
+                "StatusCode": 200,
+                "Payload": io.BytesIO(
+                    b'{"idpUpgradeShim": "ok", "original": "index.handler"}'
+                ),
+            },
+            {
+                "FunctionName": "s-F-1",
+                "Payload": json.dumps({"idpUpgradeShimProbe": True}).encode(),
+            },
         )
         record = index.shim_one(lam, index.Candidate("F", "s-F-1", config), layer)
         stub.assert_no_pending_responses()
@@ -395,11 +488,17 @@ def test_restore_one_makes_exactly_these_calls():
         "CodeSize": 10,
     }
     with Stubber(lam) as stub:
-        stub.add_response("get_function_configuration", shimmed, {"FunctionName": "s-F-1"})
+        stub.add_response(
+            "get_function_configuration", shimmed, {"FunctionName": "s-F-1"}
+        )
         stub.add_response(
             "update_function_configuration",
             {"FunctionName": "s-F-1"},
-            {"FunctionName": "s-F-1", "Handler": "sub/old_mod.lambda_handler", "Layers": [base]},
+            {
+                "FunctionName": "s-F-1",
+                "Handler": "sub/old_mod.lambda_handler",
+                "Layers": [base],
+            },
         )
         stub.add_response(
             "get_function_configuration",
@@ -426,11 +525,46 @@ def test_a_restore_that_changed_the_code_is_an_error():
         def get_function_configuration(self, FunctionName):  # noqa: N803 - boto3's names
             self.n += 1
             if self.n == 1:
-                return {"Handler": "idp_upgrade_shim.h_index_dhandler", "Layers": [], "CodeSha256": "a", "CodeSize": 1}
-            return {"Handler": "index.handler", "LastUpdateStatus": "Successful", "CodeSha256": "b", "CodeSize": 1}
+                return {
+                    "Handler": "idp_upgrade_shim.h_index_dhandler",
+                    "Layers": [],
+                    "CodeSha256": "a",
+                    "CodeSize": 1,
+                }
+            return {
+                "Handler": "index.handler",
+                "LastUpdateStatus": "Successful",
+                "CodeSha256": "b",
+                "CodeSize": 1,
+            }
 
         def update_function_configuration(self, **_kw):
             return {}
 
     with pytest.raises(index.NeutraliserError, match="code changed"):
         index.restore_one(Lam(), "f", ":layer:x:")
+
+
+def test_a_rollback_update_undoes_what_the_forward_properties_named(world, monkeypatch):
+    """CloudFormation sends the previous properties back during a rollback; the undo
+    covers the targets of both, so a target only the failed update named is restored."""
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    forward = world.properties()
+    harness.invoke(
+        index.handler,
+        _event(world, "Update", physical_id="p", old_properties=forward),
+    )
+    assert all(index.is_shimmed(world.lam.functions[n]) for n in world.old)
+    harness.status = "UPDATE_ROLLBACK_IN_PROGRESS"
+    previous = world.properties(Targets=["UpdateConfigurationFunction"])
+    event = testing.event(
+        "Update",
+        previous,
+        physical_id="p",
+        old_properties=forward,
+        logical_id="UpgradeNeutraliser",
+        stack_id=ROOT_ID,
+    )
+    response = harness.invoke(index.handler, event)
+    assert response.status == cr.SUCCESS
+    assert world.lam.functions == world.before

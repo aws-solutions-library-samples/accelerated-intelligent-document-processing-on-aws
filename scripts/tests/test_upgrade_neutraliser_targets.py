@@ -45,6 +45,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "lib" / "idp_common_pkg"))
 
 import upgrade_neutraliser_targets as unt  # noqa: E402
+
 from idp_common.cfn import upgrade_shim  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -175,7 +176,9 @@ def test_the_template_targets_and_the_role_condition_agree(neutraliser):
 # --- coverage -----------------------------------------------------------------------------
 
 
-def test_every_old_custom_resource_that_receives_a_delete_is_covered(result, neutraliser):
+def test_every_old_custom_resource_that_receives_a_delete_is_covered(
+    result, neutraliser
+):
     props = neutraliser["Properties"]
     targets = set(props["Targets"])
     passed = set(props["PassDeleteLogicalIds"])
@@ -245,7 +248,9 @@ def test_the_rename_list_is_covered(neutraliser, current, result):
             # Added since the newest release: no supported release deployed it, and
             # the snapshot gains it when that release is cut.
             unknown.append(renamed)
-    assert not missing, f"renamed resources whose old function is not a target: {missing}"
+    assert not missing, (
+        f"renamed resources whose old function is not a target: {missing}"
+    )
     assert not carried, f"renamed resources whose old Delete would be passed: {carried}"
     assert not unknown, f"rename entries naming nothing released or current: {unknown}"
 
@@ -275,7 +280,9 @@ def test_every_target_can_carry_the_shim_in_every_supported_release(snapshot, re
             handler = fn["handler"] or ""
             encoded = f"{upgrade_shim.MODULE}.{upgrade_shim.encode(handler)}"
             if not handler or len(encoded) > 128:
-                problems.append(f"{where}: shimmed handler of {len(encoded)} characters")
+                problems.append(
+                    f"{where}: shimmed handler of {len(encoded)} characters"
+                )
             if not fn["nameHasStackPrefix"]:
                 problems.append(f"{where}: FunctionName {fn['functionName']} hides it")
     assert not problems, problems
@@ -304,7 +311,10 @@ def test_the_neutraliser_waits_for_every_other_root_resource(current, neutralise
         "DependsOn names a conditional resource, which CloudFormation refuses when "
         "the condition is false"
     )
-    assert unt.NEUTRALISER_FUNCTION in implied and "UpgradeNeutraliserFunctionLogGroup" in implied
+    assert (
+        unt.NEUTRALISER_FUNCTION in implied
+        and "UpgradeNeutraliserFunctionLogGroup" in implied
+    )
     # The key itself is waited for through the log group's KmsKeyId.
     assert "CustomerManagedEncryptionKey" in implied
 
@@ -348,9 +358,14 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
         if "lambda:UpdateFunctionConfiguration" in _actions(statement):
             condition = statement["Condition"]
             assert set(condition) == {"StringLike", "StringEquals"}
-            assert set(condition["StringLike"]) == {"aws:ResourceTag/aws:cloudformation:stack-id"}
+            assert set(condition["StringLike"]) == {
+                "aws:ResourceTag/aws:cloudformation:stack-id"
+            }
         if statement["Resource"] == "*":
-            assert set(_actions(statement)) <= {"lambda:ListFunctions", "lambda:GetLayerVersion"}
+            assert set(_actions(statement)) <= {
+                "lambda:ListFunctions",
+                "lambda:GetLayerVersion",
+            }
 
 
 def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):

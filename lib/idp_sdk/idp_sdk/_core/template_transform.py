@@ -75,7 +75,9 @@ def prune_upgrade_neutraliser_ordering(template: Dict[str, Any]) -> int:
         dropped += len(order) - len(kept_order)
         props["OrderAfter"] = kept_order
     if dropped:
-        logger.info(f"Dropped {dropped} upgrade-neutraliser ordering entries naming removed resources")
+        logger.info(
+            f"Dropped {dropped} upgrade-neutraliser ordering entries naming removed resources"
+        )
     return dropped
 
 
@@ -2051,8 +2053,21 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         """True if logical_id appears anywhere in the (already-pruned) template.
 
         The caller pops the resource's own definition first, so a hit here means
-        a genuine Ref/GetAtt/Sub/DependsOn from some other place.
+        a genuine Ref/GetAtt/Sub/DependsOn from some other place. The upgrade
+        neutraliser's ordering names every resource and needs none of them, so it is
+        not a reason to keep one (:func:`prune_upgrade_neutraliser_ordering` drops
+        the entries afterwards).
         """
+        resources = template.get("Resources") or {}
+        neutraliser = resources.get(UPGRADE_NEUTRALISER)
+        if isinstance(neutraliser, dict):
+            neutraliser = dict(neutraliser)
+            neutraliser.pop("DependsOn", None)
+            props = dict(neutraliser.get("Properties") or {})
+            props.pop("OrderAfter", None)
+            neutraliser["Properties"] = props
+            template = dict(template)
+            template["Resources"] = dict(resources, **{UPGRADE_NEUTRALISER: neutraliser})
         return logical_id in yaml.dump(template, default_flow_style=False)
 
     def _prune_references_to(self, template: Dict[str, Any], removed: Set[str]) -> None:

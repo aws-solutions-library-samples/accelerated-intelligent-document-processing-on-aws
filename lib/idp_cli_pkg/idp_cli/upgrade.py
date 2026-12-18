@@ -31,9 +31,9 @@ def _client(stack_name: str, region: Optional[str]):
 def print_plan(plan: Any, emit: Callable[[str], None]) -> None:
     for line in plan.lines():
         if line.startswith("Refused: "):
-            emit(f"[red]✗ {escape(line[len('Refused: '):])}[/red]")
+            emit(f"[red]✗ {escape(line[len('Refused: ') :])}[/red]")
         elif line.startswith("Note: "):
-            emit(f"[yellow]⚠ {escape(line[len('Note: '):])}[/yellow]")
+            emit(f"[yellow]⚠ {escape(line[len('Note: ') :])}[/yellow]")
         else:
             emit(escape(line))
 
@@ -74,7 +74,9 @@ def after_update(client: Any, stack_name: str, emit: Callable[[str], None]) -> N
     try:
         left = client.upgrade.shimmed_functions(stack_name=stack_name)
     except Exception as error:  # noqa: BLE001 - a report, not a gate
-        emit(f"[yellow]⚠ Could not check for the upgrade shim: {escape(str(error))}[/yellow]")
+        emit(
+            f"[yellow]⚠ Could not check for the upgrade shim: {escape(str(error))}[/yellow]"
+        )
         return
     if left:
         emit(
@@ -86,7 +88,9 @@ def after_update(client: Any, stack_name: str, emit: Callable[[str], None]) -> N
         emit("[green]✓ No function of the stack carries the upgrade shim.[/green]")
 
 
-stack_option = click.option("--stack-name", required=True, help="CloudFormation stack name")
+stack_option = click.option(
+    "--stack-name", required=True, help="CloudFormation stack name"
+)
 region_option = click.option("--region", help="AWS region (optional)")
 
 
@@ -101,14 +105,21 @@ def upgrade():
 
 @upgrade.command(name="check")
 @stack_option
-@click.option("--template-url", help="The template the update will deploy (S3 or HTTPS URL)")
+@click.option(
+    "--template-url", help="The template the update will deploy (S3 or HTTPS URL)"
+)
 @click.option(
     "--template-path",
     type=click.Path(exists=True, dir_okay=False),
     help="The template the update will deploy (local file)",
 )
 @region_option
-def check(stack_name: str, template_url: Optional[str], template_path: Optional[str], region: Optional[str]):
+def check(
+    stack_name: str,
+    template_url: Optional[str],
+    template_path: Optional[str],
+    region: Optional[str],
+):
     """Print the upgrade plan for a stack; exit 1 if the update would be refused.
 
     Without a template only the stack-side checks run: its state, its release, and
@@ -137,11 +148,15 @@ def restore_shims(stack_name: str, yes: bool, region: Optional[str]):
     client = _client(stack_name, region)
     left = client.upgrade.shimmed_functions(stack_name=stack_name)
     if not left:
-        console.print("[green]✓ No function of the stack carries the upgrade shim.[/green]")
+        console.print(
+            "[green]✓ No function of the stack carries the upgrade shim.[/green]"
+        )
         return
     for function in left:
         console.print(f"  {escape(function.identity)} ({escape(function.name)})")
-    if not yes and not click.confirm(f"Remove the upgrade shim from these {len(left)} functions?"):
+    if not yes and not click.confirm(
+        f"Remove the upgrade shim from these {len(left)} functions?"
+    ):
         sys.exit(1)
     restored = client.upgrade.restore_shims(stack_name=stack_name)
     failed = [r for r in restored if r.get("status") != "Successful"]

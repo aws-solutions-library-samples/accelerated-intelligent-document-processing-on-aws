@@ -1628,7 +1628,12 @@ def deploy(
 
         # An upgrade that finished (or rolled back) leaves no function carrying the
         # upgrade shim unless the neutraliser's undo failed; say which.
-        if stack_exists and wait and upgrade_plan is not None and upgrade_plan.is_upgrade:
+        if (
+            stack_exists
+            and wait
+            and upgrade_plan is not None
+            and upgrade_plan.is_upgrade
+        ):
             from .upgrade import after_update as _upgrade_after_update
 
             _upgrade_after_update(client, stack_name, console.print)

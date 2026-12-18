@@ -221,17 +221,27 @@ def references(body: Any) -> set[str]:
                 if key in ("Ref", "!Ref") and isinstance(value, str):
                     found.add(value)
                 elif key in ("Fn::GetAtt", "!GetAtt"):
-                    target = value.split(".", 1)[0] if isinstance(value, str) else value[0]
+                    target = (
+                        value.split(".", 1)[0] if isinstance(value, str) else value[0]
+                    )
                     found.add(str(target))
                 elif key in ("Fn::Sub", "!Sub"):
                     text = value if isinstance(value, str) else value[0]
-                    bound = set(value[1]) if isinstance(value, list) and len(value) > 1 else set()
-                    found.update(n for n in _SUB_NAME.findall(str(text)) if n not in bound)
+                    bound = (
+                        set(value[1])
+                        if isinstance(value, list) and len(value) > 1
+                        else set()
+                    )
+                    found.update(
+                        n for n in _SUB_NAME.findall(str(text)) if n not in bound
+                    )
                     if isinstance(value, list) and len(value) > 1:
                         visit(value[1])
                     continue
                 elif key == "DependsOn":
-                    found.update([value] if isinstance(value, str) else list(value or []))
+                    found.update(
+                        [value] if isinstance(value, str) else list(value or [])
+                    )
                     continue
                 visit(value)
         elif isinstance(node, list):
@@ -316,7 +326,9 @@ def read_tree(read: Callable[[str], str | None]) -> Tree:
         template_path, stack_path, params = pending.pop(0)
         text = read(template_path)
         if text is None:
-            raise TargetError(f"{template_path} (stack {stack_path or 'root'}) is missing")
+            raise TargetError(
+                f"{template_path} (stack {stack_path or 'root'}) is missing"
+            )
         document = image_inventory.load_text(text)
         tree.stack_templates[stack_path] = template_path
         resources = document.get("Resources") or {}
@@ -327,7 +339,9 @@ def read_tree(read: Callable[[str], str | None]) -> Tree:
         stack_name_vars = {"AWS::StackName"} | {
             pname
             for pname, passed in params.items()
-            if passed and not passed[0][0] and _intrinsic(passed[0][1], "Ref") == "AWS::StackName"
+            if passed
+            and not passed[0][0]
+            and _intrinsic(passed[0][1], "Ref") == "AWS::StackName"
         }
         for lid, body in resources.items():
             if not isinstance(body, dict):
@@ -336,7 +350,9 @@ def read_tree(read: Callable[[str], str | None]) -> Tree:
             props = body.get("Properties") or {}
             if not stack_path:
                 condition = body.get("Condition")
-                tree.root_resources[lid] = condition if isinstance(condition, str) else None
+                tree.root_resources[lid] = (
+                    condition if isinstance(condition, str) else None
+                )
                 tree.root_references[lid] = references(body) & set(resources)
                 if rtype == "AWS::S3::Bucket":
                     tree.root_buckets[lid] = str(body.get("DeletionPolicy") or "Delete")
@@ -567,7 +583,8 @@ def classify(
     legacy = sorted(
         lid
         for lid, policy in old_buckets.items()
-        if lid not in current.root_buckets and policy not in ("Retain", "RetainExceptOnCreate")
+        if lid not in current.root_buckets
+        and policy not in ("Retain", "RetainExceptOnCreate")
     )
     return Classification(
         classes=classes,
@@ -730,7 +747,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_template:
         path = REPO_ROOT / ROOT_TEMPLATE
         text = path.read_text(encoding="utf-8")
-        path.write_text(write_blocks(text, render_blocks(result, current)), encoding="utf-8")
+        path.write_text(
+            write_blocks(text, render_blocks(result, current)), encoding="utf-8"
+        )
         print(f"rewrote the upgrade-neutraliser blocks of {ROOT_TEMPLATE}")
         return 0
     if args.targets:

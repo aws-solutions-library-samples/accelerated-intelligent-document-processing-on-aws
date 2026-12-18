@@ -171,7 +171,9 @@ def walk(cfn: Any, stack: str) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
     while pending:
         path, stack_id = pending.pop(0)
         resources: List[Dict[str, Any]] = []
-        for page in cfn.get_paginator("list_stack_resources").paginate(StackName=stack_id):
+        for page in cfn.get_paginator("list_stack_resources").paginate(
+            StackName=stack_id
+        ):
             resources.extend(page.get("StackResourceSummaries") or [])
         out.append((path, stack_id, resources))
         for resource in resources:
@@ -179,9 +181,12 @@ def walk(cfn: Any, stack: str) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
             if (
                 resource.get("ResourceType") == "AWS::CloudFormation::Stack"
                 and physical.startswith("arn:")
-                and resource.get("ResourceStatus") not in ("DELETE_IN_PROGRESS", "DELETE_COMPLETE")
+                and resource.get("ResourceStatus")
+                not in ("DELETE_IN_PROGRESS", "DELETE_COMPLETE")
             ):
-                pending.append((identity(path, resource["LogicalResourceId"]), physical))
+                pending.append(
+                    (identity(path, resource["LogicalResourceId"]), physical)
+                )
     return out
 
 
@@ -429,7 +434,11 @@ def check(
 
 def shimmed_functions(cfn: Any, lam: Any, stack_name: str) -> List[FunctionState]:
     stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]
-    return [f for f in tree_functions(lam, walk(cfn, stack["StackId"]), stack_name) if f.shimmed]
+    return [
+        f
+        for f in tree_functions(lam, walk(cfn, stack["StackId"]), stack_name)
+        if f.shimmed
+    ]
 
 
 def restore_shims(

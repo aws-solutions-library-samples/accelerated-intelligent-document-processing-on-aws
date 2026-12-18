@@ -35,11 +35,22 @@ class FakeLambda:
         self.enforce: set = set()
         self.updates: List[Dict[str, Any]] = []
 
-    def add(self, name, stack_id, logical_id, handler="index.handler", layers=(), package="Zip", runtime="python3.12"):
+    def add(
+        self,
+        name,
+        stack_id,
+        logical_id,
+        handler="index.handler",
+        layers=(),
+        package="Zip",
+        runtime="python3.12",
+    ):
         arn = f"arn:aws:lambda:us-east-1:123456789012:function:{name}"  # arn-partition-ok: a test fixture
         config = {"FunctionName": name, "FunctionArn": arn, "PackageType": package}
         if package == "Zip":
-            config.update(Handler=handler, Runtime=runtime, Layers=[{"Arn": a} for a in layers])
+            config.update(
+                Handler=handler, Runtime=runtime, Layers=[{"Arn": a} for a in layers]
+            )
         self.functions[name] = config
         self.tags[arn] = {
             "aws:cloudformation:stack-id": stack_id,
@@ -65,7 +76,11 @@ class FakeLambda:
         return {"FunctionName": FunctionName}
 
     def get_code_signing_config(self, CodeSigningConfigArn):  # noqa: N803
-        return {"CodeSigningConfig": {"CodeSigningPolicies": {"UntrustedArtifactOnDeployment": "Enforce"}}}
+        return {
+            "CodeSigningConfig": {
+                "CodeSigningPolicies": {"UntrustedArtifactOnDeployment": "Enforce"}
+            }
+        }
 
     def update_function_configuration(self, **kwargs):
         self.updates.append(kwargs)
@@ -119,7 +134,9 @@ def _stub_imports(stub, exports, importers=None):
     importers = importers or {}
     for export in exports:
         if export in importers:
-            stub.add_response("list_imports", {"Imports": importers[export]}, {"ExportName": export})
+            stub.add_response(
+                "list_imports", {"Imports": importers[export]}, {"ExportName": export}
+            )
         else:
             stub.add_client_error(
                 "list_imports",
@@ -132,12 +149,20 @@ def _stub_imports(stub, exports, importers=None):
 def _stub_walk(stub):
     stub.add_response(
         "list_stack_resources",
-        {"StackResourceSummaries": [_summary("PATTERNSTACK", "AWS::CloudFormation::Stack", NESTED_ID)]},
+        {
+            "StackResourceSummaries": [
+                _summary("PATTERNSTACK", "AWS::CloudFormation::Stack", NESTED_ID)
+            ]
+        },
         {"StackName": ROOT_ID},
     )
     stub.add_response(
         "list_stack_resources",
-        {"StackResourceSummaries": [_summary("BDAOCRProjectFunction", "AWS::Lambda::Function", "x")]},
+        {
+            "StackResourceSummaries": [
+                _summary("BDAOCRProjectFunction", "AWS::Lambda::Function", "x")
+            ]
+        },
         {"StackName": NESTED_ID},
     )
 
@@ -160,14 +185,28 @@ def _facts(**extra):
 @pytest.fixture
 def lam():
     fake = FakeLambda()
-    fake.add("idp-UpdateConfigurationFunction-A", ROOT_ID, "UpdateConfigurationFunction", layers=[BASE_LAYER])
+    fake.add(
+        "idp-UpdateConfigurationFunction-A",
+        ROOT_ID,
+        "UpdateConfigurationFunction",
+        layers=[BASE_LAYER],
+    )
     fake.add("idp-PATTERNSTACK-X-BDAOCRProjectF-B", NESTED_ID, "BDAOCRProjectFunction")
     fake.add("idp-QueueSender-C", ROOT_ID, "QueueSender")
-    fake.add("idpx-UpdateConfigurationFunction-D", "arn:other", "UpdateConfigurationFunction")
+    fake.add(
+        "idpx-UpdateConfigurationFunction-D", "arn:other", "UpdateConfigurationFunction"
+    )
     return fake
 
 
-def _run(lam, facts=None, status="UPDATE_COMPLETE", description="IDP (v0.6.18)", importers=None, walk=True):
+def _run(
+    lam,
+    facts=None,
+    status="UPDATE_COMPLETE",
+    description="IDP (v0.6.18)",
+    importers=None,
+    walk=True,
+):
     cfn = _cfn()
     with Stubber(cfn) as stub:
         _stub_stack(stub, status, description)
@@ -207,7 +246,9 @@ def test_an_importer_of_a_changing_export_is_refused(lam):
 
 
 def test_a_leftover_shim_is_refused_with_the_remedy(lam):
-    lam.functions["idp-QueueSender-C"]["Handler"] = "idp_upgrade_shim." + upgrade_shim.encode("index.handler")
+    lam.functions["idp-QueueSender-C"]["Handler"] = (
+        "idp_upgrade_shim." + upgrade_shim.encode("index.handler")
+    )
     plan = _run(lam)
     assert not plan.ok
     assert "restore-shims --stack-name idp" in plan.refusals[0]
@@ -215,7 +256,9 @@ def test_a_leftover_shim_is_refused_with_the_remedy(lam):
 
 
 def test_a_target_with_five_layers_is_refused(lam):
-    lam.functions["idp-UpdateConfigurationFunction-A"]["Layers"] = [{"Arn": f"l{i}"} for i in range(5)]
+    lam.functions["idp-UpdateConfigurationFunction-A"]["Layers"] = [
+        {"Arn": f"l{i}"} for i in range(5)
+    ]
     plan = _run(lam)
     assert not plan.ok and "already has 5 layers" in plan.refusals[0]
 
@@ -232,7 +275,9 @@ def test_a_non_python_target_is_a_note(lam):
     assert plan.ok and any("java21" in n for n in plan.notes)
 
 
-@pytest.mark.parametrize("status", ["UPDATE_ROLLBACK_FAILED", "UPDATE_IN_PROGRESS", "ROLLBACK_COMPLETE"])
+@pytest.mark.parametrize(
+    "status", ["UPDATE_ROLLBACK_FAILED", "UPDATE_IN_PROGRESS", "ROLLBACK_COMPLETE"]
+)
 def test_a_stack_that_cannot_start_an_update_is_refused(lam, status):
     plan = _run(lam, status=status)
     assert not plan.ok and status in plan.refusals[0]
@@ -240,7 +285,12 @@ def test_a_stack_that_cannot_start_an_update_is_refused(lam, status):
 
 @pytest.mark.parametrize(
     "description, refused",
-    [("IDP (v0.5.15)", True), ("IDP (v0.5.16)", False), ("IDP (v0.6.18)", False), ("IDP (v0.6.19.dev2)", False)],
+    [
+        ("IDP (v0.5.15)", True),
+        ("IDP (v0.5.16)", False),
+        ("IDP (v0.6.18)", False),
+        ("IDP (v0.6.19.dev2)", False),
+    ],
 )
 def test_the_supported_release_floor(lam, description, refused):
     plan = _run(lam, description=description)
@@ -274,7 +324,9 @@ def test_the_facts_come_from_this_repository_template():
 
 def test_restore_shims_puts_back_the_handler_and_layers(lam):
     name = "idp-UpdateConfigurationFunction-A"
-    lam.functions[name]["Handler"] = "idp_upgrade_shim." + upgrade_shim.encode("sub/x_y.handler")
+    lam.functions[name]["Handler"] = "idp_upgrade_shim." + upgrade_shim.encode(
+        "sub/x_y.handler"
+    )
     lam.functions[name]["Layers"] = [{"Arn": BASE_LAYER}, {"Arn": SHIM_LAYER}]
     cfn = _cfn()
     with Stubber(cfn) as stub:
@@ -284,9 +336,16 @@ def test_restore_shims_puts_back_the_handler_and_layers(lam):
         restored = upgrade.restore_shims(cfn, lam, STACK)
         stub.assert_no_pending_responses()
     assert restored == [
-        {"name": name, "identity": "UpdateConfigurationFunction", "handler": "sub/x_y.handler", "status": "Successful"}
+        {
+            "name": name,
+            "identity": "UpdateConfigurationFunction",
+            "handler": "sub/x_y.handler",
+            "status": "Successful",
+        }
     ]
-    assert lam.updates == [{"FunctionName": name, "Handler": "sub/x_y.handler", "Layers": [BASE_LAYER]}]
+    assert lam.updates == [
+        {"FunctionName": name, "Handler": "sub/x_y.handler", "Layers": [BASE_LAYER]}
+    ]
 
 
 def test_restore_shims_refuses_while_the_stack_is_updating(lam):
@@ -316,7 +375,9 @@ def test_a_template_in_s3_is_read_with_s3():
             {"Body": StreamingBody(io.BytesIO(body), len(body))},
             {"Bucket": "my-bucket", "Key": "idp/idp-main.yaml"},
         )
-        text = upgrade.read_template(s3, None, "https://my-bucket.s3.us-east-1.amazonaws.com/idp/idp-main.yaml")
+        text = upgrade.read_template(
+            s3, None, "https://my-bucket.s3.us-east-1.amazonaws.com/idp/idp-main.yaml"
+        )
     assert text == body.decode()
 
 
@@ -328,14 +389,23 @@ def test_a_template_url_that_is_not_https_is_refused():
 def test_list_imports_paginates():
     cfn = _cfn()
     with Stubber(cfn) as stub:
-        stub.add_response("list_imports", {"Imports": ["a"], "NextToken": "t"}, {"ExportName": "e"})
-        stub.add_response("list_imports", {"Imports": ["b"]}, {"ExportName": "e", "NextToken": "t"})
+        stub.add_response(
+            "list_imports", {"Imports": ["a"], "NextToken": "t"}, {"ExportName": "e"}
+        )
+        stub.add_response(
+            "list_imports", {"Imports": ["b"]}, {"ExportName": "e", "NextToken": "t"}
+        )
         assert upgrade.importers(cfn, ["e"]) == {"e": ["a", "b"]}
 
 
 def test_an_unexpected_list_imports_error_is_raised():
     cfn = _cfn()
     with Stubber(cfn) as stub:
-        stub.add_client_error("list_imports", "AccessDenied", "denied", expected_params={"ExportName": ANY})
+        stub.add_client_error(
+            "list_imports",
+            "AccessDenied",
+            "denied",
+            expected_params={"ExportName": ANY},
+        )
         with pytest.raises(Exception, match="denied"):
             upgrade.importers(cfn, ["e"])

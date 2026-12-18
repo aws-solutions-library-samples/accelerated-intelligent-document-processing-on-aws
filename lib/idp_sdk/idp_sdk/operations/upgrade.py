@@ -17,6 +17,12 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 import boto3
+from botocore.config import Config
+
+#: The pre-flight reads one tag set per function of the stack, in parallel, and
+#: Lambda throttles ListTags well below that rate (measured on a stack of 129
+#: functions with botocore's default retries); adaptive retries wait it out.
+_RETRIES = Config(retries={"max_attempts": 10, "mode": "adaptive"})
 
 
 class UpgradeOperation:
@@ -28,9 +34,9 @@ class UpgradeOperation:
     def _clients(self):
         region = self._client._region
         return (
-            boto3.client("cloudformation", region_name=region),
-            boto3.client("lambda", region_name=region),
-            boto3.client("s3", region_name=region),
+            boto3.client("cloudformation", region_name=region, config=_RETRIES),
+            boto3.client("lambda", region_name=region, config=_RETRIES),
+            boto3.client("s3", region_name=region, config=_RETRIES),
         )
 
     def check(

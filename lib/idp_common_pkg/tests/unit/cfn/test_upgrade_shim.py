@@ -19,8 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from idp_common.cfn import testing
-from idp_common.cfn import upgrade_shim
+from idp_common.cfn import testing, upgrade_shim
 
 pytestmark = pytest.mark.unit
 
@@ -45,7 +44,9 @@ def test_the_encoding_is_the_one_the_design_names():
     assert upgrade_shim.encode("index.handler") == "h_index_dhandler"
 
 
-@pytest.mark.parametrize("name", ["index_dhandler", "h_bad_x", "h_trailing_", "__path__"])
+@pytest.mark.parametrize(
+    "name", ["index_dhandler", "h_bad_x", "h_trailing_", "__path__"]
+)
 def test_decode_refuses_what_encode_cannot_produce(name):
     with pytest.raises(ValueError):
         upgrade_shim.decode(name)
@@ -95,7 +96,9 @@ def test_the_pass_list_is_read_from_beside_the_module(layer):
 
 def test_without_a_pass_file_nothing_is_passed(tmp_path):
     shutil.copy(upgrade_shim.__file__, tmp_path / "idp_upgrade_shim.py")
-    spec = importlib.util.spec_from_file_location("shim_no_pass", tmp_path / "idp_upgrade_shim.py")
+    spec = importlib.util.spec_from_file_location(
+        "shim_no_pass", tmp_path / "idp_upgrade_shim.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.PASS_DELETE == frozenset()
@@ -103,7 +106,9 @@ def test_without_a_pass_file_nothing_is_passed(tmp_path):
 
 def test_a_cloudformation_delete_is_answered_without_the_old_handler(layer):
     module, calls, sent = layer
-    event = testing.event("Delete", logical_id="TestSetBucketAutoDelete", physical_id="pid")
+    event = testing.event(
+        "Delete", logical_id="TestSetBucketAutoDelete", physical_id="pid"
+    )
     assert _shimmed(module)(event, None) is None
     assert calls == []
     assert sent and sent[0]["Status"] == "SUCCESS"

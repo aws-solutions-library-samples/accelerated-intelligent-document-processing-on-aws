@@ -80,6 +80,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+
 from idp_common.cfn import custom_resource
 from idp_common.cfn import upgrade_shim as shim
 
@@ -178,7 +179,9 @@ class Report:
         if self.emptied:
             parts.append(
                 "emptied "
-                + ", ".join(f"{k} ({v} versions)" for k, v in sorted(self.emptied.items()))
+                + ", ".join(
+                    f"{k} ({v} versions)" for k, v in sorted(self.emptied.items())
+                )
             )
         return "; ".join(parts) or "nothing to do"
 
@@ -361,7 +364,9 @@ def publish_layer(lam: Any, stack_id: str, pass_ids: Iterable[str]) -> Tuple[str
     return response["LayerVersionArn"], int(response["Version"])
 
 
-def delete_layer_versions(lam: Any, stack_id: str, only: Optional[int] = None) -> List[int]:
+def delete_layer_versions(
+    lam: Any, stack_id: str, only: Optional[int] = None
+) -> List[int]:
     name = layer_name(stack_id)
     if only is not None:
         call(lam.delete_layer_version, LayerName=name, VersionNumber=only)
@@ -457,7 +462,10 @@ def restore_one(lam: Any, name: str, marker: str) -> Optional[Dict[str, Any]]:
         except (ClientError, BotoCoreError) as error:
             last_error = f"{type(error).__name__}: {error}"
             continue
-        if after.get("Handler") == original and after.get("LastUpdateStatus") == "Successful":
+        if (
+            after.get("Handler") == original
+            and after.get("LastUpdateStatus") == "Successful"
+        ):
             if code_fingerprint(after) != code_fingerprint(config):
                 raise NeutraliserError(f"{name}: the code changed during the restore")
             return {
@@ -485,7 +493,9 @@ def empty_bucket(s3: Any, bucket: str) -> int:
     return deleted
 
 
-def legacy_cleanup(s3: Any, root: Stack, logical_ids: Iterable[str], report: Report) -> None:
+def legacy_cleanup(
+    s3: Any, root: Stack, logical_ids: Iterable[str], report: Report
+) -> None:
     wanted = set(logical_ids)
     for resource in root.resources:
         if (
@@ -548,7 +558,9 @@ def neutralise(request: custom_resource.Request) -> Report:
         finally:
             delete_layer_versions(lam, request.stack_id, only=version)
         report.shimmed = [r for r in records if "error" not in r]
-        report.failures = [f"{r['name']}: {r['error']}" for r in records if "error" in r]
+        report.failures = [
+            f"{r['name']}: {r['error']}" for r in records if "error" in r
+        ]
         if report.failures:
             raise NeutraliserError(
                 "The upgrade could not shim every previous-release function, so it "
@@ -568,9 +580,11 @@ def restore(request: custom_resource.Request) -> Report:
         return report
     cfn, lam, _ = _clients(request)
     tree = walk(cfn, request.stack_id)
-    found = candidates(
-        lam, tree, _list(request.properties.get("Targets")), _self_name(request)
-    )
+    # A rollback's Update carries the previous properties; the forward run shimmed
+    # by the new ones. Undo over both.
+    wanted = set(_list(request.properties.get("Targets")))
+    wanted |= set(_list(request.old_properties.get("Targets")))
+    found = candidates(lam, tree, wanted, _self_name(request))
     marker = shim_layer_marker(request.stack_id)
     errors = []
 

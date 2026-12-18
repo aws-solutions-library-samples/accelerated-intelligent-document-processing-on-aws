@@ -189,7 +189,9 @@ class Lambda:
         name = kwargs["CodeSigningConfigArn"][len("csc-") :]
         return {
             "CodeSigningConfig": {
-                "CodeSigningPolicies": {"UntrustedArtifactOnDeployment": self.signing[name]}
+                "CodeSigningPolicies": {
+                    "UntrustedArtifactOnDeployment": self.signing[name]
+                }
             }
         }
 
@@ -221,7 +223,11 @@ class Lambda:
         ]
         self.published[version] = kwargs["Content"]["ZipFile"]
         arn = f"arn:aws:lambda:{REGION}:{ACCOUNT}:layer:{kwargs['LayerName']}"  # arn-partition-ok: a test fixture
-        return {"LayerArn": arn, "LayerVersionArn": f"{arn}:{version}", "Version": version}
+        return {
+            "LayerArn": arn,
+            "LayerVersionArn": f"{arn}:{version}",
+            "Version": version,
+        }
 
     def delete_layer_version(self, **kwargs):
         self._record("DeleteLayerVersion", kwargs)
@@ -261,15 +267,22 @@ class Lambda:
                 result = getattr(module, handler.split(".", 1)[1])(event, None)
             else:
                 module_name, _, fn = handler.rpartition(".")
-                result = getattr(sys.modules[module_name.replace("/", ".")], fn)(event, None)
+                result = getattr(sys.modules[module_name.replace("/", ".")], fn)(
+                    event, None
+                )
             if kwargs["FunctionName"] in self.probe_error:
                 raise RuntimeError("simulated probe failure")
-            return {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(result).encode())}
+            return {
+                "StatusCode": 200,
+                "Payload": io.BytesIO(json.dumps(result).encode()),
+            }
         except Exception as error:  # noqa: BLE001 - a function error, as Lambda reports it
             return {
                 "StatusCode": 200,
                 "FunctionError": "Unhandled",
-                "Payload": io.BytesIO(json.dumps({"errorMessage": str(error)}).encode()),
+                "Payload": io.BytesIO(
+                    json.dumps({"errorMessage": str(error)}).encode()
+                ),
             }
 
 
@@ -326,7 +339,9 @@ class S3:
         return {}
 
 
-def summary(logical_id: str, resource_type: str, physical: str, status: str = "UPDATE_COMPLETE"):
+def summary(
+    logical_id: str, resource_type: str, physical: str, status: str = "UPDATE_COMPLETE"
+):
     return {
         "LogicalResourceId": logical_id,
         "PhysicalResourceId": physical,
@@ -345,12 +360,26 @@ class World:
         self.s3 = S3()
         self.cfn.stacks[ROOT_ID] = [
             summary("PATTERNSTACK", "AWS::CloudFormation::Stack", PATTERN_ID),
-            summary("UpdateConfigurationFunction", "AWS::Lambda::Function", f"{ROOT}-UpdateConfigurationFunction-NEW"),
-            summary("EngineArtifactBucket", "AWS::S3::Bucket", "idpstack-engineartifactbucket-abc"),
-            summary("GoneStack", "AWS::CloudFormation::Stack", OTHER_ID, "DELETE_COMPLETE"),
+            summary(
+                "UpdateConfigurationFunction",
+                "AWS::Lambda::Function",
+                f"{ROOT}-UpdateConfigurationFunction-NEW",
+            ),
+            summary(
+                "EngineArtifactBucket",
+                "AWS::S3::Bucket",
+                "idpstack-engineartifactbucket-abc",
+            ),
+            summary(
+                "GoneStack", "AWS::CloudFormation::Stack", OTHER_ID, "DELETE_COMPLETE"
+            ),
         ]
         self.cfn.stacks[PATTERN_ID] = [
-            summary("BDAOCRProjectFunction", "AWS::Lambda::Function", f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-NEW"),
+            summary(
+                "BDAOCRProjectFunction",
+                "AWS::Lambda::Function",
+                f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-NEW",
+            ),
         ]
         self.s3.buckets["idpstack-engineartifactbucket-abc"] = [
             {"Key": "dmn-engine/a.jar", "VersionId": "null", "kind": "version"},
@@ -358,10 +387,36 @@ class World:
         ]
         lam = self.lam
         # The previous release's functions, replaced by images under the same ids.
-        lam.add(f"{ROOT}-UpdateConfigurationFunction-OLD", ROOT_ID, "UpdateConfigurationFunction", layers=[f"arn:aws:lambda:{REGION}:{ACCOUNT}:layer:{ROOT}-idp-common-base:3"])  # arn-partition-ok: a test fixture
-        lam.add(f"{ROOT}-UpdateConfigurationFunction-NEW", ROOT_ID, "UpdateConfigurationFunction", package="Image")
-        lam.add(f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-OLD", PATTERN_ID, "BDAOCRProjectFunction", handler="old_release_pkg/sub_mod.lambda_handler", layers=["arn:aws:lambda:us-east-1:753240598075:layer:LambdaAdapterLayerArm64:25", f"arn:aws:lambda:{REGION}:{ACCOUNT}:layer:{ROOT}-idp-common-base:3"])  # arn-partition-ok: a test fixture
-        lam.add(f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-NEW", PATTERN_ID, "BDAOCRProjectFunction", package="Image")
+        lam.add(
+            f"{ROOT}-UpdateConfigurationFunction-OLD",
+            ROOT_ID,
+            "UpdateConfigurationFunction",
+            layers=[
+                f"arn:aws:lambda:{REGION}:{ACCOUNT}:layer:{ROOT}-idp-common-base:3"
+            ],
+        )  # arn-partition-ok: a test fixture
+        lam.add(
+            f"{ROOT}-UpdateConfigurationFunction-NEW",
+            ROOT_ID,
+            "UpdateConfigurationFunction",
+            package="Image",
+        )
+        lam.add(
+            f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-OLD",
+            PATTERN_ID,
+            "BDAOCRProjectFunction",
+            handler="old_release_pkg/sub_mod.lambda_handler",
+            layers=[
+                "arn:aws:lambda:us-east-1:753240598075:layer:LambdaAdapterLayerArm64:25",
+                f"arn:aws:lambda:{REGION}:{ACCOUNT}:layer:{ROOT}-idp-common-base:3",
+            ],
+        )  # arn-partition-ok: a test fixture
+        lam.add(
+            f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-NEW",
+            PATTERN_ID,
+            "BDAOCRProjectFunction",
+            package="Image",
+        )
         # A function removed by the release, still present until cleanup.
         lam.add(f"{ROOT}-StartUICodeBuild-OLD", ROOT_ID, "StartUICodeBuild")
         # A zip function this release still declares, and is not a target.
@@ -369,10 +424,22 @@ class World:
         # A runtime function that backs no custom resource.
         lam.add(f"{ROOT}-QueueSender-OLD", ROOT_ID, "QueueSender")
         # Another stack whose name starts with this one's, with a target's logical id.
-        lam.add(f"{ROOT}x-UpdateConfigurationFunction-Z", OTHER_ID, "UpdateConfigurationFunction")
+        lam.add(
+            f"{ROOT}x-UpdateConfigurationFunction-Z",
+            OTHER_ID,
+            "UpdateConfigurationFunction",
+        )
         # A function of another stack whose name this stack's prefix does not reach.
-        lam.add("unrelated-UpdateConfigurationFunction", OTHER_ID, "UpdateConfigurationFunction")
-        self.targets = ["UpdateConfigurationFunction", "PATTERNSTACK/BDAOCRProjectFunction", "StartUICodeBuild"]
+        lam.add(
+            "unrelated-UpdateConfigurationFunction",
+            OTHER_ID,
+            "UpdateConfigurationFunction",
+        )
+        self.targets = [
+            "UpdateConfigurationFunction",
+            "PATTERNSTACK/BDAOCRProjectFunction",
+            "StartUICodeBuild",
+        ]
         self.old = [
             f"{ROOT}-UpdateConfigurationFunction-OLD",
             f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-OLD",
