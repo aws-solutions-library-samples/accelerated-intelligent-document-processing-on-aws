@@ -97,7 +97,9 @@ _SIMPLE_PHASES = (
     "_upload_samples_manifest_to_artifacts",
     "upload_samples",
     "build_container_images",
+    "publish_image_layout",
     "build_main_template",
+    "check_every_image_is_stamped",
     "update_component_checksum",
     "print_outputs",
     "print_error_summary",
@@ -159,8 +161,6 @@ class _Harness:
         monkeypatch.setattr(
             pub, "clear_component_cache", self._recorder("clear_component_cache")
         )
-        monkeypatch.setattr(pub, "build_all_lambda_layers", self._build_layers)
-        monkeypatch.setattr(pub, "_discover_existing_layer_zips", self._discover)
         monkeypatch.setattr(
             pub, "build_components_with_smart_detection", self._build_category
         )
@@ -200,17 +200,6 @@ class _Harness:
         self._record("start_ui_bundle_parallel")
         return self.ui_future, self.ui_executor
 
-    def _build_layers(self):
-        self._record("build_all_lambda_layers")
-        return {
-            name: {"zip_name": f"{name}.zip"}
-            for name in ("base", "reporting", "agents", "multi_document_discovery")
-        }
-
-    def _discover(self):
-        self._record("_discover_existing_layer_zips")
-        return self.discovered
-
     def _build_category(self, components, category, max_workers):
         self._record("build_components_with_smart_detection", (category, max_workers))
         return self.build_results[category]
@@ -229,12 +218,15 @@ def _args():
 
 
 def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
-    """The happy path, with one component to rebuild and the layers reused.
+    """The happy path, with one component to rebuild.
 
     Order is load-bearing in several places and each is asserted by this one
-    sequence: linting gates the S3 setup, rebuild detection precedes the cache
-    clearing it drives, every packaging step precedes `build_main_template`
-    (which substitutes their output filenames into template tokens),
+    sequence: linting gates the S3 setup, the images are built and their layout
+    published before the rebuild detection (images.json is a dependency of the
+    main template) and before any template that names them is uploaded, rebuild
+    detection precedes the cache clearing it drives, every packaging step precedes
+    `build_main_template` (which substitutes their output filenames into template
+    tokens), every image must be stamped once the main template is built,
     `_validate_cfn_lint` runs on the *packaged* templates so it must follow that
     build, and `update_component_checksum` runs only after cfn-lint passes — a
     checksum written before the last gate would mark a failed build as current.
@@ -260,10 +252,11 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "check_prerequisites",
         "_validate_python_linting",
         "setup_artifacts_bucket",
-        "smart_rebuild_detection",
         "start_ui_bundle_parallel",
+        "build_container_images",
+        "publish_image_layout",
+        "smart_rebuild_detection",
         "clear_component_cache",
-        "_discover_existing_layer_zips",
         "upload_config_library",
         "upload_ui_bundle",
         "build_and_upload_sample_features",
@@ -272,8 +265,8 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "generate_samples_manifest",
         "_upload_samples_manifest_to_artifacts",
         "upload_samples",
-        "build_container_images",
         "build_main_template",
+        "check_every_image_is_stamped",
         "_validate_cfn_lint",
         "update_component_checksum",
         "print_outputs",
@@ -374,9 +367,8 @@ def test_run_never_clears_the_cache_for_the_lib_component(monkeypatch, tmp_path)
     """`lib` has no SAM build, so `clear_component_cache("lib")` would be wrong.
 
     It would resolve to removing `lib/.aws-sam`, which does not exist — harmless
-    today, but the reason the guard is there is that `lib`'s artifacts are the
-    layer zips under `.aws-sam/layers`, and a future widening of that helper
-    would delete them.
+    today, but a future widening of that helper could reach the shared
+    `.aws-sam` tree, which holds the image layout every template is stamped from.
     """
     monkeypatch.chdir(tmp_path)
     pub = _publisher()
@@ -394,60 +386,6 @@ def test_run_never_clears_the_cache_for_the_lib_component(monkeypatch, tmp_path)
     pub.run(_args())
 
     assert harness.args_for("clear_component_cache") == ["main", "patterns/unified"]
-
-
-def test_run_builds_the_layers_when_the_shared_library_changed(monkeypatch, tmp_path):
-    """A changed `idp_common` must produce new layer zips, not reuse discovery.
-
-    This is the branch `_is_lib_changed` exists for. Taking the discovery path
-    instead would publish a stack whose Lambdas attach a layer built from the
-    previous library source — the exact stale-artifact failure the checksum
-    machinery is there to prevent.
-    """
-    monkeypatch.chdir(tmp_path)
-    pub = _publisher()
-    harness = _Harness(
-        monkeypatch, pub, rebuild=[{"component": "lib"}], lib_changed=True
-    )
-
-    pub.run(_args())
-
-    assert "build_all_lambda_layers" in harness.sequence
-    assert "_discover_existing_layer_zips" not in harness.sequence
-    assert set(pub._layer_arns) == {
-        "base",
-        "reporting",
-        "agents",
-        "multi_document_discovery",
-    }
-
-
-def test_run_falls_back_to_a_layer_build_when_discovery_finds_too_few(
-    monkeypatch, tmp_path
-):
-    """Fewer than three discovered layers forces a rebuild.
-
-    Partial discovery is the dangerous state: the template needs a zip name for
-    every layer token, and a missing one would be substituted with the hardcoded
-    fallback name (`idp-common-base.zip`) that no publish ever uploads.
-    """
-    monkeypatch.chdir(tmp_path)
-    pub = _publisher()
-    harness = _Harness(
-        monkeypatch,
-        pub,
-        rebuild=[{"component": "main"}],
-        discovered={"base": {}, "reporting": {}},
-    )
-
-    pub.run(_args())
-
-    assert harness.sequence.count("_discover_existing_layer_zips") == 1
-    assert "build_all_lambda_layers" in harness.sequence
-    assert harness.sequence.index(
-        "_discover_existing_layer_zips"
-    ) < harness.sequence.index("build_all_lambda_layers")
-    assert "Layer discovery incomplete" in _text(pub)
 
 
 def test_run_stops_at_a_failed_lint_before_touching_s3(monkeypatch, tmp_path):

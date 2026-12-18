@@ -2386,10 +2386,24 @@ Resources:
         - !GetAtt ImageRepository.RepositoryUri
       UrlSuffix: !Ref AWS::URLSuffix
       SourceBucket: "<ARTIFACT_BUCKET_TOKEN>"
-      # Empty while the publisher builds no images; the bootstrap then copies
-      # nothing.
+      # The publisher's images.json under <prefix>/<version>/images/, and its
+      # SHA-256; both are empty for a publish with no image, and the bootstrap
+      # then copies nothing.
       ManifestKey: "<IMAGES_MANIFEST_KEY_TOKEN>"
       ManifestSha256: "<IMAGES_MANIFEST_SHA256_TOKEN>"
+      # images.json also lists the bundled extensions' images, which are not
+      # this stack's to copy: an extension stack has a repository of its own.
+      # This stack copies only the images of the templates it deploys, the
+      # list scripts/image_inventory.py root_stack_templates returns, which
+      # lib/idp_sdk/tests/unit/test_image_publish.py checks this list against.
+      Stacks:
+        - template.yaml
+        - nested/bedrockkb/template.yaml
+        - patterns/unified/template.yaml
+        - nested/api-resolvers/template.yaml
+        - feature-platform/main-stack-extensions/template.yaml
+        - nested/multi-doc-discovery/template.yaml
+        - nested/workflows/template.yaml
       ReleaseVersion: "<VERSION>"
 
   ##########################################################################
