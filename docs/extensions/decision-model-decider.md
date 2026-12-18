@@ -70,7 +70,7 @@ cannot be deployed from that publish. The project's own release publish sets
 AWS Lambda python3.12 arm64 base every other Python image uses. The build is not
 byte-reproducible, because its package installs resolve against what their servers
 serve on the day; the digest the published template names is the digest of the
-release's own build.
+publish that built it.
 
 ## Use it
 

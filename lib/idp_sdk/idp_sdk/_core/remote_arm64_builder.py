@@ -519,6 +519,8 @@ class CodeBuildArm64Builder:
             minutes = max(
                 MIN_BUILD_MINUTES, min(MAX_BUILD_MINUTES, request.timeout_minutes)
             )
+            # A cancel during the upload must not start a build at all.
+            self._raise_if_cancelled(request.key)
             build_id = self._start(input_key, input_sha, output_prefix, minutes)
             log(
                 f"  remote arm64 builder: CodeBuild build {build_id} started "
@@ -911,7 +913,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        builder = CodeBuildArm64Builder(args.region, args.bucket or "", name=args.name)
+        # The sweep deletes objects, so the bucket must be this account's.
+        builder = CodeBuildArm64Builder(
+            args.region,
+            args.bucket or "",
+            name=args.name,
+            expected_bucket_owner=OWN_ACCOUNT if args.bucket else None,
+        )
         removed = builder.delete(sweep_bucket=bool(args.bucket))
     except (BuildError, ClientError, BotoCoreError) as error:
         print(f"remote arm64 builder: {error}", file=sys.stderr)

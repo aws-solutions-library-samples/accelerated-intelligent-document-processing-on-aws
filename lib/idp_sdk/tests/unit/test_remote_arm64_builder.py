@@ -1097,6 +1097,40 @@ def test_cancel_from_another_thread_stops_a_waiting_build(tmp_path):
     assert any(f"stopped CodeBuild build {BUILD_ID}" in line for line in logged)
 
 
+def test_a_cancel_during_the_upload_starts_no_build(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+
+        def upload_then_cancel(*args, **kwargs):
+            c._upload(*args, **kwargs)
+            builder.cancel()
+
+        c.clients["s3"].upload_file = upload_then_cancel
+        expect_cleanup(c)  # and no start_build: the Stubber fails if it is called
+        with pytest.raises(BuildError, match="was cancelled"):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+    assert len(c.uploads) == 1
+
+
+def test_the_delete_sweep_requires_the_bucket_to_be_this_accounts(monkeypatch):
+    made = {}
+
+    class Recording:
+        name = NAME
+
+        def __init__(self, *args, **kwargs):
+            made["kwargs"] = kwargs
+
+        def delete(self, **_k):
+            return []
+
+    monkeypatch.setattr(rab, "CodeBuildArm64Builder", Recording)
+    rab.main(["delete", "--region", REGION, "--bucket", BUCKET])
+    assert made["kwargs"]["expected_bucket_owner"] == rab.OWN_ACCOUNT
+    rab.main(["delete", "--region", REGION])
+    assert made["kwargs"]["expected_bucket_owner"] is None
+
+
 def test_a_cancelled_builder_starts_no_new_build(tmp_path):
     with Clients() as c:
         builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
