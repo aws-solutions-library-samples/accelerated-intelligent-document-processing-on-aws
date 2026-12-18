@@ -491,10 +491,14 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
     LOG_DIR.mkdir(exist_ok=True)
     log_path = LOG_DIR / f"release-{version}-publish.log"
     say(f"Publish (log: {log_path.relative_to(ROOT)})")
-    images = os.environ.get("RELEASE_DOCKERFILE_IMAGES") or "skip"
     say(
-        f"  dockerfile-recipe images (decider, test set generator): {images} "
-        "(RELEASE_DOCKERFILE_IMAGES; make release DOCKERFILE_IMAGES=...)"
+        "  dockerfile-recipe images (decider, test set generator): "
+        + (
+            "LEFT OUT (IDP_SKIP_DOCKERFILE_IMAGES is set)"
+            if dockerfile_images_skipped()
+            else "included; from an x86_64 host they are built in the remote arm64 "
+            "builder (AWS CodeBuild in this account)"
+        )
     )
     say(
         f"  $ bash {RELEASE_SCRIPT.relative_to(ROOT)} > {log_path.relative_to(ROOT)} 2>&1"
@@ -623,6 +627,24 @@ def phase_post(version: str, skip_docs: bool = False, skip_bump: bool = False) -
     say("\nDone. Still to run: the live validation battery (release-validation skill).")
 
 
+SKIP_VALUES = ("1", "true", "yes", "y", "on")
+INCLUDE_VALUES = ("", "0", "false", "no", "n", "off")
+
+
+def dockerfile_images_skipped() -> bool:
+    """Whether IDP_SKIP_DOCKERFILE_IMAGES leaves the decider and generator images out
+    of the release (they are in it by default); the values aws-release.sh accepts."""
+    value = os.environ.get("IDP_SKIP_DOCKERFILE_IMAGES", "")
+    if value in SKIP_VALUES:
+        return True
+    if value in INCLUDE_VALUES:
+        return False
+    raise ValueError(
+        f"IDP_SKIP_DOCKERFILE_IMAGES is {value!r}; set it to 1 to leave the "
+        "dockerfile-recipe images out of the release, or unset it"
+    )
+
+
 def main() -> int:
     global DRY_RUN, CONFIRMED
     p = argparse.ArgumentParser(
@@ -660,12 +682,10 @@ def main() -> int:
     DRY_RUN = a.dry_run
     # Checked before any phase, so a mistyped value cannot stop the release after
     # main has been merged and tagged (aws-release.sh refuses it too, later).
-    images = os.environ.get("RELEASE_DOCKERFILE_IMAGES") or "skip"
-    if images not in ("skip", "include"):
-        print(
-            f"RELEASE_DOCKERFILE_IMAGES is {images!r}; it must be skip or include",
-            file=sys.stderr,
-        )
+    try:
+        dockerfile_images_skipped()
+    except ValueError as error:
+        print(error, file=sys.stderr)
         return 2
     CONFIRMED = a.confirm.strip()
     try:

@@ -56,9 +56,11 @@ The build process:
   it creates the builder's service role itself, for `IDP_REMOTE_ARM64_ROLE_ARN`, and holds everything a publish
   calls, tied to the code by `scripts/tests/test_publisher_role.py`);
   `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
-  leaves them out (the CI publish sets it, and the release script does unless
-  `make release DOCKERFILE_IMAGES=include`, its single switch). Nothing is built in
-  a deployed stack. See `docs/deployment.md`
+  leaves them out. The project's release builds both (from an x86_64 host in the
+  remote builder, so the release account needs its permissions) unless
+  `IDP_SKIP_DOCKERFILE_IMAGES=1` is set; the CI publish and the transform deploy test
+  always set it, so no pipeline runs a decider build. Nothing is built in a deployed
+  stack. See `docs/deployment.md`
 - Builds CloudFormation templates and assets using SAM
 - All pattern functions are built within the unified pattern directory
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`

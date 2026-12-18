@@ -899,7 +899,9 @@ def build_publish_command(bucket_basename, prefix, region, iac=None):
     The dockerfile-recipe images (the decision-model decider and the Test Set
     Generator's container) are left out: no CI suite deploys the extensions that use
     them, and from this x86_64 runner the publish would otherwise build the decider
-    in an AWS CodeBuild arm64 build in the CI account on every run."""
+    in an AWS CodeBuild arm64 build in the CI account on every pipeline (about 8
+    minutes and 2.7 GB). The project's release does build them
+    (scripts/aws-release.sh); only CI leaves them out."""
     cmd = (
         "IDP_SKIP_DOCKERFILE_IMAGES=1 "
         f"idp-cli publish --source-dir . --bucket-basename {bucket_basename} "

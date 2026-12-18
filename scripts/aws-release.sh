@@ -2,19 +2,25 @@
 set -e
 set -x
 
-# The single switch for whether the release carries the two dockerfile-recipe
-# images (the decision-model decider, with its model weights, and the Test Set
-# Generator's container): skip (the default until the maintainer decides) or
-# include. `make release DOCKERFILE_IMAGES=include` sets it. With include, a
-# publish from a host that cannot run their arm64 build steps builds them in
-# AWS CodeBuild in the publishing account (docs/deployment.md). A customer's own
-# publish builds them either way. Nothing else in the release reads it.
-RELEASE_DOCKERFILE_IMAGES="${RELEASE_DOCKERFILE_IMAGES:-skip}"
-case "$RELEASE_DOCKERFILE_IMAGES" in
-skip) export IDP_SKIP_DOCKERFILE_IMAGES=1 ;;
-include) export IDP_SKIP_DOCKERFILE_IMAGES=0 ;;
+# The release carries the two dockerfile-recipe images (the decision-model
+# decider, with its model weights, and the Test Set Generator's container). From
+# an x86_64 host each publish builds them in the remote arm64 builder, an AWS
+# CodeBuild build in the publishing account, so the publishing identity needs its
+# permissions (docs/release-runbook.md, section 1.4). The first publish builds
+# them and the later ones reuse the local image cache. IDP_SKIP_DOCKERFILE_IMAGES=1
+# leaves them out on purpose; a value that is neither an opt-out nor empty is
+# refused, so a typo cannot change what the release contains.
+case "${IDP_SKIP_DOCKERFILE_IMAGES:-}" in
+1 | true | yes | y | on)
+	export IDP_SKIP_DOCKERFILE_IMAGES=1
+	echo "dockerfile-recipe images: LEFT OUT (IDP_SKIP_DOCKERFILE_IMAGES is set)" >&2
+	;;
+"" | 0 | false | no | n | off)
+	export IDP_SKIP_DOCKERFILE_IMAGES=0
+	echo "dockerfile-recipe images: included" >&2
+	;;
 *)
-	echo "RELEASE_DOCKERFILE_IMAGES is '$RELEASE_DOCKERFILE_IMAGES'; it must be skip or include" >&2
+	echo "IDP_SKIP_DOCKERFILE_IMAGES is '$IDP_SKIP_DOCKERFILE_IMAGES'; set it to 1 to leave the dockerfile-recipe images out, or unset it" >&2
 	exit 2
 	;;
 esac

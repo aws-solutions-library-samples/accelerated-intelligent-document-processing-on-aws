@@ -32,9 +32,9 @@ activates it.
 The extension is listed in the **Extensions** catalog (**Browse catalog**). Choose
 **Install** and create the stack the console opens. Nothing is built during the
 install: the image the publish built is copied into the extension's own ECR
-repository, pinned by its digest. The project's public release does not carry this
-image (see [How the image is built](#how-the-image-is-built)), so it is installed from
-a stack published from your own checkout.
+repository, pinned by its digest. The project's public release builds and includes
+this image (see [How the image is built](#how-the-image-is-built)), as does a publish
+from your own checkout.
 
 From a checkout, the same install is:
 
@@ -65,8 +65,9 @@ which in December 2026 took about 8 minutes end to end, so the CodeBuild environ
 publishing host, reaches the sites above. `--remote-arm64-builder never` makes the
 publish stop with an error instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves this
 image (and the Test Set Generator's) out on purpose, in which case this extension
-cannot be deployed from that publish. The project's own release publish sets
-`IDP_SKIP_DOCKERFILE_IMAGES=1`, so a release does not carry this image. The Dockerfile's `BASE` argument is set to the same pinned
+cannot be deployed from that publish. The project's own release publish builds it
+too, unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`. The image is about
+2.7 GB. The Dockerfile's `BASE` argument is set to the same pinned
 AWS Lambda python3.12 arm64 base every other Python image uses. The build is not
 byte-reproducible, because its package installs resolve against what their servers
 serve on the day; the digest the published template names is the digest of the

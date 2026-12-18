@@ -2182,8 +2182,8 @@ fastcommit: fastlint ## Fast lint only, auto-generate commit message, commit, an
 # See scripts/release.py and .claude/skills/release/SKILL.md. PHASE=publish needs
 # the publishing account's credentials in the environment (RELEASE_ACCOUNT_ID optional).
 .PHONY: release
-release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z; DOCKERFILE_IMAGES=skip|include, default skip)
-	@$(if $(DOCKERFILE_IMAGES),RELEASE_DOCKERFILE_IMAGES=$(DOCKERFILE_IMAGES) )$(PYTHON) scripts/release.py --phase $(or $(PHASE),all) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
+release: ## Merge develop to main, tag, publish, release, deploy docs, bump develop (CONFIRM=x.y.z; IDP_SKIP_DOCKERFILE_IMAGES=1 in the environment leaves out the decider and generator images)
+	@$(PYTHON) scripts/release.py --phase $(or $(PHASE),all) $(if $(DRY_RUN),--dry-run) $(if $(SKIP_DOCS),--skip-docs) $(if $(SKIP_BUMP),--skip-bump) $(if $(CONFIRM),--confirm $(CONFIRM))
 
 ##@ Version Management
 # Usage: make version V=0.6.0

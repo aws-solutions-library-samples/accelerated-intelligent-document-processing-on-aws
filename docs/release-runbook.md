@@ -167,18 +167,33 @@ creates the builder. It also needs tools it does not check for in advance:
 Container images are built by the publish, with the Docker toolchain above; a
 stack builds nothing when it deploys.
 
-**The two `dockerfile`-recipe images are left out of a release by default.** They
-are the Strands Decider image (which carries the model's weights) and the Test Set
-Generator's container. `scripts/aws-release.sh` reads one switch,
-`RELEASE_DOCKERFILE_IMAGES`: `skip` (the default) or `include`, set with
-`make release DOCKERFILE_IMAGES=include`. With `skip`, every publish line runs with
-`IDP_SKIP_DOCKERFILE_IMAGES=1`, prints a warning naming the two images, and the two
-extensions cannot be deployed from the release. With `include`, the publish builds
-them. Their build steps run arm64 code, so from an x86_64 release host the publish
-builds them in an AWS CodeBuild build in the publishing account (the remote arm64
-builder, in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)),
-which needs the extra permissions in section 1.4. The decider took about 8 minutes
-there in December 2026; the first Region builds them and the others reuse the build.
+**The release builds the two `dockerfile`-recipe images.** They are the Strands
+Decider image (which carries the model's weights) and the Test Set Generator's
+container, and both carry their upstream LICENSE and NOTICE files (a build whose
+image lacks one is refused). Their build steps run arm64 code, so from an x86_64
+release host the publish builds them in an AWS CodeBuild build in the publishing
+account (the remote arm64 builder, in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)),
+which needs the extra permissions in section 1.4; from an arm64 Linux host it builds
+them locally. What that adds:
+
+| | Decider | Test Set Generator |
+|---|---|---|
+| Build, once per release (the first Region; the others reuse the local image cache, whose key does not depend on the Region) | about 8 minutes in CodeBuild, measured December 2026 | about 3 minutes in CodeBuild |
+| Image size, per Region once the publish uploads the image layout | about 2.7 GB | about 0.6 GB |
+| CodeBuild charge, per release | about $0.12 at the arm64 large per-minute price in us-west-2 | about $0.05 |
+
+The publish does not yet upload the image layout to the release buckets; the size
+row is what each Region's bucket will hold for these two images when it does.
+
+`IDP_SKIP_DOCKERFILE_IMAGES=1` in the environment leaves the two images out on
+purpose: every publish line then prints a warning naming them, and the two
+extensions cannot be deployed from that release. `aws-release.sh` prints which of
+the two it is doing before the first publish, and both it and `scripts/release.py`
+refuse any other value than an opt-out (`1`, `true`, `yes`, `y`, `on`) or an empty
+or false one, so a typo cannot change what the release contains. The CI publish and
+the transform deploy test always leave the images out, so a pipeline never runs a
+decider build.
 
 ### 1.4 Account, credentials and buckets
 
@@ -211,7 +226,7 @@ profile.
 Enabling versioning on the release buckets is recommended. It lets you recover an
 earlier copy of an overwritten key if you ever need to.
 
-**With `RELEASE_DOCKERFILE_IMAGES=include` from an x86_64 host**, the identity also
+**From an x86_64 host, unless `IDP_SKIP_DOCKERFILE_IMAGES=1`**, the identity also
 needs what the remote arm64 builder calls: `codebuild:` project and build
 actions on its own project, `logs:` actions on its own log group,
 `s3:DeleteObject` on the bucket's `idp-remote-arm64-builds/` prefix, and

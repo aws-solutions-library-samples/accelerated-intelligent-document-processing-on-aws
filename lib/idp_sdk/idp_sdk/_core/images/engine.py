@@ -719,6 +719,17 @@ def _build_image(
                     f"{buildkit_version}; remove the {options.builder} builder to "
                     "recreate it from the pinned BuildKit image"
                 )
+        if descriptor is not None:
+            missing = dockerfile_build.missing_required_files(
+                descriptor, [store.blob_path(layer) for layer, _ in manifest.layers]
+            )
+            if missing:
+                output.unlink()
+                raise BuildError(
+                    f"{spec.key}: the built image lacks {', '.join(missing)}, which "
+                    f"{descriptor.source}/image.json lists in requiredFiles; the image "
+                    "is not recorded"
+                )
         output.unlink()
         if descriptor is None:
             shutil.rmtree(context)

@@ -854,6 +854,85 @@ def test_added_files_are_copied_into_the_final_stage(
     assert {"licenses/upstream/LICENSE", "licenses/model/LICENSE"} <= files
 
 
+def test_a_built_image_must_hold_its_required_files(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    image = checkout / "features/f/runtime"
+    _with_added_files(checkout, monkeypatch)
+    document = json.loads((image / "image.json").read_text())
+    document["requiredFiles"] = ["/licenses/upstream/LICENSE"]
+    (image / "image.json").write_text(json.dumps(document))
+    report, _ = _build(checkout, tmp_path, "ok", arm64_execution=lambda: "native")
+    assert report.built == ["f/runtime"]
+
+    document["requiredFiles"] = [
+        "/licenses/upstream/LICENSE",
+        "/licenses/upstream/NOTICE",
+    ]
+    (image / "image.json").write_text(json.dumps(document))
+    with pytest.raises(
+        BuildError, match="lacks /licenses/upstream/NOTICE.*requiredFiles"
+    ):
+        _build(checkout, tmp_path, "missing", arm64_execution=lambda: "native")
+    # Refused before it was recorded: no images.json, and no cached result.
+    assert not (tmp_path / "missing" / "oci" / "images.json").exists()
+
+
+def _layer(path: Path, entries, compress=True):
+    import gzip
+
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name in entries:
+            info = tarfile.TarInfo(name)
+            if name.endswith("/"):
+                info.type = tarfile.DIRTYPE
+                info.name = name.rstrip("/")
+                archive.addfile(info)
+            else:
+                archive.addfile(info, io.BytesIO(b""))
+    data = buffer.getvalue()
+    path.write_bytes(gzip.compress(data) if compress else data)
+    return path
+
+
+def test_image_paths_honours_whiteouts(tmp_path):
+    from idp_sdk._core.images import dockerfile_build
+
+    base = _layer(
+        tmp_path / "1",
+        ["licenses/", "licenses/a/LICENSE", "licenses/a/NOTICE", "opt/x/f", "opt/y"],
+    )
+    top = _layer(
+        tmp_path / "2",
+        ["licenses/a/.wh.NOTICE", "opt/x/.wh..wh..opq", "opt/x/g", "./etc/z"],
+        compress=False,
+    )
+    assert dockerfile_build.image_paths([base, top]) == {
+        "licenses/a/LICENSE",
+        "opt/x/g",
+        "opt/y",
+        "etc/z",
+    }
+    gone = _layer(tmp_path / "3", ["licenses/.wh.a"])
+    assert dockerfile_build.image_paths([base, gone]) == {"opt/x/f", "opt/y"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [["licenses/LICENSE"], ["/a", "/a"], ["/a/../b"], ["/dir/"], "/a", [1]],
+)
+def test_bad_required_files_are_refused(checkout, value):  # noqa: F811
+    from idp_sdk._core.images import dockerfile_build
+
+    _descriptor(checkout / "features/f/runtime", requiredFiles=value)
+    with pytest.raises(BuildError, match="requiredFiles"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
 def test_an_added_url_whose_bytes_differ_from_the_pin_is_refused(
     tools,  # noqa: F811
     checkout,  # noqa: F811

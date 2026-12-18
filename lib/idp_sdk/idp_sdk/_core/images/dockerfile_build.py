@@ -68,6 +68,11 @@ What is built is declared in ``image.json``, in the directory that
     the pin. The build appends ``COPY --from=idp-added-files . /`` to the
     Dockerfile, so the files land in the final stage, and the image's cache key
     covers them.
+``requiredFiles``
+    Absolute paths the built image must contain, such as the upstream licence and
+    notice files. After every build, native, emulated or remote, the layers are
+    read (in order, honouring whiteouts) and an image lacking any of them is
+    refused before it is cached or recorded.
 ``timeoutMinutes``
     The longest the build may take, locally or in the remote builder.
 
@@ -87,6 +92,7 @@ instead of making a second, different one.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -144,6 +150,7 @@ class Descriptor:
     qemu_safe: bool = False
     #: ``(to, kind, value, sha256)``: kind is ``context`` or ``url``.
     add_files: tuple[tuple[str, str, str, str | None], ...] = field(default=())
+    required_files: tuple[str, ...] = field(default=())
 
 
 def _require(condition: bool, where: str, message: str) -> None:
@@ -196,6 +203,7 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
         "huggingFaceModels",
         "qemuSafe",
         "addFiles",
+        "requiredFiles",
         "timeoutMinutes",
     }
     unknown = sorted(set(document) - known)
@@ -342,6 +350,20 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
     qemu_safe = document.get("qemuSafe", False)
     _require(isinstance(qemu_safe, bool), where, "qemuSafe must be true or false")
     add_files = _read_add_files(where, document.get("addFiles") or [])
+    required = document.get("requiredFiles") or []
+    _require(
+        isinstance(required, list)
+        and all(
+            isinstance(p, str)
+            and p.startswith("/")
+            and not p.endswith("/")
+            and ".." not in p.split("/")
+            for p in required
+        )
+        and len(set(required)) == len(required),
+        where,
+        "requiredFiles must be a list of distinct absolute file paths",
+    )
     return Descriptor(
         source=source,
         sha256=hashlib.sha256(raw).hexdigest(),
@@ -358,7 +380,43 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
         timeout_minutes=timeout,
         qemu_safe=qemu_safe,
         add_files=add_files,
+        required_files=tuple(required),
     )
+
+
+def image_paths(layers: list[Path]) -> set[str]:
+    """The non-directory paths of an image whose layer blobs are ``layers``, base
+    first: each layer's entries added, and its OCI whiteouts (``.wh.<name>`` and
+    the opaque ``.wh..wh..opq``) removing what the layers below held."""
+    present: set[str] = set()
+    for blob in layers:
+        with open(blob, "rb") as raw_file:
+            magic = raw_file.read(2)
+        opener = gzip.open if magic == b"\x1f\x8b" else open
+        with opener(blob, "rb") as raw, tarfile.open(fileobj=raw, mode="r|") as tar:
+            added: set[str] = set()
+            for member in tar:
+                name = member.name.lstrip("./").rstrip("/")
+                parent, _, base = name.rpartition("/")
+                if base == ".wh..wh..opq":
+                    prefix = f"{parent}/" if parent else ""
+                    present = {p for p in present if not p.startswith(prefix)}
+                elif base.startswith(".wh."):
+                    gone = f"{parent}/{base[4:]}" if parent else base[4:]
+                    present = {
+                        p for p in present if p != gone and not p.startswith(f"{gone}/")
+                    }
+                elif not member.isdir():
+                    added.add(name)
+            present |= added
+    return present
+
+
+def missing_required_files(descriptor: Descriptor, layers: list[Path]) -> list[str]:
+    if not descriptor.required_files:
+        return []
+    present = image_paths(layers)
+    return [p for p in descriptor.required_files if p.lstrip("/") not in present]
 
 
 def _read_add_files(
