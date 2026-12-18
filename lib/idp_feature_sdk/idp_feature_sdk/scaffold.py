@@ -118,6 +118,10 @@ def _substitute_in_file(
     path.write_text(text, encoding="utf-8")
 
 
+#: How the scaffold's own template.yaml names its image sources.
+_SCAFFOLD_SOURCE_PREFIX = "feature-platform/feature-template/"
+
+
 def _checkout_root(template_dir: Path) -> Path:
     """The repository root the template was found in (above ``feature-platform/``)."""
     for parent in template_dir.parents:
@@ -143,7 +147,9 @@ def _retarget_image_sources(
     if not template_yaml.is_file():
         return
     root = _checkout_root(template_dir)
-    old = template_dir.relative_to(root).as_posix() + "/"
+    # The prefix the scaffold's template is written with, whichever layout it was
+    # found in: its sources name the open-source path.
+    old = _SCAFFOLD_SOURCE_PREFIX
     try:
         new = project_dir.relative_to(root.resolve()).as_posix() + "/"
     except ValueError:

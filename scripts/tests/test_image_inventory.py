@@ -38,6 +38,7 @@ declares ``ExpectedImages`` (the unified and multi-doc-discovery stacks today).
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -845,6 +846,37 @@ def test_an_unreadable_container_resource_is_refused(
     _write(tmp_path, _FEATURE, text.replace(old, new, 1))
     with pytest.raises(image_inventory.InventoryError, match=expected):
         image_inventory.build_inventory(tmp_path, [_FEATURE])
+
+
+_TOKEN = re.compile(r"<IMAGE_DIGEST:([a-z0-9][a-z0-9._-]*)>")
+
+
+@pytest.mark.parametrize("template", sorted(set(_inventory().templates)))
+def test_every_digest_token_names_an_image_of_its_template(template: str) -> None:
+    """A digest token outside an ImageUri is the stamper's to replace too.
+
+    The decider names its digest in DECIDER_PUBLISHED_AS and in its published
+    version's Description, so a new image changes the function and publishes a new
+    version. That holds only if the publisher replaces every occurrence of a token,
+    not only the one in the ImageUri. Each occurrence must therefore name an image
+    that template's functions or containers pull, or nothing could replace it.
+    """
+    text = (REPO_ROOT / template).read_text(encoding="utf-8")
+    keys = {
+        i.key
+        for i in _inventory().images
+        if any(u.split("#", 1)[0] == template for u in i.users)
+    }
+    unknown = sorted(set(_TOKEN.findall(text)) - keys)
+    assert not unknown, f"{template}: digest tokens naming no image here: {unknown}"
+
+
+def test_the_decider_names_its_digest_where_a_new_image_must_change_things() -> None:
+    """Non-vacuity of the test above, and the decider's dependence on it."""
+    text = (
+        REPO_ROOT / "feature-platform/decision-model-decider/template.yaml"
+    ).read_text(encoding="utf-8")
+    assert text.count("<IMAGE_DIGEST:decider>") == 4  # URI, env, version, output
 
 
 def test_the_tree_reads_the_data_generator_runtime_as_an_image_user() -> None:

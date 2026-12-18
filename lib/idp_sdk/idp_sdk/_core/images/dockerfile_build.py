@@ -77,7 +77,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Mapping
 
 from .settings import ImageRef, apply_mirrors, normalize_reference, split_digest
-from .tools import BuildError, Runner, fresh_dir, publish_dir, tree_hash
+from .tools import BuildError, Runner, fresh_dir, key_lock, publish_dir, tree_hash
 
 DESCRIPTOR = "image.json"
 DESCRIPTOR_SCHEMA_VERSION = 1
@@ -396,29 +396,48 @@ def stage_tree(source_dir: Path, relative: str, cache: Path) -> tuple[Path, str]
         )
     content = tree_hash(root, files)
     final = cache / "contexts" / content
-    if final.is_dir():
-        return final, content
-    staging = fresh_dir(cache / "contexts" / f".{content}")
-    tree = staging / "tree"
-    tree.mkdir()
-    for name in files:
-        target = tree / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((root / name).read_bytes())
-        target.chmod(0o755 if os.stat(root / name).st_mode & 0o111 else 0o644)
-    publish_dir(tree, final)
-    staging.rmdir()
+    # Two images can name the same tree (lib/idp_common_pkg), so one stages it.
+    with key_lock(f"context:{content}"):
+        if final.is_dir():
+            return final, content
+        staging = fresh_dir(cache / "contexts" / f".{content}")
+        tree = staging / "tree"
+        tree.mkdir()
+        for name in files:
+            target = tree / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((root / name).read_bytes())
+            target.chmod(0o755 if os.stat(root / name).st_mode & 0o111 else 0o644)
+        publish_dir(tree, final)
+        staging.rmdir()
     return final, content
 
 
 def fetch_git(
     repository: str, revision: str, cache: Path, runner: Runner
 ) -> tuple[Path, str]:
-    """``git archive`` of ``revision``, after checking a branch or tag contains it."""
-    final = cache / "git-contexts" / revision
+    """``git archive`` of ``revision``, after checking a branch or tag contains it.
+
+    Cached per repository and commit: the same commit SHA read from another
+    repository must pass that repository's branch-or-tag check of its own.
+    """
+    repo_key = hashlib.sha256(repository.encode()).hexdigest()[:24]
+    with key_lock(f"git:{repo_key}:{revision}"):
+        return _fetch_git(
+            repository,
+            revision,
+            cache / "git-contexts" / repo_key,
+            cache / "git" / repo_key,
+            runner,
+        )
+
+
+def _fetch_git(
+    repository: str, revision: str, contexts: Path, clone: Path, runner: Runner
+) -> tuple[Path, str]:
+    final = contexts / revision
     if final.is_dir():
         return final, tree_hash(final)
-    clone = cache / "git" / hashlib.sha256(repository.encode()).hexdigest()[:24]
     if not (clone / "HEAD").is_file() and not (clone / ".git").is_dir():
         clone.mkdir(parents=True, exist_ok=True)
         runner.run(["git", "init", "-q", "."], "initialising the source cache", clone)
@@ -466,7 +485,7 @@ def fetch_git(
             f"{revision} is on no branch or tag of {repository}; GitHub also serves a "
             "fork's commits through the parent's URL, so such a commit is refused"
         )
-    archive = cache / "git-contexts" / f".{revision}.tar"
+    archive = contexts / f".{revision}.tar"
     archive.parent.mkdir(parents=True, exist_ok=True)
     runner.run(
         ["git", "archive", "--format=tar", "-o", str(archive), revision],
@@ -474,7 +493,7 @@ def fetch_git(
         clone,
         timeout=1800,
     )
-    staging = fresh_dir(cache / "git-contexts" / f".{revision}")
+    staging = fresh_dir(contexts / f".{revision}")
     with tarfile.open(archive) as tar:
         tar.extractall(staging, filter="data")
     archive.unlink()

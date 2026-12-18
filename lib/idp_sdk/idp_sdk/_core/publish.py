@@ -845,6 +845,32 @@ STDERR:
             ).pinned
         os.environ["BUILDKIT_IMAGE"] = buildkit
 
+    def _buildable_image_specs(self, specs, arm64_execution=None):
+        """``specs`` without the dockerfile-recipe images when this host cannot build them.
+
+        Those images (the decision-model decider and the Test Set Generator's
+        AgentCore container) run their Dockerfiles' arm64 steps, which need an
+        arm64 host or QEMU. Without either, the rest of the publish still builds, and
+        the warning names the images left out: the extensions that use them cannot
+        be deployed from this publish's artifacts.
+        """
+        from .images import BuildError, dockerfile_build, recipes
+
+        check = arm64_execution or dockerfile_build.arm64_execution
+        left_out = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
+        if not left_out:
+            return specs
+        try:
+            check()
+        except BuildError as error:
+            self.console.print(
+                "[yellow]Warning: not building "
+                + ", ".join(s.key for s in left_out)
+                + f": {error}[/yellow]"
+            )
+            return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
+        return specs
+
     def build_container_images(self):
         """Build every digest-form image the templates name into the local layout.
 
@@ -862,7 +888,7 @@ STDERR:
         )
 
         try:
-            specs = specs_from_inventory(Path.cwd())
+            specs = self._buildable_image_specs(specs_from_inventory(Path.cwd()))
             self.console.print(
                 f"[bold cyan]Building {len(specs)} container images (arm64, into "
                 f"{IMAGE_LAYOUT_DIR})[/bold cyan]"

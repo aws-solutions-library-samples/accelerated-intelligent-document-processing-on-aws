@@ -930,7 +930,7 @@ X-Ray write policy only to a role it *generates*:
 | Functions in the six extension templates | Traces recorded |
 |---|---|
 | Those with a SAM-generated execution role — the majority, and every one that serves requests | Yes — SAM attaches its X-Ray managed policy because `Tracing` is declared, so these emit segments and are billed |
-| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `DockerBuildRunFunction` and `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
+| Those with an explicit `Role:` — each `UiDeployerFunction`, plus `idp-data-generator`'s `AgentCoreRuntimeManagerFunction` | No — their roles carry no `xray:PutTraceSegments`, so tracing is declared and produces nothing |
 
 To see the split for the version you are running, rather than trusting a number
 written down here, `scripts/tests/test_xray_tracing.py`'s `_traced_without_a_grant`

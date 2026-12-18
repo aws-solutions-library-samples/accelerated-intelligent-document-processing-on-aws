@@ -201,9 +201,16 @@ def test_scaffold_points_the_image_sources_at_the_new_project(
 ) -> None:
     """An image source is repository-relative; a copy that kept the scaffold's would
     build the scaffold's code instead of the project's."""
-    prefix = "subscription-features/feature-platform/feature-template/"
-    template = fake_repo / prefix / "template.yaml"
-    template.write_text(_IMAGE_FUNCTION.format(prefix=prefix), encoding="utf-8")
+    # The fixture stages the legacy subscription-features/ layout; the template's
+    # sources name the open-source path either way, as the real scaffold's do.
+    template = (
+        fake_repo
+        / "subscription-features/feature-platform/feature-template/template.yaml"
+    )
+    template.write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/"),
+        encoding="utf-8",
+    )
     target = (
         fake_repo / "features" / "docs-by-status"
         if inside

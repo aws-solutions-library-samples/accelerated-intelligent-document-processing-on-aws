@@ -16,7 +16,7 @@ the template inventory), and runs, in order:
 
 Steps 3 to 5 run ``jobs`` at a time. Nothing in the build runs arm64 code, except
 the ``RUN`` steps of a ``dockerfile``-recipe image (``dockerfile_build.py``), which
-need an arm64 host or QEMU and are checked for one before anything is built.
+need an arm64 host or QEMU, checked when the first such image misses the cache.
 
 Cache keys
     An image's key is a hash of its recipe version, its Dockerfile text (which
@@ -213,6 +213,39 @@ class _KeyedLocks:
             return self._locks.setdefault(key, threading.Lock())
 
 
+class _Arm64Check:
+    """Whether this host can run arm64 build steps, asked once, when first needed.
+
+    Only a dockerfile-recipe image that misses the cache runs arm64 code, so a host
+    without QEMU can still rebuild a layout whose dockerfile images are cached. The
+    answer (or the refusal) is computed on the first such miss and reused.
+    """
+
+    def __init__(self, check: Callable[[], str], log: Callable[[str], None]):
+        self._check = check
+        self._log = log
+        self._lock = threading.Lock()
+        self._answer: str | None = None
+        self._error: BuildError | None = None
+
+    def __call__(self, key: str) -> str:
+        with self._lock:
+            if self._answer is None and self._error is None:
+                try:
+                    self._answer = self._check()
+                except BuildError as error:
+                    self._error = error
+                if self._answer and self._answer != "native":
+                    self._log(
+                        "  WARNING: dockerfile-recipe images run their arm64 build "
+                        "steps under QEMU emulation on this host, which takes much "
+                        "longer than on an arm64 host"
+                    )
+            if self._error is not None:
+                raise BuildError(f"image {key}: {self._error}")
+            return str(self._answer)
+
+
 def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
     keys: set[str] = set()
     for spec in specs:
@@ -275,18 +308,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             records, path, [], [], time.monotonic() - started, store.size(), pruned
         )
 
-    arm64 = None
-    dockerfile_specs = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
-    if dockerfile_specs:
-        # Before anything is built: without arm64 execution the first RUN fails.
-        arm64 = options.arm64_execution()
-        if arm64 != "native":
-            log(
-                "  WARNING: "
-                + ", ".join(s.key for s in dockerfile_specs)
-                + " run their Dockerfiles' arm64 build steps under QEMU emulation on "
-                "this host, which takes much longer than on an arm64 host"
-            )
+    arm64 = _Arm64Check(options.arm64_execution, log)
     buildkit_version = ensure_builder(runner, options.builder, images["buildkit"])
     compiler = python_build.find_compiler(runner) if python_specs else None
 
@@ -410,7 +432,7 @@ def _build_image(
     wheels: dict[str, python_build.Wheel],
     locks: _KeyedLocks,
     jobs: int,
-    arm64: str | None = None,
+    arm64: "_Arm64Check | None" = None,
 ) -> tuple[dict, bool]:
     contexts: dict[str, Path] = {}
     build_args: dict[str, str] = {}
@@ -529,6 +551,8 @@ def _build_image(
         output = scratch / f"{spec.key.replace('/', '__')}.oci.tar"
         if descriptor is not None:
             assert build_context is not None
+            assert arm64 is not None
+            mode = arm64(spec.key)
             options.verify_hub_revisions(descriptor)
             context = build_context
             command = buildx_command(
@@ -542,7 +566,7 @@ def _build_image(
                 labels=labels,
             )
             timeout = descriptor.timeout_minutes * 60
-            options.log(f"  build {spec.key} ({spec.recipe}, arm64 steps {arm64})")
+            options.log(f"  build {spec.key} ({spec.recipe}, arm64 steps {mode})")
         else:
             context = fresh_dir(scratch / spec.key.replace("/", "__"))
             (context / "Dockerfile").write_text(text, encoding="utf-8")
@@ -560,7 +584,7 @@ def _build_image(
         if descriptor is not None:
             options.log(
                 f"  built {spec.key} in {time.monotonic() - began:.0f} s "
-                f"(arm64 steps {arm64})"
+                f"(arm64 steps {mode})"
             )
         manifest = store.import_oci_tar(output)
         output.unlink()

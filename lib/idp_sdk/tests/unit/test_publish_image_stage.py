@@ -58,6 +58,30 @@ def make_publisher() -> IDPPublisher:
     return publisher
 
 
+_SPECS = [
+    images.ImageSpec("fn", "python", "src/fn"),
+    images.ImageSpec("f/decider", "dockerfile", "f/image"),
+]
+
+
+def test_a_host_without_arm64_execution_leaves_out_only_the_dockerfile_images():
+    publisher = make_publisher()
+
+    def refuse():
+        raise images.BuildError("this x86_64 host cannot run the arm64 build steps")
+
+    kept = publisher._buildable_image_specs(_SPECS, refuse)
+
+    assert [s.key for s in kept] == ["fn"]
+    output = publisher.console.file.getvalue()  # type: ignore[attr-defined]
+    assert "not building f/decider" in output and "cannot run" in output
+
+
+@pytest.mark.parametrize("answer", ["native", "emulated"])
+def test_a_host_that_runs_arm64_steps_builds_every_image(answer):
+    assert make_publisher()._buildable_image_specs(_SPECS, lambda: answer) == _SPECS
+
+
 def test_every_mirror_flag_is_parsed(project):
     publisher = make_publisher()
     publisher.check_parameters(

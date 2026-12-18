@@ -288,7 +288,10 @@ Resources:
           # publishes a version only when the function's code or configuration
           # changed since the last one, so whatever replaces the version must
           # also change the function: this variable is how a new release or a
-          # setting the description names does.
+          # setting the description names does. The digest token here and in
+          # the version's Description is stamped with the ImageUri's, so the
+          # publisher must replace every occurrence of a token
+          # (test_every_digest_token_names_an_image_of_its_template).
           DECIDER_PUBLISHED_AS: !Sub 'image <IMAGE_DIGEST:decider>, snapstart ${EnableSnapStart}, tracing ${EnableXRayTracing}, release <FEATURE_VERSION_TOKEN>'
       SnapStart: !If
         - UseSnapStart

@@ -221,9 +221,24 @@ def test_no_arm64_execution_fails_before_anything_is_built(
     def refuse():
         raise BuildError("this x86_64 host cannot run the arm64 build steps")
 
-    with pytest.raises(BuildError, match="cannot run the arm64 build steps"):
+    with pytest.raises(BuildError, match="f/runtime: .*cannot run the arm64 build"):
         _build(checkout, tmp_path, "one", arm64_execution=refuse)
-    assert tools("docker") == []
+    assert tools("docker", ["buildx", "build"]) == []
+
+
+def test_a_cached_image_needs_no_arm64_execution(
+    tools,  # noqa: F811
+    checkout,
+    tmp_path,
+):
+    """Only a cache miss runs arm64 code, so a host without QEMU reuses the cache."""
+    _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+
+    def refuse():
+        raise BuildError("this x86_64 host cannot run the arm64 build steps")
+
+    report, _ = _build(checkout, tmp_path, "one", arm64_execution=refuse)
+    assert report.cached == ["f/runtime"]
 
 
 def test_a_native_host_builds_without_the_emulation_warning(
