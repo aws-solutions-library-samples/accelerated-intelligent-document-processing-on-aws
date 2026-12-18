@@ -398,6 +398,11 @@ unless:
   as the host user);
 - neither `images.json` nor any file of a layer the build added holds a path of the
   machine that built it (the checkout, the build directory, the interpreter);
+- every hashed row of every `.dist-info/RECORD` in a Python image matches the file it
+  names. The build rewrites each console script's interpreter line to the runtime's
+  after installing it, and a row left as the installer wrote it holds a hash of the
+  build machine's interpreter path, which neither the path check nor a comparison of
+  two builds from the same checkout can see;
 - every pin in every Python image's lock is installed in that image.
 
 It needs network access for the base images and the package index, and no AWS. Each CI

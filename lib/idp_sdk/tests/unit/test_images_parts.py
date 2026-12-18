@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: MIT-0
 """The image build's parts: settings, requirements, recipes, bytecode and the store."""
 
+import base64
 import gzip
 import hashlib
 import importlib.util
 import io
 import json
+import shutil
 import sys
 import tarfile
 from pathlib import Path
@@ -324,6 +326,113 @@ def _tree(root, count=12):
         package = root / f"pkg{index % 3}"
         package.mkdir(parents=True, exist_ok=True)
         (package / f"m{index}.py").write_text(SET_HEAVY + f"VALUE = {index}\n")
+
+
+# --------------------------------------------------------------------------- #
+# Console scripts
+# --------------------------------------------------------------------------- #
+
+#: An interpreter path longer than Linux reads from a shebang line (127 bytes), the
+#: length that makes uv write its /bin/sh launcher instead of ``#!<path>``.
+LONG_INTERPRETER = "/home/runner/work/" + "x" * 120 + "/.venv/bin/python"
+RUNTIME_SHEBANG = b"#!/var/lang/bin/python3.12"
+
+
+def _launcher(interpreter, newline="\n"):
+    return newline.join(
+        ["#!/bin/sh", f"'''exec' '{interpreter}' \"$0\" \"$@\"", "' '''", ""]
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    "written, expected",
+    [
+        (b"#!/build/.venv/bin/python\nimport sys\n", b"\nimport sys\n"),
+        (b"#!/usr/bin/env python3\nimport sys\n", b"\nimport sys\n"),
+        (_launcher(LONG_INTERPRETER) + b"import sys\n", b"\nimport sys\n"),
+        (
+            _launcher(LONG_INTERPRETER, "\r\n") + b"import sys\r\n",
+            b"\r\nimport sys\r\n",
+        ),
+        (_launcher(LONG_INTERPRETER) + b"\nimport sys\n", b"\n\nimport sys\n"),
+    ],
+    ids=["short", "env", "sh-launcher", "sh-launcher-crlf", "sh-launcher-py-script"],
+)
+def test_every_console_script_shape_uv_writes_names_the_runtime(
+    tmp_path, written, expected
+):
+    (tmp_path / "bin").mkdir()
+    script = tmp_path / "bin" / "tool"
+    script.write_bytes(written)
+    assert python_build.rewrite_shebangs(tmp_path) == 1
+    assert script.read_bytes() == RUNTIME_SHEBANG + expected
+
+
+def test_the_launcher_line_is_what_puts_the_path_into_a_scripts_bytecode(tmp_path):
+    """Why a ``bin/*.py`` launcher has to be rewritten before the compile step."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "jp.py").write_bytes(
+        _launcher(LONG_INTERPRETER) + b"\nimport sys\n"
+    )
+    compiler = python_build.Compiler(sys.executable, "3.12.0")
+    python_build.compile_bytecode(tmp_path, compiler, Runner(), jobs=1)
+    (pyc,) = (tmp_path / "bin" / "__pycache__").glob("jp.*.pyc")
+    assert LONG_INTERPRETER.encode() in pyc.read_bytes()
+
+    shutil.rmtree(tmp_path / "bin" / "__pycache__")
+    python_build.rewrite_shebangs(tmp_path)
+    python_build.compile_bytecode(tmp_path, compiler, Runner(), jobs=1)
+    (pyc,) = (tmp_path / "bin" / "__pycache__").glob("jp.*.pyc")
+    assert LONG_INTERPRETER.encode() not in pyc.read_bytes()
+
+
+def _record_hash(data):
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + digest.decode()
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_record_row_of_a_rewritten_script_hashes_what_ships(tmp_path, newline):
+    """A RECORD written for the as-installed script holds a hash of the host path."""
+    (tmp_path / "bin").mkdir()
+    written = _launcher(LONG_INTERPRETER) + b"import sys\n"
+    (tmp_path / "bin" / "tool").write_bytes(written)
+    (tmp_path / "bin" / "hello").write_bytes(b"#!/bin/sh\necho hello\n")
+    dist_info = tmp_path / "pkg-1.0.dist-info"
+    dist_info.mkdir()
+    kept = [
+        "pkg/__init__.py,sha256=abc,3",
+        '"pkg/a,b.py",sha256=def,4',
+        "bin/hello,sha256=ghi,22",
+        "pkg-1.0.dist-info/RECORD,,",
+    ]
+    rows = [f"bin/tool,{_record_hash(written)},{len(written)}", *kept]
+    (dist_info / "RECORD").write_bytes(newline.join(rows + [""]).encode())
+
+    python_build.rewrite_shebangs(tmp_path)
+
+    shipped = (tmp_path / "bin" / "tool").read_bytes()
+    assert (dist_info / "RECORD").read_bytes() == newline.join(
+        [f"bin/tool,{_record_hash(shipped)},{len(shipped)}", *kept, ""]
+    ).encode()
+
+
+def test_scripts_that_run_no_python_are_left_alone(tmp_path):
+    (tmp_path / "bin").mkdir()
+    shell = b"#!/bin/sh\necho hello\n"
+    (tmp_path / "bin" / "hello").write_bytes(shell)
+    (tmp_path / "bin" / "data").write_bytes(b"not a script")
+    assert python_build.rewrite_shebangs(tmp_path) == 0
+    assert (tmp_path / "bin" / "hello").read_bytes() == shell
+
+
+def test_a_launcher_of_another_shape_fails_the_build_naming_it(tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "odd").write_bytes(
+        f"#!/bin/sh\n# generated\n'''exec' '{LONG_INTERPRETER}' \"$0\"\n' '''\n".encode()
+    )
+    with pytest.raises(BuildError, match="bin/odd starts with a launcher"):
+        python_build.rewrite_shebangs(tmp_path)
 
 
 def test_bytecode_is_unchecked_hash_and_records_the_task_path(tmp_path):
