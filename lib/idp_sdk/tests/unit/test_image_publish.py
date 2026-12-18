@@ -793,6 +793,10 @@ def test_every_image_token_in_the_published_templates_resolves_and_every_image_i
         baked = text.replace("<FEATURE_VERSION_TOKEN>", "1.0.0").replace(
             "<FEATURE_ARTIFACT_PREFIX_TOKEN>", "idp/extensions/x"
         )
+        # The extension's own image bootstrap, as _upload_sample_feature_artifacts
+        # bakes it (the inline code is built from the checkout).
+        monkeypatch.chdir(REPO)
+        baked = pub.bake_feature_bootstrap(baked)
         stamped = pub.stamp_image_digests(
             baked, feature_dir, scope=Path(feature_dir).name
         )

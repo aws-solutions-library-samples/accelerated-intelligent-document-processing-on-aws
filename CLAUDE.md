@@ -1762,11 +1762,12 @@ Images are built by the publish, so a build failure is a local publish error
 (`.aws-sam/images/work/build.log` holds the tool output; the two `dockerfile`-recipe
 images may instead fail in the remote arm64 builder, whose log the publish prints).
 At deployment a failure to deliver them shows up at the root stack's `ImageBootstrap`
-resource, whose reason and log group (`ImageBootstrapLogGroup`) name the image or
-blob. Check:
-- That the publish uploaded `<prefix>/<version>/images/images.json`, the key the
-  template's `ManifestKey` names, and that its SHA-256 is the template's
-  `ManifestSha256`
+resource (an extension stack has its own, copying only that extension's images),
+whose reason and log group (`ImageBootstrapLogGroup`) name the image or blob. Check:
+- That the publish uploaded `<prefix>/<version>/images/manifests/sha256-<hex>.json`,
+  the content-addressed image list the template's `ManifestKey` names, whose name and
+  bytes hash to the template's `ManifestSha256` (`images.json` beside it is the same
+  list, replaced by a re-publish; older templates name it instead)
 - With `ExternalImageRepositoryUri`, that the repository holds every digest (push with
   `idp-cli publish --ecr-repository`)
 - A function's `ImageUri` digest against `images.json` for its key
