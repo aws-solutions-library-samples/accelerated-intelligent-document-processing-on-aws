@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import boto3
 
+from idp_sdk._core.template_ascii import check_template_file
 from idp_sdk.exceptions import IDPConfigurationError, IDPStackError
 from idp_sdk.models.publish import PublishResult, TemplateTransformResult
 
@@ -61,6 +62,17 @@ def _cfn_lint_region_errors(
         if re.match(r"^E\d{4}\b", line.strip())
     ]
     return (True, errors, f"cfn-lint ran for region {region}")
+
+
+def _refuse_a_non_ascii_template(template_path: str) -> None:
+    """Raise ``NonAsciiTemplateError`` if the template about to be uploaded is not ASCII.
+
+    ``GetTemplate`` returns each non-ASCII character as ``?`` (see
+    ``idp_sdk._core.template_ascii``). A path with no file behind it is left to
+    the upload that follows, which reports it as the failure it is.
+    """
+    if os.path.isfile(template_path):
+        check_template_file(template_path)
 
 
 def _artifacts_s3_client(region: str, bucket: str, expected_owner: Optional[str]):
@@ -255,6 +267,9 @@ class PublishOperation:
                         ),
                     )
                 govcloud_template_path = govcloud_result.output_path
+                # A refusal raises NonAsciiTemplateError, which the handler at the end
+                # of this method re-raises as IDPStackError("Publish failed: ...").
+                _refuse_a_non_ascii_template(govcloud_template_path)
                 s3_client = _artifacts_s3_client(region, bucket_full, expected_owner)
                 gc_key = f"{prefix}/idp-govcloud.yaml"
                 s3_client.upload_file(
@@ -295,6 +310,7 @@ class PublishOperation:
                 )
                 if headless_result.success and headless_result.output_path:
                     headless_template_path = headless_result.output_path
+                    _refuse_a_non_ascii_template(headless_template_path)
 
                     # Upload headless template to S3
                     s3_client = _artifacts_s3_client(
@@ -736,6 +752,11 @@ class PublishOperation:
             ) from e
 
         key = f"idp-cli/idp-{variant}.yaml"
+        # Deliberately not ASCII-checked (template_ascii): this re-uploads a
+        # template somebody already published, transformed for one deploy, and
+        # every release up to the one that introduced the check carries non-ASCII
+        # text. Refusing it would stop `idp-cli deploy --headless/--govcloud`
+        # from deploying those releases without protecting anything we publish.
         try:
             s3_client.upload_file(
                 template_path,

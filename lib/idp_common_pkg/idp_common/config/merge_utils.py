@@ -1061,6 +1061,7 @@ def validate_config(
     _validate_discovery_openai(merged, result)
     _validate_multi_doc_discovery_forced_tool(merged, result)
     _validate_pipeline_hook_reachability(merged, result)
+    _validate_hook_only(validated, result)
 
     return result
 
@@ -1156,6 +1157,23 @@ def _validate_pipeline_hook_reachability(
             result["warnings"].append(finding["message"])
 
 
+def _validate_hook_only(validated: Any, result: Dict[str, Any]) -> None:
+    """Reject a hook-only profile that selects a model call with no hook path.
+
+    One error per offending setting, from the same rules the save path refuses by
+    (``idp_common.config.hook_only``). Nothing is checked unless the profile
+    sets ``model_routing.require_lambda_hook``.
+    """
+    from .hook_only import hook_only_violations
+
+    violations = hook_only_violations(validated)
+    if not violations:
+        return
+    result["valid"] = False
+    for violation in violations:
+        result["errors"].append(f"Hook-only profile: {violation.message}")
+
+
 def _load_valid_bedrock_models() -> set:
     """
     Load valid Bedrock model IDs from pricing.yaml.
@@ -1230,7 +1248,7 @@ def _load_valid_bedrock_models() -> set:
 # Every model-ID field outside classification that names a Bedrock model
 # ``config_library/pricing.yaml`` prices, as a dotted path into the merged config.
 # Classification is read per call by ``_classification_calls``, and the per-class
-# overrides are read in ``_validate_model_ids``. Three model fields are deliberately
+# overrides are read in ``_validate_model_ids``. Four model fields are deliberately
 # absent, each for its own reason:
 #
 # - ``classification.split_then_classify.section_classification.embeddings.model``
@@ -1238,7 +1256,9 @@ def _load_valid_bedrock_models() -> set:
 #   pricing.yaml prices the Cohere Embed v4 profiles the defaults resolve to, but
 #   both fields also take Titan Multimodal Embeddings, which the embeddings client
 #   supports and pricing.yaml does not list, so checking either would refuse a
-#   supported configuration.
+#   supported configuration. ``evaluation.semantic_method.model_id`` names the
+#   SEMANTIC fields' embedding model, whose default is a Titan Text Embeddings
+#   model pricing.yaml does not list either.
 # - The per-class ``x-aws-idp-evaluation-model-name`` is the name of the Stickler
 #   model class the evaluator builds, not a Bedrock model.
 #

@@ -15,7 +15,16 @@
 #     --endpoints-stack-name <endpoints-stack-name> \
 #     [--subnet-ids <subnet1,subnet2>] \
 #     [--region <region>] \
-#     [--profile <aws-profile>]
+#     [--profile <aws-profile>] \
+#     [--optional-endpoints <sns,servicequotas,...>] \
+#     [--lambda-egress-rule <none|https-to-endpoints>]
+#
+# --lambda-egress-rule sets the endpoints template's LambdaSecurityGroupEgressRule,
+# which has no default. Omitted, the script chooses: on a new stack "none" when the
+# Lambda SG already allows outbound HTTPS, otherwise "https-to-endpoints"; on an
+# existing stack it keeps the stored value, and for a stack created before the
+# parameter existed it keeps the rule the stack already owns unless the group has
+# an outbound HTTPS rule of its own.
 #
 # If --subnet-ids is omitted, the script reads LambdaSubnetIds from the IDP stack.
 # If --endpoints-stack-name is omitted, defaults to "<stack-name>-VPCEndpoints".
@@ -39,6 +48,8 @@ ENDPOINTS_STACK_NAME=""
 SUBNET_IDS=""
 REGION="${AWS_DEFAULT_REGION:-us-east-1}"
 PROFILE=""
+OPTIONAL_REQUESTED=""
+EGRESS_RULE_REQUESTED=""
 
 # ──────────────────────────────────────────────────────────
 # Parse arguments
@@ -51,6 +62,8 @@ while [[ $# -gt 0 ]]; do
     --subnet-ids)          SUBNET_IDS="$2";            shift 2 ;;
     --region)              REGION="$2";                shift 2 ;;
     --profile)             PROFILE="$2";               shift 2 ;;
+    --optional-endpoints)  OPTIONAL_REQUESTED="$2";    shift 2 ;;
+    --lambda-egress-rule)  EGRESS_RULE_REQUESTED="$2"; shift 2 ;;
     -h|--help)
       sed -n '/^# Usage:/,/^#$/p' "$0" | sed 's/^# \?//'
       exit 0
@@ -71,6 +84,14 @@ if [[ -z "$VPC_ID" || -z "$IDP_STACK_NAME" ]]; then
   echo "Run with --help for usage." >&2
   exit 1
 fi
+
+case "$EGRESS_RULE_REQUESTED" in
+  ""|none|https-to-endpoints) ;;
+  *)
+    echo "Error: --lambda-egress-rule must be none or https-to-endpoints, not: $EGRESS_RULE_REQUESTED" >&2
+    exit 1
+    ;;
+esac
 
 [[ -z "$ENDPOINTS_STACK_NAME" ]] && ENDPOINTS_STACK_NAME="${IDP_STACK_NAME}-VPCEndpoints"
 
@@ -169,6 +190,49 @@ declare -A ENDPOINTS=(
   [CreateStsEndpoint]="sts"
 )
 
+# Optional interface endpoints: vpc-endpoints.yaml creates them only when their
+# parameter is "true", so they are checked only when named with
+# --optional-endpoints (by service short name). Each is needed only when the
+# feature that calls it runs in the VPC without an egress route;
+# scripts/vpc_endpoint_inventory.yaml names the functions behind each one.
+declare -A OPTIONAL_ENDPOINTS=(
+  [CreateCodeBuildEndpoint]="codebuild"
+  [CreateEcrApiEndpoint]="ecr.api"
+  [CreateEcrDkrEndpoint]="ecr.dkr"
+  [CreateGlueEndpoint]="glue"
+  [CreateSnsEndpoint]="sns"
+  [CreateServiceQuotasEndpoint]="servicequotas"
+  [CreateCloudFormationEndpoint]="cloudformation"
+  [CreateTaggingEndpoint]="tagging"
+  [CreateBedrockDataAutomationEndpoint]="bedrock-data-automation"
+  [CreateBedrockDataAutomationRuntimeEndpoint]="bedrock-data-automation-runtime"
+  [CreateBedrockEndpoint]="bedrock"
+  [CreateBedrockAgentEndpoint]="bedrock-agent"
+  [CreateBedrockAgentRuntimeEndpoint]="bedrock-agent-runtime"
+  [CreateBedrockAgentCoreControlEndpoint]="bedrock-agentcore-control"
+  [CreateBedrockAgentCoreEndpoint]="bedrock-agentcore"
+  [CreateRdsDataEndpoint]="rds-data"
+  [CreateSageMakerRuntimeEndpoint]="sagemaker.runtime"
+  [CreateWafv2Endpoint]="wafv2"
+  [CreateXrayEndpoint]="xray"
+  [CreateS3VectorsEndpoint]="s3vectors"
+)
+
+# Resolve --optional-endpoints service names to their parameters.
+OPTIONAL_PARAMS=""
+for WANTED in ${OPTIONAL_REQUESTED//,/ }; do
+  FOUND=""
+  for PARAM in "${!OPTIONAL_ENDPOINTS[@]}"; do
+    [[ "${OPTIONAL_ENDPOINTS[$PARAM]}" == "$WANTED" ]] && FOUND="$PARAM"
+  done
+  if [[ -z "$FOUND" ]]; then
+    echo "Error: --optional-endpoints: not an optional endpoint: $WANTED" >&2
+    echo "One of: $(printf '%s\n' "${OPTIONAL_ENDPOINTS[@]}" | sort | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  OPTIONAL_PARAMS="$OPTIONAL_PARAMS $FOUND"
+done
+
 # ──────────────────────────────────────────────────────────
 # Check each endpoint
 # ──────────────────────────────────────────────────────────
@@ -177,18 +241,51 @@ echo "🔍 Checking existing VPC endpoints in $VPC_ID..." >&2
 echo "" >&2
 
 SKIP_PARAMS=""
+ENABLE_PARAMS=""
 SKIP_COUNT=0
 CREATE_COUNT=0
+
+# Does the endpoints stack already exist? If it does, an endpoint found in the VPC
+# may be one this stack created, and passing its parameter as "false" would make
+# CloudFormation DELETE it on the update. `aws cloudformation deploy` keeps the
+# previous value of every parameter not overridden, so on an update the command
+# names only the endpoints to switch on.
+ENDPOINTS_STACK_STATUS=$(aws cloudformation describe-stacks $AWS_FLAGS \
+  --stack-name "$ENDPOINTS_STACK_NAME" \
+  --query 'Stacks[0].StackStatus' --output text 2>/dev/null) || ENDPOINTS_STACK_STATUS=""
+ENDPOINTS_STACK_EXISTS=false
+if [[ -n "$ENDPOINTS_STACK_STATUS" && "$ENDPOINTS_STACK_STATUS" != "None" \
+      && "$ENDPOINTS_STACK_STATUS" != "ROLLBACK_COMPLETE" ]]; then
+  ENDPOINTS_STACK_EXISTS=true
+  echo "   Endpoints stack $ENDPOINTS_STACK_NAME exists ($ENDPOINTS_STACK_STATUS): existing parameter values are kept." >&2
+fi
 
 # Sort for deterministic output
 for PARAM in $(echo "${!ENDPOINTS[@]}" | tr ' ' '\n' | sort); do
   SERVICE="${ENDPOINTS[$PARAM]}"
   if endpoint_exists "$SERVICE"; then
     printf "   %-35s ✅ already exists — will skip\n" "com.amazonaws.<region>.$SERVICE" >&2
-    SKIP_PARAMS="$SKIP_PARAMS $PARAM=false"
+    $ENDPOINTS_STACK_EXISTS || SKIP_PARAMS="$SKIP_PARAMS $PARAM=false"
     ((SKIP_COUNT++)) || true
   else
     printf "   %-35s ➕ missing — will create\n" "com.amazonaws.<region>.$SERVICE" >&2
+    # On an existing stack its stored value may be "false" (an earlier run found
+    # the endpoint elsewhere), and deploy would keep that, so switch it on.
+    $ENDPOINTS_STACK_EXISTS && ENABLE_PARAMS="$ENABLE_PARAMS $PARAM=true"
+    ((CREATE_COUNT++)) || true
+  fi
+done
+
+# Optional endpoints: an existing one needs no parameter (its default is "false");
+# a missing one is switched on.
+for PARAM in $(echo "$OPTIONAL_PARAMS" | tr ' ' '\n' | sort -u); do
+  SERVICE="${OPTIONAL_ENDPOINTS[$PARAM]}"
+  if endpoint_exists "$SERVICE"; then
+    printf "   %-35s ✅ already exists — will skip (optional)\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ((SKIP_COUNT++)) || true
+  else
+    printf "   %-35s ➕ missing — will create (optional)\n" "com.amazonaws.<region>.$SERVICE" >&2
+    ENABLE_PARAMS="$ENABLE_PARAMS $PARAM=true"
     ((CREATE_COUNT++)) || true
   fi
 done
@@ -197,7 +294,110 @@ echo "" >&2
 echo "📊 Summary: $CREATE_COUNT to create, $SKIP_COUNT already exist" >&2
 echo "" >&2
 
+
+# ──────────────────────────────────────────────────────────
+# LambdaSecurityGroupEgressRule — whether the endpoints stack adds an outbound
+# rule to the Lambda SG. The template gives it no default: creating that rule
+# makes CloudFormation revoke the group's default allow-all outbound rules, and
+# removing it from a stack that already has it can leave the group with no
+# outbound rule at all, so a fresh deploy and an update need different answers.
+# ──────────────────────────────────────────────────────────
+EGRESS_RULES=$(aws ec2 describe-security-groups $AWS_FLAGS \
+  --group-ids "$LAMBDA_SG" \
+  --query 'SecurityGroups[0].IpPermissionsEgress' \
+  --output json 2>/dev/null) || EGRESS_RULES=""
+
+# "true" when an outbound rule admits TCP 443 to 0.0.0.0/0, "false" when none
+# does, "unknown" when the rules could not be read.
+LAMBDA_HTTPS_OUT=$(printf '%s' "$EGRESS_RULES" | python3 -c '
+import json, sys
+def https(rule):
+    proto = str(rule.get("IpProtocol"))
+    if proto == "-1":
+        return True
+    return proto in ("tcp", "6") and rule.get("FromPort", 0) <= 443 <= rule.get("ToPort", 65535)
+rules = json.load(sys.stdin)
+# IPv4 only: the endpoints have IPv4 addresses, which ::/0 does not reach.
+def anywhere(rule):
+    return any(x.get("CidrIp") == "0.0.0.0/0" for x in rule.get("IpRanges", []))
+print("true" if any(https(r) and anywhere(r) for r in rules) else "false")
+' 2>/dev/null) || LAMBDA_HTTPS_OUT="unknown"
+
+PREVIOUS_EGRESS_RULE=""
+if $ENDPOINTS_STACK_EXISTS; then
+  PREVIOUS_EGRESS_RULE=$(aws cloudformation describe-stacks $AWS_FLAGS \
+    --stack-name "$ENDPOINTS_STACK_NAME" \
+    --query "Stacks[0].Parameters[?ParameterKey=='LambdaSecurityGroupEgressRule'].ParameterValue" \
+    --output text 2>/dev/null) || PREVIOUS_EGRESS_RULE=""
+  [[ "$PREVIOUS_EGRESS_RULE" == "None" ]] && PREVIOUS_EGRESS_RULE=""
+fi
+
+# EGRESS_RULE empty means "omit it": deploy keeps an existing stack's stored value.
+EGRESS_RULE=""
+STACK_OWNS_RULE=false
+if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" || "$PREVIOUS_EGRESS_RULE" == "https-to-endpoints" ]]; then
+  STACK_OWNS_RULE=true
+fi
+if [[ -n "$EGRESS_RULE_REQUESTED" ]]; then
+  EGRESS_RULE="$EGRESS_RULE_REQUESTED"
+  EGRESS_REASON="as requested with --lambda-egress-rule"
+elif $ENDPOINTS_STACK_EXISTS && [[ -n "$PREVIOUS_EGRESS_RULE" ]]; then
+  EGRESS_REASON="the stack's current value ($PREVIOUS_EGRESS_RULE) is kept"
+elif $ENDPOINTS_STACK_EXISTS && [[ "$LAMBDA_HTTPS_OUT" == "true" ]]; then
+  EGRESS_RULE="none"
+  EGRESS_REASON="the stack predates this parameter and owns an outbound rule on $LAMBDA_SG; the group has an outbound HTTPS rule of its own, so the stack's rule is removed and nothing else changes"
+elif $ENDPOINTS_STACK_EXISTS; then
+  EGRESS_RULE="https-to-endpoints"
+  EGRESS_REASON="the stack predates this parameter and owns an outbound rule on $LAMBDA_SG; removing it could leave the group with no outbound rule, so it is kept"
+elif [[ "$LAMBDA_HTTPS_OUT" == "true" ]]; then
+  EGRESS_RULE="none"
+  EGRESS_REASON="$LAMBDA_SG already allows outbound HTTPS, so it is left unchanged"
+elif [[ "$LAMBDA_HTTPS_OUT" == "false" ]]; then
+  EGRESS_RULE="https-to-endpoints"
+  EGRESS_REASON="$LAMBDA_SG has no outbound HTTPS rule, so the functions need this one to reach the endpoints (it has no IPv4 allow-all rule to lose; CloudFormation would still revoke an IPv6 allow-all rule)"
+else
+  EGRESS_RULE="none"
+  EGRESS_REASON="the outbound rules of $LAMBDA_SG could not be read, so it is left unchanged; if it restricts outbound traffic, re-run with --lambda-egress-rule https-to-endpoints"
+fi
+echo "🔐 LambdaSecurityGroupEgressRule=${EGRESS_RULE:-<unchanged>}: $EGRESS_REASON." >&2
+if [[ "$EGRESS_RULE_REQUESTED" == "https-to-endpoints" && "$LAMBDA_HTTPS_OUT" == "true" ]] && ! $STACK_OWNS_RULE; then
+  echo "   ⚠️  $LAMBDA_SG already allows outbound HTTPS. Adding this rule makes" >&2
+  echo "      CloudFormation revoke the group's default allow-all outbound rules, so" >&2
+  echo "      its functions lose every other destination, including a NAT or proxy." >&2
+fi
+if $STACK_OWNS_RULE && [[ "$EGRESS_RULE" == "none" && "$LAMBDA_HTTPS_OUT" != "true" ]]; then
+  echo "   ⚠️  This update deletes the stack's outbound rule on $LAMBDA_SG, and the group has no" >&2
+  echo "      outbound HTTPS rule of its own, so it can be left with no outbound rule at all." >&2
+  echo "      Add the outbound rules you want to the group before running the command." >&2
+fi
+# Only a stack created before the parameter existed: one that stores
+# https-to-endpoints was given that value on purpose.
+if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" && "$EGRESS_RULE" != "none" ]]; then
+  echo "   ℹ️  When this stack created that rule, CloudFormation removed the group's default" >&2
+  echo "      allow-all outbound rules if it had them, and deleting the stack removes the rule." >&2
+  echo "      To give the group back its own outbound rules, add them, for example" >&2
+  echo "        aws ec2 authorize-security-group-egress --group-id $LAMBDA_SG --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2
+  echo "          --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'" >&2
+  echo "      (and 'IpProtocol=-1,Ipv6Ranges=[{CidrIpv6=::/0}]' if it had an IPv6 rule)," >&2
+  echo "      then switch the stack to none (its other parameters keep their values):" >&2
+  echo "        aws cloudformation deploy --stack-name $ENDPOINTS_STACK_NAME \\" >&2
+  echo "          --template-file scripts/vpc-endpoints.yaml --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2
+  echo "          --parameter-overrides LambdaSecurityGroupEgressRule=none" >&2
+fi
+echo "" >&2
 if [[ "$CREATE_COUNT" -eq 0 ]]; then
+  if $ENDPOINTS_STACK_EXISTS && [[ -z "$PREVIOUS_EGRESS_RULE" && "$EGRESS_RULE" == "https-to-endpoints" ]]; then
+    echo "   Nothing needs applying: the stack already has this rule, and CloudFormation" >&2
+    echo "   records the value at the next update that changes something." >&2
+    echo "" >&2
+  elif $ENDPOINTS_STACK_EXISTS && [[ -n "$EGRESS_RULE" ]]; then
+    echo "   Nothing is deployed on this run, so LambdaSecurityGroupEgressRule=$EGRESS_RULE is NOT applied." >&2
+    echo "   To apply it (the stack's other parameters keep their values):" >&2
+    echo "        aws cloudformation deploy --stack-name $ENDPOINTS_STACK_NAME \\" >&2
+    echo "          --template-file scripts/vpc-endpoints.yaml --region $REGION${PROFILE:+ --profile $PROFILE} \\" >&2
+    echo "          --parameter-overrides LambdaSecurityGroupEgressRule=$EGRESS_RULE" >&2
+    echo "" >&2
+  fi
   echo "✅ All required VPC endpoints already exist. No deployment needed." >&2
   exit 0
 fi
@@ -209,7 +409,7 @@ echo "📋 Run this command to deploy the missing endpoints:" >&2
 echo "" >&2
 
 PROFILE_FLAG=""
-[[ -n "$PROFILE" ]] && PROFILE_FLAG=" \\\n  --profile $PROFILE"
+[[ -n "$PROFILE" ]] && PROFILE_FLAG=$' \\\n  --profile '"$PROFILE"
 
 # The VPC's primary CIDR. vpc-endpoints.yaml declares VpcCidr with no Default — it
 # feeds the endpoint security group's ingress and egress rules — so a printed command
@@ -222,14 +422,16 @@ VPC_CIDR=$(aws ec2 describe-vpcs $AWS_FLAGS \
 [[ -z "$VPC_CIDR" || "$VPC_CIDR" == "None" ]] && VPC_CIDR="<vpc-primary-cidr>"
 
 # Build parameter-overrides string
-PARAM_OVERRIDES="IDPStackName=$IDP_STACK_NAME \\\n"
-PARAM_OVERRIDES+="    VpcId=$VPC_ID \\\n"
-PARAM_OVERRIDES+="    VpcCidr=$VPC_CIDR \\\n"
-PARAM_OVERRIDES+="    SubnetIds=$SUBNET_IDS \\\n"
-PARAM_OVERRIDES+="    LambdaSecurityGroupId=$LAMBDA_SG"
+CONT=$' \\\n    '
+PARAM_OVERRIDES="IDPStackName=$IDP_STACK_NAME${CONT}"
+PARAM_OVERRIDES+="VpcId=$VPC_ID${CONT}"
+PARAM_OVERRIDES+="VpcCidr=$VPC_CIDR${CONT}"
+PARAM_OVERRIDES+="SubnetIds=$SUBNET_IDS${CONT}"
+PARAM_OVERRIDES+="LambdaSecurityGroupId=$LAMBDA_SG"
+[[ -n "$EGRESS_RULE" ]] && PARAM_OVERRIDES+="${CONT}LambdaSecurityGroupEgressRule=$EGRESS_RULE"
 
-for PARAM in $SKIP_PARAMS; do
-  PARAM_OVERRIDES+=" \\\n    $PARAM"
+for PARAM in $SKIP_PARAMS $ENABLE_PARAMS; do
+  PARAM_OVERRIDES+="${CONT}$PARAM"
 done
 
 cat <<EOF
@@ -237,9 +439,9 @@ aws cloudformation deploy \\
   --stack-name ${ENDPOINTS_STACK_NAME} \\
   --template-file scripts/vpc-endpoints.yaml \\
   --capabilities CAPABILITY_IAM \\
-  --region ${REGION}$(printf "%b" "$PROFILE_FLAG") \\
+  --region ${REGION}${PROFILE_FLAG} \\
   --parameter-overrides \\
-    $(printf "%b" "$PARAM_OVERRIDES")
+    ${PARAM_OVERRIDES}
 EOF
 
 # ──────────────────────────────────────────────────────────
@@ -248,31 +450,22 @@ EOF
 echo "" >&2
 echo "🔍 Checking Lambda SG ($LAMBDA_SG) egress rules..." >&2
 
-EGRESS_RULES=$(aws ec2 describe-security-groups $AWS_FLAGS \
-  --group-ids "$LAMBDA_SG" \
-  --query 'SecurityGroups[0].IpPermissionsEgress' \
-  --output json 2>/dev/null || echo "[]")
-
-# Check if there's a broad egress rule (0.0.0.0/0 or ::/0)
-HAS_BROAD_EGRESS=$(echo "$EGRESS_RULES" | python3 -c "
-import json, sys
-rules = json.load(sys.stdin)
-for r in rules:
-    for cidr in r.get('IpRanges', []):
-        if cidr.get('CidrIp') == '0.0.0.0/0':
-            print('true'); sys.exit(0)
-    if r.get('IpProtocol') == '-1':
-        print('true'); sys.exit(0)
-print('false')
-" 2>/dev/null || echo "false")
-
-if [[ "$HAS_BROAD_EGRESS" == "true" ]]; then
-  echo "   ✅ Lambda SG has broad egress — VPC endpoints and Gateway endpoints reachable" >&2
+if [[ "$LAMBDA_HTTPS_OUT" == "true" ]]; then
+  echo "   ✅ Lambda SG allows outbound HTTPS to 0.0.0.0/0 — VPC endpoints and Gateway endpoints reachable" >&2
 else
-  echo "   ⚠️  Lambda SG has RESTRICTED egress (no 0.0.0.0/0 rule)" >&2
+  if [[ "$LAMBDA_HTTPS_OUT" == "unknown" ]]; then
+    echo "   ⚠️  Could not read the Lambda SG's egress rules" >&2
+  else
+    echo "   ⚠️  Lambda SG has RESTRICTED egress (no outbound HTTPS rule to 0.0.0.0/0)" >&2
+  fi
   echo "" >&2
-  echo "   The vpc-endpoints.yaml stack will add egress to the VPC endpoints SG." >&2
-  echo "   However, you ALSO need egress to S3 and DynamoDB Gateway endpoint prefix lists." >&2
+  if [[ "$EGRESS_RULE" == "https-to-endpoints" || ( -z "$EGRESS_RULE" && "$PREVIOUS_EGRESS_RULE" == "https-to-endpoints" ) ]]; then
+    echo "   The vpc-endpoints.yaml stack adds egress to the VPC endpoints SG." >&2
+  else
+    echo "   The vpc-endpoints.yaml stack does not add egress to the VPC endpoints SG" >&2
+    echo "   (LambdaSecurityGroupEgressRule=none); the group needs its own outbound HTTPS rule." >&2
+  fi
+  echo "   You ALSO need egress to S3 and DynamoDB Gateway endpoint prefix lists." >&2
   echo "   After deploying the endpoints stack, run:" >&2
   echo "" >&2
   # Get prefix list IDs for S3 and DynamoDB

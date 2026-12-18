@@ -119,6 +119,10 @@ _DYNAMODB_METADATA_FIELDS = {
     "Managed",
     "LatestRevision",
     "PublishedRevision",
+    # Whether the profile is hook-only (model_routing.require_lambda_hook), copied
+    # from the configuration on every write so the profile list can show it
+    # without decompressing every profile.
+    "RequireLambdaHook",
 }
 
 # Head-item attributes that are maintained by targeted update_item calls rather
@@ -783,6 +787,20 @@ class ConfigurationManager:
         # a caller that holds it elsewhere (the head's `Managed` attribute) has
         # already put it in, and otherwise the field default stands.
         stored.setdefault("managed", IDPConfig.model_fields["managed"].default)
+
+        # Nor is `model_routing` (#2611). A hook-only profile is checked when it
+        # is saved, and a profile stored before the setting existed was not: if
+        # it inherited `require_lambda_hook: true` from a hook-only `default` it
+        # would become hook-only with none of its settings checked, the routes
+        # would refuse while its head reports it is not, and its next save would
+        # be refused over settings its editor never touched. A profile without
+        # the section is therefore not hook-only, whatever `default` says.
+        from .hook_only import with_own_model_routing
+
+        # A section without the key (`model_routing: {}`) gets it too.
+        if isinstance(stored.get("model_routing"), dict):
+            stored["model_routing"] = dict(stored["model_routing"])
+        with_own_model_routing(stored)
 
         default_dict = default_config.model_dump(mode="python")
         merged_dict = deepcopy(default_dict)
@@ -2068,6 +2086,45 @@ class ConfigurationManager:
             # Non-fatal: resolution falls back to the scan.
             logger.warning(f"Could not write the active-profile pointer: {e}")
 
+    def active_version_from_pointer(self) -> Optional[str]:
+        """The active profile's name from the pointer item alone, or None.
+
+        One ``GetItem``, never a ``Scan``: for per-request callers that must not
+        cost more as profiles are added (the hook-only refusals, #2611). None
+        means the pointer is absent, which ``ensure_active_pointer`` makes
+        unreachable on a deployed stack. A read error is raised.
+        """
+        pointer = self.table.get_item(
+            Key={"Configuration": ACTIVE_POINTER_KEY},
+            ProjectionExpression="ActiveVersion",
+        ).get("Item")
+        if pointer and pointer.get("ActiveVersion"):
+            return str(pointer["ActiveVersion"])
+        return None
+
+    def ensure_active_pointer(self) -> Optional[str]:
+        """Write the active-profile pointer when it is absent; return what it names.
+
+        Run at deploy and upgrade time (the UpdateDefaultConfig custom resource),
+        where one scan is acceptable, so a stack deployed before the pointer
+        existed gets one and the per-request readers never need the scan
+        fallback. An existing pointer is left alone. The profile marked
+        ``IsActive`` is recorded, or ``default`` when none is, which is what
+        ``resolve_active_version`` answers in that case.
+        """
+        existing = self.active_version_from_pointer()
+        if existing:
+            return existing
+        active = None
+        for version_dict in self.list_config_versions(raise_errors=True):
+            if version_dict.get("isActive") and version_dict.get("versionName"):
+                active = str(version_dict["versionName"])
+                break
+        version = active or DEFAULT_VERSION
+        self._write_active_pointer(version)
+        logger.info(f"Backfilled the active-profile pointer: {version}")
+        return version
+
     def resolve_active_version(self, raise_errors: bool = False) -> str:
         """
         Resolve the configuration version a new document should be processed under.
@@ -2151,7 +2208,7 @@ class ConfigurationManager:
             List of profile info dicts with versionName, isActive, createdAt,
             updatedAt, description, bdaProjectArn, bdaSyncStatus,
             bdaLastSyncedAt, managed, adminOnlyWrite, latestRevision,
-            publishedRevision. ``adminOnlyWrite`` is True when only an Admin may
+            publishedRevision, requireLambdaHook. ``adminOnlyWrite`` is True when only an Admin may
             write the profile, by the rule `profile_write_refusal` applies.
         """
         try:
@@ -2163,7 +2220,7 @@ class ConfigurationManager:
                 "ExpressionAttributeValues": {
                     ":config_prefix": f"{CONFIG_TYPE_CONFIG}#"
                 },
-                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision",
+                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision, RequireLambdaHook",
             }
 
             versions = []
@@ -2215,6 +2272,10 @@ class ConfigurationManager:
                                 "publishedRevision": int(published)
                                 if published is not None
                                 else None,
+                                # Written by every save since hook-only profiles
+                                # exist; an older head has none and is not one.
+                                "requireLambdaHook": item.get("RequireLambdaHook")
+                                is True,
                             }
                         )
 
@@ -2834,6 +2895,7 @@ class ConfigurationManager:
             # Frontend sends the complete config to become the new default
             config = IDPConfig(**config_dict)
             self._reject_inert_gating_hooks(config, config_dict)
+            self._reject_hook_only_violations(config)
             self._validate_routing(config, config_dict, routing_queue_lookup)
             self._collect_routing_warnings(config, warnings)
             self._collect_model_region_warnings(config, config_dict, warnings)
@@ -2881,6 +2943,7 @@ class ConfigurationManager:
                 # Validate
                 full_config = IDPConfig(**full_dict)
                 self._reject_inert_gating_hooks(full_config, config_dict)
+                self._reject_hook_only_violations(full_config)
                 self._validate_routing_of_copy(
                     full_config, config_dict, routing_queue_lookup, copy_of, warnings
                 )
@@ -2908,6 +2971,7 @@ class ConfigurationManager:
                 # No default available, try to save as-is
                 config = IDPConfig(**config_dict)
                 self._reject_inert_gating_hooks(config, config_dict)
+                self._reject_hook_only_violations(config)
                 self._validate_routing_of_copy(
                     config, config_dict, routing_queue_lookup, copy_of, warnings
                 )
@@ -2970,6 +3034,7 @@ class ConfigurationManager:
         # Validate and save the full config
         updated_config = IDPConfig(**current_dict)
         self._reject_inert_gating_hooks(updated_config, config_dict)
+        self._reject_hook_only_violations(updated_config)
         self._validate_routing(updated_config, config_dict, routing_queue_lookup)
         self._collect_routing_warnings(updated_config, warnings)
         self._collect_model_region_warnings(updated_config, config_dict, warnings)
@@ -3029,6 +3094,32 @@ class ConfigurationManager:
         reject_inert_gating_hooks(
             config.model_dump(mode="python"), delta, log=logger
         )
+
+    @staticmethod
+    def _reject_hook_only_violations(config: IDPConfig) -> None:
+        """Refuse a hook-only profile that selects a model call with no hook path.
+
+        Runs only when the profile about to be stored sets
+        ``model_routing.require_lambda_hook``; otherwise nothing is checked. The
+        whole merged profile is checked, not only what this write changed, because
+        the setting is a promise about every call the profile makes: turning it on
+        over a profile that still names Bedrock models must name each of them.
+        See ``idp_common.config.hook_only``.
+
+        Like the other cross-field rules this is the WRITE boundary only, not an
+        ``IDPConfig`` validator, so a stored profile always loads. Reset to default
+        and ``restore_revision`` do not run it: both copy a body that was checked
+        when it was saved, and both are how an Admin gets out of a bad profile.
+
+        Raises:
+            ConfigurationValidationError: naming every offending setting.
+        """
+        from .hook_only import HookOnlyProfileError, reject_hook_only_violations
+
+        try:
+            reject_hook_only_violations(config)
+        except HookOnlyProfileError as e:
+            raise ConfigurationValidationError(str(e)) from e
 
     @staticmethod
     def _validate_routing(
@@ -3200,7 +3291,10 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            deep_update(merged, raw_clean)
+            # Not inherited from default (#2611); see _resolve_against_default.
+            from .hook_only import with_own_model_routing
+
+            deep_update(merged, with_own_model_routing(deepcopy(raw_clean)))
             try:
                 return IDPConfig(**merged)
             except Exception as e:
@@ -3335,6 +3429,9 @@ class ConfigurationManager:
         # Add full config format marker for Config type versions
         if record.configuration_type == CONFIG_TYPE_CONFIG:
             item[_FULL_CONFIG_MARKER] = _FULL_CONFIG_VALUE
+            from .hook_only import requires_lambda_hook
+
+            item["RequireLambdaHook"] = requires_lambda_hook(record.config)
 
         config_key = item["Configuration"]
         subject = (
@@ -3653,7 +3750,10 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            deep_update(merged, config_dict)
+            # Not inherited from default (#2611); see _resolve_against_default.
+            from .hook_only import with_own_model_routing
+
+            deep_update(merged, with_own_model_routing(deepcopy(config_dict)))
             config = IDPConfig(**merged)
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,

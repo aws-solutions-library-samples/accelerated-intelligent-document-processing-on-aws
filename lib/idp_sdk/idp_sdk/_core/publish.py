@@ -38,7 +38,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-from .cfn_yaml import load_cfn_template, make_cfn_loader
+from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
 from .s3_security import (
     BucketNotOwnedError,
     apply_enforce_ssl_only,
@@ -46,6 +46,11 @@ from .s3_security import (
     confirm_bucket_owner,
     default_bucket_owner,
     is_forbidden,
+)
+from .template_ascii import (
+    NonAsciiTemplateError,
+    check_template_file,
+    check_template_text,
 )
 
 LIB_DEPENDENCY = "./lib/idp_common_pkg/idp_common"
@@ -72,6 +77,43 @@ def declares_container_image_function(template_path: str) -> bool:
         and (body.get("Properties") or {}).get("PackageType") == "Image"
         for body in resources.values()
     )
+
+
+#: Nested-template resource types and the property naming their local template.
+_NESTED_TEMPLATE_PROPERTIES = {
+    "AWS::CloudFormation::Stack": "TemplateURL",
+    "AWS::Serverless::Application": "Location",
+}
+
+
+def nested_build_templates(template_text: str, build_dir: str) -> list[str]:
+    """The local nested templates ``sam package`` would upload for ``template_text``.
+
+    ``sam build`` copies each nested stack's template into ``build_dir`` and points
+    the parent's ``TemplateURL`` (or ``Location``) at the copy by a relative path;
+    ``sam package`` then uploads those copies. A URL or an intrinsic names
+    nothing local and is skipped. A local path with no file behind it raises
+    ``FileNotFoundError``: skipping it would let the check pass having read
+    nothing, for instance when run from another working directory.
+    """
+    resources = load_cfn_yaml(template_text).get("Resources") or {}
+    paths = []
+    for name, body in resources.items():
+        if not isinstance(body, dict):
+            continue
+        prop = _NESTED_TEMPLATE_PROPERTIES.get(body.get("Type", ""))
+        location = (body.get("Properties") or {}).get(prop) if prop else None
+        if not isinstance(location, str) or "://" in location:
+            continue
+        path = os.path.join(build_dir, location)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"{name}: nested template {location!r} is not in {build_dir}, "
+                f"so it cannot be checked for non-ASCII text before sam package "
+                f"uploads it"
+            )
+        paths.append(path)
+    return paths
 
 
 # Files the multi-doc discovery CodeBuild project needs from the source zip in
@@ -1828,9 +1870,14 @@ STDERR:
         return zipfile_name
 
     def _upload_template_to_s3(self, template_path, s3_key, description):
-        """Helper method to upload template to S3 with error handling"""
+        """Helper method to upload template to S3 with error handling.
+
+        A template holding a non-ASCII character (see ``template_ascii``) is
+        refused before anything is uploaded, like any other upload failure.
+        """
         self.console.print(f"[cyan]Uploading {description} to S3: {s3_key}[/cyan]")
         try:
+            check_template_file(template_path)
             self.s3_client.upload_file(template_path, self.bucket, s3_key)
             self.console.print(f"[green]✅ {description} uploaded successfully[/green]")
         except Exception as e:
@@ -2877,6 +2924,12 @@ STDERR:
         baked_text = template_text.replace("<FEATURE_VERSION_TOKEN>", version).replace(
             "<FEATURE_ARTIFACT_PREFIX_TOKEN>", extension_root
         )
+        # The baked values enter here, so the check runs on the baked text.
+        try:
+            check_template_text(baked_text, f"{feature_id} template.yaml")
+        except NonAsciiTemplateError as e:
+            self.log_error(str(e))
+            sys.exit(1)
         _put(
             baked_text.encode("utf-8"),
             "template.yaml",
@@ -3261,6 +3314,15 @@ STDERR:
                 build_packaged_template_path = ".aws-sam/build/idp-main.yaml"
                 with open(build_packaged_template_path, "w") as f:
                     f.write(template_content)
+
+                # `sam package` below uploads the nested templates `sam build`
+                # copied beside this one, so they are checked here with it; the
+                # substituted tokens enter at this point too.
+                check_template_text(template_content, build_packaged_template_path)
+                for nested_path in nested_build_templates(
+                    template_content, ".aws-sam/build"
+                ):
+                    check_template_file(nested_path)
 
                 # Package the template from the build directory with progress indicator
                 self.confirm_bucket_owner_before_external_upload("sam package")

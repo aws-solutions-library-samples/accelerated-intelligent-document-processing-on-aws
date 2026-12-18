@@ -108,16 +108,16 @@ stored values.
 | `split_then_classify` | *Split first, then classify each section* |
 | `split_then_classify.splitting` | *Splitting*; its `method` is *Splitting method*, with `llm` shown as *LLM* |
 | `split_then_classify.section_classification` | *Section classification*; its `method` is *Section classification method*, with `llm` shown as *LLM* |
-| `…granularity` | *Granularity*: `page` is *Page — one call per page, in parallel (default)*, `packet` is *Packet — one call for the whole document* |
+| `…granularity` | *Granularity*: `page` is *Page - one call per page, in parallel (default)*, `packet` is *Packet - one call for the whole document* |
 | `…page`, `…packet` | *Page settings*, *Packet settings* |
 | `…llm` | *Inference settings* |
 | `…llm.model` | *Model ID* |
 | `…modality.text`, `…modality.images` | *Send page text*, *Send page images*: empty is *Infer from the task prompt (default)*, `true` is *Yes*, `false` is *No* |
 | `…image.target_width`, `…image.target_height` | *Target width (px)*, *Target height (px)* |
-| `…confidence.mode` | *Class confidence mode*: `topk` is *Top-K — ranked candidate classes (default)*, `verbalized` is *Verbalized — one 0–1 score*, `off` is *Off — no score* |
-| `split_then_classify.splitting.llm.boundary_hints` | *Boundary hints*: `none` is *None — no class vocabulary (default)*, `class_names` is *Class names — names only, as a hint* |
+| `…confidence.mode` | *Class confidence mode*: `topk` is *Top-K - ranked candidate classes (default)*, `verbalized` is *Verbalized - one 0-1 score*, `off` is *Off - no score* |
+| `split_then_classify.splitting.llm.boundary_hints` | *Boundary hints*: `none` is *None - no class vocabulary (default)*, `class_names` is *Class names - names only, as a hint* |
 | `split_then_classify.section_classification.pages` | *Pages per section*: `first` is *First page*, `first_k` is *First k pages (default)*, `all` is *All pages* |
-| `document_shape` | *Advanced — known document shape* |
+| `document_shape` | *Advanced - known document shape* |
 | `document_shape.sectionSplitting` | *Section splitting*: `llm_determined` is *Detect boundaries (default)*, `disabled` is *One section*, `page` is *One per page* |
 | `document_shape.maxPagesForClassification` | *Pages to classify*: `ALL` is *All pages (default)* |
 | `document_shape.pageOrder` | *Page order*: `scan` is *Scan order (default)*, `printed_page_numbers` is *Printed page numbers* |
@@ -830,7 +830,7 @@ Everything else on this page describes the Bedrock path.
 
 ## Section Splitting
 
-`classification.document_shape.sectionSplitting` controls how classified pages are grouped into sections. It applies to both strategies and both granularities, and the configuration editor shows it under *Advanced — known document shape* with the labels *Detect boundaries (default)*, *One section* and *One per page*. It has three values:
+`classification.document_shape.sectionSplitting` controls how classified pages are grouped into sections. It applies to both strategies and both granularities, and the configuration editor shows it under *Advanced - known document shape* with the labels *Detect boundaries (default)*, *One section* and *One per page*. It has three values:
 
 ### Available Values
 
@@ -1099,7 +1099,7 @@ more neighbours to judge from, at a cost in tokens on every call, and does not h
 once the pages are far apart.
 
 `classification.document_shape.pageOrder` (*Page order* in the editor, under
-*Advanced — known document shape*) changes the order the classifier sees:
+*Advanced - known document shape*) changes the order the classifier sees:
 
 | Value | What happens |
 |---|---|
@@ -1574,6 +1574,8 @@ classification:
       k: "2"
       embeddings:
         model: ""                  # empty: Cohere Embed v4 for the stack's Region
+        # model: LambdaHook          # or send each embedding request to a hook:
+        # model_lambda_hook_arn: arn:aws:lambda:...:function:GENAIIDP-...
         references: examples       # examples | descriptions
         min_similarity: 0.0
         temperature: 0.034
@@ -1583,6 +1585,10 @@ classification:
         on_low_confidence: llm     # required with method: embeddings
       llm: {...}                   # labels every section below the thresholds
 ```
+
+With `model: LambdaHook`, each embedding request goes to the function in
+`model_lambda_hook_arn` as an `embed` request instead of to Bedrock; see
+[Embedding requests](lambda-hook-inference.md#embedding-requests).
 
 **How a section is labelled.** The pages `pages` and `k` select are downscaled to
 `max_image_dimension` pixels on the longer side, embedded, and averaged into one

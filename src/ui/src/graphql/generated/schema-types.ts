@@ -512,6 +512,7 @@ export type ConfigurationVersion = {
   latestRevision?: Maybe<Scalars['Int']['output']>;
   managed?: Maybe<Scalars['Boolean']['output']>;
   publishedRevision?: Maybe<Scalars['Int']['output']>;
+  requireLambdaHook?: Maybe<Scalars['Boolean']['output']>;
   updatedAt?: Maybe<Scalars['AWSDateTime']['output']>;
   versionName: Scalars['String']['output'];
 };

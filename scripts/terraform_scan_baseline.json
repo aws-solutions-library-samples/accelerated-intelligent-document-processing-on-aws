@@ -26,7 +26,7 @@
     {
       "check": "CKV_AWS_117",
       "resource": "aws_lambda_function.cfn_bridge",
-      "reason": "the custom-resource bridge (terraform/translator/idp_tf/static_files.py bridge_tf), which the translator adds to every module with custom resources; CloudFormation runs custom resources inside the service and has no resource to compare it with. Not in a VPC: it calls only AWS APIs (Lambda and S3), as the template's custom-resource handlers that skip the same check do."
+      "reason": "the custom-resource bridge (terraform/translator/idp_tf/static_files.py bridge_tf), which the translator adds to every module with custom resources; CloudFormation runs custom resources inside the service and has no resource to compare it with. Not in a VPC: it calls only AWS APIs (Lambda and S3). The template's own functions, custom-resource handlers included, are in the VPC when DeployInVPC is true; this bridge is not, whatever deploy_in_vpc is."
     },
     {
       "check": "CKV_AWS_173",

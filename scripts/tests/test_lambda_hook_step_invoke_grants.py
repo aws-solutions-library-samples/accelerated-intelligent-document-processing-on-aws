@@ -1,8 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""The functions behind the hook settings #2604 and #2606 added may invoke a hook.
+"""The functions behind the hook settings #2604, #2606 and #2608 added may invoke a hook.
 
-Evaluation, rule validation, rule generation and discovery take
+Evaluation, rule validation, rule generation, discovery and Chat with Document take
 ``model: LambdaHook``. ``BedrockClient`` then invokes a ``GENAIIDP-`` function
 directly, so a function that runs one of those steps without
 ``lambda:InvokeFunction`` on ``GENAIIDP-*`` accepts the configuration and fails the
@@ -46,6 +46,13 @@ FUNCTIONS = {
     ("nested/multi-doc-discovery/template.yaml", "MultiDocDiscoverySaveFunction"): (
         "discovery.multi_document reflection report"
     ),
+    ("nested/multi-doc-discovery/template.yaml", "MultiDocDiscoveryEmbedFunction"): (
+        "discovery.multi_document.embedding_model_id (embed requests)"
+    ),
+    # Chat with Document (#2608): the REST path's asynchronous processor, and the
+    # streaming Function URL, which runs the vendored copy of the same processor.
+    ("template.yaml", "ChatWithDocumentProcessorFunction"): "chat (REST path)",
+    ("template.yaml", "ChatStreamProcessorFunction"): "chat (streaming path)",
 }
 
 

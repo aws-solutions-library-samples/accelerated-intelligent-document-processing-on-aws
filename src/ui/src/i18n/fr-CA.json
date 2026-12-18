@@ -4079,6 +4079,14 @@
     "message": "Modèle",
     "sourceHash": "5e2c614c23f02239"
   },
+  "documents.chat.model.lambdaHook": {
+    "message": "Fonction Lambda personnalisée (LambdaHook)",
+    "sourceHash": "5f9290445aef22c1"
+  },
+  "documents.chat.model.lambdaHookDescription": {
+    "message": "Défini par le profil de configuration « {profile} ». Chaque réponse s’affiche lorsque la fonction la renvoie, et non mot par mot.",
+    "sourceHash": "941586df90d6727b"
+  },
   "documents.chat.model.pending": {
     "message": "(en attente)",
     "sourceHash": "6187bb0d6959f72e"
@@ -9770,6 +9778,82 @@
   "home.toolsPanels.whoUsesIt": {
     "message": "Qui l’utilise",
     "sourceHash": "0932a559613ceb22"
+  },
+  "hookOnly.feature.agentCompanionChat": {
+    "message": "Le clavardage avec l’agent est désactivé, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que les agents ne permettent pas.",
+    "sourceHash": "c242835ec0f7942d"
+  },
+  "hookOnly.feature.errorAnalyzer": {
+    "message": "Dépanner est désactivé, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que l’analyseur d’erreurs ne permet pas.",
+    "sourceHash": "ed3d1d3f4119eb57"
+  },
+  "hookOnly.feature.generic": {
+    "message": "Cette fonctionnalité est désactivée, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que cette fonctionnalité ne permet pas.",
+    "sourceHash": "3deaa566619f950b"
+  },
+  "hookOnly.feature.knowledgeBaseQuery": {
+    "message": "Les requêtes dans la base de connaissances sont désactivées, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que la base de connaissances ne permet pas.",
+    "sourceHash": "ba6c1835e9e4fa2c"
+  },
+  "hookOnly.feature.multiDocumentDiscovery": {
+    "message": "La découverte multidocument est désactivée, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que la découverte multidocument ne permet pas.",
+    "sourceHash": "e9f1eb28941b911c"
+  },
+  "hookOnly.feature.quickStart": {
+    "message": "Le démarrage rapide est désactivé, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce que le démarrage rapide ne permet pas.",
+    "sourceHash": "6618899a040fa498"
+  },
+  "hookOnly.feature.workflowAgentSteps": {
+    "message": "Les étapes d’agent des flux de travail sont désactivées, car le profil de configuration actif est réservé au LambdaHook : chaque appel de modèle doit passer par un LambdaHook, ce qu’une étape d’agent ne permet pas.",
+    "sourceHash": "dcb4041e4af9b7b5"
+  },
+  "hookOnly.field.enterLambdaHook": {
+    "message": "Profil réservé au LambdaHook : entrez LambdaHook et indiquez l’ARN de son point d’ancrage.",
+    "sourceHash": "082f01e1462f7cc9"
+  },
+  "hookOnly.field.lambdaHookOnly": {
+    "message": "Profil réservé au LambdaHook : LambdaHook est le seul modèle proposé. Indiquez l’ARN de son point d’ancrage ci-dessous.",
+    "sourceHash": "a73c3c6b0bbbe7b8"
+  },
+  "hookOnly.field.lambdaHookOrEmpty": {
+    "message": "Profil réservé au LambdaHook : choisissez LambdaHook ou laissez le champ vide pour qu’aucun autre modèle ne soit indiqué.",
+    "sourceHash": "20cd0e65050fc518"
+  },
+  "hookOnly.field.schemaOverride": {
+    "message": "Profil réservé au LambdaHook : un remplacement ne peut être que LambdaHook, ou vide pour utiliser le paramètre global.",
+    "sourceHash": "2030f7003bcbbe7f"
+  },
+  "hookOnly.field.valueNotAllowed": {
+    "message": "{value} n’est pas permis dans un profil réservé au LambdaHook, et l’enregistrement sera refusé : choisissez LambdaHook.",
+    "sourceHash": "4a719cb13eb036db"
+  },
+  "hookOnly.option.bdaOcrBackend": {
+    "message": "Bedrock Data Automation n’est pas proposé dans un profil réservé au LambdaHook : il exécute ses propres modèles sur le document, qui ne peuvent pas passer par un LambdaHook.",
+    "sourceHash": "64ab3dcb35babfd9"
+  },
+  "hookOnly.option.blueprintMode": {
+    "message": "Le mode Plans ne peut pas être activé dans un profil réservé au LambdaHook : le service géré appelle ses propres modèles, qui ne peuvent pas passer par un LambdaHook.",
+    "sourceHash": "06fb975df2f94978"
+  },
+  "hookOnly.option.generic": {
+    "message": "Certains choix ne sont pas proposés dans un profil réservé au LambdaHook, car leurs appels de modèle ne peuvent pas passer par un LambdaHook.",
+    "sourceHash": "027cd90d63e93fcf"
+  },
+  "hookOnly.setting.agentCompanionChat": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : le clavardage avec l’agent est désactivé tant qu’un tel profil est actif.",
+    "sourceHash": "17780fbea75b4f89"
+  },
+  "hookOnly.setting.errorAnalyzer": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : Dépanner (l’analyseur d’erreurs) est désactivé tant qu’un tel profil est actif.",
+    "sourceHash": "d6bd21bba8a03d74"
+  },
+  "hookOnly.setting.generic": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : la fonctionnalité dont relève ce paramètre est désactivée tant qu’un tel profil est actif.",
+    "sourceHash": "055f4c8a2312f252"
+  },
+  "hookOnly.setting.multiDocumentDiscovery": {
+    "message": "Inutilisé dans un profil réservé au LambdaHook : la découverte multidocument est désactivée tant qu’un tel profil est actif.",
+    "sourceHash": "433e555bd4aa5364"
   },
   "i18n.switcher.ariaLabel": {
     "message": "Langue, actuellement {language}",

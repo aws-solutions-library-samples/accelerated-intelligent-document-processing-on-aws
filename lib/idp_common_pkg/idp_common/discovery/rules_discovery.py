@@ -26,7 +26,6 @@ from typing import Any, Dict, List, Optional, cast
 
 from idp_common import bedrock, image
 from idp_common.bedrock.client import (
-    LAMBDA_HOOK_MODEL_ID,
     document_blocks_unsupported_reason,
 )
 from idp_common.config import ConfigurationReader
@@ -887,18 +886,6 @@ class RulesDiscovery:
                 f"{reason}. Rule discovery sends whole-PDF document blocks. "
                 "Choose an Anthropic or Nova model."
             )
-        if self.rules_config.agentic.enabled and model_id == LAMBDA_HOOK_MODEL_ID:
-            # The agentic path builds a Strands agent on a Bedrock model id and
-            # has no hook route, so it would send "LambdaHook" to Bedrock as a
-            # model id (#2610).
-            raise ValueError(
-                "Rule discovery cannot use a LambdaHook with agentic extraction: "
-                "discovery.rules.model is LambdaHook and "
-                "discovery.rules.agentic.enabled is true, and the agentic path has "
-                "no LambdaHook route yet (#2610). Set "
-                "discovery.rules.agentic.enabled to false to send rule discovery "
-                "to the hook, or choose a Bedrock model."
-            )
         system_prompt = (
             self.rules_config.system_prompt
             or "You are an expert in analyzing policy documents and extracting business rules, regulations, and compliance requirements."
@@ -1125,6 +1112,12 @@ class RulesDiscovery:
         )
         rules_config_override.extraction.agentic.review_agent_model = (
             self.rules_config.agentic.review_agent_model
+        )
+        # With discovery.rules.model LambdaHook, the agent's turns go to the
+        # rules hook (structured_output reads extraction.model_lambda_hook_arn),
+        # and the policy document is staged in the discovery bucket.
+        rules_config_override.extraction.model_lambda_hook_arn = (
+            self.rules_config.model_lambda_hook_arn
         )
 
         try:

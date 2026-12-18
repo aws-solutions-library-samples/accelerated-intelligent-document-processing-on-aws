@@ -83,13 +83,21 @@ class FakeCloudFormation:
             ]
         }
 
+    @staticmethod
+    def _refuse_duplicate_parameters(kwargs):
+        # CloudFormation rejects a request that names a parameter twice.
+        keys = [p["ParameterKey"] for p in kwargs["Parameters"]]
+        assert len(keys) == len(set(keys)), f"duplicate parameters: {keys}"
+
     def update_stack(self, **kwargs):
         self.world["writes"].append(("update_stack", kwargs))
+        self._refuse_duplicate_parameters(kwargs)
         self.world["endpoints_stack"]["status"] = "UPDATE_COMPLETE"
         return {}
 
     def create_stack(self, **kwargs):
         self.world["writes"].append(("create_stack", kwargs))
+        self._refuse_duplicate_parameters(kwargs)
         self.world["endpoints_stack"] = {
             "status": "CREATE_COMPLETE",
             "params": {
@@ -119,6 +127,20 @@ class FakeEC2:
         if suffix in self.world["present_endpoints"]:
             return {"VpcEndpoints": [{"VpcEndpointId": "vpce-1", "State": "available"}]}
         return {"VpcEndpoints": []}
+
+    def describe_security_groups(self, GroupIds):  # noqa: N803
+        # The default outbound rule a new security group gets; the script reads
+        # it to choose LambdaSecurityGroupEgressRule.
+        return {
+            "SecurityGroups": [
+                {
+                    "GroupId": GroupIds[0],
+                    "IpPermissionsEgress": [
+                        {"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+                    ],
+                }
+            ]
+        }
 
 
 def _load_script(monkeypatch, world):

@@ -65,7 +65,7 @@ Parameters:
     Type: String
     Default: ""
     AllowedPattern: "^$|^arn:(aws|aws-cn|aws-us-gov|aws-iso|aws-iso-b):iam::[0-9]{12}:role/[\\w+=,.@\\-/]+$"
-    ConstraintDescription: "Must be empty or a valid IAM role ARN. The ARN must NOT contain spaces — pass ExternalId via the separate BedrockHubRoleExternalId parameter."
+    ConstraintDescription: "Must be empty or a valid IAM role ARN. The ARN must NOT contain spaces - pass ExternalId via the separate BedrockHubRoleExternalId parameter."
     Description: >
       (Optional) ARN of an IAM role in a centralized hub account to assume for all
       Bedrock invocations. When set, Lambdas use sts:AssumeRole and route Bedrock
@@ -95,6 +95,20 @@ Parameters:
     Type: CommaDelimitedList
     Default: ""
     Description: "(Optional) Private subnet IDs for CodeBuild VPC config."
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
   LambdaSecurityGroupId:
     Type: String
     Default: ""
@@ -109,6 +123,12 @@ Parameters:
 Conditions:
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   DeployInVPC: !Not [!Equals [!Ref VpcId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   HasBedrockHubRole: !Not [!Equals [!Ref BedrockHubRoleArn, ""]]
   HasBedrockHubRoleExternalId: !Not [!Equals [!Ref BedrockHubRoleExternalId, ""]]
   HasBedrockHubRoleSessionName: !Not [!Equals [!Ref BedrockHubRoleSessionName, ""]]
@@ -157,7 +177,7 @@ Resources:
       # policy at function CREATE time; it is NOT reapplied when a function is
       # updated (e.g. an env-var/IAM change), so the image re-pull on update
       # fails with "The function does not have permission to access the
-      # specified image" and the function never stabilizes — breaking stack
+      # specified image" and the function never stabilizes - breaking stack
       # updates. Scoped to Lambda functions in this account/region.
       RepositoryPolicyText:
         Version: "2012-10-17"
@@ -293,9 +313,12 @@ Resources:
         !If
           - DeployInVPC
           - VpcId: !Ref VpcId
-            Subnets: !Ref PrivateSubnetIds
+            Subnets: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
             SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
           - !Ref AWS::NoValue
       Artifacts:
         Type: NO_ARTIFACTS
@@ -428,6 +451,11 @@ Resources:
           - id: W11
             reason: "CloudWatch Logs require wildcard for log group creation"
     Properties:
+      ManagedPolicyArns:
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Path: /
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
@@ -507,15 +535,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not needed for custom resource Lambda"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       FunctionName: !Sub "GENAIIDP-${StackName}-MultiDocBuildRun"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
@@ -566,15 +597,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ handled at Step Functions level"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
       ImageUri: !Sub "${ECRRepository.RepositoryUri}:multi-doc-discovery-${BuildHash}"
@@ -630,6 +664,24 @@ Resources:
             - Effect: Allow
               Action: [cloudwatch:PutMetricData]
               Resource: "*"
+            # Lambda invoke permission for a LambdaHook embedding model
+            # (discovery.multi_document.embedding_model_id: LambdaHook).
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             # Write discovery job status straight to DynamoDB.
             - Effect: Allow
               Action:
@@ -650,15 +702,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ handled at Step Functions level"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
       ImageUri: !Sub "${ECRRepository.RepositoryUri}:multi-doc-discovery-${BuildHash}"
@@ -714,15 +769,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ handled at Step Functions level"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
       ImageUri: !Sub "${ECRRepository.RepositoryUri}:multi-doc-discovery-${BuildHash}"
@@ -803,15 +861,18 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ handled at Step Functions level"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       PackageType: Image
       ImageUri: !Sub "${ECRRepository.RepositoryUri}:multi-doc-discovery-${BuildHash}"

@@ -1062,6 +1062,7 @@ export const getConfigVersions = /* GraphQL */ `
         description
         managed
         adminOnlyWrite
+        requireLambdaHook
         bdaProjectArn
         bdaSyncStatus
         bdaLastSyncedAt

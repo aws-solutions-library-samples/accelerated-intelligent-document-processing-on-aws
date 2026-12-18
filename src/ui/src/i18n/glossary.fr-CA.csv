@@ -75,6 +75,7 @@ e-mail address,adresse courriel,Noun phrase.
 earlier reviews,révisions précédentes,"Noun phrase, plural."
 end date,date de fin,Noun phrase.
 endpoint,point de terminaison,Noun; alternative: point d’accès (Termium).
+error analyzer,analyseur d’erreurs,"Noun phrase; the agent behind a document's Troubleshoot button (Dépanner)."
 error message,message d’erreur,Noun phrase.
 evaluation baseline,référence d’évaluation,"Noun phrase; alternative: base de référence d’évaluation, ligne de base."
 evaluation report,rapport d’évaluation,Noun phrase.
@@ -88,6 +89,7 @@ field edits,modifications des champs,"Noun phrase, plural; saved changes to extr
 field metrics,mesures des champs,Noun phrase; alternative: métriques des champs.
 ground truth,vérité terrain,Noun; ML term. OQLF prefers vérité de terrain; alternative: données de référence. Team to choose.
 home,accueil,"Navigation label (Home, Home › Tasks); Translate capitalizes it where the English is."
+hook-only profile,profil réservé au LambdaHook,"Noun phrase; a configuration profile whose every model call goes through a LambdaHook (model_routing.require_lambda_hook). LambdaHook stays as it is."
 hrs,h,Abbreviation for hours; Canadian French symbol h.
 human review,révision humaine,"Noun phrase; alternative: examen humain, vérification humaine. Team to choose."
 inbox,boîte de réception,Noun; also used for reviewer task inbox. Alternative: boîte de tâches.

@@ -1,0 +1,141 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""startMultiDocDiscovery is refused for a hook-only profile (#2611).
+
+Multi-document discovery's analysis agent and embeddings call Bedrock directly,
+so it cannot run while the active profile is hook-only, nor save into a profile
+that is. The real ``idp_common.config.hook_only`` rule decides; the active
+profile's reading and the target profile's read are what is replaced. A refusal
+must clear, record and start nothing, and must be a plain ``ValueError``, because
+the dispatcher maps a resolver error to a status by class name and only that name
+is a 400.
+"""
+
+import importlib
+import sys
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+pytestmark = pytest.mark.unit
+
+DISCOVERY_BUCKET = "discovery-bucket"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from idp_common.config import hook_only  # noqa: E402
+from idp_common.config.configuration_manager import (  # noqa: E402
+    ConfigurationManager,
+)
+
+
+def _event(arguments):
+    return {
+        "info": {"fieldName": "startMultiDocDiscovery"},
+        "arguments": arguments,
+        "identity": {
+            "claims": {
+                "cognito:groups": ["Author"],
+                "email": "author@example.com",
+                "sub": "11111111-2222-3333-4444-555555555555",
+            }
+        },
+    }
+
+
+@pytest.fixture
+def world(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("DISCOVERY_BUCKET", DISCOVERY_BUCKET)
+    monkeypatch.setenv("DISCOVERY_TRACKING_TABLE", "tracking")
+    monkeypatch.setenv(
+        "MULTI_DOC_DISCOVERY_STATE_MACHINE_ARN",
+        "arn:aws:states:us-east-1:123456789012:stateMachine:multi-doc",
+    )
+    import index as module
+
+    importlib.reload(module)
+    monkeypatch.setattr(module, "_profile_write_refusal", lambda version: None)
+    monkeypatch.setattr(module, "_active_version", lambda: "production")
+    monkeypatch.setattr(module, "resolve_allowed_config_versions", lambda *a, **k: None)
+    sfn = mock.MagicMock()
+    sfn.start_execution.return_value = {"executionArn": "arn:x"}
+    monkeypatch.setattr(module, "sfn_client", sfn)
+    monkeypatch.setattr(module, "dynamodb", mock.MagicMock())
+    clear = mock.MagicMock()
+    monkeypatch.setattr(module, "_clear_version_schema", clear)
+    monkeypatch.setattr(module, "_assert_replace_allowed", lambda version: None)
+
+    hook_only.reset_cache()
+    state = {"active": False, "target": {}}
+    monkeypatch.setattr(
+        hook_only,
+        "active_profile_requires_lambda_hook",
+        lambda config_table_name=None: state["active"],
+    )
+    # The target profile's merged configuration, read for real by the resolver.
+    monkeypatch.setattr(ConfigurationManager, "__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr(
+        ConfigurationManager,
+        "get_merged_configuration",
+        lambda self, version, revision=None: state["target"].get(version),
+    )
+
+    def start(version="mine"):
+        return module.handler(
+            _event(
+                {
+                    "configVersion": version,
+                    "s3Bucket": DISCOVERY_BUCKET,
+                    "saveMode": "replace",
+                }
+            ),
+            None,
+        )
+
+    state.update(module=module, sfn=sfn, clear=clear, start=start)
+    yield state
+    hook_only.reset_cache()
+
+
+def _nothing_happened(world):
+    world["sfn"].start_execution.assert_not_called()
+    world["clear"].assert_not_called()
+    world["module"].dynamodb.Table.return_value.put_item.assert_not_called()
+
+
+def test_a_hook_only_active_profile_refuses_the_start_as_a_400(world):
+    world["active"] = True
+    with pytest.raises(ValueError) as refused:
+        world["start"]()
+    assert type(refused.value) is ValueError
+    assert str(refused.value) == hook_only.refusal_message("multi_document_discovery")
+    _nothing_happened(world)
+
+
+def test_a_hook_only_target_profile_refuses_the_start_as_a_400(world):
+    world["target"]["mine"] = {"model_routing": {"require_lambda_hook": True}}
+    with pytest.raises(ValueError) as refused:
+        world["start"]("mine")
+    assert type(refused.value) is ValueError
+    assert "'mine'" in str(refused.value)
+    assert "model_routing.require_lambda_hook: true" in str(refused.value)
+    _nothing_happened(world)
+
+
+def test_with_neither_profile_hook_only_the_pipeline_starts(world):
+    world["target"]["mine"] = {"model_routing": {"require_lambda_hook": False}}
+    result = world["start"]("mine")
+    assert result["status"] == "QUEUED"
+    world["sfn"].start_execution.assert_called_once()
+    world["clear"].assert_called_once()
+
+
+def test_an_unreadable_target_profile_does_not_refuse(world, monkeypatch):
+    def unreadable(self, version, revision=None):
+        raise RuntimeError("no table")
+
+    monkeypatch.setattr(ConfigurationManager, "get_merged_configuration", unreadable)
+    world["start"]("mine")
+    world["sfn"].start_execution.assert_called_once()

@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  decision-model-decider v<FEATURE_VERSION_TOKEN> — IDP Accelerator Feature
+  decision-model-decider v<FEATURE_VERSION_TOKEN> - IDP Accelerator Feature
   Platform extension. Builds the Strands Decider's AWS Lambda image in this
   account, with CodeBuild, from a pinned upstream source commit and a pinned
   model commit, and deploys it as the GENAIIDP- decision-model function that

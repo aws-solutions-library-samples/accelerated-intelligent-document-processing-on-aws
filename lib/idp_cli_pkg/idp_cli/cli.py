@@ -6208,7 +6208,7 @@ def config_validate(
             console.print("[red]✗ Validation failed[/red]")
             console.print()
             for error in result.errors:
-                console.print(f"  [red]• {error}[/red]")
+                console.print(f"  [red]• {escape(error)}[/red]")
             # The unread-key findings belong on this branch too, not only on the
             # passing one. They are the likely explanation for the error above rather
             # than a separate observation: a key at the wrong depth is accepted in
@@ -6470,7 +6470,7 @@ def config_upload(
 
         if not result.success:
             console.print(
-                f"[red]✗ Failed to upload configuration: {result.error}[/red]"
+                f"[red]✗ Failed to upload configuration: {escape(str(result.error))}[/red]"
             )
             # Printed on a refusal too: an unread key is often why a value the
             # author set did not take, and the finding names the field it was meant

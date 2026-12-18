@@ -329,6 +329,14 @@ roles:
            page text was all read, with a conditional put that creates the copy or
            replaces only the one it read and found empty, from a previous run or
            missing pages"}
+    invoke:
+      - {resource: "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*",
+         uses: "LambdaHook inference for chat.model (#2608): the document's text and the
+           question go to the function the profile's chat.model_lambda_hook_arn names,
+           which must start with GENAIIDP- (vendored/chat_with_document_processor.py, handler and
+           chat_models.invoke_chat_lambda_hook, then bedrock/client.py,
+           _invoke_lambda_hook). The ARN is chosen by configuration, not by a tool or
+           the request."}
   ChatWithDocumentProcessorFunction:
     template: template.yaml
     object_access:
@@ -346,6 +354,14 @@ roles:
            same policy template also grants object ACL writes and the bucket's
            lifecycle configuration, which no code on this path calls and which this
            section does not otherwise record. Inferred from source, not measured."}
+    invoke:
+      - {resource: "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*",
+         uses: "LambdaHook inference for chat.model (#2608): the document's text and the
+           question go to the function the profile's chat.model_lambda_hook_arn names,
+           which must start with GENAIIDP- (chat_with_document_processor/index.py, handler and
+           chat_models.invoke_chat_lambda_hook, then bedrock/client.py,
+           _invoke_lambda_hook). The ARN is chosen by configuration, not by a tool or
+           the request."}
   # Single-document class and rule discovery. The sampled document is read from the
   # discovery bucket; profile saves cut a revision.
   DiscoveryProcessorFunction:
@@ -1082,7 +1098,14 @@ entries:
       configuration schema's chat.model enum, or the profile's own chat model
       (chat_models.check_requested_chat_model). The REST resolver and the streaming
       route refuse any other with a 400 before the turn starts, and the processor
-      refuses it again before it calls Bedrock.
+      refuses it again before it calls Bedrock. LambdaHook, which the enum lists, is
+      accepted only when it is the profile's own chat model. When the profile's chat
+      model is LambdaHook, the processor ignores any model the request names and
+      sends the same system prompt and user message to the GENAIIDP-* Lambda the
+      profile's chat.model_lambda_hook_arn names instead of to Bedrock
+      (chat_models.invoke_chat_lambda_hook), and its reply is rendered as a model's.
+      With chat.enabled false the processor refuses the turn before any model or
+      hook is called.
     roles: [ChatWithDocumentProcessorFunction, ChatStreamProcessorFunction]
     reads: [this_document]
     inputs: [user_prompt, document_content, configuration]
@@ -1097,6 +1120,8 @@ entries:
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_model_choice.py::test_a_model_the_schema_does_not_offer_is_refused_before_the_processor
       - src/lambda/chat_stream_processor/tests/test_route_identity.py::test_an_unoffered_document_chat_model_is_a_400_before_the_stream
       - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorModelChoice::test_an_unoffered_model_is_refused_and_bedrock_is_not_called
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorLambdaHook::test_a_turn_reaches_the_hook_whatever_model_the_request_names
+      - src/lambda/chat_with_document_processor/tests/test_chat_with_document_processor.py::TestProcessorChatDisabled::test_a_disabled_profile_refuses_on_the_streaming_path
       - lib/idp_common_pkg/tests/unit/test_chat_session_owner.py::TestWritePath::test_a_second_user_cannot_use_a_registered_id
       - nested/api-resolvers/src/lambda/send_chat_document_message_resolver/tests/test_send_chat_document_message_resolver.py::TestResolverOwnership::test_different_user_rejected
       - src/lambda/chat_stream_processor/tests/test_stream_processor.py::test_every_route_verifies_the_caller_once_before_anything_else

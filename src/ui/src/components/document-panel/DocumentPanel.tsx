@@ -12,6 +12,7 @@ import './DocumentPanel.css';
 import SectionsPanel from '../sections-panel';
 import PagesPanel from '../pages-panel';
 import ChatPanel from '../chat-panel';
+import { isChatEnabled } from '../chat-panel/chat-config';
 import useConfiguration from '../../hooks/use-configuration';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -865,7 +866,9 @@ export const DocumentPanel = ({
               onViewVersion={handleViewVersion}
               completionTime={localItem.completionTime}
             />
-            <ChatPanel objectKey={localItem.objectKey} configVersion={docConfigVersion} />
+            {/* chat.enabled false in the document's profile turns chat off; the
+                server refuses a turn that arrives anyway. */}
+            {isChatEnabled(documentVersionConfig) && <ChatPanel objectKey={localItem.objectKey} configVersion={docConfigVersion} />}
           </SpaceBetween>
         </div>
 

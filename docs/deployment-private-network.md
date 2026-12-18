@@ -79,7 +79,7 @@ Mode B fits central-network-account topologies where one team manages all VPC en
 
 See [Deployment Guide → Dependencies](./deployment.md#dependencies) for AWS CLI, SAM CLI, Python 3.12+, Node.js 26+. Docker is **not** required locally — images are built in AWS by CodeBuild.
 
-> **Note**: When `DeployInVPC=true`, all CodeBuild projects (WebUI build, Docker image builds, SDLC pipeline) run inside the VPC. They require either a **NAT Gateway** for public registry access or an **internal artifact repository** (JFrog Artifactory, AWS CodeArtifact, etc.) for air-gapped builds. See [Dependency Mirroring](./dependency-mirroring.md) for generating the full dependency manifest.
+> **Note**: When `DeployInVPC=true`, all CodeBuild projects (WebUI build, Docker image builds, SDLC pipeline) run inside the VPC. They require either a **NAT Gateway** for public registry access or an **internal artifact repository** (JFrog Artifactory, AWS CodeArtifact, etc.) for air-gapped builds. With [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint) set, the Web UI and container image builds run on those subnets instead, so only they need the NAT route. See [Dependency Mirroring](./dependency-mirroring.md) for generating the full dependency manifest.
 
 ### 2. VPC requirements
 
@@ -88,7 +88,7 @@ See [Deployment Guide → Dependencies](./deployment.md#dependencies) for AWS CL
 - **An `execute-api` Interface VPC Endpoint** with `PrivateDnsEnabled: true`, passed as `ApiGatewayVpcEndpointId`. This is what makes the regional `execute-api.<region>.amazonaws.com` hostname resolve to private IPs inside the VPC — it fronts **both the Web UI and the data API**.
 - **(Mode B only) DNS resolution for the BYO S3 Interface VPCE** — `PrivateDnsEnabled` is **off** for S3 VPCEs by AWS design; bucket-vhost addressing routes via the per-endpoint `bucket.<vpce-id>-<random>.s3.<region>.vpce.amazonaws.com` name. **VPC DNS resolution is what makes that name resolvable** for in-VPC clients (Lambdas). Browsers only need to resolve this name when `S3PresignedUrlViaVpcEndpoint=true`; with the default (`false`), browsers use `s3.amazonaws.com` via NAT.
 - **A Lambda security group** allowing outbound HTTPS, passed as `LambdaSecurityGroupId`. It is required: the stack refuses `DeployInVPC=true` without it.
-- **No `0.0.0.0/0 → IGW` or `→ NAT` route** on the Lambda subnet — proves no public-internet egress (verify after deployment).
+- **No `0.0.0.0/0 → IGW` or `→ NAT` route** on the Lambda subnets (`PrivateSubnetIds`, and `LambdaSubnetIds` when it differs) — proves no public-internet egress (verify after deployment). A few functions and the deploy-time builds must reach a public endpoint, Cognito above all; give them separate subnets with a NAT or proxy route through [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint). Without it, review notifications time out in such a VPC, and the deploy-time builds fail.
 
 > **Don't have a VPC?** A ready-made, self-contained test VPC (NAT egress + one execute-api
 > endpoint) is provided at `scripts/sdlc/apigw-hosting-test-vpc.yaml` and is used by the CI
@@ -154,6 +154,8 @@ https://<region>.console.aws.amazon.com/cloudformation/home?region=<region>#/sta
 |-----------|-------------|
 | `WAFAllowedIPv4Ranges` | Restrict the API stage (UI + API) to specific CIDRs via the built-in WAFv2 IP allow-list. Needs at least one CIDR; the default, `0.0.0.0/0`, turns the WAF off and allows every IP. |
 | `S3PresignedUrlViaVpcEndpoint` | Set to `true` to route browser S3 uploads through a BYO S3 VPCE instead of global S3. Default `false` (uses NAT). |
+| `EgressSubnetIds` | Subnets with a NAT or proxy route, when the Lambda subnets have none. Only the functions and builds that need a public endpoint attach to them; see [Egress subnets](#egress-subnets-for-the-functions-that-need-a-public-endpoint). |
+| `EgressSecurityGroupId` | A separate security group for those functions and builds, so `LambdaSecurityGroupId` can stay limited to the VPC endpoints. |
 | `ArtifactsBucketKmsKeyArn` | Required if artifact bucket is KMS-encrypted. |
 
 #### Mode B only (BYO S3 VPC Endpoint)
@@ -269,6 +271,8 @@ S3VpcEndpointDnsNameOverride=$DNS_NAME"
 | `VpcId` | vpc-id | VPC for the deployment |
 | `PrivateSubnetIds` | subnet ids | Private subnets (2+ AZs) |
 | `LambdaSubnetIds` | subnet ids | Subnets where Lambdas run (can match `PrivateSubnetIds`) |
+| `EgressSubnetIds` | (optional) subnet ids | Subnets with a NAT or proxy route for the few functions and builds that need a public endpoint; empty (default) changes nothing |
+| `EgressSecurityGroupId` | (optional) sg-id | Security group for the resources on `EgressSubnetIds` (outbound HTTPS to the NAT or proxy); empty (default) keeps `LambdaSecurityGroupId` |
 | `ApiGatewayVpcEndpointId` | `vpce-...` | execute-api Interface VPCE (`PrivateDnsEnabled: true`); fronts UI + API |
 | `LambdaSecurityGroupId` | sg-id | Lambda SG allowing outbound HTTPS; required when `DeployInVPC=true` |
 | `WAFAllowedIPv4Ranges` | (optional) CIDRs | Stage-level WAFv2 IP allow-list (UI + API). Default `0.0.0.0/0` = WAF off, no IP restriction |
@@ -303,10 +307,214 @@ The script:
 1. Reads `LambdaSubnetIds` and `LambdaVpcSecurityGroupId` from the IDP stack outputs (the output is the Lambda security group the functions use, which is the `LambdaSecurityGroupId` you supplied)
 2. Detects which endpoints already exist in the VPC and skips them (avoids `conflicting DNS domain`)
 3. Creates a shared endpoint SG that allows **443 from the Lambda SG**
-4. **Adds egress from the Lambda SG to the VPC endpoints SG** — required when the Lambda SG has restricted egress (no default `0.0.0.0/0` rule)
+4. Chooses `LambdaSecurityGroupEgressRule`, which decides whether the endpoints stack adds an outbound HTTPS rule to the Lambda SG; see [What the endpoints stack does to the Lambda security group](#what-the-endpoints-stack-does-to-the-lambda-security-group)
 5. Includes the **`monitoring` (CloudWatch) endpoint** required by the `DashboardMerger` custom resource that fires during stack create/update — without it the stack hangs
 
 Pass `--dry-run` to preview without changes.
+
+Some endpoints are optional and off by default, so a default run creates the same
+endpoints it always has. Each is needed only when the feature that calls the service
+runs inside the VPC without an egress route; for example `sns` for alert
+notifications, `servicequotas` for the capacity view, and `cloudformation`, `codebuild`,
+`ecr.api` and `ecr.dkr` for the deploy-time checks and image builds. Name the ones you
+need with `--optional-endpoints`:
+
+```bash
+python scripts/deploy-vpc-endpoints.py \
+  --vpc-id <vpc-id> \
+  --stack-name IDP-PRIVATE \
+  --region <region> \
+  --optional-endpoints sns,servicequotas,cloudformation,codebuild,ecr.api,ecr.dkr
+```
+
+An optional endpoint the endpoints stack created on an earlier run is kept on later
+runs that do not name it. `check-vpc-endpoints.sh` takes the same
+`--optional-endpoints` option.
+
+### What the endpoints stack does to the Lambda security group
+
+`scripts/vpc-endpoints.yaml` takes the Lambda functions' security group as
+`LambdaSecurityGroupId`. Both helper scripts pass the group the IDP stack creates in
+PRIVATE mode (the `LambdaVpcSecurityGroupId` output, `<StackName>-lambda-sg`, whose
+only outbound rule is HTTPS to `0.0.0.0/0`). If you deploy the template yourself you
+can pass any group. The template always lets that group in: the endpoint security
+group it creates admits HTTPS from it and from the VPC CIDR, which changes the
+endpoint group, not yours.
+
+Whether the template also changes **your** group is set by
+`LambdaSecurityGroupEgressRule`, which has no default:
+
+| Value | What happens to `LambdaSecurityGroupId` |
+|-------|-----------------------------------------|
+| `none` | Nothing, on create, update or delete. The functions reach the endpoints through the group's own outbound rules, so the group needs an outbound HTTPS rule that covers the endpoint addresses (allow-all, HTTPS to `0.0.0.0/0`, or HTTPS to the VPC CIDR). |
+| `https-to-endpoints` | The stack adds one outbound rule, HTTPS to the endpoint security group (`LambdaToVpcEndpointsEgress`, a standalone `AWS::EC2::SecurityGroupEgress`). ⚠️ This is not additive. When CloudFormation creates that rule it revokes the group's default allow-all outbound rules (measured for IPv4; CloudFormation issues the IPv6 revoke too, which has not been observed on a group that has an IPv6 rule), so a group that allowed all outbound traffic afterwards allows only HTTPS to the endpoints, and the functions lose every other destination, including a NAT or proxy route. Deleting the stack, or changing the value to `none`, removes the rule and does not put the revoked rules back, so the group can be left with no outbound rule at all. Choose it only for a group that has no outbound HTTPS rule of its own. |
+
+`deploy-vpc-endpoints.py` and `check-vpc-endpoints.sh` choose the value for you and
+print which they chose and why, and both take `--lambda-egress-rule
+none|https-to-endpoints` to set it yourself:
+
+- **A new endpoints stack** gets `none` when the group already allows outbound HTTPS
+  to `0.0.0.0/0`, which the stack-created group and a group with the default rule both
+  do, and `https-to-endpoints` when it does not (such a group has no IPv4 allow-all
+  rule to lose, though CloudFormation would still revoke an IPv6 one). The check is IPv4 only, because the endpoints have
+  IPv4 addresses, and it does not recognise narrower rules such as HTTPS to the VPC
+  CIDR, so a group that reaches the endpoints that way also gets the rule, which is
+  harmless there; pass `--lambda-egress-rule none` to leave it out. When the group's rules cannot be read, it gets
+  `none`.
+- **An endpoints stack that already stores a value** keeps it.
+- **An endpoints stack created before the parameter existed** already owns the rule.
+  It gets `none` when the group also has an outbound HTTPS rule to `0.0.0.0/0` of its
+  own, so removing the stack's rule changes nothing the functions use, and
+  `https-to-endpoints` otherwise, which keeps the rule exactly as it is: the resource
+  keeps its logical id and properties, so the update leaves it in place.
+
+With no value, CloudFormation rejects the create or update with
+`Parameters: [LambdaSecurityGroupEgressRule] must have values` and changes nothing, so
+a deploy command or parameter file written before the parameter existed needs it
+added.
+
+⚠️ **An endpoints stack created before this parameter existed may already have
+narrowed your group.** If you passed a group that had the default allow-all outbound
+rule, the group's only outbound rule is now HTTPS to the endpoint security group, and
+deleting that endpoints stack leaves it with none. To check, list the group's outbound
+rules:
+
+```bash
+aws ec2 describe-security-groups --group-ids <lambda-sg-id> \
+  --query 'SecurityGroups[0].IpPermissionsEgress'
+```
+
+To hand the group back to your own rules, add the outbound rules you want (for
+example the allow-all rule it had, and `--ip-permissions
+'IpProtocol=-1,Ipv6Ranges=[{CidrIpv6=::/0}]'` as well if it had an IPv6 one), then
+update the endpoints stack with `none`:
+
+```bash
+aws ec2 authorize-security-group-egress --group-id <lambda-sg-id> \
+  --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'
+aws cloudformation deploy --stack-name <endpoints-stack-name> \
+  --template-file scripts/vpc-endpoints.yaml \
+  --parameter-overrides LambdaSecurityGroupEgressRule=none
+```
+
+`aws cloudformation deploy` keeps the stored value of every parameter the command does
+not name, so this changes only the rule. An endpoints stack created before `VpcCidr`
+was added has no stored value for it, and the command is then rejected without changing
+anything; add `VpcCidr=<vpc-primary-cidr>` to the overrides. After that, updating or deleting the
+endpoints stack leaves the group alone. Both helper scripts print these two commands,
+with your group and stack names filled in, whenever they find an endpoints stack
+created before the parameter existed that keeps the rule.
+
+An existing endpoints stack usually has every endpoint already, and then neither
+helper deploys anything. On such a run they still print the value they would choose.
+If that value is a change, they say it is not applied and print the `aws
+cloudformation deploy` command that applies it. If it only keeps the rule an older
+stack already has, there is nothing to apply: CloudFormation treats that update as
+having no changes, and records the value at the next update that changes something.
+
+### Endpoint inventory
+
+<!-- vpc-endpoint-inventory:begin (generated by scripts/vpc_endpoint_inventory.py --write-docs; do not edit) -->
+
+Every AWS service the function code of the main stack, its nested stacks and the feature platform's main-stack extensions calls through boto3 is listed in [`scripts/vpc_endpoint_inventory.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/scripts/vpc_endpoint_inventory.yaml), together with the other hosts it is known to call, and these tables are generated from it. A test reads the literal service names in boto3 client calls and same-file client wrappers and fails on one the inventory does not list; calls it cannot read (other SDKs, plain HTTPS, cross-file wrappers) are listed by hand, and other feature-platform extensions are not covered. The endpoint service name is `com.amazonaws.<region>.<endpoint>`. Both endpoint tools offer the same endpoints: `scripts/vpc-endpoints.yaml` through a `Create<Service>Endpoint` parameter (its two helpers, `deploy-vpc-endpoints.py` and `check-vpc-endpoints.sh`, turn an optional one on with `--optional-endpoints <endpoint>[,<endpoint>...]`), and `scripts/create_vpc_endpoints.sh` through `--with <endpoint>[,<endpoint>...]`. An endpoint that is off by default is needed only when the feature in its row runs inside the VPC without an egress route.
+
+| Endpoint | Type | Used for | Called from | `vpc-endpoints.yaml` | `create_vpc_endpoints.sh` |
+|---|---|---|---|---|---|
+| `s3` | Gateway | Document, configuration and result storage; CloudFormation custom-resource responses | `src/lambda/queue_sender`, `lib/idp_common_pkg/idp_common/s3`. Most functions. | when `RouteTableIds` is set | created by default |
+| `dynamodb` | Gateway | Tracking, configuration, concurrency and review tables | `src/lambda/queue_processor`, `lib/idp_common_pkg/idp_common/dynamodb`. Most functions. | when `RouteTableIds` is set | created by default |
+| `execute-api` | Interface | The private REST API (and the Web UI when WebUIHosting=APIGateway), reached by browsers in the VPC | Browsers and other clients inside the VPC; no function calls it through boto3. | `CreateExecuteApiEndpoint` (on by default) | `--with execute-api` |
+| `sqs` | Interface | Document queue, review queues and test-run queues | `src/lambda/queue_sender`, `src/lambda/queue_processor`, `lib/idp_common_pkg/idp_common/review_queues` | `CreateSqsEndpoint` (on by default) | created by default |
+| `states` | Interface | Starting, inspecting and stopping Step Functions workflows | `src/lambda/queue_processor`, `nested/api-resolvers/src/lambda/abort_workflow_resolver`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateStatesEndpoint` (on by default) | created by default |
+| `kms` | Interface | Customer managed key checks and signed pagination tokens | `src/lambda/customer_managed_kms_key_check`, `lib/idp_common_pkg/idp_common/page_tokens.py`. Every call to a KMS-encrypted S3 object, table or queue also needs it. | `CreateKmsEndpoint` (on by default) | created by default |
+| `logs` | Interface | CloudWatch Logs API calls (error analysis log search, AgentCore gateway log groups) | `src/lambda/agentcore_gateway_manager`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateLogsEndpoint` (on by default) | created by default |
+| `bedrock-runtime` | Interface | Model invocation for classification, extraction, assessment, summarization, evaluation, rule validation and chat | `lib/idp_common_pkg/idp_common/bedrock`, `src/lambda/chat_stream_processor`, `src/lambda/chat_with_document_processor` | `CreateBedrockRuntimeEndpoint` (on by default) | created by default |
+| `ssm` | Interface | Parameter Store settings lookups | `src/lambda/update_settings`, `lib/idp_common_pkg/idp_common/utils` | `CreateSsmEndpoint` (on by default) | created by default |
+| `ssmmessages` | Interface | SSM Session Manager port forwarding to a test bastion | A Session Manager bastion only; no function calls it. | `CreateSsmMessagesEndpoint` (on by default) | `--with ssmmessages` |
+| `ec2messages` | Interface | SSM agent traffic for a test bastion | A Session Manager bastion only; no function calls it. | `CreateEc2MessagesEndpoint` (on by default) | `--with ec2messages` |
+| `secretsmanager` | Interface | MCP credentials, external MCP agent secrets, OpenSearch index credentials | `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `src/lambda/agentcore_mcp_handler`, `lib/idp_common_pkg/idp_common/agents` | `CreateSecretsManagerEndpoint` (on by default) | `--with secretsmanager` |
+| `lambda` | Interface | Function-to-function invocation (dispatcher, agents, decision models, hooks) | `nested/api-resolvers/src/lambda/http_api_dispatcher`, `lib/idp_common_pkg/idp_common/bedrock` | `CreateLambdaEndpoint` (on by default) | created by default |
+| `events` | Interface | EventBridge | Offered by default by both tools; no function in the scanned code calls EventBridge through boto3. | `CreateEventsEndpoint` (on by default) | created by default |
+| `athena` | Interface | Reporting queries, the analytics agent and data-mart rollup | `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/agents` | `CreateAthenaEndpoint` (on by default) | `--with athena` |
+| `textract` | Interface | Textract OCR, Textract Insights blueprints and its deploy-time OCR project | `lib/idp_common_pkg/idp_common/ocr`, `lib/idp_common_pkg/idp_common/blueprints`, `src/lambda/textract_insights_ocr_project` | `CreateTextractEndpoint` (on by default) | created by default |
+| `sts` | Interface | Role assumption (cross-account Bedrock, Blueprint mode) and caller identity | `lib/idp_common_pkg/idp_common/bedrock`, `lib/idp_common_pkg/idp_common/blueprints`, `nested/bedrockkb/src/s3_vectors_manager` | `CreateStsEndpoint` (on by default) | created by default |
+| `monitoring` | Interface | CloudWatch metrics and the deploy-time dashboard merge | `src/lambda/workflow_tracker`, `src/lambda/dashboard_merger`, `lib/idp_common_pkg/idp_common/metrics` | `CreateMonitoringEndpoint` (on by default) | created by default |
+| `codebuild` | Interface | Deploy-time container image builds; a stack update or rollback waits on them | `src/lambda/start_codebuild`, `nested/workflows/src/engine_build` | `CreateCodeBuildEndpoint` (off by default) | created by default |
+| `ecr.api` | Interface | Checking for built container images at deploy time; CodeBuild registry login | `src/lambda/start_codebuild` | `CreateEcrApiEndpoint` (off by default) | created by default |
+| `ecr.dkr` | Interface | Image pushes and pulls by CodeBuild running in the VPC | CodeBuild builds in the VPC; no function calls it through boto3. | `CreateEcrDkrEndpoint` (off by default) | created by default |
+| `glue` | Interface | Reporting catalog partitions and data-mart rollup | `lib/idp_common_pkg/idp_common/reporting`, `src/lambda/data_mart_rollup` | `CreateGlueEndpoint` (off by default) | created by default |
+| `sns` | Interface | Alert notifications (workflow failures, queue alarms, circuit breaker) | `src/lambda/workflow_tracker`, `src/lambda/queue_sender`, `src/lambda/circuit_breaker_manager` | `CreateSnsEndpoint` (off by default) | `--with sns` |
+| `servicequotas` | Interface | The capacity view and its alerts | `src/lambda/calculate_capacity` | `CreateServiceQuotasEndpoint` (off by default) | `--with servicequotas` |
+| `cloudformation` | Interface | Pre-deployment key check, deploy-time image builds, stack lookups, data-mart rollup, feature registration | `src/lambda/customer_managed_kms_key_check`, `src/lambda/start_codebuild`, `src/lambda/data_mart_rollup`, `lib/idp_common_pkg/idp_common/monitoring`, `feature-platform/main-stack-extensions/lambdas/register_feature`, `feature-platform/main-stack-extensions/lambdas/get_feature_launch_url` | `CreateCloudFormationEndpoint` (off by default) | `--with cloudformation` |
+| `tagging` | Interface | Resource discovery by tag in the data-mart rollup | `src/lambda/data_mart_rollup` | `CreateTaggingEndpoint` (off by default) | `--with tagging` |
+| `bedrock-data-automation` | Interface | The deploy-time Bedrock Data Automation OCR project and Blueprint mode project management. Without it (and without egress) set EnableBDAOCRProject=false, or the deployment fails creating the OCR project. | `src/lambda/bda_ocr_project`, `lib/idp_common_pkg/idp_common/blueprints`, `lib/idp_common_pkg/idp_common/ocr` | `CreateBedrockDataAutomationEndpoint` (off by default) | `--with bedrock-data-automation` |
+| `bedrock-data-automation-runtime` | Interface | Blueprint mode on Bedrock Data Automation and the bda OCR backend | `lib/idp_common_pkg/idp_common/blueprints`, `lib/idp_common_pkg/idp_common/ocr`, `patterns/unified/src/bda_processresults_function` | `CreateBedrockDataAutomationRuntimeEndpoint` (off by default) | `--with bedrock-data-automation-runtime` |
+| `bedrock` | Interface | Bedrock control plane (inference profile lookups, model fine-tuning) | `lib/idp_common_pkg/idp_common/bedrock`, `lib/idp_common_pkg/idp_common/model_finetuning`, `src/lambda/finetuning_job_creator`, `nested/api-resolvers/src/lambda/finetuning_jobs_resolver` | `CreateBedrockEndpoint` (off by default) | `--with bedrock` |
+| `bedrock-agent` | Interface | Document knowledge base ingestion (optional knowledge base stack) | `nested/bedrockkb/src/start_ingestion_job_custom_resource`, `nested/bedrockkb/src/s3_vectors_manager` | `CreateBedrockAgentEndpoint` (off by default) | `--with bedrock-agent` |
+| `bedrock-agent-runtime` | Interface | Document knowledge base queries | `nested/api-resolvers/src/lambda/query_knowledgebase_resolver` | `CreateBedrockAgentRuntimeEndpoint` (off by default) | `--with bedrock-agent-runtime` |
+| `bedrock-agentcore-control` | Interface | AgentCore gateway and MCP credential provider management | `src/lambda/agentcore_gateway_manager`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_interceptor_attach` | `CreateBedrockAgentCoreControlEndpoint` (off by default) | `--with bedrock-agentcore-control` |
+| `bedrock-agentcore` | Interface | AgentCore Code Interpreter sessions for the analytics agent | `lib/idp_common_pkg/idp_common/agents/analytics/tools/code_interpreter_tools.py`. Called through the bedrock_agentcore SDK, so the boto3 scan cannot see it. | `CreateBedrockAgentCoreEndpoint` (off by default) | `--with bedrock-agentcore` |
+| `rds-data` | Interface | Aurora vector store index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | `CreateRdsDataEndpoint` (off by default) | `--with rds-data` |
+| `sagemaker.runtime` | Interface | Classification through a SageMaker endpoint you configure | `lib/idp_common_pkg/idp_common/classification` | `CreateSageMakerRuntimeEndpoint` (off by default) | `--with sagemaker.runtime` |
+| `wafv2` | Interface | Updating the WAF IP set with the published Lambda service IP ranges (deploy time) | `src/lambda/ipset_updater`. No template deploys this function, so no deployed function calls wafv2 today. | `CreateWafv2Endpoint` (off by default) | `--with wafv2` |
+| `xray` | Interface | Trace lookups by the error analyzer agent and monitoring | `lib/idp_common_pkg/idp_common/agents`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateXrayEndpoint` (off by default) | `--with xray` |
+| `s3vectors` | Interface | S3 Vectors index management (the knowledge base stack's default vector store, deploy time). The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it. | `nested/bedrockkb/src/s3_vectors_manager` | `CreateS3VectorsEndpoint` (off by default) | `--with s3vectors` |
+
+Services with an endpoint that neither tool creates:
+
+| Endpoint | Used for | Called from | Why neither tool creates it |
+|---|---|---|---|
+| `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
+
+Services and hosts an in-VPC function cannot reach through an endpoint. A function that calls one of these needs a NAT or proxy route, or the feature in its row has to be turned off:
+
+| Service or host | Used for | Called from | Why there is no usable endpoint |
+|---|---|---|---|
+| `cognito-idp` | User pool calls (review notification recipients, user management and sync, IdP group mapping, MCP credentials, external MCP agent tokens) | `src/lambda/user_management`, `src/lambda/user_sync`, `src/lambda/external_idp_group_mapping`, `src/lambda/mcp_credential_manager`, `src/lambda/mcp_identity_interceptor`, `lib/idp_common_pkg/idp_common/notifications/recipients.py`, `lib/idp_common_pkg/idp_common/review_queues/annotators.py`, `lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py`, `src/lambda/workflow_tracker`, `nested/api-resolvers/src/lambda/bulk_review_worker`, `nested/api-resolvers/src/lambda/review_queues_resolver`, `nested/api-resolvers/src/lambda/test_set_resolver`, `nested/api-resolvers/src/lambda/bulk_review_resolver`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`, `template.yaml#WebUIClientOAuthUrlsFunction`. The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway. | The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured"). |
+| `marketplace-entitlement` | Feature entitlement checks and unsubscribe (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement`, `feature-platform/main-stack-extensions/lambdas/unsubscribe_feature` | AWS Marketplace Entitlement Service is not listed among the services that integrate with AWS PrivateLink. |
+| `marketplace-agreement` | Buyer-side agreement lookup for feature entitlement (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement` | The Agreement API is called in us-east-1 whatever the stack's Region, so an endpoint in the stack's own VPC does not serve it unless that VPC is in us-east-1 (`com.amazonaws.us-east-1.agreement-marketplace`). |
+| `huggingface.co` | Downloading the sample test-set datasets at deploy time | `src/lambda/docsplit_testset_deployer`, `src/lambda/extractbenchpro_dataset_deployer`, `src/lambda/fcc_dataset_deployer`, `src/lambda/ocr_benchmark_deployer`, `src/lambda/w2_dataset_deployer` | A public internet host, not an AWS service. Disable the test-set parameters, or give these functions egress. |
+| `mlflow-tracking-server` | Logging evaluation runs to an MLflow tracking server (MlflowTrackingURI) | `patterns/unified/src/mlflow_logger_function` | Calls go through the mlflow client to the tracking server you configure. Whether a SageMaker managed MLflow server can be reached through an interface endpoint has not been verified for this inventory, so treat it as needing egress. |
+| `opensearch-serverless-collection` | Creating the vector index in the knowledge base's OpenSearch Serverless collection (KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, deploy time) | `nested/bedrockkb/src/opensearch_index_custom_resource`. Signed HTTPS to the collection endpoint `<collection-id>.<region>.aoss.amazonaws.com` through the opensearch-py client, so the boto3 scan cannot see it. | The knowledge base stack's network policy opens the collection to public access only, so a request through an OpenSearch Serverless VPC endpoint is refused. |
+| `bedrock-mantle` | OpenAI models on Bedrock, called through the OpenAI Responses API with SigV4-signed HTTPS | `lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`. Plain HTTPS to `bedrock-mantle.<region>.api.aws`, so the boto3 scan cannot see it. Only configurations that select an OpenAI model call it. | Whether a PrivateLink endpoint serves `bedrock-mantle.<region>.api.aws` has not been verified for this inventory, so treat it as needing egress. |
+| `mcp.deepwiki.com` | The code intelligence agent's DeepWiki MCP tool | `lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | A public internet host, not an AWS service. |
+| `external-mcp-servers` | External MCP agents connecting to the MCP server URLs you configure | `lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted. |
+| `container-build-dependencies` | Deploy-time container image builds pulling base images (ghcr.io, public.ecr.aws) and Python packages (pypi.org) | `Dockerfile.optimized`, `nested/multi-doc-discovery/Dockerfile`, `patterns/unified/template.yaml#DockerBuildProject`, `nested/multi-doc-discovery/template.yaml#DockerBuildProject`. CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access. | Public registries and package indexes with no VPC endpoint. |
+| `ui-build-dependencies` | The deploy-time Web UI build installing Node.js (nodejs.org), npm packages (registry.npmjs.org) and the SheetJS package (cdn.sheetjs.com) | `src/ui/package-lock.json`, `template.yaml#UICodeBuildProject`. CodeBuild runs this build in the VPC. | Public download hosts and a package registry with no VPC endpoint. |
+
+With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions and CodeBuild projects are attached to the egress subnets and every other one stays on the Lambda subnets. The list is resolved from the table above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in the VPC, so a resource is marked *outside the VPC* only if a test that requires otherwise is failing.
+
+| Resource | Template | Needs | Placement with `EgressSubnetIds` set |
+|---|---|---|---|
+| `McpIdentityInterceptorFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `McpCredentialManagerFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `FccDatasetDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
+| `OcrBenchmarkDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
+| `RvlCdipNmpDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
+| `W2DatasetDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
+| `ExtractBenchProDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
+| `WorkflowTracker` | `template.yaml` | `cognito-idp` | egress subnets |
+| `AgentChatProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
+| `ChatStreamProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
+| `AgentProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
+| `WebUIClientOAuthUrlsFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `ExternalIdPGroupMappingFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `UICodeBuildProject` | `template.yaml` | `ui-build-dependencies` | egress subnets |
+| `UserManagementFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `UserSyncFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `CheckFeatureEntitlementFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement`, `marketplace-agreement` | egress subnets |
+| `UnsubscribeFeatureFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement` | egress subnets |
+| `ReviewQueuesResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `BulkReviewResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `BulkReviewWorkerFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `TestSetResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `CreateOSSIndexLambdaFunction` | `nested/bedrockkb/template.yaml` | `opensearch-serverless-collection` | egress subnets |
+| `DockerBuildProject` | `nested/multi-doc-discovery/template.yaml` | `container-build-dependencies` | egress subnets |
+| `DockerBuildProject` | `patterns/unified/template.yaml` | `container-build-dependencies` | egress subnets |
+| `MLflowLoggerFunction` | `patterns/unified/template.yaml` | `mlflow-tracking-server` | egress subnets |
+
+These entries name only shared library code, so `EgressSubnetIds` attaches no function for them, and the functions that reach them through that code stay on `PrivateSubnetIds`. In a VPC whose main subnets have no egress, leave the feature off: `bedrock-mantle` (`lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`).
+
+<!-- vpc-endpoint-inventory:end -->
 
 > **⚠️ Lambda SG egress requirement**: If your Lambda SG does NOT have a default `0.0.0.0/0` egress rule (common in hardened environments), you must also add egress to the S3 and DynamoDB **Gateway endpoint prefix lists**. The `check-vpc-endpoints.sh` script detects this and prints the required `aws ec2 authorize-security-group-egress` commands. Without these rules, custom resource Lambdas (InitializeConcurrencyTable, ConfigurationCopy, dataset deployers) will time out because they cannot reach DynamoDB or send cfnresponse via S3.
 
@@ -428,11 +636,182 @@ aws ec2 describe-route-tables \
 # For fully air-gapped (=true): no 0.0.0.0/0 route; only "<vpc-cidr> local" + prefix-list rows
 ```
 
-### Cognito IDP egress (browser-only consideration)
+### Cognito IDP egress
 
-`cognito-idp.<region>.amazonaws.com` has **no VPC Interface Endpoint**. The browser must reach it from outside the VPC, which is normal: end-user browsers on VPN/DC use their own internet via the corporate network. Lambdas inside the VPC do not call Cognito IDP at runtime.
+`cognito-idp.<region>.amazonaws.com` has **no usable VPC Interface Endpoint** for this stack: the user pool has managed login, and AWS refuses PrivateLink access to such a pool. The browser must reach it from outside the VPC, which is normal: end-user browsers on VPN/DC use their own internet via the corporate network.
+
+Functions also call Cognito IDP at runtime: user management and user sync, the external IdP group mapping, the MCP credential functions, every function that sends review notifications (which look up Cognito group members), the review and test-set resolvers, the agent processors when an external MCP agent is configured, and the deploy-time function that registers the Web UI's OAuth URLs when the Web UI is hosted on API Gateway. The ones `DeployInVPC=true` places in the VPC need an egress route to it, which [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint) gives them. The [endpoint inventory](#endpoint-inventory) lists every caller, with every other service or host that has no usable endpoint.
 
 For testing scenarios where the browser runs **inside the VPC** (WorkSpaces, bastion EC2), provide internet egress via a NAT Gateway in a separate public subnet.
+
+### Egress subnets for the functions that need a public endpoint
+
+The network this option is for: the Lambda subnets (`PrivateSubnetIds`) have no
+`0.0.0.0/0` route, and a controlled egress path, a NAT gateway or a forward proxy,
+exists only on separate subnets. In such a VPC the functions that call a service with
+no usable VPC endpoint cannot work from the Lambda subnets. The main one is Cognito:
+the workflow tracker looks up the members of a review queue's Cognito group to send
+review notifications, and without a route the call waits until the function's 30-second
+timeout.
+
+Set **`EgressSubnetIds`** (comma-separated, two or more Availability Zones) to those
+separate subnets. With `DeployInVPC=true`, the functions and CodeBuild projects that
+need a public endpoint then attach to them, and every other function stays on
+`PrivateSubnetIds`. Which resources move is not a hand-kept list: it is resolved from
+the `needs_egress` entries of the [endpoint inventory](#endpoint-inventory) by
+`scripts/vpc_egress.py`, and the table at the end of that section is generated from
+the same resolution. A test fails when a resource that the inventory says needs egress
+is placed in the VPC without the egress subnets, and when any other resource refers to
+them. With `EgressSubnetIds` empty, which is the default, the stack deploys the same
+resources with the same properties as without the option. It has no effect when
+`DeployInVPC=false`.
+
+Set **`EgressSecurityGroupId`** as well to give those resources their own security
+group, so that `LambdaSecurityGroupId` can stay limited to the VPC endpoints. The
+egress group must allow outbound HTTPS to the NAT or proxy destination, which with a
+NAT gateway means `0.0.0.0/0` on port 443, and that rule also reaches the VPC
+endpoints. The endpoint security group `scripts/vpc-endpoints.yaml` creates admits
+HTTPS from the whole `VpcCidr`, so it admits the egress group without a change as long
+as the egress subnets are inside that range. When `EgressSecurityGroupId` is empty the
+resources on the egress subnets keep `LambdaSecurityGroupId`. The group has no effect
+without `EgressSubnetIds`, and the stack refuses it when `DeployInVPC` is not `true`.
+
+```bash
+idp-cli deploy \
+  --stack-name IDP-PRIVATE \
+  --template-url https://s3.<region>.amazonaws.com/<bucket>/idp/idp-main.yaml \
+  --admin-email admin@example.com \
+  --region <region> \
+  --wait \
+  --parameters "DeployInVPC=true,\
+VpcId=<vpc-id>,\
+PrivateSubnetIds=<no-egress-subnet-1>,<no-egress-subnet-2>,\
+EgressSubnetIds=<egress-subnet-1>,<egress-subnet-2>,\
+LambdaSecurityGroupId=<lambda-sg-id>,\
+EgressSecurityGroupId=<egress-sg-id>"
+```
+
+Things to know before relying on it:
+
+- **The egress subnets need the same VPC endpoints reachable as the Lambda subnets.**
+  Interface endpoints with private DNS answer from any subnet in the VPC, but the S3
+  and DynamoDB Gateway endpoints are attached to route tables, so associate the egress
+  subnets' route table with them too (or let that traffic leave through the NAT).
+- **Without `EgressSecurityGroupId`, one group serves both sets of subnets.** It must
+  then allow outbound HTTPS to the NAT or proxy destination, and the route table, not
+  the security group, is what keeps the other functions from reaching the internet.
+- ⚠️ **Deploying `scripts/vpc-endpoints.yaml` narrows `LambdaSecurityGroupId`.** The
+  template adds an outbound rule to that group (`LambdaToVpcEndpointsEgress`, a
+  standalone `AWS::EC2::SecurityGroupEgress` resource), and CloudFormation removes
+  the group's default allow-all outbound rule when it creates that resource: in a
+  live test, the stack's own requests revoked the IPv4 and IPv6 allow-all rules one
+  second before adding the rule to the endpoints group, and a minimal stack holding
+  only one such resource did the same to a new group. Afterwards the group's only
+  outbound rule is HTTPS to the endpoints security group, and deleting the endpoints
+  stack leaves it with no outbound rule at all. This is why a separate
+  `EgressSecurityGroupId` is the configuration to prefer. If you keep one group, add
+  an outbound rule for HTTPS to the NAT or proxy destination after deploying the
+  endpoints, for example
+  `aws ec2 authorize-security-group-egress --group-id <lambda-sg-id> --ip-permissions 'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}]'`.
+- **Every function is in the VPC, so every function the inventory names moves.**
+  `DeployInVPC=true` attaches every function (see
+  [Every function runs in the VPC](#every-function-runs-in-the-vpc)), so each function
+  in the generated table runs on the egress subnets when `EgressSubnetIds` is set, and
+  on the Lambda subnets, without a route to its service, when it is not.
+- **Callers named only as shared library code are not attached.** OpenAI models on
+  Bedrock (`bedrock-mantle`) are reached by the processing functions through the
+  shared Bedrock client, and those stay on `PrivateSubnetIds`; leave such models
+  unselected in a VPC without egress.
+- **Limit what the egress subnets can reach.** The agent processors are among the
+  functions attached, and they run agents over text taken from documents. A NAT
+  gateway gives them a route to any host, so prefer a forward proxy or a firewall
+  that allows only the hosts in the [endpoint inventory](#endpoint-inventory) that
+  your configuration uses, such as the Cognito endpoint of your Region.
+- **A forward proxy instead of a NAT gateway** works with the same option: give the
+  egress subnets a route to the proxy. The stack has no setting that sets
+  `HTTPS_PROXY` on these functions, so a proxy that must be named explicitly, rather
+  than reached transparently by routing, is not supported.
+
+Check after deployment that only the egress functions run on the egress subnets:
+
+```bash
+aws lambda get-function-configuration --function-name <workflow-tracker-function> \
+  --region <region> --query 'VpcConfig.SubnetIds'
+# returns the EgressSubnetIds subnets; any other function returns PrivateSubnetIds
+```
+
+### Every function runs in the VPC
+
+With `DeployInVPC=true`, every Lambda function of the main stack and of every nested
+stack it creates is attached to the VPC: the document processing functions, the API
+resolvers behind the Web UI, the knowledge base, workflows and multi-document
+discovery functions, the feature platform's main-stack extensions, and the functions
+that run only while the stack is created, updated or deleted (the custom resources).
+There is no exception list. `scripts/tests/test_every_function_in_vpc.py` fails when a
+function is added without a `VpcConfig`, and when one keeps a cfn_nag `W89` or checkov
+`CKV_AWS_117` suppression saying it needs no VPC.
+
+Where each function attaches:
+
+| Function | Subnets | Security group |
+|---|---|---|
+| The ones listed under [Egress subnets](#egress-subnets-for-the-functions-that-need-a-public-endpoint), when `EgressSubnetIds` is set | `EgressSubnetIds` | `EgressSecurityGroupId`, or `LambdaSecurityGroupId` when it is empty |
+| The API resolver functions with `ApiGatewayVisibility=PRIVATE` | `LambdaSubnetIds` | the stack's own `LambdaVpcSecurityGroup` |
+| Every other function | `PrivateSubnetIds` | `LambdaSecurityGroupId` |
+
+The extensions you install from the feature catalog (the directories under
+`feature-platform/` other than `main-stack-extensions`) are separate stacks with their
+own parameters. `DeployInVPC` does not reach them.
+
+Things to know before relying on it:
+
+- **A function in the VPC reaches only what its subnets can reach.** Each one needs the
+  endpoints of the services it calls, or a NAT or proxy route. The
+  [endpoint inventory](#endpoint-inventory) lists the callers of each service. Several
+  of the endpoints the deploy-time functions call are optional and off by default, so
+  in a VPC with no egress turn on the ones your configuration uses, for example
+  `cloudformation` (stack lookups and the customer-managed key check), `codebuild` and
+  `ecr.api` (the deploy-time builds), `servicequotas` (the capacity view),
+  `bedrock-data-automation` (the deploy-time OCR project), and `bedrock-agent` and
+  `s3vectors` for the default knowledge base. The `s3vectors` endpoint service was
+  confirmed in us-west-2 only. Where it does not exist, the knowledge base cannot be
+  created from Lambda subnets without a NAT route (its S3 Vectors function is not one
+  `EgressSubnetIds` moves), so set `DocumentKnowledgeBase=DISABLED`.
+- **Endpoints are not enough on their own.** The functions in the
+  [egress table](#endpoint-inventory) call services no endpoint serves: Cognito (the
+  IdP group mapping on every federated sign-in, user management and sync, review
+  notifications and the review resolvers, and the deploy-time OAuth URL registration
+  when the Web UI is hosted on API Gateway), AWS Marketplace (feature entitlement), and
+  the knowledge base's OpenSearch Serverless collection at deploy time. In a VPC whose
+  Lambda subnets have no NAT route, set
+  [`EgressSubnetIds`](#egress-subnets-for-the-functions-that-need-a-public-endpoint).
+- ⚠️ **Updating a stack that already uses `DeployInVPC=true` moves the functions that
+  used to run outside the VPC.** If its subnets have no NAT route, check the endpoint
+  inventory against the features you use, and set `EgressSubnetIds`, before the
+  update. A custom resource whose function cannot reach its service may send no
+  response at all, and CloudFormation then waits up to an hour for it before failing
+  the update, and can wait again during the rollback.
+- **Network-interface permissions.** A function whose role AWS SAM generates gets the
+  `AWSLambdaVPCAccessExecutionRole` managed policy from SAM. SAM adds it whenever the
+  function has a `VpcConfig`, even one that resolves to nothing, so these roles carry
+  it on every stack, also with `DeployInVPC=false`: the EC2 network-interface actions
+  (`ec2:CreateNetworkInterface`, `DescribeNetworkInterfaces`, `DescribeSubnets`,
+  `DeleteNetworkInterface`, `AssignPrivateIpAddresses`, `UnassignPrivateIpAddresses`)
+  on `*`, which a stack outside a VPC never uses. This is accepted: removing it would
+  mean giving every function its own role. A function with its own role gets the same
+  policy under `!If [DeployInVPC, ...]`, so with `DeployInVPC=false` that role carries
+  no network-interface grant.
+- **Deleting the stack can take longer.** Lambda shares one network interface per
+  subnet and security group among the functions that use them, and CloudFormation can
+  wait for Lambda to release it while deleting a function. In a live test in December
+  2026 with the workflows stack enabled (131 functions, 16 of them on the egress
+  subnets), deleting the stack took 31 minutes. Almost every function was deleted in
+  about 6 seconds and the last one on the Lambda subnets in 99 seconds, but the two
+  functions left on the egress subnets took 20 and 25 minutes, and they decided the
+  total. Why that pair waited so much longer was not established, so treat the figure
+  as one measurement, not a bound. Delete the IDP stack, and wait for it to finish,
+  before deleting the endpoints stack, the security groups or the subnets: they
+  cannot be deleted while an interface Lambda has not released is still in them.
 
 ### Monaco editor CDN egress (browser-only consideration)
 
@@ -506,7 +885,7 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 - **Web UI bucket policy** → APIGateway branch restricts reads to the `WebUIProxyRole` (API Gateway S3 proxy)
 - **App bucket policies** → `aws:sourceVpce` condition restricts access to the BYO S3 VPCE when `S3PresignedUrlViaVpcEndpoint=true`
 - **CodeBuild projects** (WebUI build, Docker image builds, SDLC pipeline) → placed in VPC with `LambdaSecurityGroup`; requires NAT or internal artifact repository for dependency resolution
-- **Lambda functions (~21)** → placed in `LambdaSubnetIds` with `LambdaSecurityGroup`
+- **Lambda functions** → every function is placed in the VPC; the API resolvers use `LambdaSubnetIds` with the stack's `LambdaVpcSecurityGroup`, the others `PrivateSubnetIds` with `LambdaSecurityGroupId`, and the functions that need a public endpoint `EgressSubnetIds` when it is set, the API resolvers among them (see [Every function runs in the VPC](#every-function-runs-in-the-vpc))
 - **`S3_ENDPOINT_URL` env** injected on presigner Lambdas (only when `S3PresignedUrlViaVpcEndpoint=true` or BYO endpoint override is set):
   - `UploadResolverFunction` (browser presigned POST)
   - `DiscoveryUploadResolverFunction`
@@ -1025,7 +1404,7 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 
 - API Gateway hosting guide — [API Gateway Hosting](./apigateway-hosting.md) (private REST API, WebUI S3 proxy, execute-api endpoint)
 - API resolvers stack template — `nested/api-resolvers/template.yaml` (private REST API, WebUI S3 proxy integration, execute-api endpoint wiring)
-- VPC endpoints template — `scripts/vpc-endpoints.yaml` (17 services + 2 gateways)
+- VPC endpoints template — `scripts/vpc-endpoints.yaml`; the services it offers are listed in `scripts/vpc_endpoint_inventory.yaml`
 - Test VPC template — `scripts/sdlc/apigw-hosting-test-vpc.yaml` (NAT egress + execute-api endpoint)
 - Lambda S3 client pattern — `nested/api-resolvers/src/lambda/upload_resolver/index.py`, `src/lambda/api_handler/index.py`
 - AWS docs: [Create a private REST API in API Gateway](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-private-apis.html) (private API, execute-api VPC endpoint, resource policy)

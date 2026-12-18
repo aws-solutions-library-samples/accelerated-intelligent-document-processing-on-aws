@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  Feature Platform extensions — nested stack deployed from the main IDP stack
+  Feature Platform extensions - nested stack deployed from the main IDP stack
   when EnableFeaturePlatform=true. Adds the InstalledFeatures table, the
   feature-platform resolver Lambdas, and the prefix-scoped bucket policy that
   lets feature stacks write their UI bundles under features/<id>/* in the main
@@ -13,7 +13,7 @@ Description: >
   feature stacks at install time, using the function ARN Exports below.
 
   Nothing here is destructive: the template is purely additive. It references
-  the main stack's existing WebUIBucket, UserPool via parameters — the main
+  the main stack's existing WebUIBucket, UserPool via parameters - the main
   stack passes !Ref / !GetAtt values through.
 
 Parameters:
@@ -52,7 +52,7 @@ Parameters:
       Re-exported as `<MainStackName>-CustomerManagedEncryptionKeyArn` so
       feature stacks that query encrypted main-stack tables can grant
       themselves `kms:Decrypt` on the correct key. Leave blank if the main
-      stack uses AWS-managed encryption only — feature stacks will just
+      stack uses AWS-managed encryption only - feature stacks will just
       skip the grant.
 
   WebUIBucketName:
@@ -162,13 +162,13 @@ Parameters:
     Type: String
     # Matches the main stack's FeaturePlatformSubscriptionMode default. These
     # deliberately agree: the main stack always passes a value down, so this
-    # default only applies to a standalone nested deploy — and there the safe
+    # default only applies to a standalone nested deploy - and there the safe
     # landing place is the real check. It previously defaulted to 'marketplace',
     # which silently lands on the seller-side API that cannot verify anything
     # from a buyer account.
     Default: 'marketplace-live'
-    # REDUCED TO A KILL SWITCH. This parameter used to do three jobs — pick the
-    # authority, name the reported source, and switch checks off — and only the
+    # REDUCED TO A KILL SWITCH. This parameter used to do three jobs - pick the
+    # authority, name the reported source, and switch checks off - and only the
     # last is genuinely stack-scoped. The authority is now declared PER EXTENSION
     # (`licenseMode` in config_library/extensions-marketplace.yaml and in the
     # extension's own template), because choosing it once for the whole stack made
@@ -178,7 +178,7 @@ Parameters:
     # Only 'auto' still has a live meaning: check nothing on this stack. The other
     # three values are accepted for backward compatibility and are read solely as
     # step 3 of the resolver's migration chain, for a catalog.json published
-    # before `licenseMode` existed. They are scheduled for removal — see
+    # before `licenseMode` existed. They are scheduled for removal - see
     # CHANGELOG.
     #
     # This parameter cannot make the host claim a verified subscription. The
@@ -189,11 +189,11 @@ Parameters:
     AllowedValues: ['auto', 'simulator', 'marketplace', 'marketplace-live']
     Description: Stack-wide KILL SWITCH for host-side subscription checks, via
       the SIMULATOR_SOURCE_TAG env var. Set 'auto' to switch checks off
-      entirely — every catalog feature is treated as subscribed, no Marketplace
+      entirely - every catalog feature is treated as subscribed, no Marketplace
       call is made, and the UI goes straight to the Install prompt (a dev escape
       hatch; it reports entitlementSource='auto', which extensions treat as
       unverified). The other values are DEPRECATED and no longer select which
-      API the host calls — that is now each extension's own `licenseMode`
+      API the host calls - that is now each extension's own `licenseMode`
       declaration. They remain only so a stack whose catalog predates
       `licenseMode` keeps behaving as it did.
 
@@ -203,7 +203,7 @@ Parameters:
     Description: Region the AWS Marketplace Agreement API (SearchAgreements) is
       called in for any extension whose licenseMode is 'marketplace-live'. In the 'aws'
       partition the API exists ONLY in us-east-1 (verified against the SDK's
-      endpoint data) — setting this to the stack's own Region makes every
+      endpoint data) - setting this to the stack's own Region makes every
       SearchAgreements call fail to connect and every entitlement degrade
       permanently to 'advisory'. Leave it at the default unless AWS documents an
       endpoint for your partition; the resolver logs a loud warning at cold
@@ -287,7 +287,7 @@ Parameters:
       artifact buckets, e.g. an OSS extension self-published to your own bucket.
       Grants this stack's role s3:GetObject so listInstalledFeatures can fall
       back to a SIGNED read of latest.json for "Update available" badges when
-      the anonymous read is refused. Leave blank in the normal case — published
+      the anonymous read is refused. Leave blank in the normal case - published
       extension artifacts are public-read, so the unsigned read works and no
       grant is needed. Not required for launching a Marketplace extension; its
       template URL is a bare public S3 URL (there is no presign, see the
@@ -326,9 +326,46 @@ Parameters:
       setting covers the whole deployment. This is the only feature-platform
       template the main stack's parameter can reach: the rest are installed
       from the Extensions catalog as separate stacks with their own
-      parameters — see docs/monitoring.md.
+      parameters - see docs/monitoring.md.
+
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
 
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
 
   HasConfigurationTable: !Not [!Equals [!Ref ConfigurationTableName, '']]
   HasConfigurationBucket: !Not [!Equals [!Ref ConfigurationBucketName, '']]
@@ -359,16 +396,16 @@ Globals:
     Runtime: python3.12
     Timeout: 30
     MemorySize: 256
-    # Tracing is deliberately NOT global here — see EnableXRayTracingCondition.
-    # ⚠️ Consequence: a function added to this template inherits NO tracing mode,
+    # Tracing is deliberately NOT global here - see EnableXRayTracingCondition.
+    # Warning: Consequence: a function added to this template inherits NO tracing mode,
     # where it used to inherit `Active` from this block. Every function must write
     # `Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]` itself, and
     # scripts/tests/test_xray_tracing.py's
-    # test_every_function_here_declares_a_tracing_mode fails if one does not —
+    # test_every_function_here_declares_a_tracing_mode fails if one does not -
     # rule 1 alone would not, because it only judges a mode that is present.
     # Architectures is deliberately NOT global here. SAM COMBINES a Globals list
     # with a function's own rather than overriding it, so a function that needs a
-    # different architecture cannot override this — `sam build` fails with
+    # different architecture cannot override this - `sam build` fails with
     # "property Architectures should be a list of length 1". Every function below
     # therefore states its own: arm64 as the feature-platform convention, except
     # ApplyFeatureConfigPresetFunction, which must match the x86_64 IDPCommon layer.
@@ -376,7 +413,7 @@ Globals:
 Resources:
 
   ###########################################################################
-  # DynamoDB — one row per installed feature
+  # DynamoDB - one row per installed feature
   ###########################################################################
   InstalledFeaturesTable:
     Type: AWS::DynamoDB::Table
@@ -412,7 +449,7 @@ Resources:
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
         # X-Ray write. Every function in this template shares this explicit
-        # role, and SAM attaches an X-Ray policy only to roles it GENERATES — so
+        # role, and SAM attaches an X-Ray policy only to roles it GENERATES - so
         # before this line every one of them declared `Tracing: Active` and
         # could not write a segment: tracing was on, cost nothing, and produced
         # nothing. Attached unconditionally, matching what SAM does for a
@@ -428,9 +465,13 @@ Resources:
         # partitions per SAM's own managed-policy table, so `${AWS::Partition}`
         # resolves everywhere, but this role and a SAM-generated one therefore
         # carry DIFFERENT policies outside commercial. Both grant
-        # xray:PutTraceSegments, so nothing behaves differently — worth
+        # xray:PutTraceSegments, so nothing behaves differently - worth
         # confirming on the --govcloud transform-deploy tier rather than assuming.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         # The install hooks log to explicitly named groups. A late log delivery
         # after this stack deletes a group would recreate it with no retention or
@@ -479,7 +520,7 @@ Resources:
           - !Ref AWS::NoValue
         # Configuration revision bodies. A feature's config preset is recorded as a
         # revision of the feature's profile (issue #697), and the bodies live in the
-        # ConfigurationBucket under config_revisions/ — DynamoDB holds only the index
+        # ConfigurationBucket under config_revisions/ - DynamoDB holds only the index
         # and counters, because a scan bills on full item size regardless of the
         # projection. Delete is needed too: removeFeatureConfigPreset drops the
         # profile's history with the profile, and retention pruning deletes bodies
@@ -514,7 +555,7 @@ Resources:
                 # latest.json when the anonymous read is refused. Only needed for
                 # a self-published private bucket; published artifacts are
                 # public-read. The bucket's own policy must also grant this role.
-                # GetObject-only — no ListBucket.
+                # GetObject-only - no ListBucket.
                 - Effect: Allow
                   Action: s3:GetObject
                   Resource: !Ref SellerBucketObjectArns
@@ -526,7 +567,7 @@ Resources:
               # GetEntitlements: the simulator / endpoint-override path, and a
               # secondary signal for SaaS *Contract* products.
               # SearchAgreements: the BUYER-side subscription check used by
-              # SubscriptionMode=marketplace-live. Buyer-side by design — no
+              # SubscriptionMode=marketplace-live. Buyer-side by design - no
               # License Manager service role required (ListReceivedLicenses
               # fails with "Service role not found" until one is created, which
               # we cannot require of a customer account). Neither action
@@ -594,6 +635,12 @@ Resources:
   ListInstalledFeaturesFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -621,10 +668,16 @@ Resources:
 
   # Lists the feature catalog from catalog.json (ConfigurationBucket) so the nav
   # can show entries for features that are installable/subscribe-able but not yet
-  # installed. Single GetObject of the catalog — no bucket listing.
+  # installed. Single GetObject of the catalog - no bucket listing.
   ListCatalogFeaturesFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -666,6 +719,10 @@ Resources:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
         # X-Ray write, as for FeaturePlatformLambdaRole (see the note there).
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         # The install hooks log to explicitly named groups. A late log delivery
         # after this stack deletes a group would recreate it with no retention or
@@ -725,6 +782,12 @@ Resources:
   RegisterFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Architectures: [arm64]
       CodeUri: ./lambdas/register_feature/
       Handler: index.handler
@@ -752,6 +815,12 @@ Resources:
   GetFeatureLaunchUrlFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -787,6 +856,12 @@ Resources:
   CheckFeatureEntitlementFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -797,10 +872,10 @@ Resources:
       Environment:
         Variables:
           # productCode is read from the feature's InstalledFeatures row (baked
-          # from the manifest at install) — no per-feature host configuration.
+          # from the manifest at install) - no per-feature host configuration.
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           DEFAULT_CUSTOMER_IDENTIFIER: !Ref DefaultCustomerIdentifier
-          # Buyer AWS account — the deterministic GetEntitlements filter shared
+          # Buyer AWS account - the deterministic GetEntitlements filter shared
           # with subscribeFeature when no explicit CustomerIdentifier is present
           # (the simulator mints a random CustomerIdentifier per subscribe).
           DEFAULT_BUYER_ACCOUNT_ID: !Ref DefaultBuyerAccountId
@@ -815,7 +890,7 @@ Resources:
           # Deliberately NOT passed as AWS_ENDPOINT_URL_MARKETPLACE_* any more.
           # Those variables are per-FUNCTION, so while boto3 read the endpoint
           # from the environment this one Lambda could only ever be aimed at one
-          # authority — the simulator for every extension, or real AWS for every
+          # authority - the simulator for every extension, or real AWS for every
           # extension. That was not a stack-wide policy choice; it was what
           # forced stack-wide behaviour. The resolver now passes endpoint_url
           # explicitly per request, selected from the feature's own licenseMode,
@@ -844,13 +919,19 @@ Resources:
 
   # Admin-only Mutation resolvers that POST to the simulator's admin API to
   # flip an entitlement on/off. Real-Marketplace deployments (no simulator
-  # endpoint) will get a SubscribeError at runtime — in that case the UI is
+  # endpoint) will get a SubscribeError at runtime - in that case the UI is
   # expected to redirect to the Marketplace Subscription Management portal
   # rather than invoking these mutations. Kept behind the same admin group
   # check as getFeatureLaunchUrl.
   SubscribeFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -863,7 +944,7 @@ Resources:
           SIMULATOR_ADMIN_ENDPOINT: !Ref SimulatorEntitlementEndpoint
           # productCode + marketplaceListingUrl come from the feature's
           # InstalledFeatures row (baked from the manifest at install), falling
-          # back to catalog.json — which is the path that actually matters here,
+          # back to catalog.json - which is the path that actually matters here,
           # since Subscribe runs BEFORE the install row exists.
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
@@ -887,6 +968,12 @@ Resources:
   UnsubscribeFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -925,6 +1012,12 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: HasConfigurationTable
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Architectures: [arm64]
       CodeUri: ./lambdas/register_feature_hooks/
       Handler: index.handler
@@ -950,11 +1043,17 @@ Resources:
   # by the publisher and downloaded by the feature stack's ui-deployer) into
   # the ConfigurationTable as a NEW, NON-ACTIVE version named
   # `Config#<featureId>-v<version>`. An admin then activates it from the
-  # Configuration UI — installation never silently changes the active config.
+  # Configuration UI - installation never silently changes the active config.
   ApplyFeatureConfigPresetFunction:
     Type: AWS::Serverless::Function
     Condition: HasConfigurationTable
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       CodeUri: ./lambdas/apply_feature_config_preset/
       Handler: index.handler
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -969,7 +1068,7 @@ Resources:
       # x86_64 (it declares no CompatibleArchitectures, which means x86_64) along
       # with the rest of the main stack. An arm64 function with that layer attached
       # deploys fine and then fails at import with
-      # `No module named 'pydantic_core._pydantic_core'` — pydantic_core is a
+      # `No module named 'pydantic_core._pydantic_core'` - pydantic_core is a
       # compiled extension. Found by invoking the deployed function.
       Architectures: [x86_64]
       Layers: !If
@@ -980,7 +1079,7 @@ Resources:
         Variables:
           CONFIGURATION_TABLE: !Ref ConfigurationTableName
           # Revision bodies live here. Without it, ConfigRevisionStore treats
-          # history as DISABLED and silently records nothing — the same trap the
+          # history as DISABLED and silently records nothing - the same trap the
           # SDK hit before it exported this variable.
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           LOG_LEVEL: !Ref LogLevel
@@ -1088,11 +1187,11 @@ Outputs:
       Name: !Sub '${MainStackName}-InstalledFeaturesTableArn'
 
   # ----------------------------------------------------------------------- #
-  # Install-hook resolver function ARNs — re-exported so feature stacks can
+  # Install-hook resolver function ARNs - re-exported so feature stacks can
   # invoke these resolvers DIRECTLY (lambda:InvokeFunction) at install time.
   # These 6 fields (registerFeature/unregisterFeature, registerFeatureHooks/
   # unregisterFeatureHooks, applyFeatureConfigPreset/removeFeatureConfigPreset)
-  # are NOT served by the host's HTTP API dispatcher — they are called by the
+  # are NOT served by the host's HTTP API dispatcher - they are called by the
   # feature stack's own ui-deployer custom resource, which passes the AppSync
   # resolver event shape {info:{fieldName}, arguments, identity}.
   # ----------------------------------------------------------------------- #
@@ -1123,10 +1222,10 @@ Outputs:
       Name: !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn'
 
   # ----------------------------------------------------------------------- #
-  # UI-facing resolver function ARNs — consumed by the MAIN template (read via
+  # UI-facing resolver function ARNs - consumed by the MAIN template (read via
   # !GetAtt FeaturePlatformStack.Outputs.X) and forwarded to the HTTP API
   # dispatcher's FIELD_FUNCTION_MAP so the 6 UI fields route through the host
-  # HTTP API. Plain stack Outputs (no Export) — the parent reads them directly.
+  # HTTP API. Plain stack Outputs (no Export) - the parent reads them directly.
   # ----------------------------------------------------------------------- #
   ListCatalogFeaturesFunctionArn:
     Description: ARN of the listCatalogFeatures resolver Lambda (HTTP API dispatcher).
@@ -1193,7 +1292,7 @@ Outputs:
       CloudFormation writes a stack's exports at the END of its update
       while a nested stack claims its own during the resource phase, so
       a second declaration there would collide with this one on the
-      transition to EnableFeaturePlatform=true. Do not add one — and do
+      transition to EnableFeaturePlatform=true. Do not add one - and do
       not move this export to the parent either: feature stacks import
       it, and CloudFormation will not let this stack withdraw a name
       that is in use. See scripts/tests/test_cfn_export_ownership.py.
@@ -1205,7 +1304,7 @@ Outputs:
     Description: >-
       Re-export of the main stack's customer-managed KMS key ARN
       that encrypts the TrackingTable. Feature stacks querying the table
-      grant themselves `kms:Decrypt` on this ARN — without it, DynamoDB
+      grant themselves `kms:Decrypt` on this ARN - without it, DynamoDB
       responds with `AccessDeniedException: KMS key access denied`.
     Value: !Ref CustomerManagedEncryptionKeyArn
     Export:

@@ -22,6 +22,13 @@ Every chat entry point applies the same check through
 before the turn starts, so a refusal is a 400, and the processor again before it
 calls Bedrock, so an invocation that reaches it another way is held to the same
 rule.
+
+When the profile's chat model is ``LambdaHook`` (:func:`chat_lambda_hook_arn`), the
+processor ignores the requested model and sends the turn to the profile's hook
+with :func:`invoke_chat_lambda_hook`, so a request cannot route around the hook.
+A request naming ``LambdaHook`` itself is accepted only for a profile set to it;
+the schema lists it, but it names no Bedrock model.
+:func:`chat_enabled` reads ``chat.enabled``, with which a profile turns chat off.
 """
 
 from __future__ import annotations
@@ -92,6 +99,102 @@ def configured_chat_model(config: Optional[Mapping[str, Any]]) -> str:
     return str(chat.get("model") or summarization.get("model") or "")
 
 
+#: The ``chat.model`` value that sends a turn to the profile's LambdaHook
+#: (``BedrockClient``'s ``LAMBDA_HOOK_MODEL_ID``, repeated so this module keeps
+#: importing nothing at load time).
+LAMBDA_HOOK_MODEL = "LambdaHook"
+
+#: The ``context`` value a chat turn's hook invocation carries.
+CHAT_HOOK_CONTEXT = "ChatWithDocument"
+
+#: The reply to a turn on a document whose profile turns chat off.
+CHAT_DISABLED_MESSAGE = (
+    "Chat with Document is turned off in this document's configuration profile."
+)
+
+#: The reply to a turn whose profile sends chat to the hook but names no function.
+CHAT_HOOK_ARN_MISSING_MESSAGE = (
+    "Chat with Document is set to use a LambdaHook, but this document's "
+    "configuration profile sets no chat.model_lambda_hook_arn."
+)
+
+_FALSE_WORDS = frozenset({"false", "0", "no", "off"})
+
+
+def chat_enabled(config: Optional[Mapping[str, Any]]) -> bool:
+    """Whether a configuration profile turns Chat with Document on.
+
+    ``chat.enabled`` defaults to true, so a profile with no chat section, or one
+    that leaves the key unset, has chat on. A string from a hand-written profile
+    (``"false"``, ``"off"``) is read as the boolean it spells.
+    """
+    chat = (config or {}).get("chat") or {}
+    value = chat.get("enabled", True) if isinstance(chat, Mapping) else True
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() not in _FALSE_WORDS
+    return bool(value)
+
+
+def chat_lambda_hook_arn(config: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """The hook a profile sends chat turns to, or ``None`` when it uses Bedrock.
+
+    The hook is used when the profile's chat model (:func:`configured_chat_model`)
+    is ``LambdaHook``, and the ARN is read from the section that model came from.
+    For a merged profile that is always ``chat``: ``get_config`` lays the shipped
+    defaults under every profile, so ``chat.model`` is always set and a profile
+    whose summarization uses a hook does not send chat to it. The
+    ``summarization`` branch serves only a raw configuration dict with no
+    ``chat.model``, where :func:`configured_chat_model` falls back the same way. An
+    empty string means the profile selects the hook and names no function, which
+    the caller refuses.
+    """
+    config = config or {}
+    if configured_chat_model(config).strip() != LAMBDA_HOOK_MODEL:
+        return None
+    chat = config.get("chat") or {}
+    section = chat if chat.get("model") else (config.get("summarization") or {})
+    return str(section.get("model_lambda_hook_arn") or "").strip()
+
+
+def invoke_chat_lambda_hook(
+    *,
+    lambda_arn: str,
+    system_prompt: str,
+    user_text: str,
+    temperature: Any = 0.0,
+    top_p: Any = None,
+    top_k: Any = None,
+    max_tokens: Optional[int] = None,
+    client: Any = None,
+) -> str:
+    """Send one chat turn to the hook and return the reply text, in one piece.
+
+    The request goes through ``BedrockClient.invoke_model`` with ``LambdaHook`` as
+    the model, so the hook receives the Converse-shaped payload every other step
+    sends (``modelId``, ``messages``, ``system``, ``inferenceConfig``,
+    ``context``), with ``context`` set to :data:`CHAT_HOOK_CONTEXT`, and the same
+    function-name check and retry ladder apply. The hook protocol is one request
+    and one reply, so the turn is not streamed.
+    """
+    from idp_common.bedrock.client import LAMBDA_HOOK_MODEL_ID, default_client
+
+    bedrock = client or default_client
+    response = bedrock.invoke_model(
+        model_id=LAMBDA_HOOK_MODEL_ID,
+        system_prompt=system_prompt,
+        content=[{"text": user_text}],
+        temperature=temperature,
+        top_k=top_k,
+        top_p=top_p,
+        max_tokens=max_tokens,
+        context=CHAT_HOOK_CONTEXT,
+        model_lambda_hook_arn=lambda_arn,
+    )
+    return bedrock.extract_text_from_response(response)
+
+
 def check_requested_chat_model(
     requested: Optional[str],
     *,
@@ -106,6 +209,16 @@ def check_requested_chat_model(
     model_id = (requested or "").strip()
     if not model_id:
         return ""
+    if model_id == LAMBDA_HOOK_MODEL:
+        # The schema lists LambdaHook, but it names no Bedrock model: it is a turn
+        # on the profile's hook, which only a profile set to it names.
+        if (configured() or "").strip() == LAMBDA_HOOK_MODEL:
+            return model_id
+        logger.warning(
+            "Rejecting a document chat turn: LambdaHook was requested for a "
+            "profile whose chat model is not LambdaHook."
+        )
+        raise ValueError(REFUSAL)
     if model_id in set(offered()) and not is_retired(model_id):
         return model_id
     if model_id == (configured() or "").strip():

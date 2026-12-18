@@ -382,7 +382,7 @@ Knowledge Base call routes through it, including
 [Automated Reasoning Checks](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-automated-reasoning-checks.html)
 if your guardrail enables them.
 
-**Network isolation.** Setting `DeployInVPC=true` places the document-processing Lambdas
+**Network isolation.** Setting `DeployInVPC=true` places every Lambda function
 in a VPC you supply, which is a prerequisite for `ApiGatewayVisibility=PRIVATE`. A
 reference interface-endpoint stack is provided in `scripts/vpc-endpoints.yaml`. See
 [Private Network Deployment](./deployment-private-network.md).
