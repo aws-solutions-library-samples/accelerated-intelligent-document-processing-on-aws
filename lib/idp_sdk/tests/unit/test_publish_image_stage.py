@@ -103,6 +103,31 @@ def test_the_opt_out_leaves_out_the_dockerfile_images_even_where_they_build(
     assert publisher.images_left_out == (["f/decider"] if skipped else [])
 
 
+@pytest.mark.parametrize("skip", [True, False])
+def test_a_left_out_image_keeps_its_blobs_in_the_layout(monkeypatch, skip):
+    """Pruning to the shorter list would delete a decider that took hours to build."""
+    seen = {}
+
+    def fake_build(specs, options):
+        seen["keys"] = [s.key for s in specs]
+        seen["prune"] = options.prune
+        return images.BuildReport([], Path("images.json"), [], [], 0.0, 0, 0)
+
+    monkeypatch.setattr(images, "build_images", fake_build)
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(_SPECS))
+    monkeypatch.setenv("IDP_SKIP_DOCKERFILE_IMAGES", "1" if skip else "0")
+    monkeypatch.setattr(
+        images.dockerfile_build, "arm64_execution", lambda *a, **k: "native"
+    )
+    publisher = make_publisher()
+    publisher.mirror_settings = images.MirrorSettings()
+    publisher.log_verbose = lambda *_a, **_k: None
+    publisher.build_container_images()
+
+    assert seen["keys"] == (["fn"] if skip else ["fn", "f/decider"])
+    assert seen["prune"] is (not skip)
+
+
 def test_every_mirror_flag_is_parsed(project):
     publisher = make_publisher()
     publisher.check_parameters(

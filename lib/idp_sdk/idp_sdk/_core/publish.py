@@ -919,6 +919,8 @@ STDERR:
                     or image_settings.MirrorSettings.from_sources(),
                     builder=PUBLISH_BUILDER,
                     jobs=getattr(self, "max_workers", None),
+                    # Keep a left-out image's blobs: the next full publish reuses it.
+                    prune=not getattr(self, "images_left_out", []),
                     log=self.log_verbose,
                 ),
             )

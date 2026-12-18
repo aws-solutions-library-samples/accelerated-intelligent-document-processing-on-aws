@@ -620,7 +620,8 @@ def test_the_resource_universe_holds_both_packaging_types() -> None:
     # The zip-packaged population shrinks to nothing as the templates' functions
     # become publish-built images (it was the larger set before that work), so the
     # floor only requires that the branch for directory-sourced code still has a
-    # member while any zip function remains.
+    # member. When the last zip function is converted, delete this assertion and
+    # the directory-sourced branch of the closure test below with it.
     assert local, "no directory-sourced resource found"
 
 
