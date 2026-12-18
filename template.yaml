@@ -7383,6 +7383,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DataMartRollupFunctionLogGroup
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DataMartRollupFunctionLogGroup}"
+                - !GetAtt DataMartRollupFunctionLogGroup.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -11870,6 +11879,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref CircuitBreakerManagerFunctionLogGroup
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CircuitBreakerManagerFunctionLogGroup}"
+                - !GetAtt CircuitBreakerManagerFunctionLogGroup.Arn
         - DynamoDBCrudPolicy:
             TableName: !Ref ConcurrencyTable
         - SNSPublishMessagePolicy:
@@ -12062,6 +12080,15 @@ Resources:
           # tracking table.
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReviewQueueSweeperFunctionLogGroup}"
+                - !GetAtt ReviewQueueSweeperFunctionLogGroup.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -12248,6 +12275,15 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueue
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestRunSweeperFunctionLogGroup}"
+                - !GetAtt TestRunSweeperFunctionLogGroup.Arn
         - Statement:
             # Discovery reads the TypeDateIndex GSI; hydration and the status
             # write go to the base table.

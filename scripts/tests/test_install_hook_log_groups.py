@@ -1,6 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""The Feature Platform's install hooks cannot recreate their log groups.
+"""Functions that run outside the stack's own operations cannot recreate their
+log groups: the Feature Platform's install hooks, and every function that runs on
+a schedule in the main deployment.
 
 Rule 5 of ``test_lambda_log_groups.py`` (#1754) requires a custom-resource handler's
 role to deny ``logs:CreateLogGroup`` on its own group, because Lambda delivers an
@@ -11,6 +13,12 @@ exported and a feature stack's custom resource invokes them. Their groups have
 explicit names, so a recreated group would also block the next stack of the same
 name. This applies rule 5's check to every exported function there with a log
 group, accepting a deny inside ``Fn::If`` only when its condition is the group's.
+
+A scheduled function has the same exposure for a different reason: it runs on its
+own clock, so it may be running while the stack is deleted, and its last log lines
+then recreate its group with no key or retention. A live stack delete showed
+exactly that for ``DataMartRollupFunction``, whose role recreated its group
+eighteen seconds after CloudFormation deleted it.
 """
 
 from __future__ import annotations
@@ -112,4 +120,78 @@ def test_each_hook_role_denies_recreating_its_group(function):
     statements = _statements_for(doc, function, condition)
     assert any(_rule5()._denies_creating(st, group) for st in statements), (
         f"{TEMPLATE}: {function}'s role does not deny logs:CreateLogGroup on {group}"
+    )
+
+
+# The main deployment: template.yaml and every nested stack it instantiates.
+MAIN_DEPLOYMENT = [
+    "template.yaml",
+    "patterns/unified/template.yaml",
+    "nested/api-resolvers/template.yaml",
+    "nested/multi-doc-discovery/template.yaml",
+    "nested/workflows/template.yaml",
+    "nested/bedrockkb/template.yaml",
+    "feature-platform/main-stack-extensions/template.yaml",
+]
+
+
+def _scheduled(doc: dict) -> set[str]:
+    """Functions a schedule in this template invokes."""
+    found: set[str] = set()
+    ids = _rule5()._referenced_logical_ids
+    for lid, body in (doc.get("Resources") or {}).items():
+        if not isinstance(body, dict):
+            continue
+        props = body.get("Properties") or {}
+        kind = body.get("Type")
+        if kind == "AWS::Events::Rule" and props.get("ScheduleExpression"):
+            for target in props.get("Targets") or []:
+                found |= ids(target.get("Arn"))
+        elif kind == "AWS::Scheduler::Schedule":
+            found |= ids((props.get("Target") or {}).get("Arn"))
+        elif kind == "AWS::Serverless::Function":
+            for event in (props.get("Events") or {}).values():
+                if isinstance(event, dict) and event.get("Type") in (
+                    "Schedule",
+                    "ScheduleV2",
+                ):
+                    found.add(lid)
+    return found
+
+
+def _scheduled_with_groups() -> list[tuple[str, str, str]]:
+    out = []
+    for rel in MAIN_DEPLOYMENT:
+        doc = _rule5()._load(rel)
+        resources = doc["Resources"]
+        for fn in sorted(_scheduled(doc)):
+            body = resources.get(fn) or {}
+            if body.get("Type") not in (
+                "AWS::Serverless::Function",
+                "AWS::Lambda::Function",
+            ):
+                continue
+            group = _ref(
+                ((body.get("Properties") or {}).get("LoggingConfig") or {}).get(
+                    "LogGroup"
+                )
+            )
+            if group in resources:
+                out.append((rel, fn, group))
+    return out
+
+
+def test_the_scheduled_functions_are_found():
+    found = {fn for _, fn, _ in _scheduled_with_groups()}
+    assert {"DataMartRollupFunction", "DocumentSignalFunction"} <= found, found
+
+
+@pytest.mark.parametrize("rel_path, function, group", _scheduled_with_groups())
+def test_each_scheduled_function_denies_recreating_its_group(rel_path, function, group):
+    doc = _rule5()._load(rel_path)
+    condition = doc["Resources"][group].get("Condition")
+    statements = _statements_for(doc, function, condition)
+    assert any(_rule5()._denies_creating(st, group) for st in statements), (
+        f"{rel_path}: {function} runs on a schedule, so it may run while the stack "
+        f"is deleted, and its role does not deny logs:CreateLogGroup on {group}"
     )
