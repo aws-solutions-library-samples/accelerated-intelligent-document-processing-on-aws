@@ -18,6 +18,12 @@ classes, review routing, rule validation, summarization, evaluation and the Web
 UI work as they do with Bedrock Data Automation, and the document's details show
 which service processed it.
 
+The demo below turns it on in a profile, shows a document it processed, and uses
+Test Studio to compare it with Bedrock Data Automation and Pipeline mode on cost
+and accuracy.
+
+https://github.com/user-attachments/assets/2e118262-aea6-40e3-81a3-3be6988700a1
+
 ## When to use it
 
 Choose Textract Insights when your account has access to it in a Region where
