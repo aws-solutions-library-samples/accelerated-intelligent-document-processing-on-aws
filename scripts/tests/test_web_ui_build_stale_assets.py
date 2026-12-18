@@ -20,6 +20,7 @@ nothing. The build role's grants are pinned to what that needs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -224,7 +225,9 @@ def test_the_build_role_can_read_and_list_assets_only():
         assert "${WebUIBucket}/assets/*" in str(st["Resource"]), st
 
 
-MARKER = "assets/.encrypted-with-" + KEY.rsplit("/", 1)[1]
+# Named from a hash of the key ARN, not the key id: CloudFront serves assets/ to
+# anyone, so the name must not disclose which key encrypts the bucket.
+MARKER = "assets/.encrypted-" + hashlib.sha256(KEY.encode()).hexdigest()[:16]
 
 
 def _calls(state, op):
@@ -286,3 +289,10 @@ def test_a_failed_listing_leaves_no_marker_and_the_next_build_retries(tmp_path):
     second = _run(tmp_path / "b", first["objects"])
     assert second["objects"]["assets/index-OLD.js"]["sse"] == "aws:kms"
     assert MARKER in second["objects"]
+
+
+def test_the_marker_name_does_not_disclose_the_key_id(tmp_path):
+    state = _run(tmp_path, {})
+    names = [k for k in state["objects"] if k.startswith("assets/.")]
+    assert names == [MARKER]
+    assert KEY.rsplit("/", 1)[1] not in MARKER

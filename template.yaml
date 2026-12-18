@@ -18158,7 +18158,9 @@ Resources:
                 # otherwise grow with every build. A pass with a failure writes no
                 # marker, so the next build retries.
                 - |
-                  MARKER="assets/.encrypted-with-${WEBAPP_KMS_KEY_ARN##*/}"
+                  # Named from a hash of the key ARN: unique per key, and CloudFront
+                  # serves assets/ to anyone, so the name must not disclose the key.
+                  MARKER="assets/.encrypted-$(printf '%s' "$WEBAPP_KMS_KEY_ARN" | sha256sum | cut -c1-16)"
                   # --no-paginate: a paged listing merges its responses and has no
                   # KeyCount, so the query would print None whether or not the
                   # marker exists. One response always has it: 1 or 0.
