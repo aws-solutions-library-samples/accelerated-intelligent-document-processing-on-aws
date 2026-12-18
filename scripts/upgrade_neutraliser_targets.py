@@ -564,8 +564,37 @@ class Classification:
     current_zip: list[str]
 
 
+def old_function_identity(entry: dict[str, Any], current: Tree) -> str:
+    """The ``<path>/<logical id>`` a ``neutralise`` entry's ``oldFunction`` names."""
+    template, _, function = str(entry["oldFunction"]).partition("#")
+    paths = {t: p for p, t in current.stack_templates.items()}
+    if template not in paths:
+        raise TargetError(f"{entry['oldFunction']}: no stack of the tree is {template}")
+    return identity(paths[template], function)
+
+
+def unreleased_renames(
+    entries: Iterable[dict[str, Any]], current: Tree, released: Iterable[str]
+) -> dict[str, str]:
+    """``renamed identity -> old function identity`` for the core-stack ``neutralise``
+    entries no supported release declares: custom resources added since the newest
+    release, which a stack built from the development branch in between has."""
+    released = set(released)
+    out = {}
+    for entry in entries:
+        if entry.get("stack") is None:
+            continue  # a feature stack, deployed on its own (the feature platform's)
+        renamed = identity(str(entry["stack"]), str(entry["from"]))
+        if renamed not in released:
+            out[renamed] = old_function_identity(entry, current)
+    return out
+
+
 def classify(
-    snapshot: dict[str, Any], current: Tree, renames: dict[str, str]
+    snapshot: dict[str, Any],
+    current: Tree,
+    renames: dict[str, str],
+    neutralise: list[dict[str, Any]] | None = None,
 ) -> Classification:
     backers: dict[str, set[str]] = {}
     releases: dict[str, list[str]] = {}
@@ -595,10 +624,13 @@ def classify(
         classes[cr] = cls
         if cls != "kept":
             targets.update(old)
-    # Only released functions: the role may reconfigure and invoke every function
-    # with a target's identity in its tree, which after the upgrade are this
-    # release's images under the same logical ids, so the list is kept to what a
-    # supported release deployed.
+    # Released functions, plus the old functions of the renamed resources no release
+    # has declared yet (a stack built from the development branch has them). Not
+    # every current backer: the role may reconfigure and invoke every function with a
+    # target's identity in its tree, which after the upgrade are this release's
+    # images under the same logical ids, so the list is kept to what an upgrade can
+    # meet.
+    targets.update(unreleased_renames(neutralise or [], current, backers).values())
     targets.difference_update(current_zip)
     targets.discard(NEUTRALISER_FUNCTION)
     legacy = sorted(
@@ -634,6 +666,7 @@ def compute(root: Path = REPO_ROOT) -> Classification:
         load_snapshot(),
         read_tree(working_tree_reader(root)),
         forget_old_renames(),
+        neutralise_list(),
     )
 
 
@@ -775,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {SNAPSHOT.relative_to(REPO_ROOT)} for {', '.join(versions)}")
         return 0
     current = read_tree(working_tree_reader())
-    result = classify(load_snapshot(), current, forget_old_renames())
+    result = classify(load_snapshot(), current, forget_old_renames(), neutralise_list())
     if args.write_template:
         path = REPO_ROOT / ROOT_TEMPLATE
         text = path.read_text(encoding="utf-8")

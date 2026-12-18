@@ -76,7 +76,9 @@ def current():
 
 @pytest.fixture(scope="module")
 def result(snapshot, current):
-    return unt.classify(snapshot, current, unt.forget_old_renames())
+    return unt.classify(
+        snapshot, current, unt.forget_old_renames(), unt.neutralise_list()
+    )
 
 
 @pytest.fixture(scope="module")
@@ -223,36 +225,78 @@ def test_every_pass_delete_names_a_removed_custom_resource(result):
         assert len(reason) > 40, f"{cr}: give the reason its old Delete may run"
 
 
-def test_the_rename_list_is_covered(neutraliser, current, result):
+def test_the_rename_list_is_covered(neutraliser, current, result, snapshot):
+    """Every core-stack ``neutralise`` entry of ``renames.yaml`` is covered, and its
+    ``oldFunction`` is checked against the releases rather than the current tree: for
+    a resource a supported release declared, it must be the function that release's
+    template backs the resource with (``CustomerManagedKmsKeyCheckFunction`` exists in
+    no current template), in every release that declares the resource. Feature-stack
+    entries (``stack: null``) are stacks of their own that a main-stack update does
+    not reach; the feature platform's upgrade neutralises them."""
     entries = unt.neutralise_list()
-    if entries is None:
-        pytest.skip("renames.yaml has no neutralise list yet")
+    assert entries is not None, "renames.yaml has no neutralise list"
+    assert entries, "the neutralise list is empty; the walk read nothing"
     props = neutraliser["Properties"]
     targets = set(props["Targets"])
     passed = set(props["PassDeleteLogicalIds"])
-    paths = {template: path for path, template in current.stack_templates.items()}
     released = set(result.classes)
-    missing, carried, unknown = [], [], []
-    for entry in entries:
-        if entry.get("stack") is None:
-            continue  # a feature stack, deployed on its own
-        template, _, function = str(entry["oldFunction"]).partition("#")
-        old = unt.identity(paths[template], function)
-        renamed = unt.identity(entry["stack"], entry["from"])
+    missing, carried, wrong, unknown = [], [], [], []
+    core = [e for e in entries if e.get("stack") is not None]
+    assert core, "no core-stack entry; the filter reads nothing"
+    for entry in core:
+        old = unt.old_function_identity(entry, current)
+        renamed = unt.identity(str(entry["stack"]), str(entry["from"]))
         if entry["from"] in passed:
             carried.append(entry["from"])
+        if old not in targets:
+            missing.append(f"{renamed} <- {old}")
         if renamed in released:
-            if old not in targets:
-                missing.append(f"{renamed} <- {old}")
-        elif renamed not in current.custom_resources:
-            # Added since the newest release: no supported release deployed it, and
-            # the snapshot gains it when that release is cut.
+            for version, record in snapshot["releases"].items():
+                body = record["customResources"].get(renamed)
+                if body and body["backers"] != [old]:
+                    wrong.append(
+                        f"{renamed} in {version}: {body['backers']}, not {old}"
+                    )
+        elif renamed not in current.custom_resources and (
+            unt.identity(str(entry["stack"]), str(entry["to"]))
+            not in current.custom_resources
+        ):
             unknown.append(renamed)
     assert not missing, (
         f"renamed resources whose old function is not a target: {missing}"
     )
     assert not carried, f"renamed resources whose old Delete would be passed: {carried}"
+    assert not wrong, f"oldFunction is not what the release backs it with: {wrong}"
     assert not unknown, f"rename entries naming nothing released or current: {unknown}"
+
+
+def test_every_released_rename_is_in_the_neutralise_list(result, current):
+    """The other direction: each custom resource a supported release declared and this
+    release renames appears in the list with the right new name."""
+    entries = {
+        unt.identity(str(e["stack"]), str(e["from"])): str(e["to"])
+        for e in unt.neutralise_list() or []
+        if e.get("stack") is not None
+    }
+    renamed = [cr for cr, cls in result.classes.items() if cls == "renamed"]
+    assert renamed, "nothing is renamed; the classification read nothing"
+    absent = [cr for cr in renamed if cr not in entries]
+    assert not absent, f"renamed but not in the neutralise list: {absent}"
+
+
+def test_a_template_that_renames_custom_resources_carries_the_neutraliser(neutraliser):
+    """Without the neutraliser, an upgrade runs the previous release's destructive
+    Deletes for every renamed custom resource, so a release that renames any must
+    keep it, ordered and pointing at its function."""
+    if not (unt.forget_old_renames() or unt.neutralise_list()):
+        pytest.skip("this release renames no custom resource")
+    assert neutraliser["Type"] == "Custom::IdpUpgradeNeutraliser"
+    token = neutraliser["Properties"]["ServiceToken"]
+    assert token in (
+        {"!GetAtt": f"{unt.NEUTRALISER_FUNCTION}.Arn"},
+        {"Fn::GetAtt": [unt.NEUTRALISER_FUNCTION, "Arn"]},
+    ), token
+    assert neutraliser["DependsOn"] and neutraliser["Properties"]["Targets"]
 
 
 def test_no_target_is_a_zip_function_this_release_declares(result, neutraliser):

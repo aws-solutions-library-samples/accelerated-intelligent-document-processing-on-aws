@@ -19004,6 +19004,7 @@ Resources:
                     - DataMartMigrationDispatcherFunction
                     - DockerBuildRunFunction
                     - EngineBuildFunction
+                    - ExtractBenchProDeployerFunction
                     - FccDatasetDeployerFunction
                     - GetAdjustedStackNameFunction
                     - GetDomainLambda
@@ -19026,6 +19027,7 @@ Resources:
                     - StartUICodeBuild
                     - TestSetBucketAutoDeleteFunction
                     - TestSetBucketNotificationFunction
+                    - TextractInsightsOCRProjectFunction
                     - UpdateConfigurationFunction
                     - UpdateSettingsFunction
                     - W2DatasetDeployerFunction
@@ -19099,7 +19101,7 @@ Resources:
       - AttributeLookupSyncFailedAlarm
       - AttributeMappingLookupFailedAlarm
       - AuthorGroup
-      - BackfillCustomResource
+      - BackfillCustomResourceG2
       - BackfillStateMachine
       - BackfillStateMachineRole
       - BackfillTriggerFunction
@@ -19139,8 +19141,8 @@ Resources:
       - ConfigurationCopyFunctionLogGroup
       - ConfigurationTable
       - ControlPlaneHourlyTable
-      - CopyConfigurationFiles
-      - CopySampleFiles
+      - CopyConfigurationFilesG2
+      - CopySampleFilesG2
       - DashboardMergerFunction
       - DataMartMigrationDispatcherFunction
       - DataMartMigrationDispatcherFunctionLogGroup
@@ -19158,7 +19160,7 @@ Resources:
       - DataMartRollupFunctionLogGroup
       - DataMartRollupHourlyPermission
       - DataMartRollupHourlySchedule
-      - DataMartRollupMigrationCustomResource
+      - DataMartRollupMigrationCustomResourceG2
       - DataMartRollupReconcilePermission
       - DataMartRollupReconcileSchedule
       - DataPlaneLambdaHourlyTable
@@ -19203,12 +19205,15 @@ Resources:
       - FinetuningStateMachine
       - FinetuningStateMachineLogGroup
       - FinetuningStateMachineRole
-      - GetDomain
+      - GetDomainG2
+      - GetDomainLambda
+      - GetDomainLambdaLogGroup
       - GetDomainUserPoolReadPolicy
+      - GetLowercaseG2
       - HITLTable
       - IdHelperChatMemoryTable
       - IdentityPool
-      - InitializeConcurrencyTableCustomResource
+      - InitializeConcurrencyTableCustomResourceG2
       - InitializeConcurrencyTableLambda
       - InputBucket
       - InputBucketPolicy
@@ -19220,11 +19225,11 @@ Resources:
       - MCPContentBucketPolicy
       - MULTIDOCDISCOVERYSTACK
       - MainTemplateSubsetDashboard
-      - MergedDashboard
+      - MergedDashboardG2
       - MeteringDailyTable
       - MeteringDocsDailyTable
       - MeteringDocsHourlyTable
-      - MeteringHourMigrationCustomResource
+      - MeteringHourMigrationCustomResourceG2
       - MeteringHourMigrationFunction
       - MeteringHourMigrationFunctionLogGroup
       - MeteringHourlyTable
@@ -19241,7 +19246,7 @@ Resources:
       - PrefixMappingLookupFailedAlarm
       - PrefixMappingRejectedAlarm
       - PrefixMappingUnresolvableAlarm
-      - PreviousIDPPatternValue
+      - PreviousIDPPatternValueG2
       - QueueProcessor
       - QueueProcessorErrorsAlarm
       - QueueProcessorLogGroup
@@ -19280,10 +19285,10 @@ Resources:
       - TestRunSweeperFunction
       - TestRunSweeperFunctionLogGroup
       - TestSetBucket
-      - TestSetBucketAutoDelete
       - TestSetBucketAutoDeleteFunction
       - TestSetBucketAutoDeleteFunctionLogGroup
-      - TestSetBucketNotificationConfiguration
+      - TestSetBucketAutoDeleteG2
+      - TestSetBucketNotificationConfigurationG2
       - TestSetBucketNotificationFunction
       - TestSetBucketPolicy
       - TestSetFileCopierFunction
@@ -19303,7 +19308,7 @@ Resources:
       - UpdateConfigurationFunctionLogGroup
       - UpdateSettingsFunction
       - UpdateSettingsFunctionLogGroup
-      - UpdateSettingsValues
+      - UpdateSettingsValuesG2
       - UserManagementFunction
       - UserManagementFunctionLogGroup
       - UserPool
@@ -19355,6 +19360,7 @@ Resources:
         - DOCUMENTKB/StartIngestionJobFunction
         - DashboardMergerFunction
         - DataMartMigrationDispatcherFunction
+        - ExtractBenchProDeployerFunction
         - FccDatasetDeployerFunction
         - GetDomainLambda
         - IPSetUpdaterFunction
@@ -19367,6 +19373,7 @@ Resources:
         - OcrBenchmarkDeployerFunction
         - PATTERNSTACK/BDAOCRProjectFunction
         - PATTERNSTACK/CodeBuildTrigger
+        - PATTERNSTACK/TextractInsightsOCRProjectFunction
         - ReadPreviousIDPPatternFunction
         - ResolveOIDCClientSecretFunction
         - RvlCdipNmpDeployerFunction
@@ -19399,8 +19406,8 @@ Resources:
       # DependsOn cannot name (a false condition makes the template invalid).
       OrderAfter:
         # BEGIN upgrade-neutraliser order-after
-        - !If [CreateAgentCoreLambda, !Ref AgentCoreGateway, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayExecutionRole, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayG2, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayManagerFunction, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayManagerLogGroup, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref AgentCoreMCPHandlerFunction, !Ref AWS::NoValue]
@@ -19444,10 +19451,10 @@ Resources:
         - !If [HasExternalIdP, !Ref ExternalIdentityProvider, !Ref AWS::NoValue]
         - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeployerLogGroup, !Ref AWS::NoValue]
-        - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeployment, !Ref AWS::NoValue]
+        - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeploymentG2, !Ref AWS::NoValue]
         - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeployerLogGroup, !Ref AWS::NoValue]
-        - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeployment, !Ref AWS::NoValue]
+        - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeploymentG2, !Ref AWS::NoValue]
         - !If [IsFeaturePlatformEnabled, !Ref FeaturePlatformStack, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTracker, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTrackerDLQ, !Ref AWS::NoValue]
@@ -19475,12 +19482,12 @@ Resources:
         - !If [CreateAgentCoreLambda, !Ref McpCredentialManagerLogGroup, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpCredentialSweepPermission, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpCredentialSweepSchedule, !Ref AWS::NoValue]
-        - !If [CreateAgentCoreLambda, !Ref McpCredentialsCleanup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialsCleanupG2, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpCredentialsTable, !Ref AWS::NoValue]
-        - !If [CreateAgentCoreLambda, !Ref McpDefaultCredential, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpDefaultCredentialFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpDefaultCredentialG2, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpDefaultCredentialLogGroup, !Ref AWS::NoValue]
-        - !If [CreateAgentCoreLambda, !Ref McpGatewayInterceptorAttachment, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpGatewayInterceptorAttachmentG2, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpIdentityInterceptorFunction, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpIdentityInterceptorLogGroup, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref McpInterceptorAttachFunction, !Ref AWS::NoValue]
@@ -19488,7 +19495,7 @@ Resources:
         - !If [CreateAgentCoreLambda, !Ref McpUserClientSecret, !Ref AWS::NoValue]
         - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeployerLogGroup, !Ref AWS::NoValue]
-        - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeployment, !Ref AWS::NoValue]
+        - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeploymentG2, !Ref AWS::NoValue]
         - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressor, !Ref AWS::NoValue]
         - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressorDLQ, !Ref AWS::NoValue]
         - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressorDLQPolicy, !Ref AWS::NoValue]
@@ -19498,22 +19505,22 @@ Resources:
         - !If [MalwareScanningEnabled, !Ref QueueSenderMalwareScanPermission, !Ref AWS::NoValue]
         - !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref AWS::NoValue]
         - !If [ShouldCreateReportingBucket, !Ref ReportingBucketPolicy, !Ref AWS::NoValue]
-        - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecret, !Ref AWS::NoValue]
         - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecretFunction, !Ref AWS::NoValue]
         - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecretFunctionLogGroup, !Ref AWS::NoValue]
+        - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecretG2, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerLogGroup, !Ref AWS::NoValue]
-        - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployment, !Ref AWS::NoValue]
+        - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeploymentG2, !Ref AWS::NoValue]
         - !If [UseCloudFrontHosting, !Ref SecurityHeadersPolicy, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucket, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref StagingBucketPolicy, !Ref AWS::NoValue]
         - !If [IsTenantIsolationStrict, !Ref TenantIsolationLookupFailedAlarm, !Ref AWS::NoValue]
         - !If [DeployTestSetFakeW2, !Ref W2DatasetDeployerFunction, !Ref AWS::NoValue]
         - !If [DeployTestSetFakeW2, !Ref W2DatasetDeployerLogGroup, !Ref AWS::NoValue]
-        - !If [DeployTestSetFakeW2, !Ref W2DatasetDeployment, !Ref AWS::NoValue]
+        - !If [DeployTestSetFakeW2, !Ref W2DatasetDeploymentG2, !Ref AWS::NoValue]
         - !If [IsWorkflowsEnabled, !Ref WORKFLOWSSTACK, !Ref AWS::NoValue]
-        - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrls, !Ref AWS::NoValue]
         - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsFunction, !Ref AWS::NoValue]
+        - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsG2, !Ref AWS::NoValue]
         - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsLogGroup, !Ref AWS::NoValue]
         - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsRole, !Ref AWS::NoValue]
         - !If [UseApiGatewayHosting, !Ref WebUIProxyRole, !Ref AWS::NoValue]
