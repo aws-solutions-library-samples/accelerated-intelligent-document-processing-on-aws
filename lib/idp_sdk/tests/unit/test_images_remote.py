@@ -377,7 +377,7 @@ class LocalStandIn:
         staged = self.root / f"input-{len(self.requests)}.tar.gz"
         remote.stage_input(request, staged)
         with tarfile.open(staged) as archive:
-            archive.extractall(unpack, filter="tar")
+            archive.extractall(unpack, filter="data")
         mapped = [
             arg.replace(str(remote.REMOTE_ROOT), str(unpack)) for arg in request.command
         ]
