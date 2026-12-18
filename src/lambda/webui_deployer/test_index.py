@@ -289,6 +289,14 @@ class TestBundle:
         with pytest.raises(mod.DeployError, match="SHA-256"):
             bundle.read("index.html")
 
+    def test_an_entry_with_a_malformed_digest_is_refused(self):
+        with pytest.raises(mod.DeployError, match="no SHA-256"):
+            mod.Bundle(
+                make_bundle(
+                    {"index.html": b"x"}, **{"index.html": {"sha256": "A" * 64}}
+                )
+            )
+
     def test_an_entry_without_a_digest_is_refused(self):
         with pytest.raises(mod.DeployError, match="no SHA-256"):
             mod.Bundle(

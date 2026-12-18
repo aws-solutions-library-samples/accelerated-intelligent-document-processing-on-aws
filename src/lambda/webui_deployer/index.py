@@ -140,6 +140,8 @@ CACHE_NO_CACHE = "no-cache"
 CACHE_CLASSES = {"immutable": CACHE_IMMUTABLE, "no-cache": CACHE_NO_CACHE}
 #: A hashed Vite asset: ``assets/<name>-<8 base64url characters>.<extension>``.
 HASHED_ASSET = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+#: A digest as the publisher writes it: lowercase SHA-256 hex.
+SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 RECORD_SCHEMA = 1
 BUNDLE_SCHEMA = 1
@@ -419,7 +421,7 @@ class Bundle:
             if path.startswith(ENCRYPTION_MARKER_PREFIX):
                 raise DeployError(f"the bundle may not carry {path}")
             digest = entry.get("sha256")
-            if not isinstance(digest, str) or len(digest) != 64:
+            if not isinstance(digest, str) or not SHA256_HEX.fullmatch(digest):
                 raise DeployError(f"{path}: the manifest gives no SHA-256")
             if path in self.files:
                 raise DeployError(f"{BUNDLE_MANIFEST} lists {path} twice")
