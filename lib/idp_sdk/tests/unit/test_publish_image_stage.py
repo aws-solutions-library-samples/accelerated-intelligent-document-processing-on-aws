@@ -22,7 +22,7 @@ import pytest
 from rich.console import Console
 
 import idp_sdk.operations.publish as operations
-from idp_sdk._core import images
+from idp_sdk._core import images, webui_bundle
 from idp_sdk._core import publish as publish_mod
 from idp_sdk._core.publish import IDPPublisher
 
@@ -194,16 +194,25 @@ def test_the_npm_registry_flag_reaches_npm(project, tmp_path, monkeypatch):
     monkeypatch.setenv("IMAGES_STUB_LOG", str(log))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     (project / "src" / "ui").mkdir(parents=True)
+    (project / "src" / "ui" / "package.json").write_text("{}")
 
     publisher = make_publisher()
     publisher.check_parameters(
         ["bucket", "prefix", "us-east-1", "--npm-registry", "https://npm.example.com/"]
     )
     publisher.apply_mirror_settings()
-    publisher.validate_ui_build()
+    # The stub builds nothing, so the stage stops at the missing index.html, after
+    # every npm step has run.
+    with pytest.raises(webui_bundle.BundleError, match="index.html"):
+        publisher.build_ui_bundle()
 
     calls = [json.loads(line) for line in log.read_text().splitlines()]
-    assert [c["argv"] for c in calls] == [["ci"], ["run", "build"]]
+    assert [c["argv"] for c in calls] == [
+        ["ci"],
+        ["run", "lint"],
+        ["run", "typecheck"],
+        ["run", "build:checked"],
+    ]
     assert all(
         c["env"]["npm_config_registry"] == "https://npm.example.com/" for c in calls
     )

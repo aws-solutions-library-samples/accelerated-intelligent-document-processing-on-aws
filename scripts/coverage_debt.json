@@ -675,6 +675,7 @@
         "version_check_resolver/log_sanitizer.py": 46.0,
         "webui_client_oauth_urls/cfnresponse.py": 0.0,
         "webui_client_oauth_urls/index.py": 95.74,
+        "webui_deployer/index.py": 89.38,
         "workflow_tracker/index.py": 59.12
       }
     },
@@ -800,6 +801,7 @@
         "idp_sdk/_core/terraform_migrate.py": 95.21,
         "idp_sdk/_core/terraform_stack.py": 100.0,
         "idp_sdk/_core/ui_api.py": 60.0,
+        "idp_sdk/_core/webui_bundle.py": 96.95,
         "idp_sdk/client.py": 100.0,
         "idp_sdk/exceptions.py": 100.0,
         "idp_sdk/models/__init__.py": 100.0,

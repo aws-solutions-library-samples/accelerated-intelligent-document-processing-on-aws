@@ -1,13 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""``VITE_API_BASE_URL`` must follow the origin the browser is actually on.
+"""The UI's ``apiBaseUrl`` must follow the origin the browser is actually on.
 
-The SPA's data transport is ``POST {VITE_API_BASE_URL}/op/<field>``, and that
-value is frozen into the JS bundle by Vite at build time. Under APIGateway
-hosting the SPA and the ``/op`` transport are the *same* REST API, so when a
-custom domain fronts it (``CustomDomainUrl``) the bundle must call the API on
-that domain.
+The SPA's data transport is ``POST {apiBaseUrl}/op/<field>``, and the value comes
+from ``runtime-config.json``, which ``WebUIDeployment`` writes from its
+``RuntimeConfig`` property. Under APIGateway hosting the SPA and the ``/op``
+transport are the *same* REST API, so when a custom domain fronts it
+(``CustomDomainUrl``) the UI must call the API on that domain.
 
 Pinning it to the raw ``<api-id>.execute-api.<region>.amazonaws.com`` host is not
 merely a cosmetic cross-origin wart. With ``ApiGatewayVisibility=PRIVATE`` the
@@ -20,7 +20,7 @@ deployment.
 
 CloudFront hosting is the deliberate exception — the distribution has a single S3
 origin and no ``/api`` behaviour, so a custom domain in front of it cannot reach
-the API and the bundle must keep the execute-api URL.
+the API and the UI must keep the execute-api URL.
 """
 
 from __future__ import annotations
@@ -69,21 +69,19 @@ def template() -> dict:
 
 
 def _ui_env_var(template: dict, name: str) -> Any:
-    env_vars = template["Resources"]["UICodeBuildProject"]["Properties"]["Environment"][
-        "EnvironmentVariables"
-    ]
-    for env_var in env_vars:
-        if env_var["Name"] == name:
-            return env_var["Value"]
-    raise AssertionError(f"{name} is not set on UICodeBuildProject")
+    """A value of ``WebUIDeployment.RuntimeConfig`` (what runtime-config.json holds)."""
+    config = template["Resources"]["WebUIDeployment"]["Properties"]["RuntimeConfig"]
+    if name not in config:
+        raise AssertionError(f"{name} is not in WebUIDeployment.RuntimeConfig")
+    return config[name]
 
 
 class TestApiBaseUrlFollowsTheBrowserOrigin:
     def test_it_is_conditional_on_the_custom_domain(self, template):
-        value = _ui_env_var(template, "VITE_API_BASE_URL")
+        value = _ui_env_var(template, "apiBaseUrl")
         assert "!If" in value, (
-            "VITE_API_BASE_URL is unconditional, so a deployment with "
-            "CustomDomainUrl set bakes the raw execute-api host into the bundle "
+            "apiBaseUrl is unconditional, so a deployment with "
+            "CustomDomainUrl set points the UI at the raw execute-api host "
             "and every /op call from the vanity domain is cross-origin (and in "
             "PRIVATE mode usually unresolvable)"
         )
@@ -113,25 +111,19 @@ class TestApiBaseUrlFollowsTheBrowserOrigin:
             "so every data call would 403/404"
         )
 
-    def test_changing_the_custom_domain_rebuilds_the_bundle(self, template):
-        """A baked value that does not trigger a rebuild is a value that lies.
+    def test_changing_the_custom_domain_rewrites_the_runtime_config(self, template):
+        """A value that does not reach the deployment's properties is a value that lies.
 
-        ``CodeBuildRun`` is the custom resource that calls ``StartBuild``;
-        CloudFormation only re-invokes it when one of its properties changes. If
-        ``CustomDomainUrl`` were absent from ``UIBuildInputs``, adding the domain
-        to an existing stack would update the CodeBuild env var, run no build,
-        and leave the previous bundle — still pointing at execute-api — in place.
+        CloudFormation re-invokes ``WebUIDeployment`` only when one of its
+        properties changes. ``apiBaseUrl`` is one of them and reads
+        ``CustomDomainUrl`` (through ``UseCustomDomainForApi``) and
+        ``WebUIHosting``, so adding the domain to an existing stack rewrites the
+        file in that update.
         """
-        inputs = template["Resources"]["CodeBuildRun"]["Properties"]["UIBuildInputs"]
-        flattened = yaml.dump(inputs)
-        assert "CustomDomainUrl" in flattened, (
-            "CustomDomainUrl is baked into VITE_API_BASE_URL but is not a "
-            "CodeBuildRun property, so setting it on an existing stack will not "
-            "rebuild the Web UI and the fix will silently not take effect"
-        )
-        assert "WebUIHosting" in flattened, (
-            "WebUIHosting selects the branch, so it must also force a rebuild"
-        )
+        value = yaml.dump(_ui_env_var(template, "apiBaseUrl"))
+        condition = yaml.dump(template["Conditions"]["UseCustomDomainForApi"])
+        assert "CustomDomainUrl" in value and "HasCustomDomain" in condition
+        assert "UseApiGatewayHosting" in condition
 
 
 def _evaluate(template: dict, node: Any, params: dict) -> Any:
@@ -226,7 +218,7 @@ class TestExistingDeploymentsAreUnaffected:
         ],
     )
     def test_api_base_url_matrix(self, template, hosting, domain, expected, why):
-        value = _ui_env_var(template, "VITE_API_BASE_URL")
+        value = _ui_env_var(template, "apiBaseUrl")
         resolved = _evaluate(
             template,
             value,
@@ -239,7 +231,7 @@ class TestExistingDeploymentsAreUnaffected:
 
     def test_the_evaluator_is_not_trivially_agreeing(self, template):
         """Guard the guard: it must distinguish the corners, not return one value."""
-        value = _ui_env_var(template, "VITE_API_BASE_URL")
+        value = _ui_env_var(template, "apiBaseUrl")
         results = {
             _evaluate(
                 template,

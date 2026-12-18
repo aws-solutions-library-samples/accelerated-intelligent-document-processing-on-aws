@@ -1646,8 +1646,8 @@ Conditions:
   #   2. Adds the custom origin (with and without trailing slash, lowercased)
   #      to Cognito App Client CallbackURLs / LogoutURLs so OAuth redirects
   #      land back on the custom domain.
-  #   3. Sets VITE_CLOUDFRONT_DOMAIN to "" at Web UI build time, which makes
-  #      Amplify use window.location.origin for redirectSignIn /
+  #   3. Sets the UI's runtime cloudFrontDomain to "" (WebUIDeployment), which
+  #      makes Amplify use window.location.origin for redirectSignIn /
   #      redirectSignOut. This keeps the API Gateway URL and the custom domain
   #      working side-by-side instead of pinning OAuth to a single host.
   HasCustomDomain: !Not [!Equals [!Ref CustomDomainUrl, ""]]
@@ -1662,7 +1662,8 @@ Conditions:
   # execute-api URL there.
   #
   # Why this matters (and why it is worse than merely cosmetic in PRIVATE mode):
-  # VITE_API_BASE_URL is frozen into the JS bundle. Left as the execute-api URL
+  # the UI's apiBaseUrl (runtime-config.json) names one origin. Left as the
+  # execute-api URL
   # while the browser is on the custom domain, every /op call is cross-origin
   # (extra preflight) and, with ApiGatewayVisibility=PRIVATE, the execute-api
   # hostname usually does not resolve for the client at all - the private DNS
@@ -17529,17 +17530,27 @@ Resources:
                 Action: s3:GetObject
                 Resource: !Sub "${WebUIBucket.Arn}/*"
 
-  UICodeBuildServiceRole:
+  # The web UI is built once per release by the publisher (webui/webui-<hash>.zip
+  # under the release prefix, with webui-manifest.json listing every file, its
+  # content type and cache class) and carries no stack value. WebUIDeployment
+  # copies it into WebUIBucket and writes runtime-config.json beside index.html
+  # from its RuntimeConfig property; see src/lambda/webui_deployer/index.py.
+  # There is no build at deploy time.
+  WebUIDeployerRole:
     Type: AWS::IAM::Role
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W11
+            reason: "The VPC network-interface actions need Resource * (Lambda's documented policy); every other statement names its resource"
     Properties:
-      Path: /
       AssumeRolePolicyDocument:
-        Version: 2012-10-17
+        Version: "2012-10-17"
         Statement:
-          - Action: sts:AssumeRole
-            Effect: Allow
+          - Effect: Allow
             Principal:
-              Service: !Sub "codebuild.${AWS::URLSuffix}"
+              Service: !Sub "lambda.${AWS::URLSuffix}"
+            Action: sts:AssumeRole
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -17547,43 +17558,74 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Policies:
-        - PolicyName: ecs-service
+        - PolicyName: webui-deployer
           PolicyDocument:
-            Version: 2012-10-17
+            Version: "2012-10-17"
             Statement:
-              - Resource:
-                  - !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>"
-                  - !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<ARTIFACT_PREFIX_TOKEN>/*"
-                Effect: Allow
-                Action:
-                  - s3:GetObject
-                  - s3:GetObjectVersion
-                  - s3:GetBucketAcl
-                  - s3:GetBucketLocation
-                  - s3:PutObject
-                  - s3:ListBucket
-              # The build logs to UICodeBuildLogGroup (LogsConfig below), which
-              # the stack creates first. No logs:CreateLogGroup: a build must not
-              # be able to recreate a deleted group with no retention or key.
-              - Resource:
-                  - !GetAtt UICodeBuildLogGroup.Arn
-                Effect: Allow
+              - Effect: Allow
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
+                Resource: !GetAtt WebUIDeployerLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WebUIDeployerLogGroup}"
+                  - !GetAtt WebUIDeployerLogGroup.Arn
+              # The stack's own status: a rollback's Delete is told apart from a
+              # stack delete by it.
               - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              # The bundle of this release, and of the release a rollback returns to.
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/webui/*"
+              - !If
+                - HasArtifactsBucketKmsKey
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ArtifactsBucketKmsKeyArn
+                - !Ref AWS::NoValue
+              # Writes the bundle, the runtime config and the deployment record;
+              # deletes only files of the generation two deployments back
+              # (DeleteObject on a versioned bucket leaves a noncurrent version);
+              # reads object versions to put back what a rolled-back Create
+              # overwrote; lists the bucket for the once-per-key re-encryption.
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${WebUIBucket.Arn}/*"
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt WebUIBucket.Arn
+              # features/ belongs to the feature stacks' UI deployers. The handler
+              # never writes or deletes there; this makes that hold whatever the
+              # handler does.
+              - Effect: Deny
                 Action:
                   - s3:PutObject
                   - s3:DeleteObject
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
+                Resource: !Sub "${WebUIBucket.Arn}/features/*"
+              # The stack's key, for objects written under it (KmsKeyArn on
+              # WebUIDeployment) and for reading one to copy it.
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
               - !If
                 - UseCloudFrontHosting
                 - Effect: Allow
                   Action:
                     - cloudfront:CreateInvalidation
-                  Resource:
-                    - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
+                    - cloudfront:GetInvalidation
+                  Resource: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
                 - !Ref AWS::NoValue
               - !If
                 - DeployInVPC
@@ -17593,339 +17635,40 @@ Resources:
                     - ec2:DescribeNetworkInterfaces
                     - ec2:DeleteNetworkInterface
                     - ec2:DescribeSubnets
-                    - ec2:DescribeSecurityGroups
-                    - ec2:DescribeVpcs
-                    - ec2:DescribeDhcpOptions
+                    - ec2:AssignPrivateIpAddresses
+                    - ec2:UnassignPrivateIpAddresses
                   Resource: "*"
                 - !Ref AWS::NoValue
-              - !If
-                - DeployInVPC
-                - Effect: Allow
-                  Action:
-                    - ec2:CreateNetworkInterfacePermission
-                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
-                  Condition:
-                    StringEquals:
-                      ec2:AuthorizedService: !Sub "codebuild.${AWS::URLSuffix}"
-                - !Ref AWS::NoValue
-              # Grant kms:Decrypt on the artifacts bucket KMS key when provided
-              # This allows CodeBuild to read source artifacts from a KMS-encrypted bucket
-              - !If
-                - HasArtifactsBucketKmsKey
-                - Effect: Allow
-                  Action:
-                    - kms:Decrypt
-                    - kms:GenerateDataKey*
-                    - kms:DescribeKey
-                  Resource: !Ref ArtifactsBucketKmsKeyArn
-                - !Ref AWS::NoValue
 
-  # The UI build's logs. Without LogsConfig CodeBuild creates
-  # /aws/codebuild/<project> itself, with no retention and no key, and the
-  # stack never deletes it.
-  UICodeBuildLogGroup:
+  WebUIDeployerLogGroup:
     Type: AWS::Logs::LogGroup
-    DeletionPolicy: Delete
     Properties:
-      LogGroupName: !Sub "/${AWS::StackName}/codebuild/UICodeBuildProject"
-      RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
-  UICodeBuildProject:
-    Type: AWS::CodeBuild::Project
-    Properties:
-      Name: !Sub ${AWS::StackName}-webui-build
-      Description: !Sub >-
-        Web UI build for GenAIIDP stack - ${AWS::StackName}
-      ServiceRole: !Ref UICodeBuildServiceRole
-      EncryptionKey: alias/aws/s3
-      VpcConfig:
-        !If
-          - DeployInVPC
-          - VpcId: !Ref VpcId
-            Subnets: !Ref PrivateSubnetIds
-            SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-          - !Ref AWS::NoValue
-      Artifacts:
-        Type: NO_ARTIFACTS
-      Source:
-        # Publish script substitutes the tokens in the filename here during package build
-        Location: !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<ARTIFACT_PREFIX_TOKEN>/<WEBUI_ZIPFILE_TOKEN>"
-        Type: S3
-        BuildSpec: |
-          version: 0.2
-          phases:
-            pre_build:
-              commands:
-                - echo ${SOURCE_CODE_LOCATION}
-                - echo `ls -altr`
-                - echo `pwd`
-                - echo Installing NodeJS
-                - n 26.13.1
-                - echo Installing Web UI dependencies
-                - npm ci
-            build:
-              commands:
-                - echo Build started on `date`
-                - cd $CODEBUILD_SRC_DIR
-                - echo Building Web UI
-                - npm run build
-                # The bundle carries no stack value: the UI reads them at load
-                # time from runtime-config.json next to index.html, written here
-                # from the VITE_* variables below (src/ui/src/runtime-config.ts).
-                - node scripts/write-runtime-config.mjs build/runtime-config.json
-                - >
-                  printf '{"RepositoryUri":"%s","ProjectName":"%s","ArtifactBucket":"%s"}'
-                  $REPOSITORY_URI $PROJECT_NAME $ARTIFACT_BUCKET > build.json
-            post_build:
-              commands:
-                - echo Build completed on `date`
-                - echo Copying Web UI
-                - find build -ls
-                - aws s3 cp --recursive build s3://${WEBAPP_BUCKET}/
-                - |
-                  if [ "$WEB_UI_HOSTING" = "CloudFront" ]; then
-                    echo "Invalidating CloudFront Distribution"
-                    aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" --paths '/*'
-                  else
-                    echo "APIGateway hosting mode - skipping CloudFront invalidation"
-                  fi
-          artifacts:
-            files:
-              - build.json
-      LogsConfig:
-        CloudWatchLogs:
-          Status: ENABLED
-          GroupName: !Ref UICodeBuildLogGroup
-      Environment:
-        ComputeType: BUILD_GENERAL1_MEDIUM
-        Image: aws/codebuild/amazonlinux2-x86_64-standard:5.0
-        Type: LINUX_CONTAINER
-        # Off: the buildspec runs n, npm and the AWS CLI, none of which needs
-        # the Docker daemon that privileged mode exists for.
-        # scripts/tests/test_template_security_hardening.py fails if a Docker
-        # command is added to it.
-        PrivilegedMode: false
-        EnvironmentVariables:
-          - Name: AWS_DEFAULT_REGION
-            Value: !Ref AWS::Region
-          - Name: AWS_ACCOUNT_ID
-            Value: !Ref AWS::AccountId
-          - Name: SOURCE_CODE_LOCATION
-            Value: !Sub "<ARTIFACT_BUCKET_TOKEN>/<ARTIFACT_PREFIX_TOKEN>"
-          - Name: WEBAPP_BUCKET
-            Value: !Ref WebUIBucket
-          - Name: WEB_UI_HOSTING
-            Value: !Ref WebUIHosting
-          - Name: CLOUDFRONT_DISTRIBUTION_ID
-            Value: !If
-              - UseCloudFrontHosting
-              - !Ref CloudFrontDistribution
-              - ""
-            # The stack values the web UI reads at load time. The buildspec
-            # writes them to build/runtime-config.json with
-            # scripts/write-runtime-config.mjs (which lists the ones it reads);
-            # none is compiled into the bundle. The bucket names and the
-            # capacity-planning literals at the end are no longer read by
-            # anything and go with this project.
-          - Name: VITE_SETTINGS_PARAMETER
-            Value: !Ref SettingsParameter
-          - Name: VITE_USER_POOL_ID
-            Value: !Ref UserPool
-          - Name: VITE_USER_POOL_CLIENT_ID
-            Value: !Ref UserPoolClient
-          - Name: VITE_IDENTITY_POOL_ID
-            Value: !Ref IdentityPool
-          # REST API endpoint. VITE_API_BASE_URL is the REST API base; the thin
-          # REST client posts to ${VITE_API_BASE_URL}/op/<field>. (GraphQL API
-          # removed, so the old GraphQL URL / API_TRANSPORT vars are no longer emitted.)
-          #
-          # When a custom domain fronts this same REST API (APIGateway hosting -
-          # see UseCustomDomainForApi), the bundle must call the API on the
-          # custom origin the user is actually browsing. Pointing it at the raw
-          # execute-api hostname makes every data operation cross-origin, and in
-          # PRIVATE mode that hostname typically does not resolve for the client
-          # at all (the private DNS override exists only in the endpoint's own
-          # VPC) - so Test Studio and every other page fail while the SPA shell,
-          # served by the custom domain, loads fine.
-          #
-          # "/api" is the stage name on the raw URL and the base-path mapping to
-          # that same stage on the custom domain, so both forms resolve
-          # POST {base}/op/<field> to the dispatcher identically. The custom
-          # domain needs BOTH the empty and the "api" base-path mapping (the
-          # empty one anchors the OAuth return at the domain root); see
-          # docs/deployment-private-network.md.
-          - Name: VITE_API_BASE_URL
-            Value: !If
-              - UseCustomDomainForApi
-              - !Sub "${CustomDomainUrl}/api"
-              - !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
-          # Chat streaming Function URL (IAM-authed, response streaming). The
-          # signed stream client (src/api/stream-client.ts) reads this. Empty
-          # under strict tenant isolation or an external TenantGrantSource, which
-          # sends the UI to its REST polling fallback (as on GovCloud). Both paths
-          # scope a turn from verified claims: the REST API from its Cognito
-          # authorizer, the Function URL from the ID token it verifies. Streaming
-          # under tenant isolation is withheld because the REST path is the one
-          # those modes are validated on, not because the Function URL cannot
-          # attribute a caller.
-          - Name: VITE_STREAM_URL
-            Value: !If
-              - DeniesUnscopedCaller
-              - ""
-              - !GetAtt ChatStreamProcessorUrl.FunctionUrl
-          - Name: VITE_AWS_REGION
-            Value: !Ref AWS::Region
-          - Name: VITE_ENABLE_QUICK_START_WIDGET
-            Value: !Ref EnableQuickStartWidget
-          - Name: VITE_SHOULD_HIDE_SIGN_UP
-            Value: !If
-              - ShouldAllowSignUpEmailDomain
-              - "false"
-              - "true"
-          - Name: VITE_COGNITO_DOMAIN
-            Value: !If
-              - HasExternalIdP
-              - !Sub "${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com"
-              - ""
-          - Name: VITE_EXTERNAL_IDP_NAME
-            Value: !If
-              - HasExternalIdP
-              - !Ref ExternalIdPName
-              - ""
-          - Name: VITE_EXTERNAL_IDP_AUTO_LOGIN
-            Value: !If
-              - HasExternalIdP
-              - !Ref ExternalIdPAutoLogin
-              - "false"
-          - Name: VITE_CLOUDFRONT_DOMAIN
-            # OAuth redirect origin baked into aws-exports.js. When a custom
-            # domain is configured, leave this empty so aws-exports.js falls back
-            # to window.location.origin for OAuth redirectSignIn / redirectSignOut
-            # - the same build then works from the CloudFront URL, the API
-            # Gateway URL, or the custom domain (the Amplify OAuth flow always
-            # starts and returns on the same origin). For APIGateway hosting the
-            # UI is served under the /api stage path, so the redirect URL is the
-            # HttpApiEndpoint (which already ends in /api) plus a trailing slash.
-            Value: !If
-              - HasCustomDomain
-              - ""
-              - !If
-                - UseCloudFrontHosting
-                - !Sub "https://${CloudFrontDistribution.DomainName}/"
-                - !Sub "${APIRESOLVERSTACK.Outputs.HttpApiEndpoint}/"
-          - Name: VITE_TEST_SET_BUCKET_NAME
-            Value: !Ref TestSetBucket
-          - Name: VITE_INPUT_BUCKET_NAME
-            Value: !Ref InputBucket
-          - Name: VITE_LATENCY_OPTIONS
-            Value: "[60, 120, 300, 600, 900, 1800, 3600]"
-          - Name: VITE_DEFAULT_MAX_LATENCY
-            Value: "60"
-          - Name: VITE_DEFAULT_TOKENS_BY_STEP
-            Value: '{"OCR":4000,"Classification":2000,"Extraction":8000,"Assessment":4000,"Summarization":4000,"default":4000}'
-          - Name: VITE_DEFAULT_MAX_TOKENS_PER_REQUEST
-            Value: "4000"
-          - Name: VITE_BDA_TOKENS_PER_PAGE
-            Value: "2000"
-      TimeoutInMinutes: 30
-
-  StartUICodeBuildExecutionRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W11
-            reason: "Role requires * resource access for CloudWatch Logs and CloudFormation custom resource operations"
-    # checkov:skip=CKV_AWS_111: "Write access required for CloudWatch Logs and CloudFormation custom resource operations"
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service:
-                - !Sub "lambda.${AWS::URLSuffix}"
-            Action:
-              - sts:AssumeRole
-      Path: "/"
-      PermissionsBoundary:
-        !If [
-          HasPermissionsBoundary,
-          !Ref PermissionsBoundaryArn,
-          !Ref AWS::NoValue,
-        ]
-      Policies:
-        - PolicyName: root
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action:
-                  - codebuild:StartBuild
-                  - codebuild:BatchGetBuilds
-                Resource:
-                  - !GetAtt UICodeBuildProject.Arn
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: "*"
-          # Used by custom resource helper poller
-          # https://github.com/aws-cloudformation/custom-resource-helper
-        - PolicyName: CustomResourcePoller
-          PolicyDocument:
-            Version: 2012-10-17
-            Statement:
-              - Effect: Allow
-                Action:
-                  - events:PutRule
-                  - events:DeleteRule
-                  - events:PutTargets
-                  - events:RemoveTargets
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/*"
-              - Effect: Allow
-                Action:
-                  - lambda:AddPermission
-                  - lambda:RemovePermission
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
-        - PolicyName: KeepLogGroupDeleted
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              # Lambda delivers an invocation's last log lines after the stack delete
-              # has removed this group; denying the create keeps it deleted (#1754).
-              - Effect: Deny
-                Action: logs:CreateLogGroup
-                Resource:
-                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StartUICodeBuildLogGroup}"
-                  - !GetAtt StartUICodeBuildLogGroup.Arn
-
-  StartUICodeBuild:
-    Type: AWS::Serverless::Function
+  WebUIDeployerFunction:
     DependsOn:
+      - ImageBootstrapPreflight
       - ImageBootstrap
+    Type: AWS::Serverless::Function
     Metadata:
       IdpImage:
-        source: src/lambda/start_codebuild
+        source: src/lambda/webui_deployer
         recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
+            reason: "Placed in the VPC when DeployInVPC is true"
           - id: W92
-            reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
-    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+            reason: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
-        - "${ImageRepositoryUri}@<IMAGE_DIGEST:start-codebuild>"
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:webui-deployer>"
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
@@ -17935,76 +17678,107 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Role: !GetAtt StartUICodeBuildExecutionRole.Arn
-      Timeout: 60
-      MemorySize: 128
-      Description: This AWS Lambda Function kicks off a code build job.
+      Description: !Sub "Deploys the prebuilt web UI and its runtime config into the Web UI bucket of ${AWS::StackName}"
+      Role: !GetAtt WebUIDeployerRole.Arn
+      # The bundle is about 13 MB unpacked and held in memory; uploads run 16 at a
+      # time. 900 s leaves room for the invalidation wait (at most 240 s).
+      MemorySize: 1024
+      Timeout: 900
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
-        LogGroup: !Ref StartUICodeBuildLogGroup
+        LogGroup: !Ref WebUIDeployerLogGroup
+      VpcConfig: !If
+        - DeployInVPC
+        - SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+          SubnetIds: !Ref PrivateSubnetIds
+        - !Ref AWS::NoValue
 
-  StartUICodeBuildLogGroup:
-    Type: AWS::Logs::LogGroup
+  WebUIDeployment:
+    Type: Custom::IdpWebUIDeployment
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-      RetentionInDays: !Ref LogRetentionDays
-
-  CodeBuildRun:
-    Type: Custom::CodeBuildRun
-    Properties:
-      ServiceToken: !GetAtt StartUICodeBuild.Arn
-      BuildProjectName: !Ref UICodeBuildProject
-      SettingsParameter: !Ref SettingsParameter
-      # Force codebuild to rerun when source code changes (filename will change), and to correctly roll back to
-      # previous version if build fails.
-      CodeLocation: !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<ARTIFACT_PREFIX_TOKEN>/<WEBUI_ZIPFILE_TOKEN>"
-      # Force codebuild to rerun when a CloudFormation parameter that the build
-      # WRITES INTO runtime-config.json changes. This property is the only thing
-      # that makes a parameter-only stack update rewrite the UI's config.
-      #
-      # Why it is needed: the buildspec writes the VITE_* variables into
-      # build/runtime-config.json, which it uploads to WebUIBucket beside
-      # index.html. Changing the parameter updates UICodeBuildProject's env var,
-      # but mutating a CodeBuild project definition does NOT run a build - only
-      # this custom resource does, via start_build. Without a property diff here,
-      # CloudFormation skips the resource entirely (no Update event, no build) and
-      # the previously-written file stays deployed, so the change silently has no
-      # effect in the UI. A fresh stack create always runs the build once, which
-      # is why this gate is invisible to create-only testing.
-      #
-      # Regression that prompted this: adding AllowedSignUpEmailDomain to an
-      # existing stack correctly flipped the backend (UserPool
-      # AllowAdminCreateUserOnly=false + the PreSignUp domain-verify Lambda) but
-      # the login page kept hiding the Sign Up tab, because VITE_SHOULD_HIDE_SIGN_UP
-      # was still "true" in the stale build.
-      #
-      # ONLY list parameters that the build writes into the file. Values resolved at
-      # runtime (the SSM settings parameter read by useParameterStore, e.g.
-      # ConsoleTitle / DefaultFeatureId) must NOT be here - they already take
-      # effect without a rebuild, and adding them would force needless 30-minute
-      # UI rebuilds. Keep in sync with the VITE_* vars in UICodeBuildProject that
-      # derive from a CFN parameter.
-      UIBuildInputs: !Join
-        - "|"
-        - # -> VITE_SHOULD_HIDE_SIGN_UP (hideSignUp on the Authenticator)
-          - !Ref AllowedSignUpEmailDomain
-          # -> VITE_EXTERNAL_IDP_NAME / VITE_COGNITO_DOMAIN (federated sign-in
-          #    button + Amplify OAuth config in aws-exports.js)
-          - !Ref ExternalIdPType
+      ServiceToken: !GetAtt WebUIDeployerFunction.Arn
+      BundleBucket: "<ARTIFACT_BUCKET_TOKEN>"
+      # webui/webui-<16 hex of the build>.zip: a new build is a new key, so the
+      # resource updates and the new UI is deployed.
+      BundleKey: "<ARTIFACT_PREFIX_TOKEN>/<WEBUI_ZIPFILE_TOKEN>"
+      WebUIBucket: !Ref WebUIBucket
+      DistributionId: !If [UseCloudFrontHosting, !Ref CloudFrontDistribution, ""]
+      # TRANSITIONAL: empty while WebUIBucket's default encryption is SSE-S3 on
+      # this branch, so objects take the bucket's default. When the change that
+      # moves WebUIBucket to the deployment's key (KMSMasterKeyID below in that
+      # change) is merged here, this becomes
+      #   !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      # and the handler then writes every object under the key and re-encrypts
+      # what earlier builds left, once per key.
+      KmsKeyArn: ""
+      # Every stack value the UI reads, written to runtime-config.json. The keys
+      # are the RuntimeConfig type of src/ui/src/runtime-config.ts, and
+      # scripts/tests/test_webui_deployer_template.py fails if the two differ.
+      # Any change of a value is a change of this resource's properties, so the
+      # file is rewritten on the update that changes it; values the UI resolves
+      # itself at run time (the SSM settings parameter's contents) are not here.
+      RuntimeConfig:
+        settingsParameter: !Ref SettingsParameter
+        region: !Ref AWS::Region
+        userPoolId: !Ref UserPool
+        userPoolClientId: !Ref UserPoolClient
+        identityPoolId: !Ref IdentityPool
+        # REST API base; the UI posts to ${apiBaseUrl}/op/<field>. When a custom
+        # domain fronts this same REST API (APIGateway hosting, see
+        # UseCustomDomainForApi), the UI must call the API on the custom origin
+        # the user is browsing: the raw execute-api host makes every data
+        # operation cross-origin, and in PRIVATE mode it typically does not
+        # resolve for the client at all. "/api" is the stage name on the raw URL
+        # and the base-path mapping on the custom domain, so both resolve
+        # POST {base}/op/<field> to the dispatcher identically; the custom domain
+        # needs both the empty and the "api" base-path mapping (see
+        # docs/deployment-private-network.md).
+        apiBaseUrl: !If
+          - UseCustomDomainForApi
+          - !Sub "${CustomDomainUrl}/api"
+          - !GetAtt APIRESOLVERSTACK.Outputs.HttpApiEndpoint
+        # Chat streaming Function URL (IAM-authed, response streaming). Empty
+        # under strict tenant isolation or an external TenantGrantSource, which
+        # sends the UI to its REST polling fallback (as on GovCloud). Streaming
+        # under tenant isolation is withheld because the REST path is the one
+        # those modes are validated on, not because the Function URL cannot
+        # attribute a caller.
+        streamUrl: !If
+          - DeniesUnscopedCaller
+          - ""
+          - !GetAtt ChatStreamProcessorUrl.FunctionUrl
+        cognitoDomain: !If
+          - HasExternalIdP
+          - !Sub "${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com"
+          - ""
+        externalIdpName: !If
+          - HasExternalIdP
           - !Ref ExternalIdPName
-          # -> VITE_EXTERNAL_IDP_AUTO_LOGIN (auto-redirect to the IdP)
+          - ""
+        externalIdpAutoLogin: !If
+          - HasExternalIdP
           - !Ref ExternalIdPAutoLogin
-          # -> VITE_ENABLE_QUICK_START_WIDGET
-          - !Ref EnableQuickStartWidget
-          # -> VITE_STREAM_URL (empty under strict tenant isolation or an external
-          #    TenantGrantSource, which moves chat onto the REST polling path)
-          - !Ref TenantIsolationMode
-          - !Ref TenantGrantSource
-          # -> VITE_CLOUDFRONT_DOMAIN (the OAuth redirect URL) and the
-          #    CloudFront-invalidation branch of the buildspec
-          - !Ref WebUIHosting
-          # -> VITE_CLOUDFRONT_DOMAIN (empty when set, so OAuth redirects fall
-          #    back to window.location.origin)
-          - !Ref CustomDomainUrl
+          - "false"
+        # The OAuth redirect URL. With a custom domain it is empty, so the UI
+        # falls back to window.location.origin and the same bundle works from
+        # the CloudFront URL, the API Gateway URL or the custom domain. Under
+        # APIGateway hosting the UI is served under the /api stage path, so the
+        # redirect URL is HttpApiEndpoint (which ends in /api) plus a slash.
+        cloudFrontDomain: !If
+          - HasCustomDomain
+          - ""
+          - !If
+            - UseCloudFrontHosting
+            - !Sub "https://${CloudFrontDistribution.DomainName}/"
+            - !Sub "${APIRESOLVERSTACK.Outputs.HttpApiEndpoint}/"
+        shouldHideSignUp: !If
+          - ShouldAllowSignUpEmailDomain
+          - "false"
+          - "true"
+        enableQuickStartWidget: !Ref EnableQuickStartWidget
 
   ##########################################################################
   # HITL User Management Lambda
@@ -19007,6 +18781,14 @@ Outputs:
       # APIGateway hosting: the SPA is served on the REST API stage; the
       # HttpApiEndpoint already ends in /api, so append a trailing slash.
       - !Sub "${APIRESOLVERSTACK.Outputs.HttpApiEndpoint}/"
+  WebUIRuntimeConfigUrl:
+    Description: >-
+      The web UI's runtime-config.json, the stack values the UI reads at load
+      time (written by WebUIDeployment beside index.html).
+    Value: !If
+      - UseCloudFrontHosting
+      - !Sub "https://${CloudFrontDistribution.DomainName}/runtime-config.json"
+      - !Sub "${APIRESOLVERSTACK.Outputs.HttpApiEndpoint}/runtime-config.json"
   S3InstallBucket:
     Description: Install S3 bucket name
     Value: !Ref InputBucket
