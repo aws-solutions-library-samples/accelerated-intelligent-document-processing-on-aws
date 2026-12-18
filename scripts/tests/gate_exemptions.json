@@ -314,6 +314,53 @@
       "reason": "Enforced expectation in a test.",
       "ratchetGap": "No closure check that every refusal shape the endpoint can return is in the set; an unlisted shape would simply not be asserted about."
     },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::UNCOVERED_MODEL_SETTINGS": {
+      "kind": "exemption",
+      "memberKind": "the dotted IDPConfig path of one field that names a model (model, model_id, *_model, *_model_id) and has no LambdaHook route",
+      "turnsOff": "test_lambda_hook_coverage.py's requirement that a model field of IDPConfig be in HOOKABLE_SETTINGS with a model_lambda_hook_arn its call reads, for each listed path",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a model setting whose call cannot reach a LambdaHook today, and each entry carries its own reason beside it in the module: a Chat with Document processor that does not read its hook field (#2608), an embedding call the hook protocol has no operation for (#2609), a Strands agent with tools the protocol cannot carry (#2610), or an external Lambda-backed model that is not a Bedrock call at all. Whether a given call path honours a hook is read from the code that makes the call, so it is JUDGEMENT; the list is also product data, read by the hook guide's tables and by hook-only profiles (#2611), not only a gate input. A member leaves the list in the change that gives it a hook path, and the guide's table must move with it, which the same test checks.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603,
+        2608,
+        2609,
+        2610
+      ]
+    },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::SCHEMA_KEYS_NOT_A_MODEL_CALL": {
+      "kind": "exemption",
+      "memberKind": "one x-aws-idp-* class-schema key whose name contains 'model' but whose value names no model call",
+      "turnsOff": "test_lambda_hook_coverage.py's requirement that a class-schema key naming a model be in HOOKABLE_SCHEMA_KEYS with the setting it overrides, for each listed key",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603
+      ]
+    },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::UNCOVERED_MODEL_FEATURES": {
+      "kind": "exemption",
+      "memberKind": "the key of one model call that no IDPConfig field selects and that has no LambdaHook route (the Quick Start agent, the Knowledge Base query, a feature-platform extension, and so on)",
+      "turnsOff": "nothing directly in the settings walk; it is what a MODEL_CLIENT_SITES entry for a call with no config field may name in place of a hookable setting, so a construction site serving only these passes test_lambda_hook_coverage.py's call-site check without reaching a hook",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a model call with no configuration setting of its own whose route cannot reach a LambdaHook, with its own reason in the module: a managed service that calls its model itself (Knowledge Bases retrieve_and_generate, Blueprint mode), a SageMaker endpoint rather than Bedrock, a Strands agent (#2610), the synthetic test-set generator's own clients, local discovery that takes no hook ARN, or a separately deployed feature-platform extension. Whether the route honours a hook is read from the code, so it is JUDGEMENT. Every construction site the scan finds must name the members it serves, so a new model client cannot reach this list without an inventory edit, and the hook guide's table must list exactly these members by name.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603,
+        2609,
+        2610
+      ]
+    },
     "lib/idp_common_pkg/idp_common/metering_units.py::EXPECTED_CACHE_UNIT_OMISSIONS": {
       "kind": "exemption",
       "memberKind": "(shipped bedrock pricing key, omitted prompt-cache metering unit) pair",

@@ -817,6 +817,14 @@ in the staging bucket: the `lambda_hook_staging_bucket` constructor argument, el
   serialised inline, a document's bytes reach the hook as the text of a Python
   `b'...'` literal, which no hook can use.
 
+Which configuration settings and which call sites reach this route, and which
+cannot yet, is listed in `idp_common.config.lambda_hook_coverage`; a new
+`BedrockClient(...)`, Strands model or runtime client fails
+`scripts/tests/test_lambda_hook_coverage.py` until it is added there.
+`tests/unit/test_lambda_hook_zero_direct_calls.py` drives one call per hookable
+setting through this route with every model-runtime client replaced by one that
+fails on use.
+
 ## Guardrail Support
 
 This module includes built-in support for Amazon Bedrock Guardrails, which help enforce content safety, security, and policy compliance across all Bedrock model interactions. Since the integration passes the Guardrail ID and version directly to Bedrock API calls, all Guardrail policy types are supported — including content filters, topic restrictions, PII detection, and [Automated Reasoning Checks](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-automated-reasoning.html) for formal verification of model outputs.

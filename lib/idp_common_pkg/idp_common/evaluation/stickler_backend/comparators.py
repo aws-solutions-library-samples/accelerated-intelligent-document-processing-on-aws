@@ -109,6 +109,87 @@ def _refuse_empty_prompts(system_prompt: Any, task_prompt: Any) -> None:
 EVALUATION_METERING_CONTEXT = "Evaluation"
 
 
+class ModelCallFailed(RuntimeError):
+    """An evaluation model call was denied in a profile that uses a LambdaHook.
+
+    In such a profile direct model calls may be denied by policy, so a denied
+    call is a coverage gap, not a comparison result. Raised in
+    place of the LLM judge's score of 0.0 and of the SEMANTIC comparator's
+    fallback to string equality; ``EvaluationService`` records it as a failed
+    section evaluation (``failure_type: model_call_failed``).
+    """
+
+
+#: Whether a failed evaluation model call raises ``ModelCallFailed`` rather than
+#: scoring 0.0 or falling back. Set per document by ``EvaluationService`` from
+#: ``lambda_hook_coverage.profile_uses_lambda_hook``; False everywhere else, so a
+#: profile with no hookable setting on ``LambdaHook`` keeps the old behaviour.
+_MODEL_CALL_ERRORS_SURFACE: ContextVar[bool] = ContextVar(
+    "idp_evaluation_model_call_errors_surface", default=False
+)
+
+
+@contextmanager
+def surface_model_call_errors(enabled: bool) -> Iterator[None]:
+    """Make a failed evaluation model call raise ``ModelCallFailed`` inside.
+
+    Like the metering scope, it reaches a thread-pool worker only through
+    ``contextvars.copy_context().run``.
+    """
+    token = _MODEL_CALL_ERRORS_SURFACE.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _MODEL_CALL_ERRORS_SURFACE.reset(token)
+
+
+def _denied_request(exc: BaseException) -> BaseException | None:
+    """The denied request ``exc`` is, or was raised from, or None.
+
+    A denial is a ``ClientError`` whose code names access denial
+    (``AccessDeniedException``, ``AccessDenied``) or whose HTTP status is 403
+    (which also covers an unrecognised or badly signed client, refused as well):
+    what a direct model call returns where policy permits only the hook, and what
+    the Lambda ``Invoke`` returns when the caller may not invoke the hook. The
+    chain is followed through ``__cause__``, and through ``__context__`` only
+    where it was not suppressed.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        response = getattr(current, "response", None)
+        if isinstance(response, dict):
+            code = str((response.get("Error") or {}).get("Code") or "")
+            status = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+            if "AccessDenied" in code or status == 403:
+                return current
+        current = current.__cause__ or (
+            None if current.__suppress_context__ else current.__context__
+        )
+    return None
+
+
+def _as_model_call_failure(exc: BaseException, what: str) -> BaseException:
+    """``exc``, or a ``ModelCallFailed`` for it when a denial must surface.
+
+    Only a denied request is converted, and only inside
+    ``surface_model_call_errors``: any other failure (a validation error, a
+    failing hook, a throttle) keeps the handling it had before.
+    """
+    if not _MODEL_CALL_ERRORS_SURFACE.get() or isinstance(exc, ModelCallFailed):
+        return exc
+    denied = _denied_request(exc)
+    if denied is None:
+        return exc
+    if getattr(denied, "operation_name", None) == "Invoke":
+        return ModelCallFailed(
+            f"{what} could not invoke the LambdaHook function "
+            f"(lambda:InvokeFunction was denied): {type(exc).__name__}: {exc}"
+        )
+    return ModelCallFailed(f"{what} was denied: {type(exc).__name__}: {exc}")
+
+
 class _MeteringCollector:
     """Thread-safe sum of the metering of the evaluation calls made in one scope."""
 
@@ -473,6 +554,8 @@ class LLMComparator(BaseComparator):
             # this field silently scoring 0.0 and depressing its accuracy
             # (#2049). Nothing is cached on that path.
             reraise_if_transient(e, where="evaluation")
+            if isinstance(e, ModelCallFailed):
+                raise
             logger.error(f"Error in LLM comparison: {str(e)}", exc_info=True)
             # A deterministic error scores 0.0, to be conservative.
             return 0.0
@@ -698,18 +781,29 @@ def compare_llm(
             hook_kwargs["model_lambda_hook_arn"] = config["model_lambda_hook_arn"]
 
         # Call Bedrock model (or the configured LambdaHook)
-        response = bedrock_invoker(
-            model_id=model,
-            system_prompt=system_prompt,
-            content=content,
-            temperature=temperature,
-            top_k=top_k,
-            top_p=top_p,
-            max_tokens=max_tokens,
-            reasoning_effort=reasoning_effort,
-            context=EVALUATION_METERING_CONTEXT,
-            **hook_kwargs,
-        )
+        try:
+            response = bedrock_invoker(
+                model_id=model,
+                system_prompt=system_prompt,
+                content=content,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+                context=EVALUATION_METERING_CONTEXT,
+                **hook_kwargs,
+            )
+        except Exception as e:
+            # In a profile that uses a LambdaHook, a judge call the deployment
+            # denies is an error, not a mismatch; any other failure, and any
+            # failure without a hook, scores 0.0 below, as before.
+            failure = _as_model_call_failure(
+                e, f"The evaluation judge's model call ({model})"
+            )
+            if failure is e:
+                raise
+            raise failure from e
         # Recorded before the response is parsed: the call is billed whether or
         # not its answer turns out to be usable.
         _record_metering(response)
@@ -837,6 +931,8 @@ def compare_llm(
         # A transient cause propagates; scoring it 0.0 would record a judge that
         # never answered as a mismatch (#2049).
         reraise_if_transient(e, where="evaluation")
+        if isinstance(e, ModelCallFailed):
+            raise
         error_msg = f"Error in LLM evaluation for {attr_name}: {str(e)}"
         logger.error(error_msg)
         return False, 0.0, error_msg
@@ -949,11 +1045,14 @@ class _EmbeddingCache:
         self._lock = threading.Lock()
         self._vectors: Dict[Tuple[str, str], List[float]] = {}
         self._failures: Dict[Tuple[str, str], str] = {}
+        #: Keys whose failure was a ``ModelCallFailed``, asked again as one.
+        self._model_call_failures: set[Tuple[str, str]] = set()
         self._transient_failures = 0
 
     def get(self, key: Tuple[str, str]) -> Optional[List[float]]:
         with self._lock:
             failure = self._failures.get(key)
+            model_call_failed = key in self._model_call_failures
             if failure is None and key not in self._vectors:
                 if (
                     self._transient_failures
@@ -964,6 +1063,8 @@ class _EmbeddingCache:
                         "evaluation failed after retries; not asking again"
                     )
         if failure is not None:
+            if model_call_failed:
+                raise ModelCallFailed(failure) from None
             raise EmbeddingUnavailable(failure) from None
         return self._vectors.get(key)
 
@@ -975,6 +1076,9 @@ class _EmbeddingCache:
         with self._lock:
             if is_transient_error(exc):
                 self._transient_failures += 1
+            elif isinstance(exc, ModelCallFailed):
+                self._failures[key] = str(exc)
+                self._model_call_failures.add(key)
             else:
                 self._failures[key] = f"{type(exc).__name__}: {exc}"
 
@@ -1030,9 +1134,17 @@ def _scorable(vector: Any, model_id: str) -> List[float]:
 def _call_embedding_model(text: str, model_id: str) -> List[float]:
     """One Bedrock embedding request, metered, returning a scorable vector."""
     usage: Dict[str, int] = {}
-    vector = _get_embedding_client().generate_embedding(
-        text=text, model_id=model_id, usage=usage
-    )
+    try:
+        vector = _get_embedding_client().generate_embedding(
+            text=text, model_id=model_id, usage=usage
+        )
+    except Exception as e:
+        failure = _as_model_call_failure(
+            e, f"The SEMANTIC comparator's embedding call ({model_id})"
+        )
+        if failure is e:
+            raise
+        raise failure from e
     _record_embedding_metering(model_id, usage.get("inputTokens"))
     return _scorable(vector, model_id)
 
@@ -1123,6 +1235,36 @@ class IDPSemanticComparator(SticklerSemanticComparator):  # type: ignore[misc, v
 
     def _embed(self, text: Any) -> List[float]:
         return embed_for_evaluation(text, self.model_id)
+
+    def _compare(self, str1: Any, str2: Any) -> float:
+        """Stickler's comparison, except that a failed embedding request can raise.
+
+        Stickler's ``_compare`` turns any embedding failure into string
+        equality. In a profile that uses a LambdaHook
+        (``surface_model_call_errors``) a failed request raises
+        ``ModelCallFailed`` when it was denied, so the gap is reported rather than
+        scored.
+        The values are embedded here first, outside Stickler's ``try``; inside an
+        evaluation the cache then serves Stickler's own requests. A vector or
+        similarity that cannot be scored still falls back, since the model did
+        answer.
+        """
+        if _MODEL_CALL_ERRORS_SURFACE.get():
+            try:
+                for text in (str1, str2):
+                    self._embed(text)
+            except ModelCallFailed:
+                raise
+            except Exception as e:
+                # Stickler's fallback, taken here so the failed value is not
+                # requested a second time by Stickler's own call.
+                logger.warning(
+                    "Semantic embedding comparison failed (%s); falling back to "
+                    "string equality",
+                    type(e).__name__,
+                )
+                return 1.0 if str1 == str2 else 0.0
+        return super()._compare(str1, str2)
 
 
 #: The name evaluation results report for a comparator registered under an IDP

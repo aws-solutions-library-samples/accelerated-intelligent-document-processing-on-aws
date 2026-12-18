@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Lambda Hook Inference (Custom LLM Integration)
 
-The GenAI IDP Accelerator supports integrating custom LLM inference endpoints through a **Lambda Hook** mechanism. This allows you to use any LLM — including models hosted on Amazon SageMaker, Amazon ECS, Amazon EC2, or external inference APIs — for any inference step in the document processing pipeline.
+The GenAI IDP Accelerator supports integrating custom LLM inference endpoints through a **Lambda Hook** mechanism. This allows you to use any LLM — including models hosted on Amazon SageMaker, Amazon ECS, Amazon EC2, or external inference APIs — for the model calls listed under [Supported Steps](#supported-steps); the calls that cannot use a hook yet are listed there too.
 
 ## Overview
 
@@ -27,54 +27,136 @@ flowchart LR
 
 ## Supported Steps
 
-The LambdaHook option is available for the following steps. The first four run
-only in **pipeline mode** — Blueprint mode performs OCR, classification and extraction
-inside Amazon Bedrock Data Automation, so those steps and their confidence pass
-are never reached and a hook configured on them never fires. **Summarization runs
-in both processing modes**, so a hook there applies to Blueprint mode as well:
+The LambdaHook option is available for the settings in the table below. OCR,
+classification, extraction and assessment run only in **pipeline mode** —
+Blueprint mode performs OCR, classification and extraction inside a managed
+blueprint service, so those steps and their confidence pass are never reached and
+a hook configured on them never fires. Summarization, evaluation, rule
+validation and discovery run in both processing modes.
 
-| Step | Config Field | Description |
-|------|-------------|-------------|
-| **OCR** (Bedrock backend) | `ocr.model_id` | LLM-based OCR when `backend=bedrock` |
-| **Classification** | `classification.combined.llm.model` (or the `model` of either split-then-classify call) | Document type classification |
-| **Extraction** | `extraction.model` | Structured data extraction |
-| **Assessment** | `extraction.confidence.model` | Confidence scoring |
-| **Summarization** | `summarization.model` | Document summarization |
-| **Evaluation** (LLM method) | `evaluation.llm_method.model` | The LLM judge that compares an extracted value with the baseline |
-| **Rule validation** (fact extraction) | `rule_validation.fact_extraction.model` | Fact extraction per rule, and the Z3 value extraction that reuses it in the pipeline |
-| **Rule validation** (summarization) | `rule_validation.rule_validation_orchestrator.model` | The per-rule verdict summary |
-| **Z3 rule generation** | `rule_validation.z3_rule_translator.model` | **Generate RuleJSON** for a Z3 policy rule in the schema builder (`generateRuleJson`), and the notebook or standalone translator |
-| **Z3 value extraction** (notebook or standalone) | `rule_validation.z3_value_extraction.model` | Value extraction when the Z3 engine runs outside the pipeline |
-| **Class discovery** | `discovery.without_ground_truth.model_id`, `discovery.with_ground_truth.model_id` | Discovering a class schema from a sample document |
-| **Auto-split** | `discovery.auto_split.model_id` | Detecting section boundaries in a discovery sample |
-| **Policy discovery** | `discovery.rules.model` | Discovering rules from a policy document (traditional path) |
-| **Multi-document discovery** (reflection report) | `discovery.multi_document.analysis_model_id` | The single-call reflection report only; YAML or JSON only |
-| **`idp-cli bootstrap`** and SDK `config.bootstrap` | `--model-lambda-hook-arn` / `model_lambda_hook_arn` | Catalog matching and schema authoring |
+Each row names the setting that selects the model and the
+`model_lambda_hook_arn` field its call reads. Set the model to `LambdaHook` and
+the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 
-Each of these settings has a `model_lambda_hook_arn` beside its model (an
-option, for `idp-cli bootstrap`), used only when the model is `LambdaHook`.
-Evaluation, rule validation and discovery run in both processing modes.
+| Step | Config Field | Hook ARN field | Description |
+|------|-------------|----------------|-------------|
+| **OCR** (Bedrock backend) | `ocr.model_id` | `ocr.model_lambda_hook_arn` | LLM-based OCR when `backend=bedrock` |
+| **Classification** (combined) | `classification.combined.llm.model` | `classification.combined.llm.model_lambda_hook_arn` | Document type classification in one call |
+| **Classification** (splitting) | `classification.split_then_classify.splitting.llm.model` | `classification.split_then_classify.splitting.llm.model_lambda_hook_arn` | The splitting call of split-then-classify |
+| **Classification** (section classification) | `classification.split_then_classify.section_classification.llm.model` | `classification.split_then_classify.section_classification.llm.model_lambda_hook_arn` | The per-section call of split-then-classify (`method: llm`) |
+| **Extraction** | `extraction.model` | `extraction.model_lambda_hook_arn` | Structured data extraction (simple mode) |
+| **Extraction** (validation escalation) | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` | The re-extraction of fields that failed schema validation (`fail_action: escalate`, simple mode) |
+| **Assessment** | `extraction.confidence.model` | `extraction.confidence.model_lambda_hook_arn` | Confidence scoring |
+| **Assessment** (escalation) | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` | Re-scoring the rows the confidence model left unscored |
+| **Summarization** | `summarization.model` | `summarization.model_lambda_hook_arn` | Document summarization |
+| **Evaluation** (LLM method) | `evaluation.llm_method.model` | `evaluation.llm_method.model_lambda_hook_arn` | The LLM judge that compares an extracted value with the baseline |
+| **Rule validation** (fact extraction) | `rule_validation.fact_extraction.model` | `rule_validation.fact_extraction.model_lambda_hook_arn` | Fact extraction per rule, and the Z3 value extraction that reuses it in the pipeline |
+| **Rule validation** (summarization) | `rule_validation.rule_validation_orchestrator.model` | `rule_validation.rule_validation_orchestrator.model_lambda_hook_arn` | The per-rule verdict summary |
+| **Z3 rule generation** | `rule_validation.z3_rule_translator.model` | `rule_validation.z3_rule_translator.model_lambda_hook_arn` | **Generate RuleJSON** for a Z3 policy rule in the schema builder (`generateRuleJson`), and the notebook or standalone translator |
+| **Z3 value extraction** (notebook or standalone) | `rule_validation.z3_value_extraction.model` | `rule_validation.z3_value_extraction.model_lambda_hook_arn` | Value extraction when the Z3 engine runs outside the pipeline |
+| **Class discovery** | `discovery.without_ground_truth.model_id` | `discovery.without_ground_truth.model_lambda_hook_arn` | Discovering a class schema from a sample document |
+| **Class discovery** (with ground truth) | `discovery.with_ground_truth.model_id` | `discovery.with_ground_truth.model_lambda_hook_arn` | Discovering a class schema from a sample and its expected values |
+| **Auto-split** | `discovery.auto_split.model_id` | `discovery.auto_split.model_lambda_hook_arn` | Detecting section boundaries in a discovery sample |
+| **Policy discovery** | `discovery.rules.model` | `discovery.rules.model_lambda_hook_arn` | Discovering rules from a policy document (traditional path) |
 
-Some model calls do not take a hook yet, and with direct Bedrock calls denied
-they fail:
+These hookable calls are not selected by a configuration setting of their own:
 
-- **Multi-document discovery's per-cluster analysis** and its embeddings. The
-  analysis agent reads `discovery.multi_document.analysis_model_id` too, so
-  setting it to `LambdaHook` makes the analysis step fail; the picklist does not
-  offer it for that reason.
-- **Policy discovery with `discovery.rules.agentic.enabled`**, and its review
-  agent. With `discovery.rules.model` set to `LambdaHook` and agentic mode on,
-  policy discovery stops with a configuration error naming both settings before
-  any model call
-  ([#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610));
-  turn agentic mode off to send it to the hook.
-- **Synthetic test-set generation** in `idp-cli bootstrap`. With
-  `--model-lambda-hook-arn` the configuration profile is still created and the
-  test set is skipped, with a message saying so.
+| Feature | How the hook is chosen |
+|---------|------------------------|
+| idp-cli bootstrap and SDK config.bootstrap (catalog matching and schema authoring) | `--model-lambda-hook-arn` on the CLI, `model_lambda_hook_arn` in the SDK |
+| Multi-document discovery reflection report | `discovery.multi_document.model_lambda_hook_arn`, used when `discovery.multi_document.analysis_model_id` is `LambdaHook` (YAML or JSON only) |
+
+A class schema can name a model for that class alone, in place of a setting (the
+evaluation key's `model` sits on one LLM-judged property, and that method config may
+also carry its own `model_lambda_hook_arn`).
+Each of these keys follows the overridden setting's hook when it is `LambdaHook`.
+A Bedrock model id in one of them is called on Bedrock for that class, even when
+the setting itself is `LambdaHook`:
+
+| Schema key | Overrides | Hook ARN field |
+|------------|-----------|----------------|
+| `x-aws-idp-extraction-model` | `extraction.model` | `extraction.model_lambda_hook_arn` |
+| `x-aws-idp-extraction-escalation-model` | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` |
+| `x-aws-idp-confidence-escalation-model` | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` |
+| `x-aws-idp-evaluation-method-config.model` | `evaluation.llm_method.model` | `evaluation.llm_method.model_lambda_hook_arn` |
+
+### When a hookable setting still reaches Bedrock
+
+- **The two escalation models follow their step's hook.** Set
+  `extraction.validation.escalation_model` to `LambdaHook`, or leave it empty so
+  escalation reuses `extraction.model`; either way the call reads
+  `extraction.model_lambda_hook_arn`. Set `extraction.confidence.escalation_model`
+  to `LambdaHook` to escalate through `extraction.confidence.model_lambda_hook_arn`
+  (empty turns escalation off). A Bedrock model id in either is called on Bedrock.
+- **A class-schema model key** (above) naming a Bedrock model is called on Bedrock
+  for that class.
+- **Agentic extraction** (`extraction.mode: advanced`, which sets
+  `extraction.agentic.enabled`) runs a Strands agent and does not reach the hook,
+  so `extraction.model` and the validation escalation go to Bedrock on that path
+  ([#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610)).
+- **Agentic policy discovery** (`discovery.rules.agentic.enabled`) runs the same
+  agent and does not reach the hook. With `discovery.rules.model` set to
+  `LambdaHook` and agentic mode on, policy discovery stops with a configuration
+  error naming both settings before any model call; turn agentic mode off to send
+  it to the hook.
 - The Z3 rule-generation request reads only the model and hook of the active
   profile's `rule_validation.z3_rule_translator` block; its prompts are the
   packaged ones. With no such block it uses the packaged model. When the active
   profile cannot be read, **Generate RuleJSON** returns an error and calls no model.
+
+### Model calls that cannot use a hook yet
+
+With direct Bedrock calls denied, these calls fail. The ones with an issue
+number will move to the tables above when that issue is done.
+
+| Setting or feature | Why it does not reach the hook | Issue |
+|--------------------|--------------------------------|-------|
+| `chat.model` | Chat with Document streams from Bedrock and does not read `chat.model_lambda_hook_arn` yet, and a request may name any offered model | [#2608](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2608) |
+| `classification.split_then_classify.section_classification.embeddings.model` | An embedding call; the hook protocol has no embedding operation | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
+| `discovery.multi_document.embedding_model_id` | An embedding call | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
+| SEMANTIC evaluation | An embedding call whose model comes from the schema's comparator settings | [#2609](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2609) |
+| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent with tools; only the reflection report (above) honours the hook. The picklist does not offer `LambdaHook` for that reason | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| `extraction.agentic.review_agent_model` | A Strands agent; the hook protocol carries one request with no tool use | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| `discovery.rules.agentic.review_agent_model` | A Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| `agents.chat_companion.model_id` | The agent companion chat's agents are Strands agents | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| `agents.error_analyzer.model_id` | The error analyzer is a Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| Agent companion chat's sample calculator agent | A Strands agent on the fixed default agent model id, which no setting selects | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| Web UI Quick Start | A Strands agent with tools and no model setting | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| Workflow agent steps | The model comes from the `WORKFLOWS_AGENT_MODEL_ID` stack setting, which has no hook ARN beside it, and every request carries a `toolConfig` | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| Synthetic test-set generation in idp-cli bootstrap | The generator calls Bedrock through its own clients. With `--model-lambda-hook-arn` the configuration profile is still created and the test set is skipped, with a message saying so | — |
+| Local class discovery and auto-split (SDK and CLI local mode) | Reads only the shipped defaults and an optional model id, and takes no hook ARN; run discovery against a stack to use the hook | — |
+| `classification.split_then_classify.splitting.boundary_model` | Not a Bedrock call: an external model behind its own endpoint (backend `lambda` invokes a `GENAIIDP-` function directly) | — |
+| `classification.split_then_classify.section_classification.decision_model` | Not a Bedrock call: an external model behind its own endpoint | — |
+| `extraction.confidence.decision_model` | Not a Bedrock call: an external model behind its own endpoint | — |
+| Knowledge Base query | Bedrock Knowledge Bases `retrieve_and_generate` is a managed retrieval service that calls its model itself | — |
+| Blueprint mode (Bedrock Data Automation, Textract Insights) | A managed blueprint service runs OCR, classification and extraction itself | — |
+| Bedrock Data Automation OCR backend (ocr.backend bda) | Bedrock Data Automation is a managed service that runs its own models on the document | — |
+| SageMaker classification backend | Calls a SageMaker endpoint the deployment owns, not Bedrock | — |
+| Feature-platform extensions that call a model (PII anonymizer, data generator) | Separately deployed, with their own Bedrock clients and no hook setting | — |
+
+These tables are written to match one source,
+`lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py`, and
+`scripts/tests/test_lambda_hook_coverage.py` fails when this page, that
+inventory, the configuration model or the code that builds model clients
+disagree.
+
+### A denied direct call is an error, not a score
+
+When any hookable setting of the profile, or a class-schema model key, is
+`LambdaHook`, evaluation treats a **denied** model call as an error rather than as
+a result. If the LLM judge's call, or a SEMANTIC field's embedding request, is
+refused with `AccessDeniedException` or HTTP 403 (for example because
+`evaluation.llm_method.model` was left on a Bedrock model while the deployment's
+policy permits only the hook), the section's evaluation is marked failed with
+`failure_type: model_call_failed` and the cause, instead of the field scoring 0 or
+being compared as strings. The whole section is marked failed, including fields
+that a deterministic method had scored, so the gap cannot be read as an accuracy.
+The same applies when the judge is on the hook and the evaluation function is not
+allowed to invoke it; the reason then says the LambdaHook function could not be
+invoked. Every other failure keeps its previous handling: a throttle or timeout is
+retried, and a validation error, a hook that runs and returns an error, or a reply
+that cannot be used scores 0 (judge) or falls back to string equality (SEMANTIC). With no hookable setting on
+`LambdaHook`, a denial is handled the same way as before too.
 
 ## Configuration
 

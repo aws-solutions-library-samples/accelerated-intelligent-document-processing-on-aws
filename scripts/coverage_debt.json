@@ -149,6 +149,7 @@
         "idp_common/config/flags.py": 94.74,
         "idp_common/config/hook_point_reachability.py": 100.0,
         "idp_common/config/hook_reachability.py": 93.75,
+        "idp_common/config/lambda_hook_coverage.py": 96.67,
         "idp_common/config/merge_utils.py": 75.81,
         "idp_common/config/migration.py": 62.2,
         "idp_common/config/migrations/__init__.py": 100.0,
