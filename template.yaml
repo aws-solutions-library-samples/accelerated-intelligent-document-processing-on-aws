@@ -3983,7 +3983,6 @@ Resources:
       # Every function in it pulls an image the bootstrap copies.
       - ImageBootstrap
       - CopyConfigurationFiles
-      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./patterns/unified/.aws-sam/packaged.yaml
@@ -16956,63 +16955,6 @@ Resources:
         BedrockHubRoleSessionName: !Ref BedrockHubRoleSessionName
         BedrockGuardrailId: !Ref BedrockGuardrailId
         BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
-
-  # Where the workflows stack's engine build keeps its jars, one per source hash.
-  # Declared here rather than in the nested stack so that, like every bucket of
-  # this stack, CloudFormation names it after this stack. The nested stack's build
-  # custom resource removes a jar when the version that used it is replaced, and
-  # deletes the rest before the bucket goes (the nested stack is deleted first,
-  # since it reads this bucket's name).
-  EngineArtifactBucket:
-    Type: AWS::S3::Bucket
-    Condition: IsWorkflowsEnabled
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Delete
-    Properties:
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
-            BucketKeyEnabled: true
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      OwnershipControls:
-        Rules:
-          - ObjectOwnership: BucketOwnerEnforced
-      LoggingConfiguration:
-        DestinationBucketName: !Ref LoggingBucket
-        LogFilePrefix: workflows-engine-artifact-bucket-logs/
-      # Jars are written once and removed by the build custom resource; this
-      # only clears failed uploads.
-      LifecycleConfiguration:
-        Rules:
-          - Id: AbortIncompleteUploads
-            Status: Enabled
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 1
-
-  EngineArtifactBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Condition: IsWorkflowsEnabled
-    Properties:
-      Bucket: !Ref EngineArtifactBucket
-      PolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Sid: EnforceTLS
-            Effect: Deny
-            Principal: "*"
-            Action: "s3:*"
-            Resource:
-              - !GetAtt EngineArtifactBucket.Arn
-              - !Sub "${EngineArtifactBucket.Arn}/*"
-            Condition:
-              Bool:
-                aws:SecureTransport: "false"
 
   # --- Nested stack for workflows (EnableWorkflows=true only) ---
   # The DMN decision engine, a container image built when the release is
