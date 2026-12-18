@@ -458,6 +458,7 @@ The UI reaches every backend operation below through the REST API, as
   - Dual event handling (API operations from the dispatcher, and SQS messages)
   - Asynchronous cache update processing
   - Progress-aware status updates
+- **Cached metrics and the DynamoDB item limit**: a run's aggregated metrics are cached on its `testrun#` record, which DynamoDB limits to 400 KB together with the run's captured configuration. When they do not fit, the per-field and per-document parts (`fieldMetrics`, `confidenceMetrics`, `weightedOverallScores`, the split and packet metrics, classification errors and the cost breakdown) are stored gzip-compressed in a separate attribute and read back unchanged. If even that does not fit, those parts are dropped in order, `fieldMetrics` first, until the record fits, and the cache lists what was dropped under `omittedDetail`. The headline figures (accuracy, weighted overall score, confidence and total cost) are always kept, so the run list and the comparison show them. A run over the full ExtractBench Pro set is the case this exists for.
 
 #### TestResultCacheUpdateQueue
 - **Type**: AWS SQS Queue

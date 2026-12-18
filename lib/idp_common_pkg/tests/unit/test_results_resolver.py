@@ -4055,3 +4055,244 @@ def test_a_long_member_list_is_split_and_the_partial_aggregates_combine(monkeypa
     assert entry["unit_cost"] == 2.0  # (3.0 + 5.0) / (3 + 1)
     assert entry["estimated_cost"] == 2.0
     assert result["total_cost"] == 2.0
+
+
+# --- Cached metrics larger than one DynamoDB item (#2663) -------------------
+
+
+class _SizeLimitedTable:
+    """A tracking table holding one metadata item that refuses, as DynamoDB does,
+    any update leaving that item over ``limit`` bytes.
+
+    Applies the ``SET a = :x, b = :y REMOVE c, d`` expressions the cache writer
+    issues, and sizes the item by its JSON length (binary values by their byte
+    length), which is close enough to DynamoDB's own accounting to tell an
+    item of per-field detail from one of headline figures.
+    """
+
+    def __init__(self, item, limit):
+        self.item = dict(item)
+        self.limit = limit
+        self.calls = []
+
+    @staticmethod
+    def _size(item):
+        total = 0
+        for name, value in item.items():
+            total += len(name)
+            if isinstance(value, (bytes, bytearray)):
+                total += len(value)
+            else:
+                total += len(json.dumps(value, default=str))
+        return total
+
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues):
+        from botocore.exceptions import ClientError
+
+        self.calls.append(UpdateExpression)
+        updated = dict(self.item)
+        set_part, _, remove_part = UpdateExpression.partition(" REMOVE ")
+        for clause in set_part.removeprefix("SET ").split(","):
+            name, _, placeholder = clause.partition("=")
+            updated[name.strip()] = ExpressionAttributeValues[placeholder.strip()]
+        for name in remove_part.split(","):
+            updated.pop(name.strip(), None)
+        if self._size(updated) > self.limit:
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ValidationException",
+                        "Message": "Item size has exceeded the maximum allowed size",
+                    }
+                },
+                "UpdateItem",
+            )
+        self.item = updated
+        return {}
+
+    def get_item(self, Key):
+        return {"Item": dict(self.item)}
+
+
+def _large_aggregation(field_count, document_count=2):
+    """An aggregation whose per-field detail scales with ``field_count`` and
+    whose per-document detail scales with ``document_count``."""
+    fields = {
+        f"Class{i // 50}.Field{i}": {
+            "accuracy": 0.5 + (i % 7) / 20,
+            "precision": 0.9,
+            "recall": 0.8,
+            "f1_score": 0.85,
+            "tp": i % 11,
+            "fp": 1,
+            "fn": 2,
+        }
+        for i in range(field_count)
+    }
+    return {
+        "overall_accuracy": 0.81,
+        "weighted_overall_scores": {
+            f"doc{i + 1}.pdf": 0.7 + (i % 3) / 10 for i in range(document_count)
+        },
+        "avg_weighted_overall_score": 0.8,
+        "average_confidence": 0.66,
+        "confidence_metrics": {"fields": {name: {"auroc": 0.7} for name in fields}},
+        "accuracy_breakdown": {"precision": 0.9, "recall": 0.8},
+        "confusion_matrix": {"tp": 10, "fp": 2},
+        "field_metrics": fields,
+        "total_cost": 12.5,
+        "cost_breakdown": {"bedrock": {"total": 12.5}},
+    }
+
+
+def _cache_then_read(aggregation, limit):
+    """Run the cache update for ``aggregation`` against a table of ``limit``
+    bytes, then read the run back through ``get_test_results``."""
+    test_run_id = "run-ebp"
+    table = _SizeLimitedTable(
+        _stale_cache_metadata(test_run_id, None) | {"TestRunId": test_run_id}, limit
+    )
+    table.item.pop("testRunResult")
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(index, "_aggregate_test_run_metrics", return_value=aggregation),
+        patch.object(index, "_get_test_run_config", return_value={}),
+        patch.object(index, "_queue_cache_update") as queue,
+    ):
+        index.handle_cache_update_request(
+            {"Records": [{"body": json.dumps({"testRunId": test_run_id})}]}, None
+        )
+        result = index.get_test_results(test_run_id)
+    return table, result, queue
+
+
+_HEADLINE = {
+    "overallAccuracy": 0.81,
+    "avgWeightedOverallScore": 0.8,
+    "averageConfidence": 0.66,
+    "totalCost": 12.5,
+}
+
+
+@pytest.mark.unit
+def test_cached_metrics_that_fit_are_stored_inline_in_one_write():
+    table, result, queue = _cache_then_read(_large_aggregation(20), 400_000)
+
+    assert len(table.calls) == 1
+    assert index._CACHE_DETAIL_ATTR not in table.item
+    assert "Class0.Field0" in table.item["testRunResult"]["fieldMetrics"]
+    for key, value in _HEADLINE.items():
+        assert float(result[key]) == pytest.approx(value)
+    queue.assert_not_called()
+
+
+@pytest.mark.unit
+def test_cached_metrics_over_the_item_limit_are_stored_compressed_and_read_back():
+    """An ExtractBench Pro-sized run: the detail does not fit inline, does fit
+    compressed, and reads back unchanged (#2663)."""
+    aggregation = _large_aggregation(3000)
+    inline_size = len(json.dumps(aggregation))
+    limit = inline_size // 2
+    assert limit < inline_size  # the inline write must be the one refused
+
+    table, result, queue = _cache_then_read(aggregation, limit)
+
+    assert len(table.calls) == 2
+    assert index._CACHE_DETAIL_ATTR in table.item
+    assert "fieldMetrics" not in table.item["testRunResult"]
+    for key, value in _HEADLINE.items():
+        assert float(result[key]) == pytest.approx(value)
+    assert set(result["fieldMetrics"]) == set(aggregation["field_metrics"])
+    assert float(result["fieldMetrics"]["Class0.Field1"]["accuracy"]) == pytest.approx(
+        aggregation["field_metrics"]["Class0.Field1"]["accuracy"]
+    )
+    assert result["confidenceMetrics"]["fields"].keys() == (
+        aggregation["confidence_metrics"]["fields"].keys()
+    )
+    assert result["costBreakdown"] == {"bedrock": {"total": Decimal("12.5")}}
+    # Every key the staleness check reads is present after the merge, so the
+    # read does not queue a recompute that would only repeat this write.
+    queue.assert_not_called()
+    # The run list and the sweeper read only whether a cache exists, through
+    # small keys that stay inline.
+    projected = _project(table.item, index._TEST_RUN_LIST_PROJECTION)
+    assert index._build_test_run_list([projected])[0]["status"] == "COMPLETE"
+
+
+@pytest.mark.unit
+def test_cached_metrics_too_large_even_compressed_keep_the_headline_figures():
+    table, result, queue = _cache_then_read(_large_aggregation(3000, 3000), 2_000)
+
+    assert len(table.calls) == 1 + len(index._CACHE_OMISSION_STEPS)
+    cached = table.item["testRunResult"]
+    assert cached[index._CACHE_OMITTED_KEY] == list(index._CACHE_DETAIL_KEYS)
+    for key, value in _HEADLINE.items():
+        assert float(result[key]) == pytest.approx(value)
+    assert result["fieldMetrics"] == {}
+    assert result["confidenceMetrics"] is None
+    queue.assert_not_called()
+
+
+@pytest.mark.unit
+def test_only_the_per_field_maps_are_dropped_when_the_rest_still_fits():
+    """Dropping detail is cumulative and starts with the per-field maps, so a
+    run too large for its ``fieldMetrics`` still keeps its per-document scores
+    and cost breakdown."""
+    aggregation = _large_aggregation(3000)
+    # Room for the headline, the per-document scores and the compressed
+    # confidence buckets, but not for fieldMetrics as well.
+    without_fields = dict(aggregation, field_metrics={})
+    inline, _, _ = _cache_then_read(without_fields, 10_000_000)
+    compressed, _, _ = _cache_then_read(
+        without_fields, _SizeLimitedTable._size(inline.item) - 1
+    )
+    assert index._CACHE_DETAIL_ATTR in compressed.item
+    table, result, _ = _cache_then_read(
+        aggregation, _SizeLimitedTable._size(compressed.item) + 100
+    )
+
+    assert table.item["testRunResult"][index._CACHE_OMITTED_KEY] == ["fieldMetrics"]
+    assert result["fieldMetrics"] == {}
+    assert len(result["confidenceMetrics"]["fields"]) == 3000
+    assert set(result["weightedOverallScores"]) == {"doc1.pdf", "doc2.pdf"}
+    assert result["costBreakdown"] == {"bedrock": {"total": Decimal("12.5")}}
+
+
+@pytest.mark.unit
+def test_a_later_inline_write_removes_a_stale_compressed_detail():
+    """A recompute that fits inline must not be overridden on read by the
+    compressed detail an earlier, larger aggregation left behind."""
+    table, _, _ = _cache_then_read(_large_aggregation(3000), 60_000)
+    assert index._CACHE_DETAIL_ATTR in table.item
+    table.limit = 10_000_000
+
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(
+            index, "_aggregate_test_run_metrics", return_value=_large_aggregation(5)
+        ),
+        patch.object(index, "_get_test_run_config", return_value={}),
+    ):
+        index.handle_cache_update_request(
+            {"Records": [{"body": json.dumps({"testRunId": "run-ebp"})}]}, None
+        )
+        result = index.get_test_results("run-ebp")
+
+    assert index._CACHE_DETAIL_ATTR not in table.item
+    assert len(result["fieldMetrics"]) == 5
+
+
+@pytest.mark.unit
+def test_a_write_refused_for_another_reason_is_not_retried_in_a_smaller_form():
+    from botocore.exceptions import ClientError
+
+    table = Mock()
+    table.update_item.side_effect = ClientError(
+        {"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "x"}},
+        "UpdateItem",
+    )
+    with pytest.raises(ClientError):
+        index._write_cached_metrics(table, "run-1", {"overallAccuracy": 0.5})
+    assert table.update_item.call_count == 1
