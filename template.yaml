@@ -1697,6 +1697,17 @@ Conditions:
   # scripts/tests/test_xray_tracing.py, along with the rest of this.
   EnableXRayTracingCondition: !Equals [ !Ref EnableXRayTracing, "true" ]
   UsePrivateApi: !Equals [ !Ref ApiGatewayVisibility, "PRIVATE" ]
+  # One Lambda security group per stack. The deployer's LambdaSecurityGroupId is
+  # used whenever DeployInVPC=true and it is set; LambdaVpcSecurityGroup is
+  # created, and used, only in PRIVATE mode when no group was supplied. Every
+  # reference to either group selects between them with these two conditions,
+  # checked at each site by scripts/tests/test_lambda_security_group_selection.py.
+  UseSuppliedLambdaSecurityGroup: !And
+    - !Condition DeployInVPC
+    - !Not [ !Equals [ !Ref LambdaSecurityGroupId, "" ] ]
+  CreateLambdaVpcSecurityGroup: !And
+    - !Condition UsePrivateApi
+    - !Not [ !Condition UseSuppliedLambdaSecurityGroup ]
   HasArtifactsBucketKmsKey: !Not [ !Equals [ !Ref ArtifactsBucketKmsKeyArn, "" ] ]
   # CustomerManagedKmsKeyArn: a supplied key replaces CustomerManagedEncryptionKey.
   UseSuppliedKmsKey: !Not [ !Equals [ !Ref CustomerManagedKmsKeyArn, "" ] ]
@@ -2102,7 +2113,12 @@ Resources:
       InlineCode: |
         import cfnresponse
         import time
-        import json
+        import logging
+        import os
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
             # id on an Update reads as a replacement, and CloudFormation then sends a
@@ -2113,7 +2129,9 @@ Resources:
             return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
 
         def handler(event, context):
-            print(json.dumps(event))
+            # Not the whole event: it carries the presigned ResponseURL, and this
+            # function's log group cannot use the deployment's key.
+            logger.info("%s %s", event.get('RequestType'), event.get('LogicalResourceId'))
             input = event['ResourceProperties'].get('InputString', '')
             max_length = int(event['ResourceProperties'].get('MaxLength', 0))
             status = cfnresponse.SUCCESS
@@ -2123,11 +2141,15 @@ Resources:
                 status = cfnresponse.FAILED
                 reason = f"Stack Name ({input}) length ({len(input)}) too long - max length {max_length} - FAILED"
             else:
-              print(f"Request type is {event['RequestType']} - skipping")
+              logger.info(f"Request type is {event['RequestType']} - skipping")
+            if status == cfnresponse.FAILED:
+              logger.warning(reason)
+            else:
+              logger.info(reason)
             cfnresponse.send(event, context, status, {}, reason=reason, physicalResourceId=physical_id(event))
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup:
           Ref: StacknameCheckFunctionLogGroup
@@ -2141,13 +2163,18 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StacknameCheckFunctionLogGroup}"
                 - !GetAtt StacknameCheckFunctionLogGroup.Arn
 
+  # Not encrypted with the deployment's key: CustomerManagedEncryptionKey
+  # depends on IsStacknameLengthOK, so that a stack name that is too long fails
+  # before the stack creates a key it retains on rollback. A log group the
+  # check's function writes to cannot also wait for that key. One of the
+  # documented exceptions in docs/customer-managed-kms-key.md.
   StacknameCheckFunctionLogGroup:
     Metadata:
       cfn_nag:
         rules_to_suppress:
           - id: W84
-            reason: "LogGroup does not require KMS Key Id, since it's only logging checks on stack name length"
-    # checkov:skip=CKV_AWS_158: "LogGroup does not require KMS Key Id, since it's only logging checks on stack name length"
+            reason: "Logs one stack name length verdict per stack operation; the deployment key depends on this check, so the group cannot wait for that key"
+    # checkov:skip=CKV_AWS_158: "Logs one stack name length verdict per stack operation; the deployment key depends on this check"
     Type: AWS::Logs::LogGroup
     Properties:
       RetentionInDays: !Ref LogRetentionDays
@@ -2553,7 +2580,7 @@ Resources:
         import logging
 
         logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
@@ -2636,7 +2663,7 @@ Resources:
 
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
           S3_ENDPOINT_URL: !If
             - HasS3VpcEndpointAndVpc
             - !Sub
@@ -2738,6 +2765,7 @@ Resources:
         pVectorStoreType: !Ref KnowledgeBaseVectorStore
         pEmbedModel: !Ref KnowledgeBaseEmbeddingModel
         LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
 
 
@@ -3721,7 +3749,7 @@ Resources:
       CodeUri: src/lambda/read_previous_idp_pattern
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref ReadPreviousIDPPatternFunctionLogGroup
       Policies:
@@ -3740,14 +3768,9 @@ Resources:
                 - !GetAtt ReadPreviousIDPPatternFunctionLogGroup.Arn
 
   ReadPreviousIDPPatternFunctionLogGroup:
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W84
-            reason: "LogGroup does not require KMS Key Id"
-    # checkov:skip=CKV_AWS_158: "LogGroup does not require KMS Key Id"
     Type: AWS::Logs::LogGroup
     Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   PreviousIDPPatternValue:
@@ -3999,7 +4022,10 @@ Resources:
           - ""
         LambdaSecurityGroupId: !If
           - UsePrivateApi
-          - !Ref LambdaVpcSecurityGroup
+          - !If
+            - UseSuppliedLambdaSecurityGroup
+            - !Ref LambdaSecurityGroupId
+            - !Ref LambdaVpcSecurityGroup
           - ""
 
         # Circuit Breaker wiring — feature-flagged; params empty when disabled
@@ -4244,7 +4270,7 @@ Resources:
       CodeUri: src/lambda/customer_managed_kms_key_check
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref CustomerManagedKmsKeyCheckFunctionLogGroup
       Policies:
@@ -4259,6 +4285,10 @@ Resources:
           - Statement:
               - Effect: Allow
                 Action: kms:DescribeKey
+                Resource: !Ref CustomerManagedKmsKeyArn
+              # Read by CustomerManagedKmsKeyCloudFrontGrantCheck only.
+              - Effect: Allow
+                Action: kms:GetKeyPolicy
                 Resource: !Ref CustomerManagedKmsKeyArn
           - !Ref AWS::NoValue
         - Statement:
@@ -4289,6 +4319,33 @@ Resources:
       ServiceToken: !GetAtt CustomerManagedKmsKeyCheckFunction.Arn
       StackName: !Ref AWS::StackName
       KeyArn: !Ref CustomerManagedKmsKeyArn
+
+  # WebUIBucket is encrypted with the deployment's key, and CloudFront reads it
+  # through origin access control, so a supplied key's policy must grant this
+  # stack's distribution kms:Decrypt; the stack cannot add that statement to a
+  # key it does not own. This reads the supplied key's policy once the
+  # distribution exists and fails the stack operation, naming the statement
+  # to add, when no statement grants it, instead of the UI answering 403.
+  # Conditioned on the supplied key only, not on CloudFront hosting as well, so
+  # that the GovCloud transform, which collapses UseCloudFrontHosting, needs no
+  # rule for it; the headless transform removes it with the rest of the UI.
+  # CodeBuildRun reads its result, so the UI is written only after it passes.
+  # Same function as the check above; see
+  # src/lambda/customer_managed_kms_key_check/index.py.
+  CustomerManagedKmsKeyCloudFrontGrantCheck:
+    Type: Custom::CustomerManagedKmsKeyCloudFrontGrantCheck
+    Condition: UseSuppliedKmsKey
+    Properties:
+      ServiceToken: !GetAtt CustomerManagedKmsKeyCheckFunction.Arn
+      StackName: !Ref AWS::StackName
+      Check: CloudFrontDecryptGrant
+      KeyArn: !GetAtt CustomerManagedKmsKeyCheck.KeyArn
+      # Empty with WebUIHosting=APIGateway, where there is nothing to check:
+      # WebUIProxyRole reads the bucket and is granted kms:Decrypt through IAM.
+      DistributionArn: !If
+        - UseCloudFrontHosting
+        - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
+        - ""
 
   # Retained on stack deletion, like the data it encrypts. Most of this stack's
   # S3 buckets are retained (DeletionPolicy Retain or RetainExceptOnCreate) and
@@ -4387,6 +4444,25 @@ Resources:
               - kms:Decrypt
               - kms:GenerateDataKey*
             Resource: "*"
+          # WebUIBucket is encrypted with this key, and CloudFront reads it
+          # through origin access control, so the distribution needs
+          # kms:Decrypt. Scoped to this account's distributions rather than to
+          # CloudFrontDistribution's ARN: the distribution's origin is
+          # WebUIBucket, which depends on this key, so naming the distribution
+          # here would be a dependency cycle. WebUIBucketPolicy still lets only
+          # this stack's distribution read the bucket.
+          - !If
+            - UseCloudFrontHosting
+            - Sid: Allow CloudFront to read the Web UI bucket
+              Effect: Allow
+              Principal:
+                Service: !Sub "cloudfront.${AWS::URLSuffix}"
+              Action: kms:Decrypt
+              Resource: "*"
+              Condition:
+                ArnLike:
+                  "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+            - !Ref AWS::NoValue
           - !If
             - IsS3VectorsVectorStore
             - Sid: Allow S3 Vectors indexing service to use the key
@@ -4700,6 +4776,15 @@ Resources:
               NoncurrentDays: !Ref DataRetentionInDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # A LambdaHook call stages the document or image it carries here for
+          # the hook to read during the call, and nothing reads the copy again. Kept
+          # apart from the rule above, which keeps data for DataRetentionInDays.
+          - Id: DeleteLambdaHookStagedFiles
+            Status: Enabled
+            Prefix: temp/lambdahook/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   DiscoveryBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -5008,6 +5093,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -5017,6 +5103,9 @@ Resources:
         ]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 900
       MemorySize: 512
       VpcConfig:
@@ -5031,9 +5120,10 @@ Resources:
         import cfnresponse
         import json
         import logging
+        import os
 
         logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
@@ -5691,6 +5781,16 @@ Resources:
               NoncurrentDays: !Ref LogRetentionDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # A LambdaHook call stages the document or image it carries here for
+          # the hook to read during the call, and nothing reads the copy again. Kept
+          # apart from the rule above, which keeps intermediate state for
+          # LogRetentionDays.
+          - Id: DeleteLambdaHookStagedFiles
+            Status: Enabled
+            Prefix: temp/lambdahook/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   WorkingBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -7283,6 +7383,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DataMartRollupFunctionLogGroup
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DataMartRollupFunctionLogGroup}"
+                - !GetAtt DataMartRollupFunctionLogGroup.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -8491,10 +8600,23 @@ Resources:
             - W3045
     Properties:
       AccessControl: Private
+      # The deployment's key, like every other data bucket (#2626). Whoever
+      # reads the UI needs kms:Decrypt on it: the CloudFront distribution
+      # (a key-policy statement; for a supplied key, see
+      # CustomerManagedKmsKeyCloudFrontGrantCheck) or WebUIProxyRole. Whoever
+      # writes it needs kms:GenerateDataKey: UICodeBuildServiceRole and each
+      # feature stack's ui-deployer role. Objects written before the change are
+      # rewritten under the key by the next UI build: those it overwrites, and
+      # under assets/ those it re-encrypts in place. Extension bundles under
+      # features/ keep SSE-S3 until the extension's next update, and stay
+      # readable.
+      # BucketKeyEnabled keeps the KMS request rate of UI traffic low.
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+            BucketKeyEnabled: true
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -8513,7 +8635,8 @@ Resources:
       # Every UI build overwrites the bundle, and the bucket is versioned, so
       # without this the overwritten versions were kept forever. Only NONCURRENT
       # versions expire: current objects are the live UI, and the build only
-      # adds and overwrites, so an expiry on current objects would delete assets
+      # adds and overwrites (its re-encryption of earlier assets is a copy onto
+      # the same key), so an expiry on current objects would delete assets
       # the deployed index.html still loads. 30 days, the LogRetentionDays
       # default and this template's other scratch-noncurrent period, leaves a
       # month to restore a previous build by hand; these are build outputs
@@ -8916,6 +9039,8 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           CONCURRENCY_TABLE: !Ref ConcurrencyTable
+      LoggingConfig:
+        LogGroup: !Ref InitializeConcurrencyTableLambdaLogGroup
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref ConcurrencyTable
@@ -8928,6 +9053,24 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${InitializeConcurrencyTableLambdaLogGroup}"
+                - !GetAtt InitializeConcurrencyTableLambdaLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # InitializeConcurrencyTableLambda has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  InitializeConcurrencyTableLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   InitializeConcurrencyTableCustomResource:
     Type: AWS::CloudFormation::CustomResource
@@ -9211,6 +9354,7 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Custom Resource function"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -9220,6 +9364,9 @@ Resources:
         ]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       VpcConfig:
         !If
@@ -11706,7 +11853,10 @@ Resources:
       VpcConfig: !If
         - UsePrivateApi
         - SecurityGroupIds:
-            - !Ref LambdaVpcSecurityGroup
+            - !If
+              - UseSuppliedLambdaSecurityGroup
+              - !Ref LambdaSecurityGroupId
+              - !Ref LambdaVpcSecurityGroup
           SubnetIds: !Ref LambdaSubnetIds
         - !If
           - DeployInVPC
@@ -11729,6 +11879,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref CircuitBreakerManagerFunctionLogGroup
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CircuitBreakerManagerFunctionLogGroup}"
+                - !GetAtt CircuitBreakerManagerFunctionLogGroup.Arn
         - DynamoDBCrudPolicy:
             TableName: !Ref ConcurrencyTable
         - SNSPublishMessagePolicy:
@@ -11921,6 +12080,15 @@ Resources:
           # tracking table.
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReviewQueueSweeperFunctionLogGroup}"
+                - !GetAtt ReviewQueueSweeperFunctionLogGroup.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -12107,6 +12275,15 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueue
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestRunSweeperFunctionLogGroup}"
+                - !GetAtt TestRunSweeperFunctionLogGroup.Arn
         - Statement:
             # Discovery reads the TypeDateIndex GSI; hydration and the status
             # write go to the base table.
@@ -13055,6 +13232,8 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref AWS::StackName
+      LoggingConfig:
+        LogGroup: !Ref DashboardMergerFunctionLogGroup
       Policies:
         - Version: "2012-10-17"
           Statement:
@@ -13065,6 +13244,24 @@ Resources:
                 - cloudwatch:PutDashboard
                 - cloudwatch:DeleteDashboards
               Resource: "*"
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DashboardMergerFunctionLogGroup}"
+                - !GetAtt DashboardMergerFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # DashboardMergerFunction has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  DashboardMergerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   MergedDashboard:
     Type: Custom::DashboardMerger
@@ -14411,6 +14608,7 @@ Resources:
         LogGroup: !Ref CalculateCapacityFunctionLogGroup
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           # Required: DynamoDB table for tracking and metering data
           TRACKING_TABLE: !Ref TrackingTable
           METERING_TABLE_NAME: !Ref TrackingTable
@@ -14562,6 +14760,7 @@ Resources:
         LogGroup: !Ref CalculateCapacityResolverFunctionLogGroup
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           CALCULATE_CAPACITY_FUNCTION_NAME: !Ref CalculateCapacityFunction
       Policies:
         - Statement:
@@ -15357,20 +15556,30 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function only calls AWS APIs; no VPC access required"
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required for a one-shot custom resource"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: !Sub "Registers API Gateway Web UI OAuth callback/logout URLs on the Cognito client for ${AWS::StackName}"
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       MemorySize: 128
       Role: !GetAtt WebUIClientOAuthUrlsRole.Arn
       LoggingConfig:
         LogGroup: !Ref WebUIClientOAuthUrlsLogGroup
       InlineCode: |
+        import logging
+        import os
+
         import boto3
         import cfnresponse
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         PLACEHOLDER = "https://localhost/apigw-placeholder"
         cognito = boto3.client("cognito-idp")
@@ -15446,7 +15655,7 @@ Resources:
                 if event["RequestType"] == "Delete":
                     cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
                 else:
-                    print(f"Error: {e}")
+                    logger.error(f"Error: {e}")
                     cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)}, physicalResourceId=physical_id(event))
 
   WebUIClientOAuthUrlsLogGroup:
@@ -15494,6 +15703,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -15504,6 +15714,9 @@ Resources:
       Description: Resolves OIDC client secret from Secrets Manager for Cognito IdP configuration
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
@@ -15524,8 +15737,19 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ResolveOIDCClientSecretFunctionLogGroup}"
                 - !GetAtt ResolveOIDCClientSecretFunctionLogGroup.Arn
       InlineCode: |
-        import cfnresponse
+        import json
+        import logging
+        import os
+        import urllib.request
+
         import boto3
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
+        SUCCESS = 'SUCCESS'
+        FAILED = 'FAILED'
+
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
             # id on an Update reads as a replacement, and CloudFormation then sends a
@@ -15535,20 +15759,47 @@ Resources:
             logical = event.get('LogicalResourceId', '')
             return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
 
+        def send_response(event, context, status, data, physical_resource_id, reason=None):
+            # PUT the result to ResponseURL, as CloudFormation's own response module
+            # does, without writing the body or the URL to the log. NoEcho masks Data
+            # wherever CloudFormation shows the resource.
+            body = json.dumps({
+                'Status': status,
+                'Reason': reason or f'See the details in CloudWatch Log Stream: {context.log_stream_name}',
+                'PhysicalResourceId': physical_resource_id,
+                'StackId': event['StackId'],
+                'RequestId': event['RequestId'],
+                'LogicalResourceId': event['LogicalResourceId'],
+                'NoEcho': True,
+                'Data': data,
+            }).encode('utf-8')
+            url = event['ResponseURL']
+            if not url.lower().startswith('https://'):
+                logger.error('Not sending the response: ResponseURL is not an https URL')
+                return
+            request = urllib.request.Request(
+                url, data=body, method='PUT',
+                headers={'Content-Type': '', 'Content-Length': str(len(body))})
+            try:
+                with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310
+                    logger.info('Sent %s, status code %s', status, response.status)
+            except Exception as e:
+                logger.error('Sending the response failed: %s', e)
+
         def handler(event, context):
             if event['RequestType'] == 'Delete':
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
+                send_response(event, context, SUCCESS, {}, physical_id(event))
                 return
             try:
                 secret_arn = event['ResourceProperties']['SecretArn']
                 client = boto3.client('secretsmanager')
                 response = client.get_secret_value(SecretId=secret_arn)
-                # Return secret value as a custom resource attribute (NoEcho by design)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {
+                # Returned as a custom resource attribute, masked by NoEcho.
+                send_response(event, context, SUCCESS, {
                     'SecretValue': response['SecretString']
-                }, physicalResourceId=physical_id(event))
+                }, physical_id(event))
             except Exception as e:
-                cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e), physicalResourceId=physical_id(event))
+                send_response(event, context, FAILED, {}, physical_id(event), reason=str(e))
 
   ResolveOIDCClientSecretFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -15761,6 +16012,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -15771,13 +16023,22 @@ Resources:
       Description: Converts Stackname to lowercase and adds unique timestamp
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
         LogGroup: !Ref GetDomainLambdaLogGroup
       InlineCode: |
+        import logging
+        import os
         import cfnresponse
         import time
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def physical_id(event):
             # The id CloudFormation sent, else one fixed per stack and resource. A new
             # id on an Update reads as a replacement, and CloudFormation then sends a
@@ -16138,11 +16399,15 @@ Resources:
           LOG_LEVEL: !Ref LogLevel
           ALLOWED_SIGNUP_EMAIL_DOMAINS: !Ref AllowedSignUpEmailDomain
       InlineCode: |
-        import os
-        import boto3
         import json
+        import logging
+        import os
+
+        logger = logging.getLogger()
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
+
         def lambda_handler(event, context):
-            print(json.dumps(event))
+            logger.info(json.dumps(event))
             allowed_domains = [
                 domain.strip() 
                 for domain in os.environ.get('ALLOWED_SIGNUP_EMAIL_DOMAINS', '').split(',')
@@ -16182,13 +16447,17 @@ Resources:
       SourceArn: !GetAtt UserPool.Arn
 
   ##########################################################################
-  # Lambda Security Group (conditional on UsePrivateApi)
-  # Used by Lambda functions in VPC to reach the private REST API + AWS service endpoints
+  # Lambda Security Group (condition CreateLambdaVpcSecurityGroup)
+  # The fallback for PRIVATE mode when the deployer supplies no
+  # LambdaSecurityGroupId. A supplied group always wins, so this group never
+  # widens the egress a deployer chose. Its egress stays 443 to 0.0.0.0/0
+  # rather than the endpoint SG and gateway prefix lists: see
+  # docs/deployment-private-network.md, "Security group matrix".
   ##########################################################################
 
   LambdaVpcSecurityGroup:
     Type: AWS::EC2::SecurityGroup
-    Condition: UsePrivateApi
+    Condition: CreateLambdaVpcSecurityGroup
     Properties:
       GroupDescription: !Sub "Security group for ${AWS::StackName} Lambda functions in VPC (private REST API mode)"
       # ApiGatewayVisibility=PRIVATE always requires DeployInVPC=true (the
@@ -16535,6 +16804,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -16544,6 +16814,9 @@ Resources:
         ]
       Handler: index.handler
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       # Long enough for the OperationAborted retry ladder below (~5 min of
       # backoff) plus overhead. S3 serializes conflicting bucket-config writes,
       # and a rollback fires several of them at once.
@@ -16560,12 +16833,13 @@ Resources:
         import cfnresponse
         import json
         import logging
+        import os
         import time
 
         from botocore.exceptions import ClientError
 
         logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
+        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
         # S3 allows only ONE conditional bucket-config operation at a time. A
         # CloudFormation rollback/delete tears down TestSetBucketPolicy,
@@ -16673,6 +16947,8 @@ Resources:
                 else:
                     cfnresponse.send(event, context, cfnresponse.FAILED, {},
                                      reason=f"Error configuring bucket notification: {str(e)}", physicalResourceId=physical_id(event))
+      LoggingConfig:
+        LogGroup: !Ref TestSetBucketNotificationFunctionLogGroup
       Policies:
         - Statement:
             - Effect: Allow
@@ -16680,6 +16956,24 @@ Resources:
                 - s3:PutBucketNotification
                 - s3:GetBucketNotification
               Resource: !GetAtt TestSetBucket.Arn
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestSetBucketNotificationFunctionLogGroup}"
+                - !GetAtt TestSetBucketNotificationFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # TestSetBucketNotificationFunction has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  TestSetBucketNotificationFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   TestSetBucketNotificationConfiguration:
     Type: Custom::S3BucketNotification
@@ -16920,6 +17214,12 @@ Resources:
                   s3:prefix: config_revisions/*
         - S3ReadPolicy:
             BucketName: !Ref DiscoveryBucket
+        # A LambdaHook discovery model reads the sample document from S3: the
+        # Bedrock client stages it under temp/lambdahook/ (#2606).
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${DiscoveryBucket}/temp/lambdahook/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref DiscoveryTrackingTable
         - DynamoDBCrudPolicy:
@@ -16962,6 +17262,23 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - Effect: Allow
               Action:
                 - aws-marketplace:Subscribe
@@ -17647,6 +17964,10 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub "${WebUIBucket.Arn}/*"
+              # WebUIBucket is encrypted with the deployment's key (#2626).
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   UICodeBuildServiceRole:
     Type: AWS::IAM::Role
@@ -17690,12 +18011,36 @@ Resources:
                 Action:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
+              # PutObject only: the build copies files in and re-encrypts earlier
+              # assets in place, and deletes nothing. The CodeBuildRun custom
+              # resource that starts it runs under its own role.
               - Effect: Allow
                 Action:
                   - s3:PutObject
-                  - s3:DeleteObject
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/*"
+              # The post-build step lists assets/ and reads each asset's
+              # encryption (HeadObject is s3:GetObject), and copies one not under
+              # the deployment key onto itself, which reads it (s3:GetObject) and
+              # writes it (s3:PutObject, above). Nothing outside assets/.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}"
+                Condition:
+                  StringLike:
+                    "s3:prefix": "assets/*"
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${WebUIBucket}/assets/*"
+              # WebUIBucket is encrypted with the deployment's key (#2626).
+              # GenerateDataKey for each upload; Decrypt because the CLI's
+              # multipart upload of a large asset needs it. S3 never calls
+              # kms:Encrypt for an object, so it is not granted.
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
               - !If
                 - UseCloudFrontHosting
                 - Effect: Allow
@@ -17799,6 +18144,51 @@ Resources:
                 - echo Copying Web UI
                 - find build -ls
                 - aws s3 cp --recursive build s3://${WEBAPP_BUCKET}/
+                # Earlier builds' hashed assets are never overwritten (their names
+                # change with their content) and stay in the bucket, because a tab
+                # opened before this build still loads them lazily. On a stack
+                # upgraded from a release whose bucket used SSE-S3 they would stay
+                # SSE-S3, so each one not under the deployment's key is copied onto
+                # itself with it. Nothing is deleted, and features/ (the
+                # extensions' bundles) is not touched. A failure is reported and
+                # does not fail the build: the object stays readable as it was.
+                # This runs once per key. Every later build writes its assets under
+                # the key, so after a pass in which every copy succeeded a marker
+                # object records it and later builds skip the walk, which would
+                # otherwise grow with every build. A pass with a failure writes no
+                # marker, so the next build retries.
+                - |
+                  # Named from a hash of the key ARN: unique per key, and CloudFront
+                  # serves assets/ to anyone, so the name must not disclose the key.
+                  MARKER="assets/.encrypted-$(printf '%s' "$WEBAPP_KMS_KEY_ARN" | sha256sum | cut -c1-16)"
+                  # --no-paginate: a paged listing merges its responses and has no
+                  # KeyCount, so the query would print None whether or not the
+                  # marker exists. One response always has it: 1 or 0.
+                  if [ "$(aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix "$MARKER" --no-paginate --query 'KeyCount' --output text)" = "1" ]; then
+                    echo "Earlier builds' assets are already under the deployment key"
+                  else
+                    FAILED=$(mktemp)
+                    LISTING=$(mktemp)
+                    # Listed to a file rather than piped into the loop, so that a
+                    # failed listing is seen: a pipe keeps only the loop's status.
+                    if ! aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix assets/ --query 'Contents[].Key' --output text > "$LISTING"; then
+                      echo "WARNING: could not list assets/"
+                      echo "assets/ (listing)" >> "$FAILED"
+                      : > "$LISTING"
+                    fi
+                    tr '\t' '\n' < "$LISTING" | while read -r asset; do
+                      if [ -z "$asset" ] || [ "$asset" = "None" ]; then continue; fi
+                      set -- $(aws s3api head-object --bucket "$WEBAPP_BUCKET" --key "$asset" --query '[ServerSideEncryption,SSEKMSKeyId]' --output text)
+                      if [ "$1" = "aws:kms" ] && [ "$2" = "$WEBAPP_KMS_KEY_ARN" ]; then continue; fi
+                      echo "Re-encrypting $asset with the deployment key"
+                      aws s3api copy-object --bucket "$WEBAPP_BUCKET" --key "$asset" --copy-source "$WEBAPP_BUCKET/$asset" --metadata-directive COPY --server-side-encryption aws:kms --ssekms-key-id "$WEBAPP_KMS_KEY_ARN" --bucket-key-enabled > /dev/null || { echo "WARNING: could not re-encrypt $asset"; echo "$asset" >> "$FAILED"; }
+                    done
+                    if [ -s "$FAILED" ]; then
+                      echo "WARNING: not every asset was re-encrypted; the next build tries again"
+                    else
+                      aws s3api put-object --bucket "$WEBAPP_BUCKET" --key "$MARKER" --server-side-encryption aws:kms --ssekms-key-id "$WEBAPP_KMS_KEY_ARN" --bucket-key-enabled --cache-control no-store --content-type text/plain > /dev/null || echo "WARNING: could not write $MARKER"
+                    fi
+                  fi
                 - |
                   if [ "$WEB_UI_HOSTING" = "CloudFront" ]; then
                     echo "Invalidating CloudFront Distribution"
@@ -17838,6 +18228,9 @@ Resources:
               - UseCloudFrontHosting
               - !Ref CloudFrontDistribution
               - ""
+          # The key earlier builds' assets are re-encrypted with (post_build).
+          - Name: WEBAPP_KMS_KEY_ARN
+            Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # These VITE variables are used by the web ui in the
             # aws-exports.js Amplify config. The values are embedded in the
             # code at build time.
@@ -18037,6 +18430,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -18046,6 +18440,9 @@ Resources:
         ]
       Role: !GetAtt StartUICodeBuildExecutionRole.Arn
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       MemorySize: 128
       Handler: index.handler
@@ -18065,6 +18462,11 @@ Resources:
     Properties:
       ServiceToken: !GetAtt StartUICodeBuild.Arn
       BuildProjectName: !Ref UICodeBuildProject
+      # Orders the build after the supplied key's CloudFront grant check, so a
+      # refused key fails the stack operation before any UI object is written
+      # with it. A DependsOn cannot name a resource whose Condition is false.
+      # The handler does not read this property.
+      KmsKeyCloudFrontGrantCheck: !If [UseSuppliedKmsKey, !Ref CustomerManagedKmsKeyCloudFrontGrantCheck, ""]
       SettingsParameter: !Ref SettingsParameter
       # Force codebuild to rerun when source code changes (filename will change), and to correctly roll back to
       # previous version if build fails.
@@ -18158,6 +18560,7 @@ Resources:
         - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           USER_POOL_ID: !Ref UserPool
           ADMIN_GROUP: !Ref AdminGroup
           AUTHOR_GROUP: !Ref AuthorGroup
@@ -18233,6 +18636,7 @@ Resources:
       Timeout: 30
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           USER_POOL_ID: !Ref UserPool
           ADMIN_GROUP: !Ref AdminGroup
           AUTHOR_GROUP: !Ref AuthorGroup
@@ -18303,6 +18707,7 @@ Resources:
         - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTable
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket
@@ -19292,11 +19697,15 @@ Outputs:
   LambdaVpcSecurityGroupId:
     Condition: UsePrivateApi
     Description: >-
-      Security Group ID for Lambda functions in private REST API mode.
-      The networking team must allow inbound HTTPS (port 443) from this
-      security group on all VPC Interface Endpoints they create for this stack.
-      See scripts/vpc-endpoints.yaml for the endpoint template.
-    Value: !GetAtt LambdaVpcSecurityGroup.GroupId
+      Security Group ID for Lambda functions in private REST API mode: the
+      supplied LambdaSecurityGroupId when one is set, otherwise the group the
+      stack created. The networking team must allow inbound HTTPS (port 443)
+      from this security group on all VPC Interface Endpoints they create for
+      this stack. See scripts/vpc-endpoints.yaml for the endpoint template.
+    Value: !If
+      - UseSuppliedLambdaSecurityGroup
+      - !Ref LambdaSecurityGroupId
+      - !GetAtt LambdaVpcSecurityGroup.GroupId
   TrackingTableName:
     Description: >-
       Name of the DynamoDB document tracking table. A plain Output with no

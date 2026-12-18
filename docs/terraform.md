@@ -381,6 +381,86 @@ Whichever registry you use, keep a copy of the `.zip.sha256` beside each version
 upload. The registry stores the bytes you gave it, and the checksum is what ties them to
 the published release.
 
+### Generating the module with your own approved modules
+
+If your organisation allows Terraform only through its own approved modules, for
+example an approved S3 bucket module rather than raw `aws_s3_bucket` resources, you can
+generate the module yourself with a translator **plug-in** instead of rewriting the
+published one after every release. A plug-in is a small Python file you write. It
+names the CloudFormation types it handles, and for each resource of those types it
+returns the `module` block to write (the module's source and arguments) and which of
+the module's outputs stand for the resource's attributes. The translator writes every
+other type exactly as the published module has it, adds the `count` for a resource
+that has a CloudFormation condition, and makes every reference to the resource, IAM
+policy documents and `depends_on` included, read your module's outputs.
+
+⚠️ **A plug-in is code, and the translator runs it.** Loading one executes it with the
+permissions of whoever runs the translator. Use only a plug-in you have reviewed as you
+would any script you run.
+
+Translate the published main template of the release you want, with its nested
+templates fetched from S3 by the AWS credentials of your shell, from a clone of this
+repository at that release's tag (a release whose translator has the `--plugin`
+option):
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli <published idp-main.yaml> \
+    --nested-cache ./nested-templates \
+    --label-template <published idp-main.yaml> --version <version> \
+    --plugin /path/to/your_plugin.py \
+    --out ./idp-module
+```
+
+For every release after the first, regenerate from your **own** previous module, so
+the translator writes the `moved` blocks your state needs. Keep the module you
+generated last time (here `./idp-module-previous`, the directory or the zip you
+deployed) and pass both its manifest and the module itself:
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli <published idp-main.yaml> \
+    --nested-cache ./nested-templates \
+    --label-template <published idp-main.yaml> --version <version> \
+    --plugin /path/to/your_plugin.py \
+    --previous-manifest ./idp-module-previous/idp-terraform.json \
+    --previous-module ./idp-module-previous \
+    --out ./idp-module
+```
+
+Pass the manifest your plug-in run produced, not the published release's
+`idp-terraform.json`: the published one records the hand-mapped addresses
+(`aws_s3_bucket.input_bucket`) rather than your module calls, so against it the
+translator warns that each claimed resource will be destroyed and writes no `moved`
+block for it. Without `--previous-manifest`, nothing carries `renames.yaml` or an
+earlier release's moves forward, so a resource a release renames is planned as a
+delete and a create; without `--previous-module`, a nested stack whose `count`
+changed gets no `moved` block (see
+[the translator's documentation](../terraform/README.md#moved-blocks-and-the-rename-table)).
+
+Then deploy `./idp-module` like the published module: point your root configuration's
+`source` at it, or package it as in
+[Publishing the module to a private registry](#publishing-the-module-to-a-private-registry).
+The interface, a worked example for `AWS::S3::Bucket` with a minimal local module, and
+what is checked are described in
+[the translator's documentation](../terraform/README.md#plug-ins-a-deployers-module-for-a-resource-type).
+
+Two limits apply. The module's own custom-resource bridge, including its S3 bucket, is
+written by the translator rather than translated from a template, so a plug-in does
+not replace it. And switching an existing deployment to a plug-in changes the
+Terraform address of every resource the plug-in handles, and the translator writes no
+`moved` blocks for that; use a plug-in from the first deployment, or write `moved`
+blocks for those resources yourself.
+
+⚠️ **The check that refuses a plan which deletes or replaces data runs only inside
+`idp-cli deploy --terraform`.** It reads `statefulAddresses` and `retainedAddresses`
+from the module's `idp-terraform.json` and stops before applying. A plain `terraform
+apply` from your own root configuration, which is where a plug-in module is usually
+deployed, runs no such check: Terraform applies the plan it shows. Before applying a
+regenerated plug-in module from your own configuration, run the `jq` check in
+[Reviewing a plan before it is applied](#reviewing-a-plan-before-it-is-applied) over
+the saved plan, which prints every protected resource the plan would delete.
+
 ## Deploying
 
 There are two ways to deploy. Writing your own root configuration gives you full
@@ -511,15 +591,22 @@ is applied, run the steps from your own root configuration and apply the saved p
 file, so that what is applied is exactly what was reviewed:
 
 ```bash
-# Plan job
+# Plan job. $ARTIFACTS is storage your pipeline keeps between jobs, where the
+# apply job below saves the manifest of the module it applied. On a first
+# deployment there is none: copy the new module's manifest after init instead.
+cp "$ARTIFACTS/idp-terraform.applied.json" idp-terraform.previous.json
 terraform init
 terraform plan -out=idp.tfplan
 terraform show -json idp.tfplan > idp-plan.json
 
 # Every planned deletion or replacement of a resource that holds data or that
-# CloudFormation would retain, which is what idp-cli's own check refuses:
-jq -r --slurpfile m .terraform/modules/idp/idp-terraform.json '
-  ($m[0].statefulAddresses + $m[0].retainedAddresses) as $protected
+# CloudFormation would retain, in the deployed module or the new one, which is
+# what idp-cli's own check refuses:
+jq -r --slurpfile old idp-terraform.previous.json \
+      --slurpfile new .terraform/modules/idp/idp-terraform.json '
+  ([$old[0], $new[0]]
+     | map((.statefulAddresses // []) + (.retainedAddresses // [])) | add)
+    as $protected
   | .resource_changes[]
   | select(.change.actions | index("delete"))
   | select((.address | gsub("\\[[^]]*\\]"; "") | ltrimstr("module.idp."))
@@ -529,10 +616,20 @@ jq -r --slurpfile m .terraform/modules/idp/idp-terraform.json '
 # Apply job, after approval, from the same configuration and lock file
 terraform init
 terraform apply idp.tfplan
+# Keep the manifest of the module just applied, for the next plan job.
+cp .terraform/modules/idp/idp-terraform.json "$ARTIFACTS/idp-terraform.applied.json"
 ```
 
 The `jq` command prints nothing when the plan deletes and replaces none of those
 resources; an action of `delete,create` or `create,delete` is a replacement. It
+reads both manifests because a resource whose address changes, such as a bucket a
+plug-in now writes as a module or one renamed with no `moved` block, is protected
+under its old address only in the deployed module's manifest: the new manifest
+names the new address, so checking it alone reports nothing while the plan
+deletes the bucket. `idp-cli` checks the same union. The deployed manifest comes
+from the apply job rather than from `.terraform/` in the plan job's workspace,
+because a reused workspace in which an earlier plan was rejected already holds
+the new, unapplied module there, and a clean checkout holds none. The command
 assumes the module block is named `idp`, as in the example above. Review the rest of
 the plan as for any change (`terraform show idp.tfplan` prints it readably).
 
@@ -1114,12 +1211,25 @@ month until then. See [The retained KMS key](./idp-cli.md#the-retained-kms-key).
 It also lists the log groups AWS services created on the deployment's behalf, which
 neither `terraform destroy` nor a CloudFormation stack delete removes, because neither
 created them: the `/aws/lambda/<function>` group of each function that logs to Lambda's
-default group (the custom-resource handlers), the `/aws/codebuild/<project>` group of a
+default group, the `/aws/codebuild/<project>` group of a
 build project that logs to CodeBuild's default, and the Glue crawler's log streams.
 Each group exists only if its resource ran, and the service creates it with no
 retention. The crawler writes to `/aws-glue/crawlers`, which every crawler in the
 Region shares, so delete only the streams named after this deployment's crawler, not
 the group.
+
+Every function of this release's module logs to a group the module declares, so on
+a new deployment that list holds no Lambda group. A deployment first applied from an
+earlier release, whose custom-resource handlers logged to Lambda's default group,
+still has those `/aws/lambda/<function>` groups, and the list does not show them,
+because it is derived from each function's current logging configuration. Every
+function name starts with the `stack_name` you deployed with, and the groups the
+module declares are gone after the destroy, so this lists what is left:
+
+```bash
+aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-" \
+    --query "logGroups[].logGroupName" --output text
+```
 
 If you deployed with your own root configuration, do the same steps yourself. The
 module's `idp-terraform.json` lists the retained resources in `retainedAddresses`,
@@ -1517,9 +1627,8 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W70` | Minimum TLS version is determined by CloudFrontDefaultCertificate true | `CloudFrontDistribution` |
 | cfn_nag `W76` | Suppressing W76: SPCM for IAM policy document is higher than 25 | `AgentChatProcessorFunction`, `AgentProcessorFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/ShardRuntimeFunction` |
 | cfn_nag `W78` | Point-in-time recovery not required for concurrency tracking table as data is transient | `ConcurrencyTable` |
-| cfn_nag `W84` | LogGroup does not require KMS Key Id | `ReadPreviousIDPPatternFunctionLogGroup` |
-| cfn_nag `W84` | LogGroup does not require KMS Key Id, since it's only logging checks on stack name length | `StacknameCheckFunctionLogGroup` |
 | cfn_nag `W84` | Logs one key ARN verdict per stack operation; encrypting it with the key it checks would make the check wait for that key | `CustomerManagedKmsKeyCheckFunctionLogGroup` |
+| cfn_nag `W84` | Logs one stack name length verdict per stack operation; the deployment key depends on this check, so the group cannot wait for that key | `StacknameCheckFunctionLogGroup` |
 | cfn_nag `W89` | Dispatcher only calls SFN StartExecution + SSM DeleteParameter + urllib to CFN — no VPC needed | `DataMartMigrationDispatcherFunction` |
 | cfn_nag `W89` | Function does not require VPC access | `APIRESOLVERSTACK/ListDocumentsGSIResolverFunction`, `BackfillTriggerFunction`, `CalculateCapacityResolverFunction`, `CompleteSectionReviewFunction`, `CustomerManagedKmsKeyCheckFunction`, `FinetuningDeploymentHandlerFunction`, `FinetuningJobCreatorFunction`, `FinetuningJobStatusCheckerFunction`, `FinetuningJobsResolverFunction`, `FinetuningListDocumentsFunction`, `FinetuningMergeDataFunction`, `FinetuningProcessDocumentFunction`, `MULTIDOCDISCOVERYSTACK/DockerBuildRunFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction`, `ReadPreviousIDPPatternFunction`, `UserManagementFunction`, `UserSyncFunction` |
 | cfn_nag `W89` | Function does not require VPC access as it has no network access | `StacknameCheckFunction` |
@@ -1556,7 +1665,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | Reserved concurrency not required; scales on demand | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
 | cfn_nag `W92` | ReservedConcurrentExecutions=12 pins concurrency (was 1, bumped to accommodate the migration state machine's Map MaxConcurrency=8 + 3 scheduled crons + 1 headroom); the setting is present, not absent | `DataMartRollupFunction` |
 | checkov `CKV_AWS_173` | Env vars are non-sensitive (table names, ARNs) | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
-| checkov `CKV_AWS_173` | Environment holds only the log level | `WORKFLOWSSTACK/EngineBuildFunction` |
+| checkov `CKV_AWS_173` | Environment holds only the log level | `GetDomainLambda`, `PATTERNSTACK/CodeBuildTrigger`, `ResolveOIDCClientSecretFunction`, `StartUICodeBuild`, `TestSetBucketAutoDeleteFunction`, `TestSetBucketNotificationFunction`, `UpdateSettingsFunction`, `WORKFLOWSSTACK/DmnEngineFunction`, `WORKFLOWSSTACK/EngineBuildFunction`, `WebUIClientOAuthUrlsFunction` |
 | checkov `CKV_AWS_173` | Environment holds table and bucket names and the log level | `WORKFLOWSSTACK/DocumentSignalFunction` |
 | checkov `CKV_AWS_173` | Environment holds table and bucket names, an ARN prefix and the log level | `WORKFLOWSSTACK/WorkflowTriggerFunction` |
 | checkov `CKV_AWS_173` | Environment holds table names, the engine function name and the log level | `WORKFLOWSSTACK/WorkflowsApiFunction` |
@@ -1583,7 +1692,6 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names only | `APIRESOLVERSTACK/ValueProtectionResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
-| checkov `CKV_AWS_173` | No environment variables | `WORKFLOWSSTACK/DmnEngineFunction` |
 | checkov `CKV_AWS_173` | No sensitive env vars | `MULTIDOCDISCOVERYSTACK/DockerBuildRunFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction` |
 | checkov `CKV_AWS_99` | Encryption is already enabled with SSE-KMS | `DocumentSectionsCrawlerSecurityConfigurationV2` |
 

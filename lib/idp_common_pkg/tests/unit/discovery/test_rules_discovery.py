@@ -681,6 +681,27 @@ class TestAgenticTruncationIsNotSuccess:
         assert expected in message
         assert "raise discovery.rules.max_tokens" not in message
 
+    def test_a_lambda_hook_model_is_refused_before_any_call(self, agentic_discovery):
+        """The agentic path has no hook route (#2610); "LambdaHook" must never
+        reach Bedrock as a model id."""
+        agentic_discovery.rules_config.model = "LambdaHook"
+        agentic_discovery.rules_config.model_lambda_hook_arn = (
+            "arn:aws:lambda:us-east-1:123456789012:function:GENAIIDP-rules"
+        )
+        agent = MagicMock(side_effect=AssertionError("the agent must not run"))
+        with patch(
+            "idp_common.discovery.rules_discovery.structured_output",
+            create=True,
+            new=agent,
+        ):
+            with pytest.raises(ValueError) as exc:
+                agentic_discovery._extract_rules(b"pdf-bytes", "pdf")
+        message = str(exc.value)
+        assert "discovery.rules.agentic.enabled" in message
+        assert "LambdaHook" in message and "#2610" in message
+        agent.assert_not_called()
+        agentic_discovery.bedrock_client.invoke_model.assert_not_called()
+
     def test_unrelated_agentic_failure_is_not_relabeled(self, agentic_discovery):
         """A genuine error must not be reported as a truncation."""
         with patch(

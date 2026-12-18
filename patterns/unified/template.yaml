@@ -3643,6 +3643,7 @@ Resources:
                     description: Bedrock model ID
                     enum:
                       [
+                        "LambdaHook",
                         "us.amazon.nova-lite-v1:0",
                         "us.amazon.nova-pro-v1:0",
                         "us.amazon.nova-2-lite-v1:0", "us.amazon.nova-2-lite-v1:0:priority", "us.amazon.nova-2-lite-v1:0:flex", "global.amazon.nova-2-lite-v1:0", "global.amazon.nova-2-lite-v1:0:priority", "global.amazon.nova-2-lite-v1:0:flex",
@@ -3724,6 +3725,13 @@ Resources:
                         "global.openai.gpt-6-astra"
                       ]
                     order: 1
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 1.1
+                    dependsOn: { field: "model", value: "LambdaHook" }
                   model_params:
                     type: object
                     title: Model parameters
@@ -3898,6 +3906,7 @@ Resources:
                     description: Bedrock model ID for discovery without ground truth
                     enum:
                       [
+                        "LambdaHook",
                         "us.amazon.nova-lite-v1:0",
                         "us.amazon.nova-pro-v1:0",
                         "us.amazon.nova-2-lite-v1:0", "us.amazon.nova-2-lite-v1:0:priority", "us.amazon.nova-2-lite-v1:0:flex", "global.amazon.nova-2-lite-v1:0", "global.amazon.nova-2-lite-v1:0:priority", "global.amazon.nova-2-lite-v1:0:flex",
@@ -3971,6 +3980,13 @@ Resources:
                       ]
                     default: "us.amazon.nova-pro-v1:0"
                     order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model_id is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 0.1
+                    dependsOn: { field: "model_id", value: "LambdaHook" }
                   temperature:
                     type: number
                     description: "Sampling temperature: Controls randomness in model output (0.0 = deterministic, higher = more random). Used when top_p is 0. Set temperature=0.0 for consistent, deterministic outputs. Not used for Claude 4.7+ models."
@@ -4012,6 +4028,7 @@ Resources:
                     description: Bedrock model ID for discovery with ground truth
                     enum:
                       [
+                        "LambdaHook",
                         "us.amazon.nova-lite-v1:0",
                         "us.amazon.nova-pro-v1:0",
                         "us.amazon.nova-2-lite-v1:0", "us.amazon.nova-2-lite-v1:0:priority", "us.amazon.nova-2-lite-v1:0:flex", "global.amazon.nova-2-lite-v1:0", "global.amazon.nova-2-lite-v1:0:priority", "global.amazon.nova-2-lite-v1:0:flex",
@@ -4085,6 +4102,13 @@ Resources:
                       ]
                     default: "us.amazon.nova-pro-v1:0"
                     order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model_id is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 0.1
+                    dependsOn: { field: "model_id", value: "LambdaHook" }
                   temperature:
                     type: number
                     description: "Sampling temperature: Controls randomness in model output (0.0 = deterministic, higher = more random). Used when top_p is 0. Set temperature=0.0 for consistent, deterministic outputs. Not used for Claude 4.7+ models."
@@ -4126,6 +4150,7 @@ Resources:
                     description: Bedrock model ID for auto-detecting document sections
                     enum:
                       [
+                        "LambdaHook",
                         "us.amazon.nova-lite-v1:0",
                         "us.amazon.nova-pro-v1:0",
                         "us.amazon.nova-2-lite-v1:0", "us.amazon.nova-2-lite-v1:0:priority", "us.amazon.nova-2-lite-v1:0:flex", "global.amazon.nova-2-lite-v1:0", "global.amazon.nova-2-lite-v1:0:priority", "global.amazon.nova-2-lite-v1:0:flex",
@@ -4199,6 +4224,13 @@ Resources:
                       ]
                     default: "us.amazon.nova-pro-v1:0"
                     order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model_id is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 0.1
+                    dependsOn: { field: "model_id", value: "LambdaHook" }
                   temperature:
                     type: number
                     description: "Temperature for section detection (0.0 recommended for consistent boundary detection)"
@@ -4364,6 +4396,7 @@ Resources:
                     description: Bedrock model ID for Policy Discovery
                     enum:
                       [
+                        "LambdaHook",
                         "us.anthropic.claude-sonnet-4-6",
                         "us.anthropic.claude-sonnet-4-6:1m",
                         "us.anthropic.claude-sonnet-5",
@@ -4412,6 +4445,13 @@ Resources:
                       ]
                     default: "global.anthropic.claude-sonnet-4-6"
                     order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 0.1
+                    dependsOn: { field: "model", value: "LambdaHook" }
                   temperature:
                     type: number
                     description: "Sampling temperature for Policy Discovery (0.0 recommended for consistent extraction)"
@@ -4834,6 +4874,7 @@ Resources:
                     description: Bedrock model ID for fact extraction
                     enum:
                       [
+                        "LambdaHook",
                         "us.amazon.nova-lite-v1:0",
                         "us.amazon.nova-pro-v1:0",
                         "us.amazon.nova-2-lite-v1:0", "us.amazon.nova-2-lite-v1:0:priority", "us.amazon.nova-2-lite-v1:0:flex", "global.amazon.nova-2-lite-v1:0", "global.amazon.nova-2-lite-v1:0:priority", "global.amazon.nova-2-lite-v1:0:flex",
@@ -4911,6 +4952,13 @@ Resources:
                       ]
                     default: "us.anthropic.claude-sonnet-4-6"
                     order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 0.1
+                    dependsOn: { field: "model", value: "LambdaHook" }
                   temperature:
                     type: number
                     minimum: 0
@@ -4955,6 +5003,7 @@ Resources:
                     description: Bedrock model ID for the policy rule validation orchestrator
                     enum:
                       [
+                        "LambdaHook",
                         "us.amazon.nova-lite-v1:0",
                         "us.amazon.nova-pro-v1:0",
                         "us.amazon.nova-2-lite-v1:0", "us.amazon.nova-2-lite-v1:0:priority", "us.amazon.nova-2-lite-v1:0:flex", "global.amazon.nova-2-lite-v1:0", "global.amazon.nova-2-lite-v1:0:priority", "global.amazon.nova-2-lite-v1:0:flex",
@@ -5032,6 +5081,13 @@ Resources:
                       ]
                     default: "us.anthropic.claude-sonnet-4-6"
                     order: 0
+                  model_lambda_hook_arn:
+                    type: string
+                    title: Model Lambda hook ARN
+                    description: "Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-."
+                    default: ""
+                    order: 0.1
+                    dependsOn: { field: "model", value: "LambdaHook" }
                   temperature:
                     type: number
                     minimum: 0
@@ -5486,6 +5542,7 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PermissionsBoundary:
         !If [
@@ -5495,6 +5552,9 @@ Resources:
         ]
       Role: !GetAtt CodeBuildExecutionRole.Arn
       Runtime: python3.12
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       VpcConfig:
         !If
@@ -8110,6 +8170,23 @@ Resources:
                 Action: sts:AssumeRole
                 Resource: !Ref BedrockHubRoleArn
               - !Ref AWS::NoValue
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             # Lambda invoke permission for SaveReportingFunction (in main template)
             - Effect: Allow
               Action:
@@ -8478,6 +8555,23 @@ Resources:
                 Action: sts:AssumeRole
                 Resource: !Ref BedrockHubRoleArn
               - !Ref AWS::NoValue
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - !If
               - HasGuardrailConfig
               - Effect: Allow
@@ -8646,6 +8740,23 @@ Resources:
                 Action: sts:AssumeRole
                 Resource: !Ref BedrockHubRoleArn
               - !Ref AWS::NoValue
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - Effect: Allow
               Action:
                 - aws-marketplace:Subscribe

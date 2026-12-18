@@ -37,7 +37,10 @@ from oss_utils import (
 
 import cfnresponse
 
-logger = Logger(service="amazon_bedrock_knowledge_base_infra_setup_lambda", level="INFO")
+logger = Logger(
+    service="amazon_bedrock_knowledge_base_infra_setup_lambda",
+    level=os.environ.get("LOG_LEVEL", "INFO"),
+)
 
 """
 Custom resources: https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.custom_resources-readme.html

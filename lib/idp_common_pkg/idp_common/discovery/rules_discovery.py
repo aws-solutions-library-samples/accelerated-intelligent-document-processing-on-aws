@@ -25,7 +25,10 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, cast
 
 from idp_common import bedrock, image
-from idp_common.bedrock.client import document_blocks_unsupported_reason
+from idp_common.bedrock.client import (
+    LAMBDA_HOOK_MODEL_ID,
+    document_blocks_unsupported_reason,
+)
 from idp_common.config import ConfigurationReader
 from idp_common.config.configuration_manager import (
     DISCOVERY_SAVE_ATTEMPTS,
@@ -40,6 +43,7 @@ from idp_common.config.schema_constants import (
     X_AWS_IDP_POLICY_UPLOADS,
 )
 from idp_common.discovery.discovered_text import clean_rule_classes
+from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
 from idp_common.discovery.models import DiscoveryWarning
 from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils import extract_json_from_text
@@ -578,8 +582,12 @@ class RulesDiscovery:
         # Get rules discovery model configuration
         self.rules_config = self.config.discovery.rules
 
-        # Initialize Bedrock client
-        self.bedrock_client = bedrock.BedrockClient(region=self.region)
+        # Initialize Bedrock client. A LambdaHook call stages the document in S3
+        # for the hook to read; see discovery_lambda_hook_staging_bucket.
+        self.bedrock_client = bedrock.BedrockClient(
+            region=self.region,
+            lambda_hook_staging_bucket=discovery_lambda_hook_staging_bucket(),
+        )
 
     def discovery_rules_from_document(
         self,
@@ -879,6 +887,18 @@ class RulesDiscovery:
                 f"{reason}. Rule discovery sends whole-PDF document blocks. "
                 "Choose an Anthropic or Nova model."
             )
+        if self.rules_config.agentic.enabled and model_id == LAMBDA_HOOK_MODEL_ID:
+            # The agentic path builds a Strands agent on a Bedrock model id and
+            # has no hook route, so it would send "LambdaHook" to Bedrock as a
+            # model id (#2610).
+            raise ValueError(
+                "Rule discovery cannot use a LambdaHook with agentic extraction: "
+                "discovery.rules.model is LambdaHook and "
+                "discovery.rules.agentic.enabled is true, and the agentic path has "
+                "no LambdaHook route yet (#2610). Set "
+                "discovery.rules.agentic.enabled to false to send rule discovery "
+                "to the hook, or choose a Bedrock model."
+            )
         system_prompt = (
             self.rules_config.system_prompt
             or "You are an expert in analyzing policy documents and extracting business rules, regulations, and compliance requirements."
@@ -930,6 +950,7 @@ class RulesDiscovery:
                     top_p=top_p,
                     max_tokens=max_tokens,
                     context="RulesDiscovery",
+                    model_lambda_hook_arn=self.rules_config.model_lambda_hook_arn,
                 )
 
                 content_text = bedrock.extract_text_from_response(response)

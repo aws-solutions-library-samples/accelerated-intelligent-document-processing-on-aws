@@ -9052,6 +9052,15 @@ def abort_test_run(
     "--augment", is_flag=True, help="Apply image augmentation to generated docs"
 )
 @click.option("--model-id", help="Bedrock model id override for authoring/generation")
+@click.option(
+    "--model-lambda-hook-arn",
+    help=(
+        "Send every schema-authoring and catalog-matching model call to this "
+        "Lambda function (name must start with GENAIIDP-) instead of Bedrock. "
+        "Implies --model-id LambdaHook. The synthetic test set is skipped, because "
+        "the document generator calls Bedrock directly"
+    ),
+)
 @click.option("--region", help="AWS region (optional)")
 def bootstrap(
     prompt,
@@ -9064,6 +9073,7 @@ def bootstrap(
     threshold,
     augment,
     model_id,
+    model_lambda_hook_arn,
     region,
 ):
     """Bootstrap a config (and test set) from a prompt
@@ -9104,17 +9114,21 @@ def bootstrap(
         # rather than in the constant.
         progress.print(f"[yellow]{escape(synthesis_engine.INSTALL_HINT)}[/yellow]")
 
-    request = bootstrap_mod.BootstrapRequest(
-        prompt=prompt,
-        class_name=class_name,
-        field_hints=list(field_hint),
-        config_version=config_version,
-        target_version=target_version,
-        doc_count=count,
-        quality_threshold=threshold,
-        augment=augment,
-        model_id=model_id,
-    )
+    try:
+        request = bootstrap_mod.BootstrapRequest(
+            prompt=prompt,
+            class_name=class_name,
+            field_hints=list(field_hint),
+            config_version=config_version,
+            target_version=target_version,
+            doc_count=count,
+            quality_threshold=threshold,
+            augment=augment,
+            model_id=model_id,
+            model_lambda_hook_arn=model_lambda_hook_arn,
+        )
+    except ValueError as e:
+        raise click.BadParameter(str(e), param_hint="--model-id") from e
 
     def _status(pct, msg):
         progress.print(f"  [{pct:3.0f}%] {msg}")

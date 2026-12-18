@@ -7,7 +7,18 @@ phases:
       - echo "Verifying Docker..."
       - docker --version
       - echo "Setting up Docker buildx for cross-platform builds..."
-      - docker buildx create --use --name multiarch-builder --driver docker-container || docker buildx use multiarch-builder
+      # BUILDKIT_IMAGE, when set in the build's environment, is the BuildKit image
+      # the docker-container driver runs instead of buildx's default
+      # (moby/buildkit from Docker Hub), for a build that may pull only from a
+      # private registry mirror (issue #2582). Unset, the command is the one this
+      # buildspec has always run. Nothing in the stack sets it today.
+      - |
+        BUILDKIT_DRIVER_OPTS=()
+        if [ -n "${BUILDKIT_IMAGE:-}" ]; then
+          echo "Using BuildKit image ${BUILDKIT_IMAGE}"
+          BUILDKIT_DRIVER_OPTS=(--driver-opt "image=${BUILDKIT_IMAGE}")
+        fi
+        docker buildx create --use --name multiarch-builder --driver docker-container "${BUILDKIT_DRIVER_OPTS[@]}" || docker buildx use multiarch-builder
       - docker buildx inspect --bootstrap
   build:
     commands:
