@@ -110,8 +110,8 @@ options:
     description: >-
       Stack parameter DeployInVPC with an existing VPC, at least 2 private subnets (and
       2 public subnets with NAT Gateways unless images and packages are mirrored) and
-      a Lambda security group places the Lambda functions and CodeBuild image builds
-      in the customer's VPC, reaching AWS services through gateway endpoints (S3,
+      a Lambda security group places every Lambda function of the stack and its nested
+      stacks, and the CodeBuild image builds, in the customer's VPC, reaching AWS services through gateway endpoints (S3,
       DynamoDB) and interface endpoints (SQS, Step Functions, Lambda, CloudWatch, KMS,
       SSM, STS, Bedrock Runtime, Textract, EventBridge, CodeBuild, ECR, Glue,
       execute-api), which a provided script can create. Builds need a NAT Gateway, or
@@ -126,6 +126,7 @@ options:
       - docs/vpc-secured-mode.md#required-vpc-endpoints
       - docs/vpc-secured-mode.md#environments-without-internet-access
       - docs/deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint
+      - docs/deployment-private-network.md#every-function-runs-in-the-vpc
     status: ga
     partitions: [aws, aws-us-gov]
 

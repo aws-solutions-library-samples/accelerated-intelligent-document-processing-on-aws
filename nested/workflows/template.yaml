@@ -157,7 +157,24 @@ Parameters:
     Default: ""
     Description: "(Optional) Version of the Bedrock Guardrail named by BedrockGuardrailId."
 
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   HasArtifactsBucketKmsKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, ""]]
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
@@ -297,6 +314,11 @@ Resources:
   EngineBuildFunctionRole:
     Type: AWS::IAM::Role
     Properties:
+      ManagedPolicyArns:
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Path: /
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
@@ -371,10 +393,15 @@ Resources:
   EngineBuildFunction:
     Type: AWS::Serverless::Function
     # checkov:skip=CKV_AWS_116: "DLQ not needed for a custom resource handler"
-    # checkov:skip=CKV_AWS_117: "No VPC needed: it calls CodeBuild and S3 only"
     # checkov:skip=CKV_AWS_115: "Runs only during stack operations"
     # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Handler: index.handler
       Runtime: python3.12
@@ -424,6 +451,10 @@ Resources:
       # and its X-Ray trace segments.
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: Logs
           PolicyDocument:
@@ -438,10 +469,15 @@ Resources:
   DmnEngineFunction:
     Type: AWS::Lambda::Function
     # checkov:skip=CKV_AWS_116: "Invoked synchronously; the caller records failures"
-    # checkov:skip=CKV_AWS_117: "Calls no service; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Concurrency follows the case steps that call it"
     # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Description: Workflows DMN engine (Apache KIE Drools DMN)
       Runtime: java21
       Environment:
@@ -666,6 +702,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: WorkflowsApi
           PolicyDocument:
@@ -745,10 +785,15 @@ Resources:
   WorkflowsApiFunction:
     Type: AWS::Serverless::Function
     # checkov:skip=CKV_AWS_116: "Invoked synchronously by the dispatcher and API Gateway, which return errors to the caller"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB and the DMN engine only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with API requests"
     # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -833,6 +878,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: WorkflowSteps
           PolicyDocument:
@@ -883,10 +932,15 @@ Resources:
   WorkflowStepsFunction:
     Type: AWS::Serverless::Function
     # checkov:skip=CKV_AWS_116: "Invoked synchronously by Step Functions, whose Retry and Catch handle failures, and by an EventBridge rule whose events are status records only"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB and the DMN engine only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with workflow steps"
     # checkov:skip=CKV_AWS_173: "Environment holds table names, the engine function name, an ARN prefix and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Workflow steps - every Lambda-backed state of the workflow state machines
       Handler: index.handler
@@ -1226,6 +1280,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         # Runs on a schedule, so it may be running while the stack is deleted; Lambda
         # would then recreate this group after the delete, with no key or retention
@@ -1286,10 +1344,15 @@ Resources:
   DocumentSignalFunction:
     Type: AWS::Serverless::Function
     # checkov:skip=CKV_AWS_116: "Invoked asynchronously by EventBridge, which retries; a missed signal is resolved by the 15-minute sweep"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB, S3 and Step Functions only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with document results"
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Workflow documents - resolves run_profile, wait_document and human_task steps when the host has processed their document or review item
       Handler: index.handler
@@ -1409,6 +1472,10 @@ Resources:
       ManagedPolicyArns:
         # Write-only, for the function's active tracing.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: WorkflowTriggers
           PolicyDocument:
@@ -1476,10 +1543,15 @@ Resources:
   WorkflowTriggerFunction:
     Type: AWS::Serverless::Function
     # checkov:skip=CKV_AWS_116: "Invoked asynchronously by EventBridge, which retries, and by SQS event source mappings, whose queues carry their own dead-letter queues"
-    # checkov:skip=CKV_AWS_117: "Calls DynamoDB, S3, SQS and Step Functions only; VPC isolation is planned with deployment hardening"
     # checkov:skip=CKV_AWS_115: "Scales with arriving documents and messages"
     # checkov:skip=CKV_AWS_173: "Environment holds table and bucket names, an ARN prefix and the log level"
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Workflow triggers - starts a case for an object under workflow-intake/ or a message on a mapped queue
       Handler: index.handler

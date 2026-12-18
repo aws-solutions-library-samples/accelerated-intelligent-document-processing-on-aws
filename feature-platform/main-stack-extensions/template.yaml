@@ -328,7 +328,44 @@ Parameters:
       from the Extensions catalog as separate stacks with their own
       parameters - see docs/monitoring.md.
 
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
+
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
 
   HasConfigurationTable: !Not [!Equals [!Ref ConfigurationTableName, '']]
   HasConfigurationBucket: !Not [!Equals [!Ref ConfigurationBucketName, '']]
@@ -431,6 +468,10 @@ Resources:
         # xray:PutTraceSegments, so nothing behaves differently - worth
         # confirming on the --govcloud transform-deploy tier rather than assuming.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         # The install hooks log to explicitly named groups. A late log delivery
         # after this stack deletes a group would recreate it with no retention or
@@ -594,6 +635,12 @@ Resources:
   ListInstalledFeaturesFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -625,6 +672,12 @@ Resources:
   ListCatalogFeaturesFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -666,6 +719,10 @@ Resources:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
         # X-Ray write, as for FeaturePlatformLambdaRole (see the note there).
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         # The install hooks log to explicitly named groups. A late log delivery
         # after this stack deletes a group would recreate it with no retention or
@@ -725,6 +782,12 @@ Resources:
   RegisterFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Architectures: [arm64]
       CodeUri: ./lambdas/register_feature/
       Handler: index.handler
@@ -752,6 +815,12 @@ Resources:
   GetFeatureLaunchUrlFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -787,6 +856,12 @@ Resources:
   CheckFeatureEntitlementFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -851,6 +926,12 @@ Resources:
   SubscribeFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -887,6 +968,12 @@ Resources:
   UnsubscribeFeatureFunction:
     Type: AWS::Serverless::Function
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Architectures: [arm64]
@@ -925,6 +1012,12 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: HasConfigurationTable
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Architectures: [arm64]
       CodeUri: ./lambdas/register_feature_hooks/
       Handler: index.handler
@@ -955,6 +1048,12 @@ Resources:
     Type: AWS::Serverless::Function
     Condition: HasConfigurationTable
     Properties:
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       CodeUri: ./lambdas/apply_feature_config_preset/
       Handler: index.handler
       Role: !GetAtt FeaturePlatformLambdaRole.Arn

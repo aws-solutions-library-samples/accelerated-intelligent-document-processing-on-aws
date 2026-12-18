@@ -13,7 +13,7 @@ This guide covers whats required for supporting the GenAI IDP solution in a VPC-
 
 VPC-secured mode enables the GenAI IDP solution to run within your private network infrastructure, providing:
 
-- Network isolation for Lambda functions
+- Network isolation for every Lambda function of the stack and its nested stacks, including the ones that run only while the stack is created, updated or deleted (see [Every function runs in the VPC](./deployment-private-network.md#every-function-runs-in-the-vpc))
 - Private communication between AWS services through VPC endpoints
 - Enhanced security through security group controls
 
@@ -149,12 +149,12 @@ Every AWS service the function code of the main stack, its nested stacks and the
 | `sagemaker.runtime` | Interface | Classification through a SageMaker endpoint you configure | `lib/idp_common_pkg/idp_common/classification` | `CreateSageMakerRuntimeEndpoint` (off by default) | `--with sagemaker.runtime` |
 | `wafv2` | Interface | Updating the WAF IP set with the published Lambda service IP ranges (deploy time) | `src/lambda/ipset_updater`. No template deploys this function, so no deployed function calls wafv2 today. | `CreateWafv2Endpoint` (off by default) | `--with wafv2` |
 | `xray` | Interface | Trace lookups by the error analyzer agent and monitoring | `lib/idp_common_pkg/idp_common/agents`, `lib/idp_common_pkg/idp_common/monitoring` | `CreateXrayEndpoint` (off by default) | `--with xray` |
+| `s3vectors` | Interface | S3 Vectors index management (the knowledge base stack's default vector store, deploy time). The endpoint service was confirmed in us-west-2 only; check that `com.amazonaws.<region>.s3vectors` exists in your Region before creating it. | `nested/bedrockkb/src/s3_vectors_manager` | `CreateS3VectorsEndpoint` (off by default) | `--with s3vectors` |
 
 Services with an endpoint that neither tool creates:
 
 | Endpoint | Used for | Called from | Why neither tool creates it |
 |---|---|---|---|
-| `s3vectors` | S3 Vectors index management (optional knowledge base stack) | `nested/bedrockkb/src/s3_vectors_manager` | Whether an interface endpoint named `com.amazonaws.<region>.s3vectors` exists in every Region has not been verified for this inventory, so neither tool offers one. Check the S3 Vectors documentation before creating it, or give the knowledge base functions egress. |
 | `aoss` | OpenSearch Serverless index setup (optional knowledge base stack) | `nested/bedrockkb/src/opensearch_index_custom_resource` | OpenSearch Serverless VPC endpoints are created through the OpenSearch Serverless CreateVpcEndpoint API, not as an EC2 VPC endpoint, so neither tool can create one. |
 
 Services and hosts an in-VPC function cannot reach through an endpoint. A function that calls one of these needs a NAT or proxy route, or the feature in its row has to be turned off:
@@ -166,41 +166,43 @@ Services and hosts an in-VPC function cannot reach through an endpoint. A functi
 | `marketplace-agreement` | Buyer-side agreement lookup for feature entitlement (feature platform) | `feature-platform/main-stack-extensions/lambdas/check_feature_entitlement` | The Agreement API is called in us-east-1 whatever the stack's Region, so an endpoint in the stack's own VPC does not serve it unless that VPC is in us-east-1 (`com.amazonaws.us-east-1.agreement-marketplace`). |
 | `huggingface.co` | Downloading the sample test-set datasets at deploy time | `src/lambda/docsplit_testset_deployer`, `src/lambda/extractbenchpro_dataset_deployer`, `src/lambda/fcc_dataset_deployer`, `src/lambda/ocr_benchmark_deployer`, `src/lambda/w2_dataset_deployer` | A public internet host, not an AWS service. Disable the test-set parameters, or give these functions egress. |
 | `mlflow-tracking-server` | Logging evaluation runs to an MLflow tracking server (MlflowTrackingURI) | `patterns/unified/src/mlflow_logger_function` | Calls go through the mlflow client to the tracking server you configure. Whether a SageMaker managed MLflow server can be reached through an interface endpoint has not been verified for this inventory, so treat it as needing egress. |
+| `opensearch-serverless-collection` | Creating the vector index in the knowledge base's OpenSearch Serverless collection (KnowledgeBaseVectorStore=OPENSEARCH_SERVERLESS, deploy time) | `nested/bedrockkb/src/opensearch_index_custom_resource`. Signed HTTPS to the collection endpoint `<collection-id>.<region>.aoss.amazonaws.com` through the opensearch-py client, so the boto3 scan cannot see it. | The knowledge base stack's network policy opens the collection to public access only, so a request through an OpenSearch Serverless VPC endpoint is refused. |
 | `bedrock-mantle` | OpenAI models on Bedrock, called through the OpenAI Responses API with SigV4-signed HTTPS | `lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`. Plain HTTPS to `bedrock-mantle.<region>.api.aws`, so the boto3 scan cannot see it. Only configurations that select an OpenAI model call it. | Whether a PrivateLink endpoint serves `bedrock-mantle.<region>.api.aws` has not been verified for this inventory, so treat it as needing egress. |
 | `mcp.deepwiki.com` | The code intelligence agent's DeepWiki MCP tool | `lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | A public internet host, not an AWS service. |
 | `external-mcp-servers` | External MCP agents connecting to the MCP server URLs you configure | `lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py`, `src/lambda/agent_processor`, `src/lambda/agent_chat_processor`, `src/lambda/chat_stream_processor`. The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them. | The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted. |
 | `container-build-dependencies` | Deploy-time container image builds pulling base images (ghcr.io, public.ecr.aws) and Python packages (pypi.org) | `Dockerfile.optimized`, `nested/multi-doc-discovery/Dockerfile`, `patterns/unified/template.yaml#DockerBuildProject`, `nested/multi-doc-discovery/template.yaml#DockerBuildProject`. CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access. | Public registries and package indexes with no VPC endpoint. |
 | `ui-build-dependencies` | The deploy-time Web UI build installing Node.js (nodejs.org), npm packages (registry.npmjs.org) and the SheetJS package (cdn.sheetjs.com) | `src/ui/package-lock.json`, `template.yaml#UICodeBuildProject`. CodeBuild runs this build in the VPC. | Public download hosts and a package registry with no VPC endpoint. |
 
-With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions and CodeBuild projects are attached to the egress subnets and every other one stays on `PrivateSubnetIds`. The list is resolved from the table above by `scripts/vpc_egress.py`. A resource marked *outside the VPC* is not placed in the VPC by `DeployInVPC` today, so it reaches the service directly; it is attached once it is placed in the VPC, and the egress test fails until it is.
+With `DeployInVPC=true` and the `EgressSubnetIds` stack parameter set, these functions and CodeBuild projects are attached to the egress subnets and every other one stays on the Lambda subnets. The list is resolved from the table above by `scripts/vpc_egress.py`. `DeployInVPC=true` places every function in the VPC, so a resource is marked *outside the VPC* only if a test that requires otherwise is failing.
 
 | Resource | Template | Needs | Placement with `EgressSubnetIds` set |
 |---|---|---|---|
-| `McpIdentityInterceptorFunction` | `template.yaml` | `cognito-idp` | outside the VPC |
-| `McpCredentialManagerFunction` | `template.yaml` | `cognito-idp` | outside the VPC |
+| `McpIdentityInterceptorFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `McpCredentialManagerFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `FccDatasetDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
 | `OcrBenchmarkDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
 | `RvlCdipNmpDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
-| `W2DatasetDeployerFunction` | `template.yaml` | `huggingface.co` | outside the VPC |
+| `W2DatasetDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
 | `ExtractBenchProDeployerFunction` | `template.yaml` | `huggingface.co` | egress subnets |
 | `WorkflowTracker` | `template.yaml` | `cognito-idp` | egress subnets |
 | `AgentChatProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
-| `ChatStreamProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | outside the VPC |
+| `ChatStreamProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
 | `AgentProcessorFunction` | `template.yaml` | `cognito-idp`, `mcp.deepwiki.com`, `external-mcp-servers` | egress subnets |
-| `WebUIClientOAuthUrlsFunction` | `template.yaml` | `cognito-idp` | outside the VPC |
-| `ExternalIdPGroupMappingFunction` | `template.yaml` | `cognito-idp` | outside the VPC |
+| `WebUIClientOAuthUrlsFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `ExternalIdPGroupMappingFunction` | `template.yaml` | `cognito-idp` | egress subnets |
 | `UICodeBuildProject` | `template.yaml` | `ui-build-dependencies` | egress subnets |
-| `UserManagementFunction` | `template.yaml` | `cognito-idp` | outside the VPC |
-| `UserSyncFunction` | `template.yaml` | `cognito-idp` | outside the VPC |
-| `CheckFeatureEntitlementFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement`, `marketplace-agreement` | outside the VPC |
-| `UnsubscribeFeatureFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement` | outside the VPC |
-| `ReviewQueuesResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | outside the VPC |
-| `BulkReviewResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | outside the VPC |
-| `BulkReviewWorkerFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | outside the VPC |
-| `TestSetResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | outside the VPC |
+| `UserManagementFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `UserSyncFunction` | `template.yaml` | `cognito-idp` | egress subnets |
+| `CheckFeatureEntitlementFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement`, `marketplace-agreement` | egress subnets |
+| `UnsubscribeFeatureFunction` | `feature-platform/main-stack-extensions/template.yaml` | `marketplace-entitlement` | egress subnets |
+| `ReviewQueuesResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `BulkReviewResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `BulkReviewWorkerFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `TestSetResolverFunction` | `nested/api-resolvers/template.yaml` | `cognito-idp` | egress subnets |
+| `CreateOSSIndexLambdaFunction` | `nested/bedrockkb/template.yaml` | `opensearch-serverless-collection` | egress subnets |
 | `DockerBuildProject` | `nested/multi-doc-discovery/template.yaml` | `container-build-dependencies` | egress subnets |
 | `DockerBuildProject` | `patterns/unified/template.yaml` | `container-build-dependencies` | egress subnets |
-| `MLflowLoggerFunction` | `patterns/unified/template.yaml` | `mlflow-tracking-server` | outside the VPC |
+| `MLflowLoggerFunction` | `patterns/unified/template.yaml` | `mlflow-tracking-server` | egress subnets |
 
 These entries name only shared library code, so `EgressSubnetIds` attaches no function for them, and the functions that reach them through that code stay on `PrivateSubnetIds`. In a VPC whose main subnets have no egress, leave the feature off: `bedrock-mantle` (`lib/idp_common_pkg/idp_common/bedrock/openai_responses.py`).
 
@@ -293,8 +295,10 @@ for both values, how to check a group, and how to give it back its own rules.
 
 After deployment, verify VPC configuration:
 
-1. **Lambda Functions**: Check that functions are deployed in the specified VPC and subnets
+1. **Lambda Functions**: Check that functions are deployed in the specified VPC and subnets. With `DeployInVPC=true` every function of the stack and its nested stacks has a `VpcConfig`; there is no exception list.
 2. **Network Connectivity**: Test document processing to ensure all services can communicate through VPC endpoints
+
+**Deleting the stack.** CloudFormation can wait for Lambda to release a function's shared network interface while deleting the function, so deleting the stack takes longer than without a VPC (31 minutes in a live test in December 2026, most of it waiting on two functions), and the subnets and security groups can be removed only once the interfaces are gone. Delete the IDP stack first, and the endpoints, security groups and subnets after it has finished. The [private network guide](./deployment-private-network.md#every-function-runs-in-the-vpc) gives the time measured in a live test.
 
 ## Troubleshooting
 

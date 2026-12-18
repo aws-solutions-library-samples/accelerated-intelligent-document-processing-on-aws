@@ -584,6 +584,11 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     # SAM adds its own grants to a generated role for DeadLetterQueue, Tracing,
     # VpcConfig, Events and others, so only the properties the function has
     # today are accepted; a new one has to be judged here before it ships.
+    # VpcConfig (issue 2572, every function in the VPC with DeployInVPC=true): SAM
+    # adds AWSLambdaVPCAccessExecutionRole, whose grants beyond the logs actions of
+    # the AWSLambdaBasicExecutionRole SAM always adds are the EC2 network-interface
+    # actions Lambda needs to attach the function. It grants no AgentCore or logs
+    # delivery action, so the comparison below is unaffected.
     assert set(properties) <= {
         "CodeUri",
         "Environment",
@@ -594,6 +599,7 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
         "Policies",
         "Runtime",
         "Timeout",
+        "VpcConfig",
     }, sorted(properties)
 
     shapes = []
