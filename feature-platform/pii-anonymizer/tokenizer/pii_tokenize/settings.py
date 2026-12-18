@@ -19,6 +19,21 @@ built-in regex patterns, text only, with the default entity types.
 ``custom_patterns``        JSON list of ``{name, pattern, entityType}``.
 ``llm_model_id``           Model for the ``llm`` method.
 ``image_mode``             ``text_only`` (default) or ``masked``.
+``detect_on_parsed_text``  ``true`` or ``false`` (default). Also run the detectors
+                           on each page's ``result.json`` text (Textract's markdown,
+                           where a table row stays together) and tokenize every value
+                           found there. Catches names the one-line-per-block text
+                           loses to table layout. Doubles the detector calls.
+``detect_on_confidence_text``  ``true`` or ``false`` (default). Also run the detectors
+                           on each page's ``textConfidence.json`` text (one table row
+                           per Textract line) and tokenize every value found there.
+                           Some names are only detected whole in that shape. Adds one
+                           more detector call per page.
+``match_misread_names``    ``true`` or ``false`` (default). Also tokenize a handwritten
+                           word (Textract ``TextType`` HANDWRITING) that is one edit
+                           (two for 9+ letters) from a name already detected on the
+                           document, so an OCR misreading such as "Vacentine" for
+                           "Valentine" is tokenized. Never applied to printed words.
 =========================  ===================================================
 
 Retention is not a hook setting: it is the stack parameter ``TokenizeRetentionDays``,
@@ -54,6 +69,9 @@ class Settings:
     custom_patterns: List[Dict[str, Any]] = field(default_factory=list)
     llm_model_id: str = ""
     image_mode: str = "text_only"
+    detect_on_parsed_text: bool = False
+    detect_on_confidence_text: bool = False
+    match_misread_names: bool = False
 
 
 def _list(value: Optional[str]) -> List[str]:
@@ -113,6 +131,18 @@ def parse_settings(args: Mapping[str, Any]) -> Settings:
     if image_mode not in IMAGE_MODES:
         raise SettingsError(f"image_mode must be one of {IMAGE_MODES}")
     settings.image_mode = image_mode
+    parsed = str(args.get("detect_on_parsed_text") or "false").strip().lower()
+    if parsed not in ("true", "false"):
+        raise SettingsError("detect_on_parsed_text must be true or false")
+    settings.detect_on_parsed_text = parsed == "true"
+    confidence = str(args.get("detect_on_confidence_text") or "false").strip().lower()
+    if confidence not in ("true", "false"):
+        raise SettingsError("detect_on_confidence_text must be true or false")
+    settings.detect_on_confidence_text = confidence == "true"
+    misread = str(args.get("match_misread_names") or "false").strip().lower()
+    if misread not in ("true", "false"):
+        raise SettingsError("match_misread_names must be true or false")
+    settings.match_misread_names = misread == "true"
     if "regex" not in settings.methods:
         if settings.custom_patterns:
             # Dropping them silently would leave an identifier the admin asked to

@@ -1422,7 +1422,7 @@ class ConfidenceConfig(BaseModel):
     task_prompt: str = Field(
         default="",
         description=(
-            "CONFIDENCE-ONLY task prompt — used by the separate confidence pass "
+            "CONFIDENCE-ONLY task prompt - used by the separate confidence pass "
             "(agentic in-shard second inference and the standalone Assessment step). "
             "The bounding-box block (extraction.geometry.task_prompt_bbox) is "
             "composed in for LLM-box geometry modes. See "

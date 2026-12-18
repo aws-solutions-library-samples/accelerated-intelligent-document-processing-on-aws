@@ -288,6 +288,18 @@ both. `scripts/tests/test_nested_stack_parameters.py` asserts that wiring direct
 against the **source** templates instead, and also covers the reverse direction
 (a required nested parameter the parent never passes) that E3043 ignores.
 
+**Every template is plain ASCII, comments included.** CloudFormation's
+`GetTemplate` returns each non-ASCII character of a stored template as `?`, so a
+template read back and resubmitted changes every value that held one, and a custom
+resource that stores its properties (the configuration schema in
+`patterns/unified/template.yaml`) stores the `?`.
+`scripts/tests/test_template_ascii.py` checks every template the same content
+discovery finds, raw text and every parsed key and value, with no exemption list;
+the publisher runs the same check (`lib/idp_sdk/idp_sdk/_core/template_ascii.py`)
+over each packaged template before uploading it, because `sam package` writes the
+character as an escape that only parsing sees. Write `-` for a dash and `->` for
+an arrow.
+
 **`make check-markdown-links`** resolves every relative link in every tracked
 `.md` file, discovered from `git ls-files` at run time. Five finding kinds, of
 which three are the checks proper: the path exists (`missing-path`,

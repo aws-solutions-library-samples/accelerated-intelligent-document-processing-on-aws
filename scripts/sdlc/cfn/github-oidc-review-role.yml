@@ -19,7 +19,7 @@ Description: >-
 # Keeping it in its own stack also keeps the blast radius honest. The GitLab role
 # carries S3, CodePipeline, CodeBuild and CloudWatch Logs grants because the same
 # credential drives the integration-test deploy. The reviewer needs
-# bedrock:InvokeModel and nothing else — which is what ai_mr_review.py's --help
+# bedrock:InvokeModel and nothing else - which is what ai_mr_review.py's --help
 # recommends for the GitLab job too, and what this role is, from the start.
 
 Parameters:
@@ -70,7 +70,7 @@ Conditions:
   CreateOidcProvider: !Equals [!Ref ExistingOidcProviderArn, '']
 
 Resources:
-  # ⚠️ ACCOUNT-GLOBAL RESOURCE. Deleting this stack removes the provider, which
+  # Warning: ACCOUNT-GLOBAL RESOURCE. Deleting this stack removes the provider, which
   # breaks every other role in the account that trusts it. There is exactly one
   # such role today (below), but that stops being true the moment anyone else
   # federates GitHub into this account.
@@ -146,7 +146,7 @@ Resources:
                 #       the scheduled sweep and any workflow_dispatch, both of
                 #       which GitHub runs from the DEFAULT branch.
                 #
-                # ⚠️ If the organization ever configures a customized OIDC subject
+                # Warning: If the organization ever configures a customized OIDC subject
                 # claim, these literals stop matching and every run fails at the
                 # credential step. The failure is loud (the configure-credentials
                 # action errors) rather than silent, but it is not self-explaining

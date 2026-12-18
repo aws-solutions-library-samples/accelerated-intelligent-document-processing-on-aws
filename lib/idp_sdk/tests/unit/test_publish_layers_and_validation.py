@@ -2499,6 +2499,93 @@ def test_a_failed_build_deletes_the_main_checksum_before_exiting(
     assert [name for _, name in calls] == ["Main template SAM build"]
 
 
+_NESTED_STACK = """\
+  NESTEDSTACK:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: NESTEDSTACK/template.yaml
+"""
+
+
+@pytest.mark.parametrize(
+    ("main_extra", "nested_text"),
+    [
+        # The main template itself, written as the escape `sam build` emits.
+        ('Metadata:\n  Note: "a \\u2014 b"\n', "Resources: {}\n"),
+        # A nested copy the main `sam package` would upload.
+        ("", 'Description: "a \\u2014 b"\nResources: {}\n'),
+    ],
+    ids=["main-template", "nested-copy"],
+)
+@mock_aws
+def test_a_non_ascii_main_or_nested_template_stops_before_sam_package(
+    main_extra, nested_text, monkeypatch, tmp_path, aws_credentials
+):
+    """``GetTemplate`` returns a non-ASCII character as ``?`` (template_ascii).
+
+    The main ``sam package`` uploads both the main template and the nested
+    copies ``sam build`` wrote beside it, so the check has to run before it: the
+    failure must stop at the build, delete the checksum, and upload nothing.
+    """
+    monkeypatch.chdir(tmp_path)
+    _main_template_tree(tmp_path)
+    built = tmp_path / ".aws-sam" / "build" / "template.yaml"
+    built.write_text(
+        built.read_text().replace("Resources:\n", "Resources:\n" + _NESTED_STACK, 1)
+        + main_extra
+    )
+    _write(tmp_path, ".aws-sam/build/NESTEDSTACK/template.yaml", nested_text)
+    _write(tmp_path, ".checksum", '{"combined": "stale"}')
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+
+    pub = _publisher(s3)
+    pub.skip_validation = True
+    run, calls = _sam_stub(tmp_path)
+    monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
+
+    with pytest.raises(SystemExit) as excinfo:
+        pub.build_main_template(
+            "webui.zip", "unified-source-x.zip", [{"component": "main"}]
+        )
+
+    assert excinfo.value.code == 1
+    assert "U+2014 EM DASH" in _text(pub)
+    assert [name for _, name in calls] == ["Main template SAM build"]
+    assert not (tmp_path / ".checksum").exists()
+    assert "Contents" not in s3.list_objects_v2(Bucket=_BUCKET)
+
+
+@mock_aws
+def test_an_ascii_main_template_with_a_nested_copy_is_packaged(
+    monkeypatch, tmp_path, aws_credentials
+):
+    """The control: the same tree, all ASCII, reaches ``sam package``."""
+    monkeypatch.chdir(tmp_path)
+    _main_template_tree(tmp_path)
+    built = tmp_path / ".aws-sam" / "build" / "template.yaml"
+    built.write_text(
+        built.read_text().replace("Resources:\n", "Resources:\n" + _NESTED_STACK, 1)
+    )
+    _write(tmp_path, ".aws-sam/build/NESTEDSTACK/template.yaml", "Resources: {}\n")
+    s3 = boto3.client("s3", region_name=_REGION)
+    s3.create_bucket(Bucket=_BUCKET)
+
+    pub = _publisher(s3)
+    pub.skip_validation = True
+    run, calls = _sam_stub(tmp_path)
+    monkeypatch.setattr(pub, "run_subprocess_with_logging", run)
+
+    pub.build_main_template(
+        "webui.zip", "unified-source-x.zip", [{"component": "main"}]
+    )
+
+    assert [name for _, name in calls] == [
+        "Main template SAM build",
+        "Main template SAM package",
+    ]
+
+
 @mock_aws
 def test_a_failed_sam_package_deletes_the_checksum_after_the_build_succeeded(
     monkeypatch, tmp_path, aws_credentials
