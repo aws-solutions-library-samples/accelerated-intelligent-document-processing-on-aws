@@ -18166,7 +18166,15 @@ Resources:
                     echo "Earlier builds' assets are already under the deployment key"
                   else
                     FAILED=$(mktemp)
-                    aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix assets/ --query 'Contents[].Key' --output text | tr '\t' '\n' | while read -r asset; do
+                    LISTING=$(mktemp)
+                    # Listed to a file rather than piped into the loop, so that a
+                    # failed listing is seen: a pipe keeps only the loop's status.
+                    if ! aws s3api list-objects-v2 --bucket "$WEBAPP_BUCKET" --prefix assets/ --query 'Contents[].Key' --output text > "$LISTING"; then
+                      echo "WARNING: could not list assets/"
+                      echo "assets/ (listing)" >> "$FAILED"
+                      : > "$LISTING"
+                    fi
+                    tr '\t' '\n' < "$LISTING" | while read -r asset; do
                       if [ -z "$asset" ] || [ "$asset" = "None" ]; then continue; fi
                       set -- $(aws s3api head-object --bucket "$WEBAPP_BUCKET" --key "$asset" --query '[ServerSideEncryption,SSEKMSKeyId]' --output text)
                       if [ "$1" = "aws:kms" ] && [ "$2" = "$WEBAPP_KMS_KEY_ARN" ]; then continue; fi

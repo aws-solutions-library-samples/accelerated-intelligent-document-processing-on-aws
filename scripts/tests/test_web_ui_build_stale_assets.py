@@ -112,7 +112,9 @@ def _post_build() -> list[str]:
     return yaml.safe_load(spec)["phases"]["post_build"]["commands"]
 
 
-def _run(tmp_path: Path, objects: dict, fail_copy: str = "") -> dict:
+def _run(
+    tmp_path: Path, objects: dict, fail_copy: str = "", fail_list: str = ""
+) -> dict:
     (tmp_path / "build" / "assets").mkdir(parents=True)
     (tmp_path / "build" / "index.html").write_text("<html></html>")
     (tmp_path / "build" / "assets" / "index-NEW.js").write_text("new")
@@ -137,6 +139,7 @@ def _run(tmp_path: Path, objects: dict, fail_copy: str = "") -> dict:
             "CLOUDFRONT_DISTRIBUTION_ID": "E123",
             "FAKE_S3_STATE": str(state),
             "FAKE_FAIL_COPY": fail_copy,
+            "FAKE_FAIL_LIST": fail_list,
         },
         capture_output=True,
         text=True,
@@ -272,3 +275,14 @@ def test_the_build_role_cannot_delete_from_the_web_ui_bucket():
             actions = st.get("Action")
             actions = actions if isinstance(actions, list) else [actions]
             assert "s3:DeleteObject" not in actions, st
+
+
+def test_a_failed_listing_leaves_no_marker_and_the_next_build_retries(tmp_path):
+    """The listing used to be piped into the loop, so its failure was lost and
+    the marker was written over an unwalked prefix, skipping it for good."""
+    first = _run(tmp_path / "a", json.loads(json.dumps(UPGRADED)), fail_list="assets/")
+    assert MARKER not in first["objects"]
+    assert first["objects"]["assets/index-OLD.js"]["sse"] == "AES256"
+    second = _run(tmp_path / "b", first["objects"])
+    assert second["objects"]["assets/index-OLD.js"]["sse"] == "aws:kms"
+    assert MARKER in second["objects"]
