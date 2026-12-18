@@ -775,8 +775,13 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
     }
     for omitted in _CACHE_OMISSION_STEPS:
         cached = dict(headline)
-        if omitted:
-            cached[_CACHE_OMITTED_KEY] = list(omitted)
+        # Only the parts that held data are recorded as dropped: a run with no
+        # packets or no classification step has those keys as empty maps, and
+        # the results page would otherwise say they "could not be stored" when
+        # there was nothing to store (#2687).
+        dropped = [k for k in omitted if metrics_to_cache.get(k)]
+        if dropped:
+            cached[_CACHE_OMITTED_KEY] = dropped
         detail = {
             k: metrics_to_cache.get(k) for k in _CACHE_DETAIL_KEYS if k not in omitted
         }
@@ -814,7 +819,8 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
             continue
         if omitted:
             logger.warning(
-                f"Test run {test_run_id}: cached without {list(omitted)}, which "
+                f"Test run {test_run_id}: cached without "
+                f"{dropped or list(omitted)}, which "
                 "do not fit the DynamoDB item even compressed; headline figures "
                 "are kept"
             )
@@ -849,6 +855,18 @@ def _with_cached_detail(metadata, cached_metrics):
         logger.error(f"Failed to decompress cached test run metrics detail: {e}")
         detail = {}
     return {**empty, **cached_metrics, **detail}
+
+
+def _omitted_detail(cached_metrics):
+    """The detail keys ``cached_metrics`` records as dropped, in storage order.
+
+    Only names from ``_CACHE_DETAIL_KEYS`` are returned, so the field carries a
+    closed vocabulary the UI can label, whatever the stored list holds.
+    """
+    stored = cached_metrics.get(_CACHE_OMITTED_KEY)
+    if not isinstance(stored, (list, tuple)):
+        return []
+    return [key for key in _CACHE_DETAIL_KEYS if key in stored]
 
 
 def _average_weighted_overall_score(doc_weighted_scores):
@@ -1611,6 +1629,10 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             "gradedPacketMetrics": cached_metrics.get("gradedPacketMetrics", {}),
             "classificationErrors": cached_metrics.get("classificationErrors", {}),
             "excludedDocumentCount": cached_metrics.get("excludedDocumentCount", 0),
+            # The detail keys a cache write dropped because the run's record
+            # could not hold them even compressed (see _write_cached_metrics), so
+            # the results page can say why those panels are empty (#2687).
+            "omittedDetail": _omitted_detail(cached_metrics),
             "totalCost": cached_metrics.get("totalCost", 0),
             "costBreakdown": cached_metrics.get("costBreakdown", {}),
             "createdAt": _format_datetime(metadata.get("CreatedAt")),

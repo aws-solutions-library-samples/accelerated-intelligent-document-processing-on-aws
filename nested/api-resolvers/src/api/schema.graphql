@@ -1151,6 +1151,13 @@ type TestRun @aws_cognito_user_pools @aws_iam {
   # of leaving the drop from filesCount to len(weightedOverallScores)
   # unexplained.
   excludedDocumentCount: Int
+  # Names of the per-field and per-document metrics (``fieldMetrics``,
+  # ``confidenceMetrics``, ``weightedOverallScores``, ...) that were not stored for
+  # this run because its record could not hold them even compressed. Those fields
+  # read as empty; accuracy, average confidence, ``avgWeightedOverallScore`` and
+  # ``totalCost`` are complete. Empty for every other run with cached metrics, and
+  # null for a run that has none yet.
+  omittedDetail: [String!]
   averageConfidence: Float
   confidenceMetrics: AWSJSON
   accuracyBreakdown: AWSJSON

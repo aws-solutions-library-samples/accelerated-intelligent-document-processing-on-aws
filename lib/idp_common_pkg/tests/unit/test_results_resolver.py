@@ -4228,7 +4228,14 @@ def test_cached_metrics_too_large_even_compressed_keep_the_headline_figures():
 
     assert len(table.calls) == 1 + len(index._CACHE_OMISSION_STEPS)
     cached = table.item["testRunResult"]
-    assert cached[index._CACHE_OMITTED_KEY] == list(index._CACHE_DETAIL_KEYS)
+    # Only the parts that held data are named; the aggregation has no split,
+    # packet or classification-error data, so those three are not.
+    assert cached[index._CACHE_OMITTED_KEY] == [
+        "weightedOverallScores",
+        "confidenceMetrics",
+        "fieldMetrics",
+        "costBreakdown",
+    ]
     for key, value in _HEADLINE.items():
         assert float(result[key]) == pytest.approx(value)
     assert result["fieldMetrics"] == {}
@@ -4354,3 +4361,53 @@ def test_a_record_too_large_even_for_the_headline_is_reported_as_not_retryable(
     assert len(table.calls) == 1 + len(index._CACHE_OMISSION_STEPS)
     assert "testRunResult" not in table.item
     assert "not retryable" in caplog.text
+
+
+@pytest.mark.unit
+def test_get_test_results_names_the_detail_a_cache_write_dropped():
+    """The results page says which panels are empty because their metrics were
+    not stored (#2687), so ``getTestRun`` returns their names."""
+    _, result, _ = _cache_then_read(_large_aggregation(3000, 3000), 2_000)
+    assert result["omittedDetail"] == [
+        "weightedOverallScores",
+        "confidenceMetrics",
+        "fieldMetrics",
+        "costBreakdown",
+    ]
+
+    _, result, _ = _cache_then_read(_large_aggregation(20), 400_000)
+    assert result["omittedDetail"] == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("stored", "returned"),
+    [
+        (None, []),
+        ("fieldMetrics", []),
+        (["fieldMetrics", "notADetailKey"], ["fieldMetrics"]),
+        (["costBreakdown", "fieldMetrics"], ["fieldMetrics", "costBreakdown"]),
+    ],
+)
+def test_omitted_detail_returns_only_known_names_in_storage_order(stored, returned):
+    cached = {} if stored is None else {index._CACHE_OMITTED_KEY: stored}
+    assert index._omitted_detail(cached) == returned
+
+
+@pytest.mark.unit
+def test_a_dropped_part_that_held_no_data_is_not_named():
+    """A part the aggregation left empty was not lost, so the notice must not
+    say it could not be stored (#2687)."""
+    aggregation = dict(
+        _large_aggregation(3000, 3000),
+        split_classification_metrics={"page_level_accuracy": 0.9},
+        graded_packet_metrics={},
+        classification_errors={},
+    )
+    table, result, _ = _cache_then_read(aggregation, 2_000)
+
+    named = table.item["testRunResult"][index._CACHE_OMITTED_KEY]
+    assert "splitClassificationMetrics" in named
+    assert "gradedPacketMetrics" not in named
+    assert "classificationErrors" not in named
+    assert result["omittedDetail"] == named

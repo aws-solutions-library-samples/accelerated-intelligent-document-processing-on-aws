@@ -24,11 +24,12 @@ import useConfigurationVersions from '../../hooks/use-configuration-versions';
 import { formatConfigVersionLink, formatConfigVersionText, type ConfigVersion as UtilsConfigVersion } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
 import {
-  parseComparisonMetrics,
-  parseWeightedOverallScoresFinite,
-  parseConfigSettingValues,
+  averageWeightedScoreOf,
   calculateAvgCostPerPage,
+  parseComparisonMetrics,
   parseConfidenceMetrics,
+  parseConfigSettingValues,
+  parseWeightedOverallScoresFinite,
 } from '../../graphql/awsjson-parsers';
 import type { CostBreakdown } from '../../graphql/awsjson-types';
 import { useFormatters } from '../../i18n/format';
@@ -453,16 +454,10 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           <MetricInfo metric="Avg Weighted Score" />
         </>,
         ...Object.values(completeTestRuns).map((run) => {
-          if (run.weightedOverallScores) {
-            // ``parseWeightedOverallScoresFinite`` drops excluded / null / NaN
-            // entries so they can't pull the mean toward 0.
-            const values = Object.values(parseWeightedOverallScoresFinite(run.weightedOverallScores as string));
-            if (values.length > 0) {
-              const avg = values.reduce((sum: number, score: number) => sum + score, 0) / values.length;
-              return avg.toFixed(3);
-            }
-          }
-          return 'N/A';
+          // The resolver's mean first, so a run whose per-document scores were not
+          // stored still shows it (#2687); see averageWeightedScoreOf.
+          const avg = averageWeightedScoreOf(run);
+          return avg !== null ? avg.toFixed(3) : 'N/A';
         }),
       ],
       [
@@ -636,17 +631,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
     // (no extractable schema) are dropped by ``parseWeightedOverallScoresFinite``.
     const weightedRow = ['Weighted Overall Score'];
     Object.entries(completeTestRuns).forEach(([_testRunId, testRun]) => {
-      if (testRun.weightedOverallScores) {
-        const values = Object.values(parseWeightedOverallScoresFinite(testRun.weightedOverallScores as string));
-        if (values.length > 0) {
-          const avg = values.reduce((sum: number, score: number) => sum + score, 0) / values.length;
-          weightedRow.push(avg.toFixed(3));
-        } else {
-          weightedRow.push('N/A');
-        }
-      } else {
-        weightedRow.push('N/A');
-      }
+      const avg = averageWeightedScoreOf(testRun);
+      weightedRow.push(avg !== null ? avg.toFixed(3) : 'N/A');
     });
     accuracyRows.push(weightedRow);
 
@@ -851,13 +837,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
             avgCostPerPage: calculateAvgCostPerPage(testRun.totalCost as number, testRun.costBreakdown as CostBreakdown),
             averageAccuracy: testRun.overallAccuracy,
             averageConfidence: testRun.averageConfidence,
-            averageWeightedOverallScore: (() => {
-              if (testRun.weightedOverallScores) {
-                const values = Object.values(parseWeightedOverallScoresFinite(testRun.weightedOverallScores as string));
-                return values.length > 0 ? values.reduce((sum: number, score: number) => sum + score, 0) / values.length : null;
-              }
-              return null;
-            })(),
+            averageWeightedOverallScore: averageWeightedScoreOf(testRun),
             duration:
               testRun.createdAt && testRun.completedAt
                 ? (() => {
@@ -932,11 +912,9 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           const breakdown = { ...((testRun.accuracyBreakdown || {}) as Record<string, unknown>) };
           // Add weighted overall score to accuracy breakdown. Excluded docs
           // are dropped by ``parseWeightedOverallScoresFinite``.
-          if (testRun.weightedOverallScores) {
-            const values = Object.values(parseWeightedOverallScoresFinite(testRun.weightedOverallScores as string));
-            if (values.length > 0) {
-              breakdown.weightedOverallScore = values.reduce((sum: number, score: number) => sum + score, 0) / values.length;
-            }
+          const avg = averageWeightedScoreOf(testRun);
+          if (avg !== null) {
+            breakdown.weightedOverallScore = avg;
           }
           return [testRunId, breakdown];
         }),
@@ -1204,14 +1182,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                   metricKey: 'Average Weighted Overall Score',
                   ...Object.fromEntries(
                     Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
-                      if (testRun.weightedOverallScores) {
-                        const values = Object.values(parseWeightedOverallScoresFinite(testRun.weightedOverallScores as string));
-                        if (values.length > 0) {
-                          const avg = values.reduce((sum: number, score: number) => sum + score, 0) / values.length;
-                          return [testRunId, avg.toFixed(3)];
-                        }
-                      }
-                      return [testRunId, 'N/A'];
+                      const avg = averageWeightedScoreOf(testRun);
+                      return [testRunId, avg !== null ? avg.toFixed(3) : 'N/A'];
                     }),
                   ),
                 },
@@ -1555,14 +1527,8 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
                 ),
                 ...Object.fromEntries(
                   Object.entries(completeTestRuns).map(([testRunId, testRun]) => {
-                    if (testRun.weightedOverallScores) {
-                      const values = Object.values(parseWeightedOverallScoresFinite(testRun.weightedOverallScores as string));
-                      if (values.length > 0) {
-                        const avg = values.reduce((sum, score) => sum + score, 0) / values.length;
-                        return [testRunId, formatFixed(avg, 3)];
-                      }
-                    }
-                    return [testRunId, 'N/A'];
+                    const avg = averageWeightedScoreOf(testRun);
+                    return [testRunId, avg !== null ? formatFixed(avg, 3) : 'N/A'];
                   }),
                 ),
               });

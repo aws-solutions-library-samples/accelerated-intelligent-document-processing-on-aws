@@ -15883,6 +15883,42 @@
     "defaultMessage": "{sections, plural, one {# older section not scored} other {# older sections not scored}}",
     "description": "Appended to the empty-predictions value when some sections were evaluated before this measure existed."
   },
+  "testStudio.results.omittedDetail.body": {
+    "defaultMessage": "{count, plural, one {This run’s {parts} is not available because its data could not be stored in the run’s record, even compressed.} other {This run’s {parts} are not available because their data could not be stored in the run’s record, even compressed.}} Its accuracy, average confidence, average weighted score and total cost are complete.",
+    "description": "Body of the notice on a test run results page. {parts} is a list of the names of the results panels and metrics that were not stored, joined with \"and\"; {count} is how many there are. Average cost per page is deliberately not in the closing list: it needs the cost breakdown, which can be one of the parts not stored."
+  },
+  "testStudio.results.omittedDetail.classificationErrors": {
+    "defaultMessage": "Classification errors",
+    "description": "Heading of the results panel listing misclassified sections, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.confidenceMetrics": {
+    "defaultMessage": "confidence calibration metrics",
+    "description": "Name of a group of results metrics (AUROC, ECE, Brier score) in the notice about metrics that were not stored: how well confidence scores predicted correctness."
+  },
+  "testStudio.results.omittedDetail.costBreakdown": {
+    "defaultMessage": "Estimated Cost",
+    "description": "Heading of the results panel of cost per service and step, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.fieldMetrics": {
+    "defaultMessage": "Field Level Metrics",
+    "description": "Heading of the results panel of accuracy per extracted field, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.gradedPacketMetrics": {
+    "defaultMessage": "graded packet metrics",
+    "description": "Name of a group of results metrics in the notice about metrics that were not stored: scores for multi-document packets."
+  },
+  "testStudio.results.omittedDetail.header": {
+    "defaultMessage": "Some detailed metrics for this run were too large to store",
+    "description": "Header of a notice on a test run results page, shown when parts of the run’s metrics were not stored because of their size."
+  },
+  "testStudio.results.omittedDetail.splitClassificationMetrics": {
+    "defaultMessage": "split metrics",
+    "description": "Name of a group of results metrics in the notice about metrics that were not stored: page classification and document splitting accuracy."
+  },
+  "testStudio.results.omittedDetail.weightedOverallScores": {
+    "defaultMessage": "Weighted Overall Score Distribution",
+    "description": "Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
   "testStudio.resultsList.ceilingReached": {
     "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
     "description": "Notice above the Test Studio list of test runs when the selected date range holds more runs than the list loads. {count} is that maximum, 5000."
