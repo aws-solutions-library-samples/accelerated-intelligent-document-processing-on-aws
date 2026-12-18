@@ -152,12 +152,11 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "SecurityHeadersPolicy",
             "WebUIBucket",
             "WebUIBucketPolicy",
-            "UICodeBuildProject",
-            "UICodeBuildServiceRole",
-            "StartUICodeBuild",
-            "StartUICodeBuildExecutionRole",
-            "StartUICodeBuildLogGroup",
-            "CodeBuildRun",
+            # The prebuilt UI's deployer (src/lambda/webui_deployer).
+            "WebUIDeployerRole",
+            "WebUIDeployerLogGroup",
+            "WebUIDeployerFunction",
+            "WebUIDeployment",
         }
 
         # UI-API resources to strip for headless. AWS AppSync has been removed;
@@ -409,8 +408,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ChatWithDocumentProcessorFunction",
             "ChatWithDocumentProcessorLogGroup",
             # Chat streaming endpoint (Function URL + LWA). UI-only: reached
-            # directly by the browser via VITE_STREAM_URL (emitted only by the
-            # removed UI CodeBuild/WebUITestEnvFile), invoked by the removed
+            # directly by the browser via the runtime config's streamUrl (written
+            # only by the removed WebUIDeployment), invoked by the removed
             # CognitoAuthorizedRole, and it references the removed UsersTable
             # (RBAC scope) — so a dangling "Fn::GetAtt UsersTable" would block
             # headless deploys. Strip the whole family.
@@ -472,6 +471,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ApplicationWebURL",
             "WebUIBucketName",
             "WebUITestEnvFile",
+            "WebUIRuntimeConfigUrl",
             "SageMakerA2IReviewPortalURL",
             "LabelingConsoleURL",
             "ExternalMCPAgentsSecretName",

@@ -270,7 +270,7 @@ def test_real_template_headless_ui_surface_fully_removed():
     must_be_absent = {
         "CloudFront": "CloudFrontDistribution",
         "Web UI bucket": "WebUIBucket",
-        "UI CodeBuild": "UICodeBuildProject",
+        "UI deployment": "WebUIDeployment",
         "UI REST API stack": "APIRESOLVERSTACK",
         "Cognito user pool": "UserPool",
         "WAF web ACL": "WAFWebACL",

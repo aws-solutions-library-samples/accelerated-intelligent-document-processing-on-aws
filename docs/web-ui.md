@@ -1386,12 +1386,13 @@ The UI bundle contains no value from your stack. When the page loads, the UI
 first fetches `runtime-config.json` from beside `index.html` (`/runtime-config.json`
 with CloudFront hosting, `/api/runtime-config.json` with API Gateway hosting) and
 reads the user pool, identity pool, API and streaming URLs, Region, settings
-parameter and sign-in options from it. The stack's UI build writes the file from
-the stack's values, next to the bundle it uploads. If the file is missing or
-invalid, the UI shows an error page naming the problem instead of a blank screen.
+parameter and sign-in options from it. The bundle itself is built once, when the
+release is published, and is the same for every stack; the stack's
+`WebUIDeployment` custom resource copies it into the Web UI bucket and writes the
+file from the stack's values. If the file is missing or invalid, the UI shows an
+error page naming the problem instead of a blank screen.
 
-Some CloudFormation parameters change the contents of that file, so a change to
-one of them takes effect only after the UI build rewrites it:
+Some CloudFormation parameters change the contents of that file:
 
 | Parameter | Affects |
 |-----------|---------|
@@ -1399,37 +1400,19 @@ one of them takes effect only after the UI build rewrites it:
 | `ExternalIdPType` / `ExternalIdPName` | The federated "Sign in with …" button and Amplify's OAuth configuration |
 | `ExternalIdPAutoLogin` | Automatic redirect to the external IdP |
 | `EnableQuickStartWidget` | The Quick Start entry points in the UI. The chat routes read it at run time as well, and refuse Quick Start without a rebuild |
-| `WebUIHosting` | The OAuth redirect origin, and whether the build invalidates the CloudFront cache |
+| `WebUIHosting` | The OAuth redirect origin, and whether the deployment invalidates the CloudFront cache |
 | `CustomDomainUrl` | The OAuth redirect origin |
 
-Changing any of these on an existing stack triggers the UI rebuild
-automatically, so no manual step is needed. (Before v0.6.3 it did not — see the
-note below.) Everything else the UI shows is resolved at runtime and takes
-effect on the next page load without a rebuild.
+Each of these is a value in the stack's `WebUIDeployment` resource, so
+changing one on an existing stack rewrites `runtime-config.json` (and, under
+CloudFront hosting, invalidates it) during that update; no manual step is
+needed, and nothing is rebuilt: the UI is built once when the release is
+published, and the deployment only copies it and writes that file. Everything
+else the UI shows is resolved at runtime and takes effect on the next page load.
 
-If a UI-affecting parameter change ever appears not to have taken effect, you
-can rebuild manually:
-
-```bash
-STACK=<your-stack-name>
-aws codebuild start-build --project-name ${STACK}-webui-build
-# After the build succeeds, invalidate the CDN cache (CloudFront hosting only):
-DIST=$(aws cloudformation describe-stack-resources --stack-name "$STACK" \
-  --logical-resource-id CloudFrontDistribution \
-  --query 'StackResources[0].PhysicalResourceId' --output text)
-aws cloudfront create-invalidation --distribution-id "$DIST" --paths '/*'
-```
-
-Then hard-reload the page.
-
-> **Note for stacks updated before v0.6.3:** changing one of these parameters on
-> an existing stack used to leave the previously-built bundle in place, so the
-> change silently had no effect in the UI. Most visibly, adding
-> `AllowedSignUpEmailDomain` correctly enabled self-service signup in Cognito
-> while the login page went on hiding the **Sign Up** tab. No manual step is
-> needed to recover: upgrading to a new release changes the UI source location,
-> which rebuilds the bundle with your current parameter values. The manual
-> rebuild above is only needed if you want to fix it without upgrading.
+To see the values a stack's UI is using, open the `WebUIRuntimeConfigUrl` stack
+output in a browser. If a parameter change ever appears not to have taken
+effect, compare that file with the parameter, then hard-reload the page.
 
 ## Security Considerations
 

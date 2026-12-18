@@ -2,10 +2,15 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Writes the web UI's runtime-config.json from the VITE_* environment the stack's
-// UI CodeBuild project sets, so the bundle itself carries no stack value:
+// Writes the web UI's runtime-config.json from a VITE_* environment, for a build
+// served outside a stack (the MR UX test and the local Docker runner, through
+// `npm run runtime-config:local`, which reads .env.production.local):
 //
 //   node scripts/write-runtime-config.mjs build/runtime-config.json
+//
+// A deployed stack does not use it: WebUIDeployment writes the file from the
+// stack's values (src/lambda/webui_deployer/index.py), with the same keys and
+// rules, which scripts/tests/test_webui_deployer_template.py compares.
 //
 // The field list and the reader are in src/runtime-config.ts, which validates
 // the file in the browser; src/__tests__/runtime-config.test.ts runs this

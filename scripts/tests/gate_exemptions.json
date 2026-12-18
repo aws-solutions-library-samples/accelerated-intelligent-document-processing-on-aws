@@ -681,28 +681,6 @@
       "reason": "An enforced universe whose comment records the exact failure this registry exists for: an entry 'was omitted at first and the suite passed anyway, giving false assurance'. Hand-maintained rather than derived, which is the remaining weakness.",
       "ratchetGap": "The list is hand-written, not derived from the nested-stack graph or the publisher, so a new deployed template is absent by default and the suite passes -- the omission its own comment describes."
     },
-    "lib/idp_sdk/tests/unit/test_webui_rebuild_triggers.py::_EXEMPT": {
-      "kind": "exemption",
-      "memberKind": "path",
-      "turnsOff": "the 'a UI input triggers a rebuild' check",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Inputs deliberately outside the rebuild trigger set.",
-      "ratchetGap": "No staleness check on the listed paths."
-    },
-    "lib/idp_sdk/tests/unit/test_webui_rebuild_triggers.py::_NON_VITE_BUILD_AFFECTING": {
-      "kind": "enforced-universe",
-      "turnsOff": "nothing; it ADDS a CodeBuild env var to the set the gate requires to force a UI rebuild, for one that affects the built artifact without being named VITE_*",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "WEB_UI_HOSTING selects the CloudFront-invalidation branch of the buildspec, so it changes the artifact although its name carries no VITE_ prefix. This widens enforcement rather than narrowing it.",
-      "ratchetGap": "No closure check that every non-VITE_ env var affecting the artifact is listed; one that is not simply goes unasserted, so the gate is quieter rather than wrong.",
-      "memberKind": "CodeBuild environment variable name"
-    },
     "notebooks/_validate_notebooks.py::KNOWN_DEPRECATED": {
       "kind": "exemption",
       "memberKind": "literal string",
