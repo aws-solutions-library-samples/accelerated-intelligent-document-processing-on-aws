@@ -128,6 +128,7 @@
         "idp_common/cfn/__init__.py": 100.0,
         "idp_common/cfn/custom_resource.py": 96.38,
         "idp_common/cfn/testing.py": 98.04,
+        "idp_common/cfn/upgrade_shim.py": 50.0,
         "idp_common/chat_models.py": 77.59,
         "idp_common/chat_session_agents.py": 100.0,
         "idp_common/chat_session_owner.py": 87.5,
@@ -552,6 +553,7 @@
         "scripts/ui_i18n_review.py": 95.58,
         "scripts/ui_i18n_revise.py": 99.18,
         "scripts/ui_i18n_translate.py": 94.86,
+        "scripts/upgrade_neutraliser_targets.py": 82.5,
         "scripts/ux_recorder.py": 54.11,
         "scripts/ux_recorder_cdp.py": 74.6,
         "scripts/ux_recorder_mcp.py": 99.07,
@@ -658,6 +660,7 @@
         "textract_insights_ocr_project/index.py": 95.35,
         "update_configuration/index.py": 39.61,
         "update_settings/index.py": 100.0,
+        "upgrade_neutraliser/index.py": 93.39,
         "user_management/index.py": 83.07,
         "version_check_resolver/index.py": 96.05,
         "version_check_resolver/log_sanitizer.py": 46.0,
@@ -791,6 +794,7 @@
         "idp_sdk/_core/terraform_migrate.py": 95.21,
         "idp_sdk/_core/terraform_stack.py": 100.0,
         "idp_sdk/_core/ui_api.py": 60.0,
+        "idp_sdk/_core/upgrade.py": 89.86,
         "idp_sdk/_core/webui_bundle.py": 96.95,
         "idp_sdk/client.py": 100.0,
         "idp_sdk/exceptions.py": 100.0,
@@ -833,7 +837,8 @@
         "idp_sdk/operations/stack.py": 100.0,
         "idp_sdk/operations/tenancy.py": 77.97,
         "idp_sdk/operations/terraform.py": 92.62,
-        "idp_sdk/operations/testing.py": 100.0
+        "idp_sdk/operations/testing.py": 100.0,
+        "idp_sdk/operations/upgrade.py": 40.0
       }
     },
     "main_stack_extensions": {
@@ -878,7 +883,8 @@
         "idp_cli/review_queues.py": 96.97,
         "idp_cli/search_tracking_table.py": 100.0,
         "idp_cli/tenancy.py": 72.07,
-        "idp_cli/terraform.py": 83.04
+        "idp_cli/terraform.py": 83.04,
+        "idp_cli/upgrade.py": 94.52
       }
     },
     "idp_feature_sdk": {

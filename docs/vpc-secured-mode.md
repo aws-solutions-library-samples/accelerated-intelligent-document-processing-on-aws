@@ -89,7 +89,7 @@ domains.
 #### Interface Endpoints
 - **SQS**: `com.amazonaws.region.sqs` — queue processing
 - **Step Functions**: `com.amazonaws.region.states` — workflow orchestration
-- **Lambda**: `com.amazonaws.region.lambda` — cross-function invocation
+- **Lambda**: `com.amazonaws.region.lambda` — cross-function invocation, and the upgrade neutraliser, which during an upgrade lists, reconfigures and invokes the previous release's functions
 - **CloudWatch Logs**: `com.amazonaws.region.logs` — runtime logging (all functions)
 - **CloudWatch Monitoring**: `com.amazonaws.region.monitoring` — metrics publishing
 - **KMS**: `com.amazonaws.region.kms` — encryption/decryption

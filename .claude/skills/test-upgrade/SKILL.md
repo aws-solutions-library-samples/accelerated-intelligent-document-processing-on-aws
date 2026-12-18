@@ -210,6 +210,31 @@ revision in the v0.6.12 configuration editor, after the rollback. The stack-mana
 `default` profile is rebuilt by the rollback and keeps working. See
 [docs/migration-v0612-to-v0613.md](../../../docs/migration-v0612-to-v0613.md#rolling-back-to-v0612).
 
+## 6b. Upgrades from a zip-function release into the image release
+
+From a release whose functions were zip files (0.5.16 to 0.6.x) into one whose
+functions are images, every custom resource is renamed or removed, and the old ones'
+Deletes run the old release's code. `UpgradeNeutraliser` (root stack, last in the
+update phase) shims those old functions so the Deletes are answered without acting.
+Run the pre-flight before the update, and watch the neutraliser during it:
+```bash
+idp-cli upgrade check --stack-name "$STACK" --region "$REGION" --template-url "<TO_URL>"
+# The neutraliser's reason is "shimmed N" on the way forward, "restored N" on a rollback:
+AWS_PROFILE=default aws cloudformation describe-stack-events --stack-name "$STACK" \
+  --region "$REGION" \
+  --query "StackEvents[?LogicalResourceId=='UpgradeNeutraliser'].[Timestamp,ResourceStatus,ResourceStatusReason]" \
+  --output table
+```
+During cleanup each old function's own log shows `UPGRADE SHIM skipped Delete
+<LogicalId>` (or `passing Delete` for the few on the pass-through list). After the
+update, and after any rollback, `idp-cli upgrade check --stack-name "$STACK"` must
+report no function carrying the shim; if one does, `idp-cli upgrade restore-shims`
+removes it. Record every function's handler, layers and `CodeSha256` before the
+update and compare after a rollback: they must be identical. Compare the stack's state
+too (configuration versions, tracking rows, bucket contents, the knowledge base, MCP
+credentials): none of it may change. A stack with extensions installed is refused at
+`ImageBootstrapPreflight` until extensions of the image release are published.
+
 ## 7. Diagnose a failure
 
 If the update or rollback fails, the parent's failed-resource list is mostly
@@ -221,10 +246,11 @@ AWS_PROFILE=default aws cloudformation describe-stack-events --stack-name "$STAC
   --query "StackEvents[?contains(ResourceStatus,'FAILED')].[Timestamp,LogicalResourceId,ResourceStatusReason]" \
   --output table | head -40
 
-# Drill into the nested PATTERNSTACK (usual culprit)
-PS=$(AWS_PROFILE=default aws cloudformation describe-stack-resources --stack-name "$STACK" \
+# Drill into the nested PATTERNSTACK (usual culprit). list-stack-resources, not
+# describe-stack-resources, which stops at 100 resources and the root has more.
+PS=$(AWS_PROFILE=default aws cloudformation list-stack-resources --stack-name "$STACK" \
   --region "$REGION" \
-  --query "StackResources[?LogicalResourceId=='PATTERNSTACK'].PhysicalResourceId" --output text)
+  --query "StackResourceSummaries[?LogicalResourceId=='PATTERNSTACK'].PhysicalResourceId" --output text)
 AWS_PROFILE=default aws cloudformation describe-stack-events --stack-name "$PS" \
   --region "$REGION" \
   --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" \

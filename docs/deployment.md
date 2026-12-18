@@ -443,6 +443,61 @@ To update an existing GenAIIDP deployment to a new version:
 
 > **Note**: Updating the stack may cause some resources to be replaced, which could lead to brief service interruptions. Consider updating during a maintenance window if the solution is being used in production.
 
+### Upgrading from a release whose functions were zip files
+
+Releases up to 0.6 packaged their Lambda functions as zip files; this release packages
+every function as a container image. An upgrade from 0.5.16 or any later release is still
+one ordinary stack update, from the console as above or with `idp-cli deploy` on the
+existing stack, and it keeps your configuration versions, documents, tracking records,
+test sets, knowledge base and issued MCP credentials.
+
+Replacing a function gives it a new ARN, and CloudFormation cannot change the function
+behind an existing custom resource, so the release gives each custom resource a new
+logical id or removes it. CloudFormation then sends the old custom resource a Delete
+during the update's cleanup, and that Delete runs the **previous release's** code, which
+for many of them would delete what the renamed resource has just taken over. The
+template's `UpgradeNeutraliser` resource prevents that: it runs after every other
+resource has been updated and before any cleanup, and attaches a small shim to each
+previous-release function behind a custom resource, so that those Deletes are answered
+without acting. The few old Deletes that are no-ops or that cleanup needs (one empties the
+old image repository) still run, and the neutraliser itself empties the old workflows
+engine bucket so that cleanup can delete it. If the update fails and rolls
+back, the rollback removes the shim again, leaving every function's handler, layers and
+code exactly as they were.
+
+Check an upgrade before you run it:
+
+```bash
+idp-cli upgrade check --stack-name <your-stack> --template-url <the new template URL>
+```
+
+It reports the deployed and target releases, the previous-release functions the update
+will shim, and every reason the update would be refused: a stack that is not in a state
+an update can start from, a release older than 0.5.16, another stack importing an export
+this release changes, a function that still carries the shim from an earlier failed
+rollback, or a function that cannot carry it (five layers, or a code signing
+configuration that enforces signatures). `idp-cli deploy` runs the same check before it
+updates an existing stack and submits nothing when the check refuses.
+
+> **Note**: A stack with extensions installed cannot be upgraded yet. The extensions
+> import exports this release changes, and the update is refused at its first step
+> (`ImageBootstrapPreflight`), naming the extension stacks, until extensions of this
+> release are published. Nothing is changed by the refusal.
+
+> **Note**: Upgrade with the published template, never with a template downloaded from
+> the deployed stack. CloudFormation's `GetTemplate` returns every non-ASCII character
+> as `?`, so resubmitting it rewrites stored values that contained one.
+
+If a rollback cannot remove the shim from every function, the neutraliser sends an alert
+to the stack's alerts topic (the `AdminEmail` address receives it once the subscription is
+confirmed) naming each function, and `idp-cli upgrade check` and `idp-cli deploy` refuse
+until it is removed. CloudFormation itself shows nothing: the stack still reaches
+`UPDATE_ROLLBACK_COMPLETE`. Remove it before anything else:
+
+```bash
+idp-cli upgrade restore-shims --stack-name <your-stack>
+```
+
 > **Note**: When you upgrade to a release that includes the alerts subscription,
 > the update subscribes the address already in your `AdminEmail` parameter to the
 > CloudWatch alerts topic, so an *"AWS Notification - Subscription Confirmation"*

@@ -182,6 +182,15 @@ def test_no_ui_codebuild_resource_remains(resources):
     assert "AWS::CodeBuild::Project" not in types
     assert "Custom::CodeBuildRun" not in types
     text = (REPO / "template.yaml").read_text()
+    # The upgrade neutraliser's generated lists name the previous releases' UI build
+    # function and custom resource (StartUICodeBuild, CodeBuildRun), which it shims
+    # or passes during an upgrade; they declare and reference nothing.
+    text = re.sub(
+        r"^[ ]*# BEGIN upgrade-neutraliser .*?^[ ]*# END upgrade-neutraliser [a-z-]+\n",
+        "",
+        text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
     for name in REMOVED:
         assert not re.search(rf"\b{name}\b", text), name
     assert "start_codebuild" not in text
