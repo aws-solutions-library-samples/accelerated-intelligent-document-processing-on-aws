@@ -627,6 +627,11 @@ laid on top of `evaluation.llm_method`, so it changes only what it names. When
 `system_defaults/base-evaluation.yaml` ships; it carries no model ID or prompt
 text of its own.
 
+With `model: LambdaHook`, `evaluation.llm_method.model_lambda_hook_arn` names the
+Lambda function the judge call goes to instead of Bedrock (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The ARN is
+passed only when it is set, so a judge with no hook sends the request it always did.
+
 `model`, `temperature`, `top_k`, `top_p`, `max_tokens`, `reasoning_effort` and
 the two prompts reach `bedrock.invoke_model`, and the client applies its usual
 per-model handling (where `max_tokens` is carried, which models reject sampling

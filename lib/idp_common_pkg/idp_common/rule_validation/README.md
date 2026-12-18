@@ -450,6 +450,24 @@ rule_validation:
       </criteria>
 ```
 
+### Sending these calls to a LambdaHook
+
+Each model block takes `model: LambdaHook` with a `model_lambda_hook_arn` beside it,
+as the pipeline steps do (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)):
+`fact_extraction` (fact extraction, and the Z3 value extraction the orchestrator
+runs with the same settings), `rule_validation_orchestrator`, and the
+notebook/standalone `z3_rule_translator` and `z3_value_extraction`. The hook receives
+`context` `RuleValidation`, `Z3ValueExtraction` or `Z3RuleTranslation`.
+
+`RuleTranslator` sends a `LambdaHook` model through the shared `BedrockClient`,
+which invokes the hook and never calls Bedrock; any other model keeps its own
+InvokeModel request, unchanged. The **Generate RuleJSON** request
+(`generateRuleJson` in the configuration resolver) takes `model` and
+`model_lambda_hook_arn` from the active profile's `z3_rule_translator` block, with
+the packaged prompts, and returns an error without calling a model when the active
+profile cannot be read.
+
 ### Policy Classes Configuration
 
 ```yaml

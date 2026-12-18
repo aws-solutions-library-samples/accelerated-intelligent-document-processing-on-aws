@@ -801,6 +801,22 @@ else:
   `end_turn`. Existing truncation checks elsewhere in the library only look for
   `max_tokens`, so they are unaffected.
 
+## The LambdaHook route
+
+`invoke_model(model_id="LambdaHook", model_lambda_hook_arn=...)` invokes a
+`GENAIIDP-` Lambda function with a Converse-shaped payload instead of calling
+Bedrock ([Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). A
+payload is JSON, so binary content is staged in S3 first, under `temp/lambdahook/`
+in the staging bucket: the `lambda_hook_staging_bucket` constructor argument, else
+`WORKING_BUCKET`.
+
+- **Images** become `image.source.s3Location`. With no staging bucket, or a failed
+  upload, the image is sent inline with a warning.
+- **Documents** become `document.source.s3Location`, keeping `format` and `name`.
+  With no staging bucket, or a failed upload, the call raises `ValueError` instead:
+  serialised inline, a document's bytes reach the hook as the text of a Python
+  `b'...'` literal, which no hook can use.
+
 ## Guardrail Support
 
 This module includes built-in support for Amazon Bedrock Guardrails, which help enforce content safety, security, and policy compliance across all Bedrock model interactions. Since the integration passes the Guardrail ID and version directly to Bedrock API calls, all Guardrail policy types are supported — including content filters, topic restrictions, PII detection, and [Automated Reasoning Checks](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-automated-reasoning.html) for formal verification of model outputs.

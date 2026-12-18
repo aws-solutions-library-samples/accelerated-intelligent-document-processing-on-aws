@@ -907,3 +907,133 @@ def test_a_value_detected_across_a_handwriting_marker_is_tokenized_everywhere(aw
     # The parsed and confidence passes never show the detector a marker.
     assert not any("(HANDWRITING)" in text for text in seen[1:])
     assert "Jane Smith" not in _page_texts(s3)
+
+
+_ADDRESS_LINES = [
+    "Home address:",
+    "2006 Upton Drive",
+    "Henderson",
+    "NV 89052",
+    "Branch offices:",
+    "740 Larkspur Lane",
+    "918 Brindle Court",
+]
+#: Textract's markdown joins consecutive lines into one paragraph, as it did on the
+#: live check's page, so neither address keeps a comma or line break to split on.
+_ADDRESS_MARKDOWN = (
+    "Home address: 2006 Upton Drive Henderson NV 89052\n\n"
+    "Branch offices: 740 Larkspur Lane 918 Brindle Court"
+)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"detect_on_parsed_text": "true"},
+        {"detect_on_parsed_text": "true", "detect_on_confidence_text": "true"},
+    ],
+)
+def test_an_address_the_markdown_joins_is_minted_as_its_components(aws, args):
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _ADDRESS_LINES}, {"1": _ADDRESS_MARKDOWN})
+    # Found only on the markdown, where each paragraph reads as one address.
+    clients = _clients(
+        s3,
+        vault,
+        entities=[
+            ("2006 Upton Drive Henderson NV 89052", "ADDRESS"),
+            ("740 Larkspur Lane 918 Brindle Court", "ADDRESS"),
+        ],
+    )
+    run_post_ocr({"document": ref, "argsMap": args}, clients, BUCKETS)
+    from pii_tokenize.vault import DynamoVaultStore
+
+    loaded = DynamoVaultStore(vault).load(DOC)
+    by_spelling = {r.first_spelling: r.entity_type for r in loaded.by_token.values()}
+    assert by_spelling == {
+        "2006 Upton Drive": "ADDRESS",
+        "Henderson": "CITY",
+        "NV": "STATE",
+        "89052": "ZIP",
+        "740 Larkspur Lane": "ADDRESS",
+        "918 Brindle Court": "ADDRESS",
+    }
+    raw = json.loads(
+        _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/rawText.json")["Body"].read().decode()
+    )
+    lines = [b["Text"] for b in raw["Blocks"] if b.get("BlockType") == "LINE"]
+    # Every address line keeps tokens of its own ("NV 89052" holds two); none is
+    # blanked by one token standing for the whole run.
+    for line in lines[1:4] + lines[5:]:
+        assert line.strip() and not TOKEN_RE.sub("", line).strip(), line
+    markdown = (
+        _read(s3, f"s3://{OUTPUT}/{DOC}/pages/1/result.json")["Body"].read().decode()
+    )
+    assert len(TOKEN_RE.findall(markdown)) == 6
+
+
+def test_a_name_the_markdown_keeps_whole_is_still_minted_whole(aws):
+    """The address exception leaves names alone: a full name stays one value."""
+    s3, vault, _ = aws
+    ref = _seed_document(s3, {"1": _CERT_LINES}, {"1": _CERT_MARKDOWN})
+    clients = _clients(s3, vault, entities=[("ELEANOR ROSE SMITH", "NAME")])
+    run_post_ocr(
+        {"document": ref, "argsMap": {"detect_on_parsed_text": "true"}},
+        clients,
+        BUCKETS,
+    )
+    from pii_tokenize.vault import DynamoVaultStore
+
+    spellings = {
+        r.first_spelling for r in DynamoVaultStore(vault).load(DOC).by_token.values()
+    }
+    assert "ELEANOR ROSE SMITH" in spellings
+
+
+class _ByRendering(FakeComprehend):
+    """Answers the confidence table differently from the other renderings, as
+    Comprehend did on the live check's page: there a row holding only "NV 89052" was
+    found whole, as a type of its own."""
+
+    def __init__(self, lines_entities, table_entities):
+        super().__init__(lines_entities)
+        self.table = FakeComprehend(table_entities)
+
+    def detect_pii_entities(self, Text: str, LanguageCode: str):
+        if Text.lstrip().startswith("|"):
+            self.calls.append({"Text": Text, "LanguageCode": LanguageCode})
+            return self.table.detect_pii_entities(Text, LanguageCode)
+        return super().detect_pii_entities(Text, LanguageCode)
+
+
+def test_a_line_found_whole_does_not_undo_the_split_of_its_components(aws):
+    s3, vault, _ = aws
+    lines = ["Home address:", "2006 Upton Drive", "Henderson", "NV 89052"]
+    ref = _seed_document(s3, {"1": lines})
+    clients = _clients(s3, vault)
+    clients.comprehend = _ByRendering(
+        [
+            ("2006 Upton Drive", "ADDRESS"),
+            ("Henderson", "ADDRESS"),
+            ("NV 89052", "ADDRESS"),
+        ],
+        [("NV 89052", "LICENSE_PLATE"), ("Henderson", "NAME")],
+    )
+    run_post_ocr(
+        {"document": ref, "argsMap": {"detect_on_confidence_text": "true"}},
+        clients,
+        BUCKETS,
+    )
+    from pii_tokenize.vault import DynamoVaultStore
+
+    loaded = DynamoVaultStore(vault).load(DOC)
+    by_spelling = {r.first_spelling: r.entity_type for r in loaded.by_token.values()}
+    assert by_spelling == {
+        "2006 Upton Drive": "ADDRESS",
+        "Henderson": "CITY",
+        "NV": "STATE",
+        "89052": "ZIP",
+    }
+    assert any(c["Text"].lstrip().startswith("|") for c in clients.comprehend.calls), (
+        "the confidence pass did not run, so this proves nothing"
+    )

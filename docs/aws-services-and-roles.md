@@ -504,9 +504,9 @@ The solution creates various IAM roles to run different components of the system
   * KMS on the stack CMK
   * See [Reporting SQL Layer](reporting-sql-layer.md) §2.3 for the migration's purpose (backwards-compat upgrade to the `hour`-partitioned metering layout)
 
-* **Customer Managed KMS Key Check Role** (`CustomerManagedKmsKeyCheckFunction`, the `Custom::CustomerManagedKmsKeyCheck` handler that keeps [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) a creation-time choice):
+* **Customer Managed KMS Key Check Role** (`CustomerManagedKmsKeyCheckFunction`, the `Custom::CustomerManagedKmsKeyCheck` handler that keeps [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) a creation-time choice, and the `Custom::CustomerManagedKmsKeyCloudFrontGrantCheck` handler that checks a supplied key lets the Web UI's CloudFront distribution decrypt):
   * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a new stack from an existing one being updated and an update from a rollback
-  * `kms:DescribeKey` on the supplied key's ARN only, and only when a key is supplied
+  * `kms:DescribeKey` and `kms:GetKeyPolicy` on the supplied key's ARN only, and only when a key is supplied
   * No data-plane access and no other KMS action
 
 * **Control-Plane Lambda cost-telemetry (in-band, all control-plane Lambdas that hit Athena or Bedrock):**

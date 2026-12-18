@@ -4879,6 +4879,10 @@ class FactExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for fact extraction",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for fact extraction"
     )
@@ -4914,6 +4918,10 @@ class RuleValidationOrchestratorConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for rule validation summarization",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for summarization"
     )
@@ -4948,6 +4956,10 @@ class Z3RuleTranslatorConfig(RegionalModelDefaults):
         max_length=256,
         description="Bedrock model ID for rule translation",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     max_tokens: int = Field(default=4096, gt=0)
     system_prompt: str = Field(
@@ -4969,6 +4981,10 @@ class Z3ValueExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-haiku-4-5-20251001-v1:0",
         max_length=256,
         description="Bedrock model ID for value extraction",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     max_tokens: int = Field(default=2048, gt=0)
@@ -5107,6 +5123,10 @@ class EvaluationLLMMethodConfig(RegionalModelDefaults):
         default="us.amazon.nova-2-lite-v1:0",
         description="Bedrock model ID for evaluation",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="You are an evaluator that helps determine if the predicted and expected values match for document attribute extraction. You will consider the context and meaning rather than just exact string matching.",
         description="System prompt for evaluation",
@@ -5140,6 +5160,10 @@ class DiscoveryModelConfig(RegionalModelDefaults):
 
     model_id: str = Field(
         default="us.amazon.nova-pro-v1:0", description="Bedrock model ID for discovery"
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model_id is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     system_prompt: str = Field(default="", description="System prompt for discovery")
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -5196,6 +5220,15 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
     analysis_model_id: str = Field(
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for analyzing document clusters",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for custom inference (used when analysis_model_id "
+            "is 'LambdaHook'). Function name must start with GENAIIDP-. Reaches the "
+            "single-call reflection report only: the per-cluster analysis agent "
+            "and the embeddings do not take a hook yet."
+        ),
     )
     temperature: float = Field(
         default=0.0,
@@ -5291,6 +5324,10 @@ class RuleDiscoveryConfig(BaseModel):
     model: str = Field(
         default="global.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for rule discovery",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     system_prompt: str = Field(
         default="", description="System prompt for rule discovery"

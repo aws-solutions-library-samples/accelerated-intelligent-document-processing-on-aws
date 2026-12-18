@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import completeness, mapper_registry, moved, safety, suppressions
+from . import plugin as plugins
 from .assets import deterministic_zip
 from .aws_mappers import HYBRID_TYPES
 from .awscc_schema import AwsccSchema, awscc_type_name
@@ -226,6 +227,23 @@ def tree_adoptions(tr: Translator, prefix: str = "") -> list[dict[str, Any]]:
     return out
 
 
+def tree_claimed(tr: Translator, prefix: str = "") -> list[str]:
+    """Addresses of every resource a plug-in wrote as a module block."""
+    out = [prefix + p.address for p in tr.plans.values() if p.kind == "plugin"]
+    for name, child in tr.children.items():
+        out.extend(tree_claimed(child, f"{prefix}module.{name}."))
+    return out
+
+
+def tree_children(tr: Translator) -> list[Translator]:
+    """Every nested module's translator, depth first."""
+    out = []
+    for child in tr.children.values():
+        out.append(child)
+        out.extend(tree_children(child))
+    return out
+
+
 def resource_keys(tr: Translator) -> set[tuple[str, str]]:
     keys = {(p.cfn_type, p.logical_id) for p in tr.plans.values()}
     for child in tr.children.values():
@@ -301,9 +319,12 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
 
 
 def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
-    """The module paths the tree calls with ``count`` (a conditional stack)."""
+    """The module paths the tree calls with ``count``: a conditional stack, or a
+    conditional resource a plug-in made a module call."""
     out: set[tuple] = set()
     for plan in tr.plans.values():
+        if plan.kind == "plugin" and plan.condition:
+            out.add((*path, plan.name))
         if plan.kind == "module":
             child = (*path, plan.name)
             if plan.condition:
@@ -324,9 +345,12 @@ def tree_instance_kinds(tr: Translator, prefix: str = "") -> dict[str, str]:
 
 
 def called_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
-    """Every module path the tree calls, with ``count`` or without."""
+    """Every module path the tree calls, with ``count`` or without: nested
+    stacks, and resources a plug-in made module calls."""
     out: set[tuple] = set()
     for plan in tr.plans.values():
+        if plan.kind == "plugin":
+            out.add((*path, plan.name))
         if plan.kind == "module":
             child = (*path, plan.name)
             out.add(child)
@@ -516,6 +540,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="collect every failure and print them instead of stopping",
     )
+    ap.add_argument(
+        "--plugin",
+        metavar="FILE_OR_MODULE",
+        help="a Python plug-in (a .py file or an importable module name) that "
+        "emits a module block for each CloudFormation type it claims; this RUNS "
+        "the plug-in's code (see terraform/README.md)",
+    )
     args = ap.parse_args(argv)
 
     import tempfile
@@ -537,7 +568,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         loader = None
     expanded = expand(source)
+    plugin: plugins.Plugin | None = None
     try:
+        try:
+            plugin = plugins.load(args.plugin) if args.plugin else None
+        except plugins.PluginError as exc:
+            raise TranslationError(str(exc)) from exc
         tr = Translator(
             expanded,
             AwsccSchema(args.awscc_schema),
@@ -549,6 +585,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             survey=args.survey,
             nested_loader=loader,
+            plugin=plugin,
         )
         tr.directory_readers = args.label_template is not None
         suppression_source = args.suppressions_source or (
@@ -600,6 +637,17 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("--label-template needs --version")
             desc = load_template(args.label_template)["Description"]
             files["label.tf"] = label_tf(desc, args.version, tr.label_parameters())
+        if plugin is not None:
+            try:
+                plugin_files = plugin.files()
+            except plugins.PluginError as exc:
+                raise TranslationError(str(exc)) from exc
+            clash = sorted(set(plugin_files) & set(tr.assets))
+            if clash:
+                raise TranslationError(
+                    f"plug-in {plugin.name}: module_files() would overwrite {clash}"
+                )
+            tr.assets.update(plugin_files)
         write_module(tr, args.out, files, rendered=True)
         for path, block in placed.items():
             if path:
@@ -647,6 +695,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"translation failed: {exc}", file=sys.stderr)
         return 1
     print(f"wrote {args.out} ({len(tr.children)} nested modules)")
+    if plugin is not None:
+        claimed = tree_claimed(tr)
+        print(
+            f"plug-in {plugin.name}: {len(claimed)} resource(s) written as module "
+            f"blocks ({', '.join(sorted(plugin.claims))})"
+        )
+        if tr.custom_tokens or any(c.custom_tokens for c in tree_children(tr)):
+            print(
+                "warning: the custom-resource bridge (bridge.tf) is written by the "
+                "translator, not translated from the template, and is not offered "
+                "to the plug-in; its own resources are unchanged"
+            )
     for w in tr.report.warnings + warnings + stale_declarations:
         print(f"warning: {w}")
     if moves:

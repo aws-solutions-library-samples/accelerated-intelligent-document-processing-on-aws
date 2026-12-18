@@ -951,7 +951,7 @@
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "reason": "WHAT IS RATCHETED HERE IS THE SET OF EXTENSIONS, NOT A COUNT OF SKIPPED FILES. The gate decides per file whether contents are text by looking for a NUL byte in the first 8 KiB, and this set records which formats are allowed to answer yes; the closure check fails on any skipped file whose extension is not named. Choosing extensions over a count is deliberate: a count would red-line the branch on the next sample PNG, which is friction for no safety, whereas what genuinely needs to fail is a file the gate STOPS being able to read -- a text file that gains a NUL byte in its first 8 KiB, or a new tree in an undeclared binary format. Both of those the closure catches; a hundred more images it does not. No file total is recorded here because it moves with every merge; the skipped set today is almost entirely images and PDFs, and `--summary` prints the live count. Whether a format is text is not something this tree computes, which is why the membership is authored. The residual was measured rather than assumed: none of the six private account ids known to this tree appears as raw bytes in any skipped file, and a review that also unzipped the Office containers and zlib-decompressed the PDFs' FlateDecode streams found none either, so the skip is currently empty of substance -- though it remains a real hole for a future file.",
+      "reason": "WHAT IS RATCHETED HERE IS THE SET OF EXTENSIONS, NOT A COUNT OF SKIPPED FILES. The gate decides per file whether contents are text by looking for a NUL byte in the first 8 KiB, and this set records which formats are allowed to answer yes; the closure check fails on any skipped file whose extension is not named. Choosing extensions over a count is deliberate: a count would red-line the branch on the next sample PNG, which is friction for no safety, whereas what genuinely needs to fail is a file the gate STOPS being able to read -- a text file that gains a NUL byte in its first 8 KiB, or a new tree in an undeclared binary format. Both of those the closure catches; a hundred more images it does not. No file total is recorded here because it moves with every merge; the skipped set today is almost entirely images and PDFs, and `--summary` prints the live count. Whether a format is text is not something this tree computes, which is why the membership is authored. The residual was measured rather than assumed: none of the six private account ids known to this tree appears as raw bytes in any skipped file, and a review that also unzipped the Office containers and zlib-decompressed the PDFs' FlateDecode streams found none either, so the skip is currently empty of substance -- though it remains a real hole for a future file. The `.tgz` member covers npm tarballs vendored as `file:` dependencies; for the one in the tree, src/ui/vendor/xlsx-0.20.2.tgz, the gate's own scan run over every member of the decompressed archive found no account id, its only 12-digit match being a JavaScript hex literal.",
       "memberKind": "file extension",
       "ratchetEvidence": "scripts/check_account_ids.py",
       "issues": [
@@ -2535,17 +2535,21 @@
     },
     "scripts/tests/test_log_group_encryption.py::CUSTOM_RESOURCE_ONLY_EXEMPT": {
       "kind": "exemption",
-      "turnsOff": "the KmsKeyId requirement for the custom-resource-only log groups it lists, each with its own reason beside it",
+      "turnsOff": "the KmsKeyId requirement for the log groups it lists, each with its own reason beside it",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "staleness",
-      "reason": "Same custom-resource-only class as its sibling, and likewise re-derived structurally plus required to carry a cfn_nag W84 suppression with a written reason.",
+      "reason": "Log groups of custom-resource-only Lambdas that the deployment's key itself waits for, so a KmsKeyId naming that key would be a dependency cycle. Each member carries its own reason in the constant and a cfn_nag W84 suppression, the custom-resource-only property is re-derived structurally, and test_exempt_log_groups_belong_to_checks_the_key_waits_for re-derives the cycle per member, so an entry whose function the key stops waiting for is stale and fails.",
       "crossReferences": [
-        "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY"
+        "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY",
+        "scripts/tests/test_bucket_encryption.py::BUCKET_KMS_EXEMPT"
       ],
       "memberKind": "CloudFormation logical id",
-      "ratchetEvidence": "scripts/tests/test_log_group_encryption.py"
+      "ratchetEvidence": "scripts/tests/test_log_group_encryption.py",
+      "issues": [
+        2626
+      ]
     },
     "scripts/tests/test_log_group_encryption.py::OPTIONAL_KEY_TEMPLATES": {
       "kind": "exemption",
@@ -3664,6 +3668,23 @@
       "ratchetDetail": "MAX_UX_GAPS in the evidence file is pinned at the number of gaps measured when it was written and fails above and below it, so a new gap needs a reviewed change to the pin; test_no_covered_edge_keeps_a_gap separately fails a gap whose edge has since been covered.",
       "ratchetEvidence": "scripts/tests/test_feature_edge_ux_coverage.py",
       "crossReferences": []
+    },
+    "scripts/tests/test_bucket_encryption.py::BUCKET_KMS_EXEMPT": {
+      "kind": "exemption",
+      "turnsOff": "the requirement that an S3 bucket of the main deployment uses the deployment's KMS key, for the buckets it lists, each with its own reason beside it",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "staleness",
+      "reason": "Buckets that receive S3 server access log delivery, which AWS documents as requiring an SSE-S3 destination. The AWS requirement is a judgement cited to the S3 user guide; the per-member half is computed: test_each_exemption_still_holds fails when a member has vanished from its template, is now encrypted with the key (stale), or has stopped being a log delivery destination there.",
+      "crossReferences": [
+        "scripts/tests/test_log_group_encryption.py::CUSTOM_RESOURCE_ONLY_EXEMPT"
+      ],
+      "memberKind": "CloudFormation logical id",
+      "ratchetEvidence": "scripts/tests/test_bucket_encryption.py",
+      "issues": [
+        2626
+      ]
     }
   }
 }

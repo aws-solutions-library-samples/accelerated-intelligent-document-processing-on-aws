@@ -28,6 +28,9 @@ what CloudFormation receives:
   so the module has no dependency of its own.
 - It does not log the response URL, which is a presigned URL, and it sends
   only to an ``https`` URL.
+- It does not log the response body. The published module prints it, ``Data``
+  included, at every level. Here the status, the physical id and the names of
+  the ``Data`` keys are logged, never their values.
 
 As in the published module, a failed PUT is logged and not raised.
 """
@@ -90,7 +93,13 @@ def send(
         "Data": responseData,
     }
     body = json.dumps(response_body).encode("utf-8")
-    logger.info("Response body: %s", body.decode("utf-8"))
+    logger.info(
+        "Sending %s for %s (physical id %s, Data keys %s)",
+        responseStatus,
+        response_body["LogicalResourceId"],
+        response_body["PhysicalResourceId"],
+        sorted(str(k) for k in responseData) if isinstance(responseData, dict) else [],
+    )
 
     if not response_url.lower().startswith("https://"):
         logger.error("Not sending the response: ResponseURL is not an https URL")

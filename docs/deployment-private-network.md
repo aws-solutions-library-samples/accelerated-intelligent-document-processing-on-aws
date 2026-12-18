@@ -300,7 +300,7 @@ python scripts/deploy-vpc-endpoints.py \
 
 The script:
 
-1. Reads `LambdaSubnetIds` and `LambdaVpcSecurityGroupId` from the IDP stack outputs
+1. Reads `LambdaSubnetIds` and `LambdaVpcSecurityGroupId` from the IDP stack outputs (the output is the Lambda security group the functions use, which is the `LambdaSecurityGroupId` you supplied)
 2. Detects which endpoints already exist in the VPC and skips them (avoids `conflicting DNS domain`)
 3. Creates a shared endpoint SG that allows **443 from the Lambda SG**
 4. **Adds egress from the Lambda SG to the VPC endpoints SG** — required when the Lambda SG has restricted egress (no default `0.0.0.0/0` rule)
@@ -345,7 +345,23 @@ app bucket is additionally pinned to the VPCE via an `aws:sourceVpce` condition 
 
 ## Security group matrix
 
-The Lambdas attach to `LambdaSecurityGroupId`, which you supply; in PRIVATE mode some of them attach instead to `<StackName>-lambda-sg`, which the stack creates with outbound 443 only. The service endpoints in
+Every VPC-resident Lambda attaches to `LambdaSecurityGroupId`, which you supply, so the egress you set on it is the egress every function has. That includes the API resolver functions and `CircuitBreakerManagerFunction`, and the `LambdaVpcSecurityGroupId` stack output returns that same group, which is what `deploy-vpc-endpoints.py` and `check-vpc-endpoints.sh` read.
+
+The template also declares a fallback group, `<StackName>-lambda-sg`, created only in PRIVATE mode when no `LambdaSecurityGroupId` is supplied. The stack's parameter rules require `LambdaSecurityGroupId` whenever `DeployInVPC=true`, and PRIVATE mode requires `DeployInVPC=true`, so a deployment that passes those rules never creates it. Its egress is outbound 443 to `0.0.0.0/0` rather than the endpoint security group and the S3 and DynamoDB gateway prefix lists, because the stack knows neither of those: the endpoint security group is created afterwards by `scripts/vpc-endpoints.yaml`, from this stack's output, and the gateway endpoints are yours. Narrow egress belongs on the group you supply.
+
+> **Upgrading a PRIVATE stack from 0.6.18 or earlier:** the update moves the API resolver functions and `CircuitBreakerManagerFunction` onto your `LambdaSecurityGroupId` and tries to delete `<StackName>-lambda-sg`. Then re-run `deploy-vpc-endpoints.py` with the same `--stack-name` and `--endpoints-stack-name` as before. It compares the `LambdaSecurityGroupId` the endpoints stack was deployed with against the stack's current `LambdaVpcSecurityGroupId` output and, when they differ, updates the endpoints stack so `VpcEndpointSecurityGroup` admits your group on 443, keeping every other parameter, including each endpoint flag, `RouteTableIds` and the endpoints' subnets, at its previous value. Pass `--subnet-ids` only to move the endpoints to other subnets. `--dry-run` shows the change first, and a second run reports nothing to deploy. If your endpoints were created outside that script, there is no endpoints stack to update, so add an ingress rule for your group on 443 to the endpoint security group yourself. If a rule in another security group still references `<StackName>-lambda-sg`, CloudFormation cannot delete it; remove that rule and the group afterwards. That is always the case when the endpoints were deployed by the script, because until its re-run the endpoint security group admits `<StackName>-lambda-sg`: the update still completes, and leaves the group behind.
+>
+> To delete it once the re-run has finished, find it by its `Name` tag, confirm no network interface still uses it (Lambda can take a while to release its interfaces after the functions move), and delete it:
+>
+> ```bash
+> SG=$(aws ec2 describe-security-groups --filters Name=vpc-id,Values=<vpc-id> Name=tag:Name,Values=<StackName>-lambda-sg --query 'SecurityGroups[0].GroupId' --output text)
+> aws ec2 describe-network-interfaces --filters Name=group-id,Values=$SG --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
+> aws ec2 delete-security-group --group-id $SG
+> ```
+>
+> Run the last command only when the second prints nothing. If it fails with `DependencyViolation`, another rule still references the group; `aws ec2 describe-security-groups --filters Name=ip-permission.group-id,Values=$SG --query 'SecurityGroups[].GroupId'` lists the groups whose ingress names it, so remove that rule from each and run the delete again.
+
+The service endpoints in
 `scripts/vpc-endpoints.yaml` use a shared endpoint SG with ingress 443 from the Lambda SG. The
 **execute-api** endpoint you supply must allow ingress 443 from both the Lambdas and the
 browser's source network:

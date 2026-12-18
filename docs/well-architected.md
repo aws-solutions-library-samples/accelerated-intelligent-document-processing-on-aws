@@ -138,7 +138,9 @@ so that switch does not reach them. Note the boundary: the REST API stage does n
 X-Ray, so an API-initiated call is traced from the Lambda inward rather than from the edge.
 
 Logging verbosity is a single deploy-time parameter. `LogLevel` defaults to `WARN` and
-applies across the Lambda functions and the API stage;
+applies across the Lambda functions and the API stage. Every function in the main stack
+and its nested stacks takes its `LOG_LEVEL` from it, and none of their code fixes a level
+of its own; `scripts/tests/test_lambda_log_level.py` asserts both, per function.
 `scripts/tests/test_log_level_default.py` pins that default so it cannot silently regress
 to `INFO`, because at `INFO` the accelerator can write presigned URLs, document contents
 and PII into CloudWatch Logs. That gate accounts for every template in the tree declaring a `LogLevel` parameter,
@@ -361,7 +363,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 139 IAM policy statements are written against `Resource: "*"` — 54 in
+extensions, 140 IAM policy statements are written against `Resource: "*"` — 55 in
 `template.yaml`, 43 in `patterns/unified/template.yaml`, 8 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -475,7 +477,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 388 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 392 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more

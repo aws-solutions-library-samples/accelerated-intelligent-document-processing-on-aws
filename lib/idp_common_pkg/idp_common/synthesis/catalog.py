@@ -90,6 +90,7 @@ def match_catalog(
     region: Optional[str] = None,
     min_confidence: float = 0.6,
     bedrock_client: Optional[Any] = None,
+    model_lambda_hook_arn: Optional[str] = None,
 ) -> Optional[CatalogEntry]:
     if not entries:
         return None
@@ -108,6 +109,7 @@ def match_catalog(
             content=[{"text": _build_match_prompt(prompt, entries)}],
             temperature=0.0,
             context="CatalogMatch",
+            model_lambda_hook_arn=model_lambda_hook_arn,
         )
         text = client.extract_text_from_response(response)
         result = json.loads(_extract_json(text))

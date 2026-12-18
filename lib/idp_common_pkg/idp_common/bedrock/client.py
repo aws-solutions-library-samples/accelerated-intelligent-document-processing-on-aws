@@ -1101,6 +1101,7 @@ class BedrockClient:
         initial_backoff: float = DEFAULT_INITIAL_BACKOFF,
         max_backoff: float = DEFAULT_MAX_BACKOFF,
         metrics_enabled: bool = True,
+        lambda_hook_staging_bucket: Optional[str] = None,
     ):
         """
         Initialize a Bedrock client.
@@ -1111,6 +1112,9 @@ class BedrockClient:
             initial_backoff: Initial backoff time in seconds
             max_backoff: Maximum backoff time in seconds
             metrics_enabled: Whether to publish metrics
+            lambda_hook_staging_bucket: Bucket a ``LambdaHook`` call stages
+                inline images and documents in. Defaults to ``WORKING_BUCKET``,
+                read at call time.
         """
         self.region = region or os.environ.get("AWS_REGION")
         self.max_retries = max_retries
@@ -1121,6 +1125,11 @@ class BedrockClient:
         self._bedrock_control_client = None
         self._lambda_client = None
         self._s3_client = None
+        self._lambda_hook_staging_bucket = lambda_hook_staging_bucket or None
+
+    def _lambda_hook_bucket(self) -> Optional[str]:
+        """The bucket a LambdaHook call stages images and documents in."""
+        return self._lambda_hook_staging_bucket or os.environ.get("WORKING_BUCKET")
 
     @property
     def client(self):
@@ -3366,6 +3375,8 @@ class BedrockClient:
 
         # Convert inline image bytes to S3 references to avoid 6MB Lambda payload limit
         processed_content = self._convert_images_to_s3_refs(processed_content)
+        # Documents too: a JSON payload cannot carry their bytes at all.
+        processed_content = self._convert_documents_to_s3_refs(processed_content)
 
         # Convert temperature to float
         if isinstance(temperature, str):
@@ -3450,7 +3461,7 @@ class BedrockClient:
         import base64
         import uuid
 
-        working_bucket = os.environ.get("WORKING_BUCKET")
+        working_bucket = self._lambda_hook_bucket()
         if not working_bucket:
             logger.warning(
                 "WORKING_BUCKET not set - cannot convert images to S3 refs for LambdaHook. "
@@ -3548,6 +3559,105 @@ class BedrockClient:
             )
 
         return converted_content
+
+    #: MIME types for the Converse ``DocumentBlock`` formats.
+    _DOCUMENT_CONTENT_TYPES = {
+        "pdf": "application/pdf",
+        "csv": "text/csv",
+        "doc": "application/msword",
+        "docx": (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ),
+        "xls": "application/vnd.ms-excel",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "html": "text/html",
+        "txt": "text/plain",
+        "md": "text/markdown",
+    }
+
+    def _convert_documents_to_s3_refs(
+        self, content: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Replace inline ``document`` block bytes with an S3 reference.
+
+        The hook payload is JSON, so a document's bytes cannot reach the hook as
+        bytes: serialized, they arrive as the text of a Python ``b'...'`` literal
+        the hook cannot use. Each such block is uploaded to the staging bucket
+        under ``temp/lambdahook/`` and sent as ``document.source.s3Location``, the
+        same shape images take; ``format`` and ``name`` are kept. A block that
+        already uses ``s3Location`` (or carries no bytes) is passed through.
+
+        Unlike an image, a document that cannot be staged is refused rather than
+        sent inline, since an inline document is never usable by the hook.
+
+        Raises:
+            ValueError: When a document carries bytes and no staging bucket is
+                set, or its upload fails.
+        """
+        import base64
+        import uuid
+
+        if not any("document" in item for item in content):
+            return content
+
+        bucket = self._lambda_hook_bucket()
+        converted: List[Dict[str, Any]] = []
+        document_count = 0
+        for item in content:
+            if "document" not in item:
+                converted.append(item)
+                continue
+            document = item["document"]
+            source = document.get("source", {})
+            doc_bytes = source.get("bytes")
+            if "s3Location" in source or doc_bytes is None:
+                converted.append(item)
+                continue
+            if isinstance(doc_bytes, str):
+                doc_bytes = base64.b64decode(doc_bytes)
+            if not bucket:
+                raise ValueError(
+                    "A LambdaHook call carries a document, and no staging bucket "
+                    "is set to pass it to the hook by S3 reference. Set "
+                    "WORKING_BUCKET or DISCOVERY_BUCKET to a bucket the hook can "
+                    "read; the document is written under temp/lambdahook/. "
+                    "idp-cli and the SDK stage in the stack's DiscoveryBucket "
+                    "when run with a stack that has one, and a headless stack "
+                    "has none."
+                )
+            doc_format = str(document.get("format") or "pdf")
+            key = f"temp/lambdahook/{uuid.uuid4().hex}.{doc_format}"
+            try:
+                self.s3_client.put_object(
+                    Bucket=bucket,
+                    Key=key,
+                    Body=doc_bytes,
+                    ContentType=self._DOCUMENT_CONTENT_TYPES.get(
+                        doc_format, "application/octet-stream"
+                    ),
+                )
+            except Exception as e:
+                raise ValueError(
+                    f"Failed to stage a document in S3 for LambdaHook: {e}"
+                ) from e
+            s3_location: Dict[str, str] = {"uri": f"s3://{bucket}/{key}"}
+            account_id = os.environ.get("AWS_ACCOUNT_ID", "")
+            if account_id and len(account_id) == 12:
+                s3_location["bucketOwner"] = account_id
+            block: Dict[str, Any] = {
+                "format": doc_format,
+                "source": {"s3Location": s3_location},
+            }
+            if document.get("name"):
+                block["name"] = document["name"]
+            converted.append({"document": block})
+            document_count += 1
+        if document_count:
+            logger.info(
+                f"Converted {document_count} inline document(s) to S3 references "
+                "for LambdaHook"
+            )
+        return converted
 
     def _invoke_lambda_hook_with_retry(
         self,

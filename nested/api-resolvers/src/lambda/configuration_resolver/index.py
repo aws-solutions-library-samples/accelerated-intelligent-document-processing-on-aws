@@ -786,7 +786,7 @@ def handler(event, context):
                         "message": "ruleDescription cannot exceed 2000 characters",
                     },
                 }
-            return handle_generate_rule_json(rule_description.strip())
+            return handle_generate_rule_json(manager, rule_description.strip())
         else:
             raise Exception(f"Unsupported operation: {operation}")
     except ConfigurationValidationError as e:
@@ -3019,12 +3019,72 @@ def handle_delete_config_version(manager, version, delete_bda_project=True):
         }
 
 
-def handle_generate_rule_json(rule_description: str):
+class RuleProfileUnavailableError(Exception):
+    """The active profile, which chooses generateRuleJson's model, is unreadable."""
+
+
+def _rule_translator_for_active_profile(manager):
+    """A RuleTranslator using the active profile's rule-translation model and hook.
+
+    The prompts and the value-extraction settings are the packaged
+    ``translator_config.yaml``, as before. ``model_id`` and
+    ``model_lambda_hook_arn`` come from the active profile's
+    ``rule_validation.z3_rule_translator`` block when it has one; a profile
+    without that block keeps the packaged model, which is what the request
+    generated with before the profile was read.
+
+    Raises:
+        RuleProfileUnavailableError: When the active profile cannot be resolved
+            or read. The caller turns that into an error result and calls no
+            model: guessing a model here would send the rule to Bedrock in a
+            deployment whose profile routes every model call through a hook.
+    """
+    import dataclasses
+
+    from idp_common.rule_validation.z3.rule_translator import RuleTranslator
+
+    try:
+        version = manager.resolve_active_version(raise_errors=True)
+        profile = manager.get_merged_configuration(version)
+    except Exception as e:  # noqa: BLE001
+        raise RuleProfileUnavailableError(
+            f"the active configuration profile could not be read: "
+            f"{caller_error_text(e, operation='handle_generate_rule_json')}"
+        ) from e
+    if profile is None:
+        raise RuleProfileUnavailableError(
+            f"the active configuration profile '{version}' was not found"
+        )
+
+    # Reuse the packaged configuration across requests in this container.
+    global _rule_translator  # noqa: PLW0603
+    if _rule_translator is None:
+        _rule_translator = RuleTranslator()
+    base = _rule_translator
+
+    translator_config = base.translator_config
+    section = profile.rule_validation.z3_rule_translator
+    if section is not None:
+        translator_config = dataclasses.replace(
+            translator_config,
+            model_id=section.model or translator_config.model_id,
+            model_lambda_hook_arn=section.model_lambda_hook_arn or None,
+        )
+    return RuleTranslator(
+        translator_config=translator_config,
+        extraction_config=base.extraction_config,
+    )
+
+
+def handle_generate_rule_json(manager, rule_description: str):
     """
     Handle the generateRuleJson GraphQL mutation.
 
     Calls the Z3 RuleTranslator to convert a natural language rule description
     into a structured RuleJSON object (SMT-LIB constraints, typed parameters).
+    The model, and the LambdaHook when the model is ``LambdaHook``, come from the
+    active profile's ``rule_validation.z3_rule_translator`` (see
+    ``_rule_translator_for_active_profile``); the request carries only the rule.
 
     The generated RuleJSON is returned to the UI for review and is then stored
     inline in the config under x-aws-idp-rule-json by the frontend when the
@@ -3036,23 +3096,39 @@ def handle_generate_rule_json(rule_description: str):
     extraction) go through idp_common.bedrock and ARE metered.
 
     Args:
+        manager: ConfigurationManager used to read the active profile
         rule_description: Natural language rule text (e.g., "coverage_amount
             divided by annual_income must be less than or equal to 20")
 
     Returns:
         {success: True, ruleJson: "{...}"} on success
-        {success: False, error: {...}} on failure
+        {success: False, error: {...}} on failure, including an unreadable active
+        profile, in which case no model is called
     """
     try:
+        translator = _rule_translator_for_active_profile(manager)
+    except RuleProfileUnavailableError as e:
+        logger.error(f"generateRuleJson refused: {e}")
+        return {
+            "success": False,
+            "error": {
+                "type": "ConfigurationError",
+                "message": f"Cannot generate RuleJSON: {e}",
+            },
+        }
+    except Exception as e:
+        logger.error(f"Error preparing the rule translator: {str(e)}", exc_info=True)
+        error_text = caller_error_text(e, operation="handle_generate_rule_json")
+        return {
+            "success": False,
+            "error": {
+                "type": "TranslationError",
+                "message": f"Failed to generate RuleJSON: {error_text}",
+            },
+        }
+
+    try:
         logger.info(f"Generating RuleJSON for rule: '{rule_description[:80]}...'")
-
-        from idp_common.rule_validation.z3.rule_translator import RuleTranslator
-
-        # Reuse a module-level translator instance across requests
-        global _rule_translator  # noqa: PLW0603
-        if _rule_translator is None:
-            _rule_translator = RuleTranslator()
-        translator = _rule_translator
 
         # Translate the natural language rule to RuleJSON.
         # Pass empty data_example since we don't have sample data at config time.

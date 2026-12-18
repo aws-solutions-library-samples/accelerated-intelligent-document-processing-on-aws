@@ -1819,3 +1819,61 @@ def test_a_removal_of_nothing_is_not_recorded():
     transformer._record_policy_statement_removal("R", "reason", removed=0, narrowed=0)
 
     assert transformer.policy_statement_removals == []
+
+
+def test_a_conditional_cloudfront_key_statement_is_dropped():
+    """The stack key's CloudFront statement sits behind Fn::If [UseCloudFrontHosting];
+    a headless stack has no distribution, so the grant must go too."""
+    transformer = HeadlessTemplateTransformer()
+    transformer._reset_policy_statement_removals()
+    root = {"Sid": "root", "Effect": "Allow", "Principal": {"AWS": "x"}}
+    other_conditional = {
+        "Fn::If": [
+            "IsS3VectorsVectorStore",
+            {
+                "Sid": "s3v",
+                "Principal": {"Service": {"Fn::Sub": "indexing.s3vectors.x"}},
+            },
+            {"Ref": "AWS::NoValue"},
+        ]
+    }
+    template = {
+        "Resources": {
+            "CustomerManagedEncryptionKey": {
+                "Type": "AWS::KMS::Key",
+                "Properties": {
+                    "KeyPolicy": {
+                        "Statement": [
+                            root,
+                            {
+                                "Fn::If": [
+                                    "UseCloudFrontHosting",
+                                    {
+                                        "Sid": "cf",
+                                        "Effect": "Allow",
+                                        "Principal": {
+                                            "Service": {
+                                                "Fn::Sub": "cloudfront.${AWS::URLSuffix}"
+                                            }
+                                        },
+                                        "Action": "kms:Decrypt",
+                                    },
+                                    {"Ref": "AWS::NoValue"},
+                                ]
+                            },
+                            other_conditional,
+                        ]
+                    }
+                },
+            }
+        }
+    }
+
+    transformer._clean_cloudfront_policy_statements(template)
+
+    statements = template["Resources"]["CustomerManagedEncryptionKey"]["Properties"][
+        "KeyPolicy"
+    ]["Statement"]
+    assert statements == [root, other_conditional]
+    (record,) = transformer.policy_statement_removals
+    assert record.resource_identifier == "CustomerManagedEncryptionKey"

@@ -15,6 +15,7 @@
 # SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 import json
+import os
 import re
 from datetime import datetime
 from time import sleep
@@ -22,7 +23,10 @@ from time import sleep
 from aws_lambda_powertools import Logger
 from opensearchpy import NotFoundError
 
-logger = Logger(service="amazon_bedrock_knowledge_base_infra_setup_lambda", level="INFO")
+logger = Logger(
+    service="amazon_bedrock_knowledge_base_infra_setup_lambda",
+    level=os.environ.get("LOG_LEVEL", "INFO"),
+)
 
 MODEL_ID_TO_INDEX_REQUEST_MAP = {
     "amazon.titan-embed-text-v2:0": {

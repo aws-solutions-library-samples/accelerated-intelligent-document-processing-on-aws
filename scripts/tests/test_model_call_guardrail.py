@@ -1261,8 +1261,21 @@ def test_the_sites_this_change_fixed_pass_the_guardrail():
             "invoke_model"
         ),
     }
+    # The translator's LambdaHook route (#2604) calls the shared BedrockClient
+    # rather than boto3, so it is a route call and not one of the sites pinned here.
+    not_pinned = {
+        "lib/idp_common_pkg/idp_common/rule_validation/z3/rule_translator.py": (
+            "RuleTranslator._invoke_lambda_hook"
+        ),
+    }
     for path, callee in expected.items():
-        found = [s for s in all_sites() if s.path == path and s.callee == callee]
+        found = [
+            s
+            for s in all_sites()
+            if s.path == path
+            and s.callee == callee
+            and s.qualname != not_pinned.get(path)
+        ]
         assert found, f"no {callee} site found in {path}"
         assert {verdict(s) for s in found} == {"passes-guardrail"}, [
             (str(s), verdict(s)) for s in found

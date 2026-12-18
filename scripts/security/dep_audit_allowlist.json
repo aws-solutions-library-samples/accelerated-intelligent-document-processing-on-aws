@@ -3,14 +3,14 @@
     "id": "GHSA-4r6h-8v6p-xvw6",
     "package": "xlsx",
     "severity": "HIGH",
-    "reason": "Already remediated; OSV cannot express it. Prototype pollution in SheetJS, affected range '< 0.19.3' per last_known_affected_version_range. src/ui pins 0.20.2, which is past that. The advisory carries no 'fixed' event because npm's xlsx is abandoned and patched builds ship from cdn.sheetjs.com — which is exactly where src/ui/package.json already fetches it from, so every version matches the open-ended range.",
+    "reason": "Already remediated; OSV cannot express it. Prototype pollution in SheetJS, affected range '< 0.19.3' per last_known_affected_version_range. src/ui pins 0.20.2, which is past that. The advisory carries no 'fixed' event because npm's xlsx is abandoned and patched builds ship from cdn.sheetjs.com — and src/ui/vendor/xlsx-0.20.2.tgz is that CDN build committed unchanged (its SHA-512 equals the package-lock.json integrity, asserted by scripts/tests/test_vendored_npm_tarballs.py), so every version matches the open-ended range.",
     "triagedOn": "2026-08-25"
   },
   {
     "id": "GHSA-5pgg-2g8v-p4x9",
     "package": "xlsx",
     "severity": "HIGH",
-    "reason": "Already remediated; OSV cannot express it. SheetJS ReDoS, affected range '< 0.20.2' per last_known_affected_version_range. src/ui pins exactly 0.20.2 from cdn.sheetjs.com, i.e. the version the advisory names as the fix. Same open-ended-range artifact as GHSA-4r6h-8v6p-xvw6. Raise the pin if SheetJS publishes a newer CDN build with further fixes.",
+    "reason": "Already remediated; OSV cannot express it. SheetJS ReDoS, affected range '< 0.20.2' per last_known_affected_version_range. src/ui pins exactly 0.20.2, the cdn.sheetjs.com build vendored as src/ui/vendor/xlsx-0.20.2.tgz, i.e. the version the advisory names as the fix. Same open-ended-range artifact as GHSA-4r6h-8v6p-xvw6. Raise the pin by vendoring a newer CDN build if SheetJS publishes one with further fixes.",
     "triagedOn": "2026-08-25"
   },
   {
