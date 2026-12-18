@@ -18,14 +18,18 @@ behaviour depends on which digests two generations share, which a test must cont
 import hashlib
 import io
 import json
+import shutil
 import threading
 import urllib.error
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
+from moto import mock_aws
+from test_oci_ecr import FIXTURE
 
 from idp_sdk._core import image_bootstrap_handler as h
-from idp_sdk._core import oci_ecr
+from idp_sdk._core import image_publish, oci_ecr
 
 REGION = "us-west-2"
 ACCOUNT = "123456789012"
@@ -60,7 +64,12 @@ def client_error(operation, code, message="", status=400):
 
 
 class Layouts:
-    """Builds OCI layouts into a fake bucket, one ``images.json`` per version."""
+    """Builds OCI layouts into a fake bucket, one image list per version.
+
+    Each list is written as the publisher writes it: under its content-addressed
+    key, which ``key`` returns because it is what the templates are stamped with,
+    and as ``images.json`` (``legacy_key``), which a re-publish replaces.
+    """
 
     def __init__(self, s3):
         self.s3 = s3
@@ -94,10 +103,14 @@ class Layouts:
             records.append({"key": key, "digest": sha(manifest), "mediaType": OCI})
             digests[key] = sha(manifest)
         index = json.dumps({"schemaVersion": 1, "images": records}).encode()
+        index_sha256 = hashlib.sha256(index).hexdigest()
+        content_key = f"{prefix}/manifests/sha256-{index_sha256}.json"
+        self.s3.put(content_key, index)
         self.s3.put(f"{prefix}/images.json", index)
         return {
-            "key": f"{prefix}/images.json",
-            "sha256": hashlib.sha256(index).hexdigest(),
+            "key": content_key,
+            "legacy_key": f"{prefix}/images.json",
+            "sha256": index_sha256,
             "digests": digests,
         }
 
@@ -346,14 +359,14 @@ class World:
         self.layouts = Layouts(self.s3)
         self.responses = []
         self.clock = [1_000_000.0]
-        services = {
+        self.services = {
             "s3": self.s3,
             "ecr": self.ecr,
             "cloudformation": self.cfn,
             "lambda": self.lam,
             "kms": self.kms,
         }
-        monkeypatch.setattr(h, "client", lambda service, region: services[service])
+        monkeypatch.setattr(h, "client", lambda service, region: self.services[service])
         monkeypatch.setattr(h, "now", lambda: self.clock[0])
         monkeypatch.setattr(h.urllib.request, "urlopen", self._urlopen)
         monkeypatch.setattr(h.time, "sleep", lambda _s: None)
@@ -462,7 +475,7 @@ class TestCreate:
     def test_a_manifest_replaced_after_publishing_is_refused(self, world):
         v1 = world.layouts.publish("1", {"a": [layer(1)]})
 
-        world.run(event("Create", copy_props(v1, ManifestSha256="0" * 64)))
+        world.run(event("Create", copy_props(legacy(v1), ManifestSha256="0" * 64)))
 
         assert world.response["Status"] == "FAILED"
         assert "digest mismatch" in world.response["Reason"]
@@ -613,6 +626,174 @@ class TestUpdateGarbageCollection:
 
         assert world.response["Status"] == "SUCCESS"
         assert "BatchDeleteImage" not in world.ecr.calls
+
+
+# --- the two ManifestKey forms ---------------------------------------------------------
+
+
+def legacy(layout):
+    """``layout`` named the way a publish before the content-addressed copy named it."""
+    return dict(layout, key=layout["legacy_key"])
+
+
+class TestManifestKeyForms:
+    def test_a_legacy_images_json_key_is_still_read(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)], "b": [layer(2)]})
+
+        world.run(event("Create", copy_props(legacy(v1))))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert repo_digests(world) == set(v1["digests"].values())
+
+    def test_a_content_addressed_key_is_read_from_the_same_layout(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)], "b": [layer(2)]})
+        del world.s3.objects[(BUCKET, v1["legacy_key"])]
+
+        world.run(event("Create", copy_props(v1)))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert repo_digests(world) == set(v1["digests"].values())
+
+    def test_a_key_whose_hash_is_not_manifest_sha256_is_refused(self, world):
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+
+        world.run(event("Create", copy_props(v1, ManifestSha256=v2["sha256"])))
+
+        assert world.response["Status"] == "FAILED"
+        assert "ManifestSha256" in world.response["Reason"]
+        assert v1["sha256"] in world.response["Reason"]
+        assert world.ecr.writes() == []
+
+    def test_a_content_addressed_key_whose_bytes_differ_is_refused(self, world):
+        """With no ManifestSha256 the name's own hash still checks the bytes."""
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        world.s3.put(v1["key"], world.s3.objects[(BUCKET, v2["key"])])
+
+        world.run(event("Create", copy_props(v1, ManifestSha256="")))
+
+        assert world.response["Status"] == "FAILED"
+        assert "digest mismatch" in world.response["Reason"]
+        assert world.ecr.writes() == []
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "idp/1/images/other.json",
+            "idp/1/images/manifests/sha256-abc.json",
+            "idp/1/images/manifests/" + "a" * 64 + ".json",
+            "idp/1/images/blobs/sha256-" + "a" * 64 + ".json",
+        ],
+    )
+    def test_a_key_of_neither_form_is_refused(self, world, key):
+        world.run(event("Create", copy_props({"key": key, "sha256": ""})))
+
+        assert world.response["Status"] == "FAILED"
+        assert "names neither an images.json" in world.response["Reason"]
+
+    def _stray_then(self, world):
+        """A repository holding a stray image and version 1's, deployed by its key."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        stray = world.layouts.publish("0", {"a": [layer(0)]})
+        v1 = world.layouts.publish("1", {"a": [layer(1)]})
+        world.run(event("Create", copy_props(stray)))
+        world.run(event("Create", copy_props(v1)))
+        # Version 1 is published again with other images while the stack still
+        # names the first publish in its properties.
+        world.layouts.publish("1", {"a": [layer(7)]})
+        v2 = world.layouts.publish("2", {"a": [layer(2)]})
+        return stray, v1, v2
+
+    def test_gc_reads_the_previous_generation_from_its_content_addressed_key(
+        self, world
+    ):
+        stray, v1, v2 = self._stray_then(world)
+
+        world.run(event("Update", copy_props(v2), old=copy_props(v1), physical="p"))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert repo_digests(world) == set(v1["digests"].values()) | set(
+            v2["digests"].values()
+        )
+        assert set(world.ecr.deleted) == set(stray["digests"].values())
+
+    def test_gc_from_a_legacy_key_after_a_republish_deletes_nothing(self, world):
+        """The legacy key now holds the re-publish's list, which fails the check."""
+        stray, v1, v2 = self._stray_then(world)
+
+        world.run(
+            event("Update", copy_props(v2), old=copy_props(legacy(v1)), physical="p")
+        )
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert "previous manifest unreadable" in world.response["Reason"]
+        assert world.ecr.deleted == []
+
+
+# --- a re-publish while a stack deploys ---------------------------------------------------
+
+
+@pytest.fixture
+def moto_world(world, aws_credentials):
+    """The handler's world with a moto bucket the real publisher uploads into."""
+    with mock_aws():
+        s3 = boto3.client("s3", region_name=REGION)
+        s3.create_bucket(
+            Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION}
+        )
+        world.services["s3"] = s3
+        yield world
+
+
+def _republish_race(world, tmp_path):
+    """Publish version V, stamp a stack event from it, then publish V again.
+
+    The second publish has a different image list (one image fewer), so it
+    replaces ``images.json`` at the fixed key. Returns the first publish's
+    upload result, which is what the deploying stack's template was stamped with.
+    """
+    s3 = world.services["s3"]
+    layout = tmp_path / "oci"
+
+    shutil.copytree(FIXTURE, layout)
+    first = image_publish.upload_layout(s3, BUCKET, "idp/0.7.0", layout)
+    data = json.loads((layout / "images.json").read_text())
+    data["images"] = data["images"][:1]
+    (layout / "images.json").write_text(json.dumps(data))
+    image_publish.upload_layout(s3, BUCKET, "idp/0.7.0", layout)
+    plain = s3.get_object(Bucket=BUCKET, Key="idp/0.7.0/images/images.json")
+    assert plain["Body"].read() == (layout / "images.json").read_bytes()
+    assert first.manifest_sha256 != image_publish.file_sha256(layout / "images.json")
+    return first
+
+
+class TestRepublishDuringDeploy:
+    def test_the_bootstrap_reads_the_list_its_template_was_stamped_with(
+        self, moto_world, tmp_path
+    ):
+        first = _republish_race(moto_world, tmp_path)
+        stamped = {"key": first.manifest_key, "sha256": first.manifest_sha256}
+
+        moto_world.run(event("Create", copy_props(stamped)))
+
+        assert moto_world.response["Status"] == "SUCCESS", moto_world.response["Reason"]
+        records = json.loads((FIXTURE / "images.json").read_text())["images"]
+        assert len(records) == 2
+        assert repo_digests(moto_world) == {r["digest"] for r in records}
+
+    def test_the_legacy_plain_key_fails_in_the_same_sequence(
+        self, moto_world, tmp_path
+    ):
+        """Why the stamp moved: the plain key now holds the second publish's list."""
+        first = _republish_race(moto_world, tmp_path)
+        stamped = {"key": first.images_json_key, "sha256": first.manifest_sha256}
+
+        moto_world.run(event("Create", copy_props(stamped)))
+
+        assert moto_world.response["Status"] == "FAILED"
+        assert "digest mismatch" in moto_world.response["Reason"]
+        assert moto_world.ecr.writes() == []
 
 
 # --- Delete --------------------------------------------------------------------------

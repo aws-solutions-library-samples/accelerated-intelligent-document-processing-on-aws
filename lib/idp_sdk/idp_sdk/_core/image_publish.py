@@ -9,15 +9,20 @@ the three things the publisher then does with it:
 
 Upload
     :func:`upload_layout` copies the layout to ``<prefix>/<version>/images/`` of the
-    artifacts bucket, which is where a stack's image bootstrap reads it
-    (``ManifestKey`` names ``.../images/images.json``). Blobs are content-addressed
-    and immutable by name, so a blob whose key already exists with the same size is
-    skipped without being read; ``images.json`` goes last, so a reader never sees a
-    manifest whose blobs are missing, and is rewritten only when its bytes changed.
-    A re-run with nothing changed therefore uploads nothing. With
+    artifacts bucket, which is where a stack's image bootstrap reads it. Blobs are
+    content-addressed and immutable by name, so a blob whose key already exists with
+    the same size is skipped without being read. The image list goes up twice, after
+    every blob, so a reader never sees a list whose blobs are missing: first as
+    ``.../images/manifests/sha256-<hex>.json``, named by the SHA-256 of its own bytes,
+    then as ``.../images/images.json``. ``ManifestKey`` names the content-addressed
+    copy. A re-publish of the same version replaces ``images.json`` but can never
+    give the content-addressed key other bytes, so a stack deploying the earlier
+    publish, and the ``OldResourceProperties`` its garbage collection reads, still
+    find the list they were stamped with. Each manifest object is rewritten only
+    when its bytes changed, so a re-run with nothing changed uploads nothing. With
     ``manifests_only`` (the publish pushes the images to a repository the customer
-    owns instead), only ``images.json`` and the manifest blobs go to S3, which is
-    all a stack in verify mode reads.
+    owns instead), only the two image lists and the manifest blobs go to S3, which
+    is all a stack in verify mode reads.
 
 Stamp
     Every function image is named in its template as
@@ -50,6 +55,9 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from botocore.exceptions import ClientError
 
 IMAGES_MANIFEST = "images.json"
+#: Where the content-addressed copies of the image list sit in the layout; the
+#: bootstrap reads the name back with ``oci_ecr.split_manifest_key``.
+CONTENT_MANIFEST_DIR = "manifests"
 #: The layout's place under the release prefix (``<prefix>/<version>``).
 LAYOUT_SUBPREFIX = "images"
 #: Concurrent blob uploads. Each runs its own multipart transfer.
@@ -80,8 +88,23 @@ class UnresolvedTokenError(ImagePublishError):
 
 
 def manifest_key(prefix_and_version: str) -> str:
-    """The key of the published ``images.json``: what ``ManifestKey`` names."""
+    """The key of the published ``images.json``, which a re-publish replaces."""
     return f"{layout_prefix(prefix_and_version)}/{IMAGES_MANIFEST}"
+
+
+def content_manifest_key(prefix_and_version: str, sha256_hex: str) -> str:
+    """The content-addressed key of an image list: what ``ManifestKey`` names.
+
+    ``<prefix>/<version>/images/manifests/sha256-<hex>.json``. It stays under the
+    layout prefix, which the bootstrap role may read (``<prefix>/*/images/*``).
+    """
+    hex_digest = sha256_hex.split(":", 1)[-1].lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", hex_digest):
+        raise ImagePublishError(f"{sha256_hex!r} is not a SHA-256")
+    return (
+        f"{layout_prefix(prefix_and_version)}/{CONTENT_MANIFEST_DIR}/"
+        f"sha256-{hex_digest}.json"
+    )
 
 
 def layout_prefix(prefix_and_version: str) -> str:
@@ -196,17 +219,25 @@ def unused_images(digests: Dict[str, str], stamped: Iterable[str]) -> List[str]:
 
 @dataclass
 class LayoutUploadResult:
-    """What :func:`upload_layout` did."""
+    """What :func:`upload_layout` did.
+
+    ``manifest_key`` is the content-addressed copy of the image list, which the
+    templates' ``ManifestKey`` names; ``images_json_key`` is the plain
+    ``images.json`` beside it. ``manifest_uploaded`` and
+    ``content_manifest_uploaded`` say which of the two this run wrote.
+    """
 
     prefix: str
     manifest_key: str
     manifest_sha256: str
+    images_json_key: str = ""
     images: int = 0
     blobs_total: int = 0
     blobs_uploaded: int = 0
     bytes_total: int = 0
     bytes_uploaded: int = 0
     manifest_uploaded: bool = False
+    content_manifest_uploaded: bool = False
     manifests_only: bool = False
     uploaded_keys: List[str] = field(default_factory=list)
 
@@ -216,7 +247,9 @@ class LayoutUploadResult:
             f"{self.images} images, {self.blobs_uploaded} of {self.blobs_total} "
             f"{what} uploaded ({self.bytes_uploaded / 1e6:.1f} of "
             f"{self.bytes_total / 1e6:.1f} MB), images.json "
-            f"{'uploaded' if self.manifest_uploaded else 'unchanged'}"
+            f"{'uploaded' if self.manifest_uploaded else 'unchanged'}, "
+            f"{self.manifest_key} "
+            f"{'uploaded' if self.content_manifest_uploaded else 'unchanged'}"
         )
 
 
@@ -262,7 +295,7 @@ def _object_size(s3: Any, bucket: str, key: str) -> Optional[int]:
 
 
 def _object_sha256(s3: Any, bucket: str, key: str) -> Optional[str]:
-    """The ``sha256`` metadata this module writes on ``images.json``, if present."""
+    """The ``sha256`` metadata this module writes on an image list, if present."""
     try:
         head = s3.head_object(Bucket=bucket, Key=key)
     except ClientError as error:
@@ -284,17 +317,23 @@ def upload_layout(
     transfer_config: Any = None,
     log: Callable[[str], None] = lambda _message: None,
 ) -> LayoutUploadResult:
-    """Copy the layout's blobs, then its ``images.json``, under the release prefix."""
+    """Copy the layout's blobs, then its image list twice, under the release prefix.
+
+    The list goes to its content-addressed key and then to ``images.json``; see the
+    module docstring.
+    """
     layout_dir = Path(layout_dir)
     records = read_records(layout_dir)
     image_digests(records)  # refuses a malformed list before anything is uploaded
     blobs = layout_blobs(layout_dir, records, manifests_only=manifests_only)
     prefix = layout_prefix(prefix_and_version)
     manifest_path = layout_dir / IMAGES_MANIFEST
+    manifest_sha256 = file_sha256(manifest_path)
     result = LayoutUploadResult(
         prefix=prefix,
-        manifest_key=manifest_key(prefix_and_version),
-        manifest_sha256=file_sha256(manifest_path),
+        manifest_key=content_manifest_key(prefix_and_version, manifest_sha256),
+        manifest_sha256=manifest_sha256,
+        images_json_key=manifest_key(prefix_and_version),
         images=len(records),
         blobs_total=len(blobs),
         bytes_total=sum(blobs.values()),
@@ -326,15 +365,24 @@ def upload_layout(
             result.uploaded_keys.append(key)
             log(f"  uploaded {key} ({size / 1e6:.1f} MB)")
 
-    # images.json last: every blob it names is in place before a reader can see it.
-    if _object_sha256(s3, bucket, result.manifest_key) != result.manifest_sha256:
+    # The image lists last: every blob they name is in place before a reader can
+    # see either. The content-addressed copy first, then images.json, which a
+    # re-publish of this version replaces.
+    body = manifest_path.read_bytes()
+
+    def put_manifest(key: str) -> bool:
+        if _object_sha256(s3, bucket, key) == result.manifest_sha256:
+            return False
         s3.put_object(
             Bucket=bucket,
-            Key=result.manifest_key,
-            Body=manifest_path.read_bytes(),
+            Key=key,
+            Body=body,
             ContentType="application/json",
             Metadata={"sha256": result.manifest_sha256},
         )
-        result.manifest_uploaded = True
-        result.uploaded_keys.append(result.manifest_key)
+        result.uploaded_keys.append(key)
+        return True
+
+    result.content_manifest_uploaded = put_manifest(result.manifest_key)
+    result.manifest_uploaded = put_manifest(result.images_json_key)
     return result

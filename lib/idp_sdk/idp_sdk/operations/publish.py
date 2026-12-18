@@ -190,6 +190,7 @@ def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
         return None
     return ImageLayoutResult(
         manifest_key=upload.manifest_key,
+        images_json_key=upload.images_json_key,
         manifest_sha256=upload.manifest_sha256,
         images=upload.images,
         blobs_total=upload.blobs_total,
@@ -197,6 +198,7 @@ def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
         bytes_total=upload.bytes_total,
         bytes_uploaded=upload.bytes_uploaded,
         manifest_uploaded=upload.manifest_uploaded,
+        content_manifest_uploaded=upload.content_manifest_uploaded,
         manifests_only=upload.manifests_only,
     )
 
