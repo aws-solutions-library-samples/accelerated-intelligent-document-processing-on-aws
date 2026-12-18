@@ -193,6 +193,27 @@ _FUNCTION_EXPORT_RE = re.compile(
     r'export\s+FUNCTION_[A-Za-z0-9_]+="(?P<path>[^"]+)"',
 )
 
+#: The directory a publish-built container image is assembled from.
+#:
+#: A function built into an image by the publisher (`idp_sdk/_core/images`) names
+#: its source tree in `Metadata.IdpImage.source`, **repository-relative**, and that
+#: tree's files become the image's code layer. The image build leaves out test-shaped
+#: files, but its rule (`python_build.CODE_EXCLUDED_*`) and this module's test shape
+#: are two lists, so the tree is counted as packaged here, as a `CodeUri` tree is:
+#: a finding there keeps gating rather than relying on the two lists agreeing.
+#: Both the block form (`IdpImage:` then an indented `source:`) and the flow form
+#: (`IdpImage: {source: ..., recipe: ...}`) are read.
+_IDP_IMAGE_BLOCK_RE = re.compile(
+    r"^(?P<indent>[ \t]*)IdpImage:[ \t]*(?:#[^\n]*)?\n"
+    r"(?:(?P=indent)[ \t]+[^\n]*\n)*?"
+    r"(?P=indent)[ \t]+source:[ \t]*(?P<value>[^\s#]+)",
+    re.MULTILINE,
+)
+_IDP_IMAGE_FLOW_RE = re.compile(
+    r"^[ \t]*IdpImage:[ \t]*\{[^}\n]*\bsource:[ \t]*(?P<value>[^\s,}#]+)",
+    re.MULTILINE,
+)
+
 #: File suffixes worth opening when looking for a template.
 _TEMPLATE_SUFFIXES = (".yaml", ".yml", ".json", ".template")
 
@@ -477,6 +498,20 @@ def _image_build_source_dirs(project_root, tracked, template_rel, text):
     return found
 
 
+def _idp_image_source_dirs(root, text):
+    """Repository-relative source trees of the publish-built images a template names."""
+    found = set()
+    for pattern in (_IDP_IMAGE_BLOCK_RE, _IDP_IMAGE_FLOW_RE):
+        for match in pattern.finditer(text):
+            value = match.group("value").strip().strip("'\"")
+            if value.startswith(("!", "{", "s3://")) or "${" in value:
+                continue
+            resolved = _repo_relative("", value)
+            if resolved and (Path(root) / resolved).is_dir():
+                found.add(resolved)
+    return found
+
+
 def packaged_source_dirs(project_root):
     """Directories a deployment artifact is built from, or None if unknown.
 
@@ -491,8 +526,10 @@ def packaged_source_dirs(project_root):
     directory sitting beside a handler is packaged with it and runs in a customer's
     account. Deciding on shape alone demoted 99 such files.
 
-    Two kinds of source are read, because the two packaging types name their trees in
-    different places. A `Zip` function names its directory in the template, under
+    Three kinds of source are read, because the packaging types name their trees in
+    different places. A function the publisher builds into an image names its tree
+    in `Metadata.IdpImage.source` (repository-relative; see
+    :data:`_IDP_IMAGE_BLOCK_RE`). A `Zip` function names its directory in the template, under
     :data:`_PACKAGED_SOURCE_KEYS`. An `Image` function names an ECR tag and nothing
     else, so its tree is read from the buildspec its CodeBuild project points at —
     see :data:`_BUILDSPEC_KEY`. A container build copies its context whole, exactly
@@ -536,6 +573,8 @@ def packaged_source_dirs(project_root):
             resolved = _repo_relative(base, value)
             if resolved and (root / resolved).is_dir():
                 found.add(resolved)
+
+        found |= _idp_image_source_dirs(root, text)
 
         image_dirs = _image_build_source_dirs(root, tracked, rel, text)
         if image_dirs is None:

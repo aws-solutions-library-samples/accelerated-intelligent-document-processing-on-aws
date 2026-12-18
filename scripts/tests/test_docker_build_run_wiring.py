@@ -1,61 +1,43 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Both container-image build resources are served by the shared, polling handler.
+"""The data generator feature's ``DockerBuildRun``: its template half.
 
-Issue #1824. The unified pattern's ``DockerBuildRun`` and the
-multi-document-discovery stack's ``DockerBuildRun`` run the same job -- start a
-CodeBuild build of the stack's images and answer CloudFormation when they are in
-ECR -- and they used to be served by different handlers. The multi-document one
-waited inside a single 900-second invocation, so a build that queued for longer
-than about 14 minutes failed the stack operation, and its rollback rebuilt the
-previous version from scratch and failed the same way.
+Issue #1824. The feature (``feature-platform/idp-data-generator``) builds its
+AgentCore Runtime image during deployment with CodeBuild, and its ``DockerBuildRun``
+custom resource starts that build and answers CloudFormation when the image is in
+ECR. The behaviour is tested beside its handler; this file pins the template half,
+which no handler test can see:
 
-Both are now served by ``src/lambda/start_codebuild``, which polls for
-CloudFormation's full hour and lets a rollback reuse images that are still in
-ECR. The behaviour is tested beside that handler; this file pins the template
-half, which no handler test can see:
+* the resource's service-token function is built from the feature's own handler;
+* that handler polls through crhelper and can schedule its own polls;
+* its EventBridge grant is limited to what the polls need.
 
-* each resource's service-token function is built from that handler;
-* each resource names the repository, image version and image set a rollback
-  checks, and the version and set compose to the tags the functions pull;
-* each handler's role can read its own stack's status and describe its
-  repository's images, and no more widely than that.
+The host's two build resources this file also covered (the unified pattern's and
+the multi-document-discovery stack's ``DockerBuildRun``) are gone: their functions
+are container images built when the release is published and copied into the
+stack by the root's image bootstrap. ``scripts/tests/test_pattern_stack_images.py``
+pins that no CodeBuild project, ECR repository or build custom resource is left in
+those stacks.
 
-The templates are read through the repository's CloudFormation-tolerant YAML
-loader, loaded by path for the reasons
-``patterns/unified/tests/test_expected_images_match_the_buildspec.py`` gives.
+The template is read through the repository's CloudFormation-tolerant YAML loader,
+loaded by path.
 """
 
 from __future__ import annotations
 
 import functools
 import importlib.util
-import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CFN_YAML = _REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "cfn_yaml.py"
-_HANDLER_DIR = _REPO_ROOT / "src" / "lambda" / "start_codebuild"
-
-#: The stacks served by the host's shared handler.
-TEMPLATES = {
-    "unified": _REPO_ROOT / "patterns" / "unified" / "template.yaml",
-    "multi-doc-discovery": _REPO_ROOT
-    / "nested"
-    / "multi-doc-discovery"
-    / "template.yaml",
-}
 
 _FEATURE_DIR = _REPO_ROOT / "feature-platform" / "idp-data-generator"
 
-#: Every stack with a DockerBuildRun, including the feature that keeps its own
-#: handler (see the section at the end of this file).
-ALL_TEMPLATES = {**TEMPLATES, "idp-data-generator": _FEATURE_DIR / "template.yaml"}
+#: Every stack with a DockerBuildRun.
+ALL_TEMPLATES = {"idp-data-generator": _FEATURE_DIR / "template.yaml"}
 
 
 @functools.lru_cache(maxsize=None)
@@ -105,87 +87,6 @@ def _grants(statements: list[dict], action: str) -> list[Any]:
     return found
 
 
-@pytest.mark.parametrize("name", sorted(TEMPLATES))
-def test_the_build_resource_is_served_by_the_shared_polling_handler(name):
-    _, function = _service_token_function(name)
-    code_uri = function["Properties"]["CodeUri"]
-    resolved = (TEMPLATES[name].parent / code_uri).resolve()
-
-    assert resolved == _HANDLER_DIR.resolve(), (
-        f"{name}: DockerBuildRun's handler is built from {code_uri}, not from "
-        f"src/lambda/start_codebuild, so it does not have that handler's hour-long "
-        f"wait or its rollback image reuse (#1824)"
-    )
-
-
-@pytest.mark.parametrize("name", sorted(TEMPLATES))
-def test_the_build_resource_names_what_a_rollback_checks(name):
-    properties = _build_run(name)["Properties"]
-
-    assert properties["RepositoryName"] == {"!Ref": "ECRRepository"}
-    assert properties["ImageVersion"]
-    assert properties["ExpectedImages"]
-    assert properties["BuildProjectName"] == {"!Ref": "DockerBuildProject"}
-
-
-@pytest.mark.parametrize("name", sorted(TEMPLATES))
-def test_the_handler_can_read_only_its_own_stack_status(name):
-    grants = _grants(_role_statements(name), "cloudformation:DescribeStacks")
-
-    assert grants == [{"!Ref": "AWS::StackId"}]
-
-
-@pytest.mark.parametrize("name", sorted(TEMPLATES))
-def test_the_handler_can_describe_its_repositorys_images(name):
-    grants = _grants(_role_statements(name), "ecr:DescribeImages")
-    resources = [
-        g for grant in grants for g in (grant if isinstance(grant, list) else [grant])
-    ]
-
-    assert {"!GetAtt": "ECRRepository.Arn"} in resources
-
-
-def test_the_multi_doc_handler_can_schedule_its_own_polls():
-    statements = _role_statements("multi-doc-discovery")
-
-    assert _grants(statements, "events:PutRule")
-    assert _grants(statements, "lambda:AddPermission")
-
-
-def test_the_multi_doc_functions_pull_the_tag_the_build_pushes_and_verifies():
-    """One content-addressed tag, spelled three ways, which must agree.
-
-    The buildspec pushes ``$IMAGE_TAG``, the handler verifies
-    ``<ExpectedImages[0]>-<ImageVersion>``, and the functions pull their
-    ``ImageUri``. With a fixed ``latest`` tag a rollback could not tell the
-    previous version's image from the new one, and an upgrade left every
-    function's ``ImageUri`` unchanged.
-    """
-    resources = _resources("multi-doc-discovery")
-    properties = _build_run("multi-doc-discovery")["Properties"]
-    assert properties["ImageVersion"] == {"!Ref": "BuildHash"}
-    verified = f"{properties['ExpectedImages'][0]}-${{BuildHash}}"
-
-    env = {
-        v["Name"]: v["Value"]
-        for v in resources["DockerBuildProject"]["Properties"]["Environment"][
-            "EnvironmentVariables"
-        ]
-    }
-    assert env["IMAGE_TAG"] == {"!Sub": verified}
-    assert env["IMAGE_VERSION"] == {"!Ref": "BuildHash"}
-
-    image_uris = [
-        r["Properties"]["ImageUri"]
-        for r in resources.values()
-        if r.get("Properties", {}).get("PackageType") == "Image"
-    ]
-    assert image_uris, "no container-image function found"
-    assert set(map(str, image_uris)) == {
-        str({"!Sub": "${ECRRepository.RepositoryUri}:" + verified})
-    }
-
-
 # --------------------------------------------------------------------------- #
 # The data generator feature (feature-platform/idp-data-generator)
 #
@@ -227,103 +128,6 @@ def test_the_feature_handler_can_schedule_its_own_polls():
         }
     ]
     assert _grants(statements, "lambda:AddPermission")
-
-
-# --------------------------------------------------------------------------- #
-# The multi-doc-discovery buildspec's retry loops, run for real
-#
-# The whole-build retry the removed handler did is replaced by loops inside the
-# inline buildspec. `make validate-buildspec` does not open an inline buildspec,
-# so the loops are extracted from the template and run under bash with stub
-# `docker` and `sleep` commands, which is the only thing that shows the
-# fall-through to `exit 1` and the retry actually happen.
-# --------------------------------------------------------------------------- #
-
-
-def _buildspec_loop(containing: str) -> str:
-    resources = _resources("multi-doc-discovery")
-    spec_text = resources["DockerBuildProject"]["Properties"]["Source"]["BuildSpec"]
-    spec = _cfn_yaml().load_cfn_yaml(spec_text)
-    commands = [
-        command
-        for phase in spec["phases"].values()
-        for command in phase.get("commands", [])
-        if isinstance(command, str) and containing in command
-    ]
-    assert len(commands) == 1, f"expected one loop running {containing!r}"
-    return commands[0]
-
-
-def _run_loop(tmp_path: Path, loop: str, docker_failures: int) -> tuple[int, int]:
-    """Run ``loop`` with a docker that fails its first N calls; return
-    (exit status, docker calls)."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    counter = tmp_path / "calls"
-    counter.write_text("0")
-    (bin_dir / "docker").write_text(
-        "#!/bin/bash\n"
-        f'n=$(( $(cat "{counter}") + 1 )); echo $n > "{counter}"\n'
-        f"[ $n -gt {docker_failures} ]\n"
-    )
-    (bin_dir / "sleep").write_text("#!/bin/bash\nexit 0\n")
-    for stub in bin_dir.iterdir():
-        stub.chmod(0o755)
-    result = subprocess.run(
-        ["bash", "-c", loop],
-        env={
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
-            "ECR_REPO_URI": "repo",
-            "IMAGE_TAG": "t",
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.returncode, int(counter.read_text())
-
-
-@pytest.mark.parametrize(
-    ("step", "attempts"), [("docker build", 2), ("docker push", 3)]
-)
-def test_a_transient_failure_is_retried_and_succeeds(tmp_path, step, attempts):
-    status, calls = _run_loop(tmp_path, _buildspec_loop(step), attempts - 1)
-
-    assert (status, calls) == (0, attempts)
-
-
-@pytest.mark.parametrize(
-    ("step", "attempts"), [("docker build", 2), ("docker push", 3)]
-)
-def test_a_persistent_failure_fails_the_build_after_its_attempts(
-    tmp_path, step, attempts
-):
-    status, calls = _run_loop(tmp_path, _buildspec_loop(step), attempts + 5)
-
-    assert status != 0
-    assert calls == attempts
-
-
-def test_the_unified_repository_keeps_two_complete_versions():
-    """A rollback reuses the previous version only while all its images remain.
-
-    The lifecycle rule expires images beyond a count, so the count has to hold
-    the version being rolled back from and the one being rolled back to.
-    """
-    resources = _resources("unified")
-    images = _build_run("unified")["Properties"]["ExpectedImages"]
-    policy = json.loads(
-        resources["ECRRepository"]["Properties"]["LifecyclePolicy"][
-            "LifecyclePolicyText"
-        ]
-    )
-    kept = [
-        rule["selection"]["countNumber"]
-        for rule in policy["rules"]
-        if rule["selection"].get("countType") == "imageCountMoreThan"
-    ]
-
-    assert kept and min(kept) >= 2 * len(images)
 
 
 def test_the_feature_can_only_grant_eventbridge_invoke():

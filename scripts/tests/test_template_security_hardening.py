@@ -222,8 +222,8 @@ def _codebuild_projects() -> list[tuple[str, str, dict]]:
 def test_the_codebuild_universe_is_not_empty() -> None:
     found = {(rel, lid) for rel, lid, _ in _codebuild_projects()}
     assert ("template.yaml", "UICodeBuildProject") in found
-    assert ("patterns/unified/template.yaml", "DockerBuildProject") in found
-    assert ("nested/multi-doc-discovery/template.yaml", "DockerBuildProject") in found
+    # The unified and multi-document-discovery image builds are gone: those
+    # functions are images built at publish time (test_pattern_stack_images.py).
 
 
 @pytest.mark.parametrize(

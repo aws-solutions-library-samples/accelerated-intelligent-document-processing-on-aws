@@ -363,8 +363,8 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the thirteen templates that make up the solution and its optional
-extensions, 141 IAM policy statements are written against `Resource: "*"` — 56 in
-`template.yaml`, 43 in `patterns/unified/template.yaml`, 8 in
+extensions, 136 IAM policy statements are written against `Resource: "*"` — 56 in
+`template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
 API being called accepts no resource ARN: `cloudwatch:PutMetricData` alone accounts for 44

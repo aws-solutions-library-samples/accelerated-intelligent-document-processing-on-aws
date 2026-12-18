@@ -421,10 +421,20 @@ def _serverless_functions() -> tuple[tuple[Path, tuple[str, ...]], ...]:
         starts.append(len(lines))
         for start, end in zip(starts, starts[1:]):
             block = "\n".join(lines[start:end])
-            match = re.search(r"CodeUri:\s*(\S+)", block)
-            if not match or "AWS::Serverless::Function" not in block:
+            if "AWS::Serverless::Function" not in block:
                 continue
-            code_dir = (template.parent / match.group(1)).resolve()
+            match = re.search(r"CodeUri:\s*(\S+)", block)
+            # An image function names its code directory as Metadata.IdpImage's
+            # `source`, relative to the repository root rather than the template.
+            image = re.search(
+                r"\n\s+IdpImage:\s*\n(?:\s+[a-z]+:[^\n]*\n)*?\s+source:\s*(\S+)", block
+            )
+            if match:
+                code_dir = (template.parent / match.group(1)).resolve()
+            elif image:
+                code_dir = (REPO_ROOT / image.group(1)).resolve()
+            else:
+                continue
             layers = tuple(re.findall(r"!Ref (IDPCommon\w*Layer(?:Arn)?)\b", block))
             functions.append((code_dir, layers))
     return tuple(functions)
@@ -472,7 +482,7 @@ def _lambda_trees() -> dict[str, int]:
         if code_dir in seen or not code_dir.is_dir():
             continue
         if not any(code_dir.glob("*.py")):
-            continue  # a container-image or non-Python function
+            continue  # a non-Python (java) image function
         seen.add(code_dir)
         key = code_dir.parent.relative_to(REPO_ROOT).as_posix()
         trees[key] = trees.get(key, 0) + 1

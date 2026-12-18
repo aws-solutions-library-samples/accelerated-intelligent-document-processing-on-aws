@@ -1,19 +1,14 @@
 """The buildspec gate refuses a loop that cannot report its own failure (#1310).
 
-Three separate claims are pinned here, and they are worth keeping apart.
+Two claims are pinned here, and they are worth keeping apart. (The shipped
+image loops this file also ran against a stubbed `docker` were in the unified
+pattern's buildspecs, which are gone: those images are built at publish time.)
 
-1. **The loop really does fail the build now.** `test_the_real_loop_*` extract the
-   shell block out of each shipped buildspec, run it against a stubbed `docker`,
-   and assert the behaviour: a transient failure is retried and recovers, a
-   permanent one exits non-zero, and the images after the failing one are not
-   attempted. This is the only test here that measures the fix rather than the
-   gate, and it is the one that would have caught #1310.
-
-2. **The gate's rule works.** A loop without errexit is an error; every spelling
+1. **The gate's rule works.** A loop without errexit is an error; every spelling
    of errexit clears it; `set +e` before the loop re-opens it; a loop fed by a
    pipe or wrapped in a subshell is still a loop; a heredoc body is not shell.
 
-3. **The gate is reached.** `make validate-buildspec` must hand it every
+2. **The gate is reached.** `make validate-buildspec` must hand it every
    buildspec in the tree, not the one the old `patterns/*/buildspec.yml` glob
    matched. Of the three files that glob skipped, two carried the #1310 defect;
    the glob did read the file the issue was filed against, so the discovery gap
@@ -21,7 +16,6 @@ Three separate claims are pinned here, and they are worth keeping apart.
 """
 
 import importlib.util
-import os
 import re
 import subprocess
 import sys
@@ -30,10 +24,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-# Shared rather than a fourth hand-rolled one: `test_log_group_encryption`
-# counts the copies of this in the tree, and a SafeLoader subclass is the point
-# (`test_cfn_loader_safety` enforces that no loader here can execute a tag).
-from test_config_schema_order import _CfnSafeLoader
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 VALIDATOR = REPO_ROOT / "scripts" / "sdlc" / "validate_buildspec.py"
@@ -275,315 +265,6 @@ def test_a_loop_in_a_finally_block_is_checked_too(tmp_path: Path):
     )
     assert result.returncode == 1, result.stdout
     assert "build.finally" in result.stdout
-
-
-# --- the fix itself, measured by running the shipped shell --------------------
-
-# A stub `docker` that fails only for ONE named function, which is what makes the
-# exit-code assertion mean anything.
-#
-# ⚠️ Failing the first N calls regardless of target does NOT reproduce #1310: if
-# every image fails, the LAST iteration fails too, so the block's status is
-# non-zero and even the unfixed loop exits 1. The bug needs an EARLIER image to
-# fail and a LATER one to succeed — then the last iteration's success is the
-# block's status and the failure disappears. Measured: the pre-fix block exits 1
-# under fail-everything and 0 under fail-one-early.
-#
-# `STUB_FAIL_FOR` is matched against the whole argument list, and
-# `STUB_FAIL_TIMES` (0 = always) bounds it so the retry ladder can recover.
-DOCKER_STUB = """#!/bin/bash
-echo "docker-call $*"
-case " $* " in
-  *"$STUB_FAIL_FOR"*)
-    n=$(cat "$STUB_DIR/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$STUB_DIR/count"
-    if [ "${STUB_FAIL_TIMES:-0}" = "0" ] || [ "$n" -le "$STUB_FAIL_TIMES" ]; then
-      echo "ERROR: failed to build"; exit 1
-    fi
-    ;;
-esac
-exit 0
-"""
-
-BUILDSPECS_WITH_LOOPS = [
-    "patterns/unified/buildspec.yml",
-    "patterns/unified/buildspec-bda.yml",
-    "patterns/unified/buildspec-pipeline.yml",
-]
-
-
-def _build_block(buildspec: str) -> str:
-    """The one `build` command that carries the image loop, as shipped."""
-    spec = yaml.safe_load((REPO_ROOT / buildspec).read_text())
-    blocks = [
-        c
-        for c in spec["phases"]["build"]["commands"]
-        if isinstance(c, str) and "buildx build" in c
-    ]
-    assert len(blocks) == 1, (
-        f"{buildspec}: expected one image-build command, got {len(blocks)}"
-    )
-    return blocks[0]
-
-
-def _run_block(
-    tmp_path: Path,
-    buildspec: str,
-    functions: list[str],
-    fail_for: str,
-    fail_times: int = 0,
-    block: str | None = None,
-):
-    """Run a buildspec's image-build block over fake functions against the stub.
-
-    The `for func_var in ...` list is replaced so the probe builds two cheap fake
-    images instead of fifteen real ones, and the backoff sleeps are zeroed. Every
-    other line -- the retry ladder, the `set -e`, the argument assembly -- is the
-    file's own text. `block` overrides the source, which is how the pre-fix
-    comparison below feeds in the version from `develop`.
-    """
-    stub_dir = tmp_path / "stub"
-    (stub_dir / "bin").mkdir(parents=True)
-    docker = stub_dir / "bin" / "docker"
-    docker.write_text(DOCKER_STUB)
-    docker.chmod(0o755)
-
-    source = block if block is not None else _build_block(buildspec)
-    source = re.sub(
-        r"for func_var in .*?; do",
-        f"for func_var in {' '.join(functions)}; do",
-        source,
-        count=1,
-    )
-    # ⚠️ Asserted, not assumed. This is a literal match on an expression the
-    # validator's own comment names as the likely next edit to the ladder
-    # (`sleep $((1 << attempt))`). A silent no-op here would leave the probes
-    # performing the real 15s + 30s sleeps -- a slow gate rather than a failing
-    # one, which is the harder symptom to diagnose.
-    zeroed = source.replace("sleep $((attempt * 15))", "sleep 0")
-    if "build_with_retry" in source:
-        # Only the ladder sleeps; PRE_FIX_BLOCK has no retry at all.
-        assert zeroed != source, (
-            "the backoff sleep expression changed; update this substitution"
-        )
-    source = zeroed
-
-    env = {
-        **os.environ,
-        "PATH": f"{stub_dir / 'bin'}:{os.environ['PATH']}",
-        "STUB_DIR": str(stub_dir),
-        "STUB_FAIL_FOR": fail_for,
-        "STUB_FAIL_TIMES": str(fail_times),
-        "ECR_URI": "stub.ecr",
-        "IMAGE_VERSION": "probe",
-        **{name: f"patterns/unified/src/{name.lower()}" for name in functions},
-    }
-    return subprocess.run(
-        ["bash", "-s"],
-        input=source,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=120,
-    )
-
-
-@pytest.mark.parametrize("buildspec", BUILDSPECS_WITH_LOOPS)
-def test_the_real_loop_fails_the_build_when_an_image_cannot_be_pushed(
-    tmp_path: Path, buildspec: str
-):
-    """The #1310 assertion, and the one that measures the fix rather than the gate.
-
-    Before the fix this block exited 0 -- the loop ran on past the failure and the
-    command's status was the LAST iteration's -- so CodeBuild reported SUCCEEDED
-    with an image missing from ECR. Two things are asserted: the exit status, and
-    that the function AFTER the failing one is never attempted, which is what
-    distinguishes an aborted loop from one that merely happened to end badly.
-    """
-    result = _run_block(
-        tmp_path, buildspec, ["FUNCTION_AAA", "FUNCTION_ZZZ"], fail_for="aaa"
-    )
-    assert result.returncode != 0, f"exit 0 with a failed image\n{result.stdout}"
-    assert "after 3 attempts" in result.stdout
-    assert "zzz" not in result.stdout, (
-        f"the loop continued past a failed image\n{result.stdout}"
-    )
-
-
-# The shape `patterns/unified/buildspec.yml` carried before this fix, pinned as a
-# literal rather than read from git history: a `HEAD~1` lookup stops being the
-# pre-fix version the moment another commit lands on the branch, and it answers
-# `skip` on a shallow CI clone -- both of which retire the probe silently.
-PRE_FIX_BLOCK = """\
-for func_var in FUNCTION_AAA FUNCTION_ZZZ; do
-  func_path="${!func_var}"
-  func_name=$(basename "$func_path" | sed 's/_/-/g')
-  echo "Building ${func_name} from ${func_path}..."
-  docker buildx build \\
-    --tag "${ECR_URI}:${func_name}-${IMAGE_VERSION}" \\
-    --push \\
-    .
-done
-"""
-
-
-def test_the_unfixed_loop_really_did_report_success(tmp_path: Path):
-    """Non-vacuity for the test above: the probe can see the defect at all.
-
-    The point is narrow. Under fail-an-earlier-image the unfixed loop exits **0**
-    and goes on to build the later one, which is #1310. Under fail-every-image it
-    exits 1 even unfixed, because the last iteration fails too -- so a probe that
-    failed everything would have certified the fix while measuring nothing, which
-    is how this test was first written and what this case exists to stop.
-    """
-    result = _run_block(
-        tmp_path,
-        "patterns/unified/buildspec.yml",
-        ["FUNCTION_AAA", "FUNCTION_ZZZ"],
-        fail_for="aaa",
-        block=PRE_FIX_BLOCK,
-    )
-    assert result.returncode == 0, "expected the unfixed loop to swallow the failure"
-    assert "zzz" in result.stdout, (
-        "expected the unfixed loop to carry on to the next image"
-    )
-
-
-def test_the_unfixed_loop_does_fail_when_every_image_fails(tmp_path: Path):
-    """The companion half, and the reason the stub targets one function.
-
-    This is the scenario a fail-everything stub produces, and the unfixed loop
-    exits non-zero under it -- so an exit-code assertion driven that way holds
-    before the fix as well as after, and proves nothing.
-    """
-    result = _run_block(
-        tmp_path,
-        "patterns/unified/buildspec.yml",
-        ["FUNCTION_AAA", "FUNCTION_ZZZ"],
-        fail_for="-",  # matches every invocation's argument list
-        block=PRE_FIX_BLOCK,
-    )
-    assert result.returncode != 0
-
-
-@pytest.mark.parametrize("buildspec", BUILDSPECS_WITH_LOOPS)
-def test_the_real_loop_retries_a_transient_failure_and_recovers(
-    tmp_path: Path, buildspec: str
-):
-    """#1310's own reproduction was a TLS handshake timeout against a private
-    registry that succeeded on an unmodified re-run, so failing on the first
-    attempt would trade an hour-long hang for a failed deploy on a blip."""
-    result = _run_block(
-        tmp_path, buildspec, ["FUNCTION_AAA"], fail_for="aaa", fail_times=2
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "attempt 1/3" in result.stdout and "attempt 2/3" in result.stdout
-    assert result.stdout.count("docker-call") == 3, result.stdout
-
-
-@pytest.mark.parametrize("buildspec", BUILDSPECS_WITH_LOOPS)
-def test_post_build_does_not_claim_success_when_the_build_failed(buildspec: str):
-    """#1310 names the misleading log line as part of the defect: CodeBuild runs
-    post_build after a failed build phase, so an unconditional success echo is
-    the log contradicting the build result."""
-    spec = yaml.safe_load((REPO_ROOT / buildspec).read_text())
-    commands = spec["phases"]["post_build"]["commands"]
-    joined = "\n".join(c for c in commands if isinstance(c, str))
-    assert "CODEBUILD_BUILD_SUCCEEDING" in joined, (
-        f"{buildspec}: post_build reports success unconditionally"
-    )
-    for command in commands:
-        if isinstance(command, str) and "successfully" in command:
-            assert "CODEBUILD_BUILD_SUCCEEDING" in command, (
-                f"{buildspec}: an unguarded success line survives: {command!r}"
-            )
-
-
-@pytest.mark.parametrize("buildspec", BUILDSPECS_WITH_LOOPS)
-def test_the_image_loop_itself_is_still_inside_the_gates_reach(buildspec: str):
-    """The gate must read the IMAGE loop, not merely the first loop it meets.
-
-    This is the regression the #1310 fix created and the sharpest assertion in
-    this file: `build_with_retry`'s `until` loop sits above the `for func_var`
-    loop, so a checker using `search` stopped reading before the loop it exists
-    to protect. Sabotaging the real file is the only way to show the gate is
-    actually looking at that loop rather than being satisfied by the one in
-    front of it.
-    """
-    source = (REPO_ROOT / buildspec).read_text()
-    sabotaged = re.sub(
-        r"^(\s*)(for func_var in )",
-        r"\1set +e\n\1\2",
-        source,
-        count=1,
-        flags=re.MULTILINE,
-    )
-    assert sabotaged != source, "could not find the image loop to sabotage"
-
-    block = [
-        c
-        for c in yaml.safe_load(sabotaged)["phases"]["build"]["commands"]
-        if isinstance(c, str) and "buildx build" in c
-    ][0]
-    cls = _load_validator()
-    validator = cls(buildspec)
-    validator._check_one_command("build", 1, cls._strip_heredocs(block))
-    assert validator.errors, (
-        "a 'set +e' immediately before the image loop was not reported; the gate "
-        "is not reading that loop"
-    )
-    assert "set +e" in validator.errors[0]
-
-    # And both loops are seen, which is what makes the above a loop-coverage
-    # result rather than an accident of where the sabotage landed.
-    clean_block = [
-        c
-        for c in yaml.safe_load(source)["phases"]["build"]["commands"]
-        if isinstance(c, str) and "buildx build" in c
-    ][0]
-    found = [m.group(1) for m in cls._LOOP.finditer(cls._strip_heredocs(clean_block))]
-    assert found == ["until", "for"], found
-
-
-@pytest.mark.parametrize("buildspec", BUILDSPECS_WITH_LOOPS)
-def test_every_retry_ladder_is_bounded_by_a_deadline(buildspec: str):
-    """Per buildspec: the ladder looks at elapsed time, not only attempt count."""
-    block = _build_block(buildspec)
-    assert "RETRY_DEADLINE_SECONDS" in block
-    assert '[ "$SECONDS" -ge "$RETRY_DEADLINE_SECONDS" ]' in block
-
-
-def test_the_retry_deadline_fits_inside_the_stacks_own_budget():
-    """The deadline has to sit inside the timeouts above it.
-
-    `DockerBuildRun` is a `Custom::CodeBuildRun`, so CloudFormation's 60-minute
-    custom-resource timeout is the real budget. A build that eventually succeeds
-    after burning through it produces the message #1310 is about, now in the
-    recovering case — so the CodeBuild project's own timeout has to fall inside
-    that budget rather than beyond it, and the ladder's deadline inside that.
-
-    Deliberately NOT parametrised over the three buildspecs, unlike the test
-    above. `DockerBuildProject` runs `buildspec.yml`; the other two files say in
-    their own first lines that no stack references them, so tying their deadline
-    to this project's timeout would assert a relationship that does not exist.
-    """
-    block = _build_block("patterns/unified/buildspec.yml")
-    with (REPO_ROOT / "patterns/unified/template.yaml").open() as handle:
-        template = yaml.load(handle, Loader=_CfnSafeLoader)  # noqa: S506
-    timeout = template["Resources"]["DockerBuildProject"]["Properties"][
-        "TimeoutInMinutes"
-    ]
-    assert timeout < 60, (
-        f"DockerBuildProject TimeoutInMinutes is {timeout}, outside CloudFormation's "
-        "60-minute custom-resource budget, so a slow build surfaces as the opaque "
-        "'did not receive a response' message instead of CodeBuild's own timeout"
-    )
-
-    deadline = int(re.search(r"RETRY_DEADLINE_SECONDS:-(\d+)", block).group(1))
-    assert deadline < timeout * 60, (
-        f"the retry deadline ({deadline}s) is not inside the CodeBuild timeout "
-        f"({timeout * 60}s), so the ladder can be cut off mid-sleep instead of "
-        "reporting why it stopped"
-    )
 
 
 def _tracked_yaml() -> list[str]:

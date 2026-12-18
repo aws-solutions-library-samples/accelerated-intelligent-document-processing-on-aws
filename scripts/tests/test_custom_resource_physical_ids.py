@@ -302,7 +302,9 @@ def test_the_rule_accepts_an_id_or_poll_again(source):
 def test_the_derivation_finds_the_crhelper_handlers():
     """Non-vacuity: the handler this rule was written for is among them."""
     assert "src/lambda/start_codebuild/index.py" in CRHELPER
-    assert len(CRHELPER) >= 4
+    # The two feature build handlers and the root UI build trigger. The DMN engine
+    # build handler went with the in-stack engine build.
+    assert len(CRHELPER) >= 3
 
 
 @pytest.mark.parametrize("rel", CRHELPER)

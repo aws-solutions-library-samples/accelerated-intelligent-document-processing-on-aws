@@ -162,12 +162,13 @@ def _functions() -> List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]]:
     return found
 
 
-_DOCKER_COPY = re.compile(r"^COPY\s+(src/lambda/[^\s*]+?)/?\*?\.py\s", re.M)
-_IMAGE_TAG = re.compile(r":([A-Za-z0-9_-]+?)-\$\{ImageVersion\}$")
-
-
 def _source_files(template: str, resource: Dict[str, Any]) -> Optional[List[Path]]:
-    """The Lambda's own code files, or None if they cannot be located."""
+    """The Lambda's own code files, or None if they cannot be located.
+
+    A zip function names its directory as ``CodeUri`` (template-relative); an image
+    function names it as ``Metadata.IdpImage.source`` (repository-relative), which
+    is the directory the publisher builds its code layer from.
+    """
     props = resource.get("Properties") or {}
     base = (REPO_ROOT / template).parent
     code_uri = props.get("CodeUri")
@@ -176,24 +177,11 @@ def _source_files(template: str, resource: Dict[str, Any]) -> Optional[List[Path
         return writers.lambda_files(path) if path.is_dir() else None
     if props.get("PackageType") != "Image":
         return None
-    image = props.get("ImageUri")
-    image = image.get("Fn::Sub") if isinstance(image, dict) else image
-    if not isinstance(image, str):
+    image = (resource.get("Metadata") or {}).get("IdpImage") or {}
+    if not isinstance(image.get("source"), str):
         return None
-    source: Optional[Path] = None
-    tagged = _IMAGE_TAG.search(image)
-    if tagged:
-        # patterns/unified: `<name>-function-${ImageVersion}` -> src/<name>_function
-        name = tagged.group(1)
-        for candidate in (name.replace("-", "_"), name):
-            if (base / "src" / candidate).is_dir():
-                source = base / "src" / candidate
-                break
-    elif (base / "Dockerfile").is_file():
-        copies = _DOCKER_COPY.findall((base / "Dockerfile").read_text())
-        if len(copies) == 1 and (REPO_ROOT / copies[0]).is_dir():
-            source = REPO_ROOT / copies[0]
-    if source is None:
+    source = REPO_ROOT / image["source"]
+    if not source.is_dir():
         return None
     command = ((props.get("ImageConfig") or {}).get("Command")) or []
     if command and isinstance(command[0], str) and "." in command[0]:

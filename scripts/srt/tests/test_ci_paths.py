@@ -588,32 +588,6 @@ class TestPackagedSourceDirsFromAContainerBuild:
             {"src/ocr_function", "src/hooks_function"}
         )
 
-    def test_the_real_unified_buildspec_yields_every_tree_it_names(self):
-        """Against this repository, so the parse is measured on the live spelling.
-
-        The number is derived from the file rather than written here: every
-        `export FUNCTION_` line in the buildspec the unified pattern's build project
-        points at has to come back as a directory.
-        """
-        buildspec = PROJECT_ROOT / "patterns" / "unified" / "buildspec.yml"
-        declared = {
-            match.group("path")
-            for match in ci_paths._FUNCTION_EXPORT_RE.finditer(
-                buildspec.read_text(encoding="utf-8")
-            )
-        }
-        assert len(declared) >= 10, f"only {len(declared)} exports found: {declared}"
-
-        found = ci_paths._function_source_dirs(
-            PROJECT_ROOT,
-            "patterns/unified/buildspec.yml",
-            buildspec.read_text(encoding="utf-8"),
-        )
-        assert found == declared, (
-            "the parse did not return every tree the buildspec names. Missing: "
-            f"{sorted(declared - (found or set()))}"
-        )
-
     def test_a_quoted_buildspec_path_resolves(self, tmp_path):
         """YAML permits quoting a scalar, and the quotes are not part of the path.
 
@@ -733,3 +707,78 @@ class TestPackagedSourceDirsFromAContainerBuild:
         ]
         assert ci_paths._resolve_candidates("../../escape.yml", "") == []
         assert None not in ci_paths._resolve_candidates("../x.yml", "ext")
+
+
+class TestPackagedSourceDirsFromAPublishBuiltImage:
+    """A function the publisher builds into an image names its tree in
+    `Metadata.IdpImage.source`, repository-relative, and that tree is packaged.
+
+    Reading it is what keeps the unified pattern's and the nested stacks' handler
+    trees in the packaged set now that no buildspec names them.
+    """
+
+    _repo = staticmethod(TestPackagedSourceDirsFromAContainerBuild._repo)
+
+    BLOCK = (
+        "AWSTemplateFormatVersion: '2010-09-09'\n"
+        "Resources:\n"
+        "  OCRFunction:\n"
+        "    Type: AWS::Serverless::Function\n"
+        "    Metadata:\n"
+        "      SkipBuild: True\n"
+        "      IdpImage:\n"
+        "        recipe: python\n"
+        "        source: {source}\n"
+        "    Properties:\n"
+        "      PackageType: Image\n"
+    )
+
+    def test_the_block_form_names_a_repository_relative_tree(self, tmp_path):
+        self._repo(
+            tmp_path,
+            {"stacks/a/template.yaml": self.BLOCK.format(source="src/ocr_function")},
+            dirs=("src/ocr_function",),
+        )
+        packaged = packaged_source_dirs(tmp_path)
+        assert packaged == frozenset({"src/ocr_function"})
+        assert not is_test_only_path("src/ocr_function/test_index.py", packaged)
+
+    def test_the_flow_form_is_read_too(self, tmp_path):
+        template = (
+            "AWSTemplateFormatVersion: '2010-09-09'\n"
+            "Resources:\n"
+            "  F:\n"
+            "    Type: AWS::Lambda::Function\n"
+            "    Metadata:\n"
+            "      IdpImage: {source: lib/handler, recipe: python}\n"
+        )
+        self._repo(tmp_path, {"template.yaml": template}, dirs=("lib/handler",))
+        assert packaged_source_dirs(tmp_path) == frozenset({"lib/handler"})
+
+    def test_a_source_key_outside_the_block_is_not_read(self, tmp_path):
+        """`source:` under a sibling key at the block's own depth is not the image's."""
+        template = (
+            "AWSTemplateFormatVersion: '2010-09-09'\n"
+            "Resources:\n"
+            "  F:\n"
+            "    Type: AWS::Serverless::Function\n"
+            "    Metadata:\n"
+            "      IdpImage:\n"
+            "        recipe: python\n"
+            "      Other:\n"
+            "        source: src/not_an_image\n"
+        )
+        self._repo(tmp_path, {"template.yaml": template}, dirs=("src/not_an_image",))
+        assert packaged_source_dirs(tmp_path) == frozenset()
+
+    def test_this_trees_image_sources_are_packaged(self):
+        """Non-vacuity against the real templates: the converted stacks' trees."""
+        packaged = packaged_source_dirs(Path(__file__).resolve().parents[3])
+        assert packaged is not None
+        for tree in (
+            "patterns/unified/src/ocr_function",
+            "nested/bedrockkb/src/get_seed_urls",
+            "nested/workflows/src/workflows_api",
+            "src/lambda/multi_doc_discovery",
+        ):
+            assert tree in packaged, tree
