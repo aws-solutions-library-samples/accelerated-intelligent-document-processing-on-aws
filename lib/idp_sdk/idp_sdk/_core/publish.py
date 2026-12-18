@@ -860,6 +860,34 @@ STDERR:
         )
         return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
 
+    def main_package_command(self, template: str) -> list:
+        """``sam package`` of the main template, run from ``.aws-sam/build``.
+
+        Like the pattern stacks' (see ``build_and_package_template``), a main template
+        that declares a container-image function gets a placeholder
+        ``--image-repository``: ``sam package`` refuses such a template without one,
+        although it builds and pushes nothing for it (the publish builds the images
+        itself, and the functions name them by the digest token).
+        """
+        cmd = [
+            "sam",
+            "package",
+            "--template-file",
+            template,
+            "--output-template-file",
+            "../../.aws-sam/idp-main.yaml",
+            "--s3-bucket",
+            self.bucket,
+            "--s3-prefix",
+            self.prefix_and_version,
+        ]
+        if declares_container_image_function(template):
+            cmd += [
+                "--image-repository",
+                f"{self.account_id}.dkr.ecr.{self.region}.amazonaws.com/placeholder",
+            ]
+        return cmd
+
     def _remote_arm64_builder(self, mode):
         """The CodeBuild remote arm64 builder for this account, Region and bucket.
 
@@ -3184,18 +3212,7 @@ STDERR:
                 self.confirm_bucket_owner_before_external_upload("sam package")
                 original_cwd = os.getcwd()
                 os.chdir(".aws-sam/build")
-                cmd = [
-                    "sam",
-                    "package",
-                    "--template-file",
-                    "idp-main.yaml",
-                    "--output-template-file",
-                    "../../.aws-sam/idp-main.yaml",
-                    "--s3-bucket",
-                    self.bucket,
-                    "--s3-prefix",
-                    self.prefix_and_version,
-                ]
+                cmd = self.main_package_command("idp-main.yaml")
                 self.log_verbose(
                     f"Running main template SAM package command: {' '.join(cmd)}"
                 )

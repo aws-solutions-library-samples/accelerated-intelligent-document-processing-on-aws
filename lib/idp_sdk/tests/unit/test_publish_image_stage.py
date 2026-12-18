@@ -483,6 +483,32 @@ def test_the_image_stage_hands_the_engine_its_mode_and_the_codebuild_builder(
     assert "[brackets]" in publisher.console.file.getvalue()  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize("image", [True, False])
+def test_the_main_template_gets_an_image_repository_when_it_declares_an_image(
+    tmp_path, monkeypatch, image
+):
+    """sam package refuses a template with an image function and no repository
+    (measured live: "Missing option '--image-repositories'" on the main template)."""
+    function = (
+        "    Type: AWS::Lambda::Function\n    Properties:\n      PackageType: Image\n"
+        if image
+        else "    Type: AWS::Lambda::Function\n    Properties:\n      Runtime: python3.12\n"
+    )
+    (tmp_path / "idp-main.yaml").write_text(f"Resources:\n  Fn:\n{function}")
+    monkeypatch.chdir(tmp_path)
+    publisher = make_publisher()
+    publisher.bucket, publisher.prefix_and_version = "b-us-west-2", "p/1.0"
+    publisher.account_id, publisher.region = "123456789012", "us-west-2"
+    cmd = publisher.main_package_command("idp-main.yaml")
+    assert cmd[:4] == ["sam", "package", "--template-file", "idp-main.yaml"]
+    if image:
+        assert cmd[cmd.index("--image-repository") + 1] == (
+            "123456789012.dkr.ecr.us-west-2.amazonaws.com/placeholder"
+        )
+    else:
+        assert "--image-repository" not in cmd
+
+
 def test_a_remote_build_line_is_flushed_as_it_is_printed():
     """Redirected to a file or a CI log, the build's log would otherwise sit in a
     block buffer for the length of the build."""
