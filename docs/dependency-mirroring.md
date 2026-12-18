@@ -90,6 +90,32 @@ The first-party wheels (`lib/*`) are built with the build backend pinned, with
 hashes, in `images/build-constraints.txt` (setuptools, wheel and packaging). A
 private Python index must serve those exact files.
 
+### The remote arm64 builder and mirrors
+
+Where the publishing host cannot run an image's arm64 build steps, the publish builds
+that image in an AWS CodeBuild arm64 build in the publishing account (see
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
+That build uses the same settings as a local one: the BuildKit image after
+`--buildkit-image` and any `--registry-mirror`, and the base image pins after their
+overrides and mirrors, so it pulls the same bytes from the same mirror. Its network is
+CodeBuild's, not the publishing host's: CodeBuild runs it outside any VPC, so a mirror
+reachable only inside your network is not reachable from it. A mirror in a private
+Amazon ECR registry (a repository holding copies, or a pull-through cache rule such
+as one for `public.ecr.aws`) works there: the build signs in to each private ECR
+registry an image reference names, and its role is granted pull, and pull-through
+import, on those repositories: per build when the publish manages the role, or on
+the repositories named in `RemoteArm64BuilderMirrorRepositoryArns` when
+`iam-roles/publisher` created it. Sign in to the same registry
+on the publishing host too (`aws ecr get-login-password | docker login ...`), for the
+local builds. A mirror that needs other credentials is pulled anonymously and does
+not work there. Copying the pinned BuildKit image into your own ECR repository with
+`docker buildx imagetools create` keeps its digest and avoids Docker Hub's anonymous
+pull limits, which CodeBuild's shared addresses can reach. The package downloads the
+image's own Dockerfile makes (the decider's from GitHub, the Hugging Face Hub, PyPI and
+the PyTorch index) are not redirected by these settings, locally or remotely. Where
+CodeBuild cannot reach those sources, build these images on an arm64 host that can,
+or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`.
+
 A requirements file of a Lambda function may list requirements only: an index option
 (`--index-url`, `--extra-index-url`), an include (`-r`, `-c`) or an editable install
 in one is refused, so every image resolves against the same indexes.

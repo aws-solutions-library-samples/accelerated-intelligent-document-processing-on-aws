@@ -17,8 +17,9 @@ Installing it:
 
 1. deploys the [Strands Decider](https://github.com/strands-labs/strands-decider)'s
    AWS Lambda image as the Lambda function `GENAIIDP-decider`, with a `live` alias.
-   The image is built when the release is published, from a pinned source commit
-   and a pinned model commit, not in your account;
+   The image is built when you publish the solution from source, from a pinned
+   source commit and a pinned model commit; the stack you install builds
+   nothing (see [How the image is built](#how-the-image-is-built));
 2. adds a configuration profile named `decision-model-decider` that selects the
    function for section classification.
 
@@ -30,8 +31,11 @@ activates it.
 
 The extension is listed in the **Extensions** catalog (**Browse catalog**). Choose
 **Install** and create the stack the console opens. Nothing is built during the
-install: the image the release published is copied into the extension's own ECR
-repository, pinned by its digest.
+install: the image the publish built is copied into the extension's own ECR
+repository, pinned by its digest. The project's release publish builds this image
+(see [How the image is built](#how-the-image-is-built)), but the publish does not yet
+upload the image layout to the release buckets, so until it does, install the
+extension from a stack published from your own checkout.
 
 From a checkout, the same install is:
 
@@ -50,20 +54,33 @@ are in the extension's `image/image.json`. The build downloads the model and its
 base model, folds the model's adapter into the base model, converts and quantizes
 it, and compiles the inference library, so the publishing host reaches
 `github.com`, `huggingface.co`, `public.ecr.aws`, PyPI and the PyTorch package index.
-Those steps run arm64 code. On an arm64 Linux host they run natively. On an x86_64
-host they need QEMU registered for arm64 binaries
-(`docker run --privileged --rm tonistiigi/binfmt --install arm64`), but this image
-does not build under emulation: in one build on an x86_64 host in December 2026,
-compiling llama.cpp took about 2.5 hours under QEMU, and the model conversion then
-crashed (PyTorch's CPU-feature detection reads a sysfs entry QEMU does not provide).
-Publish it from an arm64 Linux host. Where neither is available the publish leaves this
-image (and the Test Set Generator's) out with a warning naming that remedy, and
-`IDP_SKIP_DOCKERFILE_IMAGES=1` leaves them out on purpose; either way this
-extension cannot be deployed from that publish. The Dockerfile's `BASE` argument is set to the same pinned
+Those steps run arm64 code, and this image does not build under QEMU emulation: in
+one build on an x86_64 host in December 2026, compiling llama.cpp took about 2.5 hours
+under QEMU, and the model conversion then crashed (PyTorch's CPU-feature detection
+reads a sysfs entry QEMU does not provide). Its `image.json` therefore does not declare
+it `qemuSafe`. On an arm64 Linux host the publish builds it locally and natively. On an
+x86_64 host it builds it in an AWS CodeBuild arm64 build in the publishing account (the
+remote arm64 builder, described in
+[Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)),
+which in December 2026 took about 8 minutes end to end, so the CodeBuild environment, not the
+publishing host, reaches the sites above. `--remote-arm64-builder never` makes the
+publish stop with an error instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves this
+image (and the Test Set Generator's) out on purpose, in which case this extension
+cannot be deployed from that publish. The project's own release publish builds it
+too, unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`. The image is about
+2.7 GB. The Dockerfile's `BASE` argument is set to the same pinned
 AWS Lambda python3.12 arm64 base every other Python image uses. The build is not
 byte-reproducible, because its package installs resolve against what their servers
 serve on the day; the digest the published template names is the digest of the
-release's own build.
+publish that built it.
+
+The image carries the licences of what it contains under `/licenses/`: the
+strands-decider `LICENSE` and `THIRD_PARTY_NOTICES.md`, the model's `LICENSE.md`
+(Apache-2.0), the Qwen3.5-2B-Base `LICENSE` (Apache-2.0), and llama.cpp's `LICENSE`
+(MIT). The upstream Dockerfile does not keep them, so `image/image.json` adds them
+(`addFiles`), each downloaded file pinned by its SHA-256. The vision tower comes
+from the base model as the upstream build script downloads it, at the base model's
+current revision, because the model does not record one.
 
 ## Use it
 

@@ -8451,6 +8451,16 @@ def multi_discover(
     help="Rewrite every image reference starting with PREFIX, keeping its digest; "
     "repeatable (default: IDP_REGISTRY_MIRRORS, comma-separated)",
 )
+@click.option(
+    "--remote-arm64-builder",
+    type=click.Choice(["auto", "always", "never"]),
+    default=None,
+    help="Where an image whose build steps need native arm64 is built when this "
+    "host cannot run them: auto builds it in an AWS CodeBuild arm64 build in this "
+    "account, always does so even on an arm64 host, never refuses (default: "
+    "IDP_REMOTE_ARM64_BUILDER, then auto). IDP_SKIP_DOCKERFILE_IMAGES=1 leaves "
+    "those images out instead",
+)
 def publish(
     source_dir: str,
     bucket_basename: Optional[str],
@@ -8477,6 +8487,7 @@ def publish(
     lambda_adapter_image: Optional[str],
     buildkit_image: Optional[str],
     registry_mirror: tuple,
+    remote_arm64_builder: Optional[str],
 ):
     """
     Build, package, and publish IDP CloudFormation artifacts to S3
@@ -8546,6 +8557,7 @@ def publish(
             lambda_adapter_image=lambda_adapter_image,
             buildkit_image=buildkit_image,
             registry_mirrors=list(registry_mirror) or None,
+            remote_arm64_builder=remote_arm64_builder,
         )
 
         if not result.success:

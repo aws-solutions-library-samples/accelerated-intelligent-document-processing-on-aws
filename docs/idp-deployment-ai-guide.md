@@ -208,8 +208,8 @@ conversation.  You can also read them directly if you prefer a traditional guide
 
 > `make check-build-tools` reports every tool `idp-cli publish` needs, with the
 > install command for the host. Deploying an already-published template needs no
-> Docker or Node; AWS CodeBuild builds the Lambda container images during stack
-> deployment.
+> Docker or Node: the publish built the container images, and
+> the stack deployment builds nothing.
 
 #### Install the IDP CLI
 ```bash

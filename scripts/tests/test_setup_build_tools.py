@@ -455,3 +455,36 @@ def test_a_download_is_refused_when_no_hash_tool_exists(tmp_path):
     assert result.returncode == 1
     assert "neither sha256sum nor shasum" in result.stdout
     assert not (tmp_path / "dc" / "cli-plugins" / "docker-buildx").exists()
+
+
+def _machine(bindir: Path, machine: str) -> None:
+    """Replace the linked ``uname`` with one answering ``machine`` for ``-m``."""
+    (bindir / "uname").unlink()
+    (bindir / "uname").write_text(
+        f'#!/bin/sh\ncase "$1" in -m) echo {machine} ;; *) echo Linux ;; esac\n'
+    )
+    (bindir / "uname").chmod(0o755)
+
+
+@pytest.mark.parametrize("mode", ["check", "auto", "required"])
+def test_an_x86_64_host_is_told_where_its_arm64_build_steps_run(tmp_path, mode):
+    """Reported, never a problem: publish builds those images in CodeBuild."""
+    bindir = _toolbox(tmp_path)
+    _machine(bindir, "x86_64")
+    result = _run(tmp_path, mode, bindir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "AWS CodeBuild arm64 build in your account" in result.stdout
+    assert "--remote-arm64-builder auto|always|never" in result.stdout
+    assert "IDP_SKIP_DOCKERFILE_IMAGES=1" in result.stdout
+    assert "toolchain is ready" in result.stdout
+
+
+def test_an_arm64_host_builds_those_images_natively(tmp_path):
+    bindir = _toolbox(tmp_path)
+    _machine(bindir, "aarch64")
+    result = _run(tmp_path, "check", bindir)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "arm64 host: images whose build steps run arm64 code are built natively" in (
+        result.stdout
+    )
+    assert "CodeBuild" not in result.stdout

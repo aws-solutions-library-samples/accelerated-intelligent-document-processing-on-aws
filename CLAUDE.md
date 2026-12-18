@@ -46,6 +46,21 @@ The build process:
   the strict `make setup-build-tools` install the buildx plugin for the user when it is
   missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
   starts it
+- The two `dockerfile`-recipe images (the Strands Decider, which does not build under
+  QEMU, and the Test Set Generator's container) run arm64 commands while they build.
+  On an x86_64 host the publish builds each one it cannot build locally in an **AWS
+  CodeBuild arm64 build in the publishing account** (the remote arm64 builder,
+  `lib/idp_sdk/idp_sdk/_core/images/remote.py` and `_core/remote_arm64_builder.py`),
+  which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there
+  (`iam-roles/publisher/IDP-Publisher-Role.yaml` is a least-privilege publisher role with no IAM write:
+  it creates the builder's service role itself, for `IDP_REMOTE_ARM64_ROLE_ARN`, and holds everything a publish
+  calls, tied to the code by `scripts/tests/test_publisher_role.py`);
+  `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
+  leaves them out. The project's release builds both (from an x86_64 host in the
+  remote builder, so the release account needs its permissions) unless
+  `IDP_SKIP_DOCKERFILE_IMAGES=1` is set; the CI publish and the transform deploy test
+  always set it, so no pipeline runs a decider build. Nothing is built in a deployed
+  stack. See `docs/deployment.md`
 - Builds CloudFormation templates and assets using SAM
 - All pattern functions are built within the unified pattern directory
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`
