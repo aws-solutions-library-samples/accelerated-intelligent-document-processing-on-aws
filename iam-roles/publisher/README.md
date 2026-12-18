@@ -68,10 +68,18 @@ Parameters, all optional except `TrustedPrincipalArn`:
 
 - `ArtifactsBucketBasename`: the `--bucket-basename` you publish with. Empty means
   `idp-cli`'s default, `idp-accelerator-artifacts-<account>`. The role covers that
-  basename in every Region, because the publisher appends the Region. One stack
-  covers one basename; to publish to two, deploy the template twice, each with its
-  own `RemoteArm64BuilderName` (and `IDP_REMOTE_ARM64_BUILDER_NAME` to match).
+  basename in every Region, because the publisher appends the Region (the grants
+  are `<basename>-*`, so they also cover any other bucket whose name starts with
+  `<basename>-`). One stack covers one basename. To publish to two, deploy the
+  template once per basename and publish to each with that stack's roles; the two
+  stacks may keep the same `RemoteArm64BuilderName`, since each publisher may pass
+  only its own builder role and the project takes the role of the publish that
+  last used it. A single publish command that writes to two basenames, as the
+  project's own `scripts/aws-release.sh` does, cannot run under one of these roles.
 - `ArtifactsBucketKmsKeyArn`: the bucket's customer managed default key, if it has one.
+  A key belongs to one Region, so this covers that Region's bucket; buckets of the
+  basename in other Regions must use SSE-S3 or the AWS managed key, or need a stack
+  of their own.
   The key's own policy must also let this role use it (a key policy that delegates to
   IAM, as the default one does, is enough).
 - `EcrRepositoryArn`: the repository `--ecr-repository` pushes to.

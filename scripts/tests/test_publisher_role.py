@@ -355,10 +355,16 @@ def test_the_templates_builder_role_is_named_and_trusted_as_the_builder_expects(
     assert statement["Condition"]["StringEquals"] == {
         "aws:SourceAccount": "AWS::AccountId"
     }
-    assert statement["Condition"]["ArnLike"]["aws:SourceArn"] == (
-        "arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}"
-        ":project/${RemoteArm64BuilderName}"
-    )
+    builder = _builder()
+    assert _resolve(
+        statement["Condition"]["ArnLike"]["aws:SourceArn"], builder.name
+    ) == [
+        _widened(
+            builder.trust_policy()["Statement"][0]["Condition"]["ArnLike"][
+                "aws:SourceArn"
+            ]
+        )
+    ]
 
 
 ACCOUNT = "111122223333"

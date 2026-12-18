@@ -1458,6 +1458,30 @@ def test_with_a_managed_role_ecr_images_are_noted_not_granted(tmp_path):
     )
 
 
+def test_with_a_managed_role_a_denied_call_names_no_iam_write():
+    with Clients() as c:
+        c.logs.add_client_error(
+            "create_log_group", "AccessDeniedException", http_status_code=400
+        )
+        with pytest.raises(BuildError) as raised:
+            c.builder(role_arn=MANAGED).ensure(lambda _l: None)
+    message = str(raised.value)
+    assert rab.ROLE_VARIABLE in message and "iam:PassRole" in message
+    for absent in ("iam:CreateRole", "iam:PutRolePolicy", "GetEncryptionConfiguration"):
+        assert absent not in message
+
+
+def test_only_a_foreign_role_gets_the_managed_role_hint():
+    with Clients() as c:
+        c.logs.add_client_error(
+            "create_log_group", "ResourceAlreadyExistsException", http_status_code=400
+        )
+        c.logs.add_response("list_tags_for_resource", {"tags": {"owner": "x"}}, None)
+        with pytest.raises(BuildError, match="left alone") as raised:
+            c.builder().ensure(lambda _l: None)
+    assert rab.ROLE_VARIABLE not in str(raised.value)
+
+
 def test_delete_leaves_a_managed_role_alone():
     with Clients() as c:
         calls = _record_iam(c)

@@ -223,8 +223,11 @@ on it and `s3:GetEncryptionConfiguration` on the bucket. The full list is in
 
 **A ready-made role.** `iam-roles/publisher/IDP-Publisher-Role.yaml` is a
 least-privilege role holding what a publish calls, the remote builder's part
-included, with no IAM write, scoped to one bucket basename in every Region (deploy
-it once per basename). A test derives the calls from the
+included, with no IAM write, scoped to one bucket basename in every Region. ⚠️ The
+release publishes to two basenames from one command (`aws-release.sh` sends
+ca-central-1 to a different bucket basename), so one such role cannot run it; run the
+release with an identity granted the permissions above on both basenames, and use the
+publisher role for a publish to one basename. A test derives the calls from the
 publisher's code, so the role and the code cannot drift; see
 [its README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md).
 

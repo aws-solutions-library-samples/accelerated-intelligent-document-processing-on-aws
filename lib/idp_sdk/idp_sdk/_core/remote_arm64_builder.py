@@ -124,6 +124,16 @@ PUBLISHER_PERMISSIONS = (
     "s3:GetEncryptionConfiguration on the bucket, and kms:DescribeKey when its "
     "default key is named by alias or id"
 )
+#: What the publish needs when the builder's role was created in advance and is
+#: named with ``IDP_REMOTE_ARM64_ROLE_ARN``: no IAM write and no bucket-key lookup.
+MANAGED_ROLE_PUBLISHER_PERMISSIONS = (
+    "codebuild:BatchGetProjects, codebuild:CreateProject, codebuild:UpdateProject, "
+    "codebuild:StartBuild, codebuild:BatchGetBuilds, codebuild:StopBuild; "
+    "iam:PassRole of that role (to codebuild.amazonaws.com); "
+    "logs:CreateLogGroup, logs:TagResource, logs:ListTagsForResource, "
+    "logs:PutRetentionPolicy, logs:FilterLogEvents; and s3:PutObject, s3:GetObject and "
+    "s3:DeleteObject on the artifacts bucket's idp-remote-arm64-builds/ prefix"
+)
 #: What ``delete`` needs besides the read calls above.
 DELETE_PERMISSIONS = (
     "codebuild:DeleteProject; iam:ListRolePolicies, iam:DeleteRolePolicy, "
@@ -244,17 +254,39 @@ class CodeBuildArm64Builder:
         """Whether a resource found by name is this builder's; refuse if it is not."""
         if tags.get(TAG_KEY) == self.name:
             return True
+        role_hint = (
+            "If it is a role created for the builder (iam-roles/publisher creates "
+            f"one), set {ROLE_VARIABLE} to its ARN; otherwise choose"
+            if what.startswith("the IAM role")
+            else "Choose"
+        )
         raise BuildError(
             f"{what} already exists and was not created by the remote arm64 builder "
-            f"(it has no {TAG_KEY}={self.name} tag), so it is left alone. If it "
-            "is a role created for the builder (iam-roles/publisher creates one), "
-            f"set {ROLE_VARIABLE} to its ARN; otherwise choose another name with "
-            f"{NAME_VARIABLE}, or remove it"
+            f"(it has no {TAG_KEY}={self.name} tag), so it is left alone. "
+            f"{role_hint} another name with {NAME_VARIABLE}, or remove it"
         )
 
     def _denied(self, error: Exception, doing: str) -> BuildError:
         code = _error_code(error)
         detail = str(error)
+        if (
+            code
+            in (
+                "AccessDenied",
+                "AccessDeniedException",
+                "UnauthorizedOperation",
+            )
+            and self.managed_role_arn
+        ):
+            return BuildError(
+                f"the remote arm64 builder could not {doing}: {detail}. With the "
+                f"builder's role named by {ROLE_VARIABLE}, building in CodeBuild "
+                f"needs, in the publishing account: {MANAGED_ROLE_PUBLISHER_PERMISSIONS} "
+                "(iam-roles/publisher grants exactly these, for the bucket basename "
+                "and builder name it was deployed with). Grant them, publish from an "
+                "arm64 Linux host, or leave the dockerfile-recipe images out with "
+                "IDP_SKIP_DOCKERFILE_IMAGES=1"
+            )
         if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
             return BuildError(
                 f"the remote arm64 builder could not {doing}: {detail}. Building in "
