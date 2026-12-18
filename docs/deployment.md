@@ -159,7 +159,7 @@ For each such image that is not already in the local build cache, the publish ch
 - `always`: build every such image in CodeBuild, even on an arm64 host.
 - `never`: never use CodeBuild. Where the table says CodeBuild, the publish stops with an error that names the image, the reason and the alternatives. It does not skip the image silently.
 
-To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. The rest of the publish is unaffected, a warning names the images left out, and the extensions that use them cannot be deployed from that publish. The project's own release publish (`scripts/aws-release.sh`) builds both images unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1` (the release buckets receive them once the publish uploads the image layout, which it does not yet); the CI publish always sets it.
+To leave those images out on purpose, set `IDP_SKIP_DOCKERFILE_IMAGES=1`. A warning names the images left out, and the publish then leaves out the two extensions that use them as well: their other images are not built, their templates are not uploaded and the published extension catalog does not list them, so the catalog never lists an extension whose image the publish did not build. The rest of the publish is unaffected. The project's own release publish (`scripts/aws-release.sh`) builds both images, and uploads them to every release bucket with the rest of the image layout, unless it is run with `IDP_SKIP_DOCKERFILE_IMAGES=1`; the CI publish always sets it.
 
 **What the CodeBuild build is.** It runs in the account and Region you publish to, and only while the publish is building that image. Nothing is built in, or added to, the stack you deploy. The publish:
 
@@ -229,7 +229,7 @@ idp-cli deploy \
 ```
 
 **What `--from-code` does:**
-- Builds SAM templates, Lambda layers, container images, and the UI
+- Builds every Lambda container image, the SAM templates and the UI
 - Publishes all artifacts to an S3 bucket in your account
 - Creates or updates the CloudFormation stack with the newly published template
 - With `--wait`, monitors the deployment until completion
@@ -277,7 +277,9 @@ idp-cli publish --source-dir . --bucket-basename idp-1234567890 --prefix idp --r
 The publish command:
 
 - Checks your system dependencies for required packages
-- Builds SAM templates, Lambda layers, and container images
+- Builds every Lambda function's container image (arm64) into one local OCI image layout, `.aws-sam/images/oci`
+- Uploads that layout to the artifacts bucket under `<prefix>/<version>/images/`, before any template (see [What the publish uploads for the images](#what-the-publish-uploads-for-the-images))
+- Builds the SAM templates and stamps each function's image digest into them
 - Packages and uploads the UI
 - Publishes all templates and assets to an S3 bucket (auto-created if it doesn't exist)
 
@@ -360,40 +362,50 @@ After deployment, check the Outputs tab in the CloudFormation console to find li
 
 ## Container-Based Lambda Deployment
 
-The solution **automatically** deploys the processing functions whose dependencies do not fit a ZIP package as container images — no manual configuration is required. Those are the functions declared with `PackageType: Image` in `patterns/unified/template.yaml` and `nested/multi-doc-discovery/template.yaml`; every other function is deployed as a ZIP package. `idp-cli publish` builds an image for each of them and records its digest in the published templates; the stack deployment builds nothing.
+Every Lambda function of the solution is a container image for arm64, except the one that delivers the images, `ImageBootstrapFunction`, which is inline code. `idp-cli publish` builds every image; the stack deployment builds nothing.
 
 ### Prerequisites
 
 - `idp-cli publish` requires Docker with buildx on the publishing machine (see [Dependencies](#dependencies)), which builds the Lambda container images; two optional images may be built in an AWS CodeBuild build in the publishing account instead (see [Images whose build runs arm64 code](#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
 
-### How It Works
+### What the publish uploads for the images
 
-When you deploy (or build from source), the following happens automatically:
+The publish exports every image into one OCI image layout. Its blobs are content-addressed, so a layer shared by many images (the AWS Lambda base image, the `idp_common` library) is stored once. It uploads the layout to the artifacts bucket under the release's versioned prefix:
 
-1. Creates/verifies an ECR repository for Lambda images
-2. Builds optimized multi-stage Docker images for each image-packaged function
-3. Pushes images to ECR with appropriate tags
-4. Configures CloudFormation templates to reference the container images
+```
+<prefix>/<version>/images/blobs/sha256/<hex>   every image manifest, config and layer
+<prefix>/<version>/images/images.json          one record per image: key, digest, size, layers, templates that use it
+```
 
-**Architecture:** Lambda functions use ARM64 (Graviton2) by default for better price/performance.
+Every blob not already there is uploaded, largest first, and `images.json` last, so a stack never reads a manifest whose blobs are missing. A blob whose key already exists with the same size is skipped without being read, and `images.json` is rewritten only when its bytes change, so publishing the same checkout again uploads no image data. Each image's manifest digest is then written into the templates: a function's `ImageUri` is `${ImageRepositoryUri}@sha256:<digest>`, and the root template's `ImageBootstrap` names `images.json` and its SHA-256. A publish fails before uploading a template that still holds an unresolved publish token (`<IMAGE_DIGEST:...>`, `<..._TOKEN>`), and fails if an image it built is named by no template it uploaded.
+
+A publish for another Region reuses every image from the local build cache, because no cache key depends on the Region or bucket, and uploads the same bytes; every Region's templates therefore pin the same digests. Nothing is deleted from the layout prefix: a blob that a later publish of the same version no longer uses stays there. Re-publishing a version with different images also replaces its `images.json`, so a stack still deploying from the earlier template of that version fails at `ImageBootstrap` with a SHA-256 mismatch; publish a new version rather than re-publishing one a stack is deploying from.
+
+The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack does not copy them into its repository yet, so installing a bundled extension from a publish of this release fails at its first function.
+
+### How the stack gets its images
+
+At deployment, `ImageBootstrap` (a custom resource, the first thing the stack creates after its preflight check) copies the images of the root stack and its nested stacks from the artifacts bucket into the stack's own ECR repository, `ImageRepository`, byte for byte through ECR's layer-upload API, skipping blobs the repository already has. Every function then pulls its image from that repository by digest, so CloudFormation and Lambda refuse any image that is not the released one. On a stack update it copies only what changed and deletes images that belong to neither the new release nor the previous one, so a rollback still finds its images. The copier needs read access to `<prefix>/*/images/*` of the artifacts bucket, which the template grants its role.
+
+### Pushing the images to a repository you own (`--ecr-repository`)
+
+`idp-cli publish --ecr-repository <account>.dkr.ecr.<region>.amazonaws.com/<name>` pushes every image the publish built straight into an ECR repository you own, in the publish Region, instead of uploading the layout to S3. The push runs before any template is uploaded and uses the same byte-preserving copy, so the digests in the templates are the digests in your repository, and a second push of the same build uploads nothing. Only `images.json` and the image manifests (a few kilobytes each) go to the artifacts bucket, because that is all a stack needs to check the images. Deploy a stack from such a publish with `idp-cli deploy --ecr-repository <the same URI>` (the `ExternalImageRepositoryUri` parameter): the stack then creates no repository of its own, and its `ImageBootstrap` checks that every image of the release is in yours and fails, naming the missing ones, if any is not. A stack deployed from that publish without the parameter has no image blobs to copy and fails at `ImageBootstrap`. The permissions the push needs and the repository policy the stack needs are in [IDP CLI](./idp-cli.md#publish).
 
 ### Monitoring Container Deployments
 
 ```bash
-# Find the ECR repository: CloudFormation generates its name, so read it from
-# the nested pattern stack (logical id PATTERNSTACK), whose ECRRepository holds it
-PATTERN_STACK=$(aws cloudformation describe-stack-resource --stack-name <stack-name> \
-  --logical-resource-id PATTERNSTACK \
-  --query StackResourceDetail.PhysicalResourceId --output text)
-REPO=$(aws cloudformation describe-stack-resource --stack-name "$PATTERN_STACK" \
-  --logical-resource-id ECRRepository \
+# The stack's image repository (when it has its own)
+REPO=$(aws cloudformation describe-stack-resource --stack-name <stack-name> \
+  --logical-resource-id ImageRepository \
   --query StackResourceDetail.PhysicalResourceId --output text)
 
-# View ECR images
-aws ecr list-images --repository-name "$REPO"
+# View the images and their digests
+aws ecr describe-images --repository-name "$REPO" \
+  --query 'imageDetails[].[imageDigest,imageTags[0]]' --output text
 
-# Check Lambda function configuration
-aws lambda get-function --function-name <function-name>
+# The digest a function runs, which is the one its template pins
+aws lambda get-function --function-name <function-name> \
+  --query '[Code.ImageUri,Code.ResolvedImageUri]'
 
 # View container logs
 aws logs tail /aws/lambda/<function-name> --follow

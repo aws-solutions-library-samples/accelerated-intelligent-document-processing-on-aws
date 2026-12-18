@@ -42,6 +42,7 @@ solution-profile-release workflow, which attaches the profile tarball.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -388,6 +389,35 @@ def verify_artifacts(version: str) -> list[str]:
         say(
             f"  {region}: {'ok' if not any(p.startswith(region) for p in problems) else 'PROBLEM'}"
         )
+    problems.extend(images_manifest_problems(version))
+    return problems
+
+
+def images_manifest_problems(version: str) -> list[str]:
+    """Every Region must publish the same ``images.json``, byte for byte.
+
+    Each Region's publish stamps the digests of its own build into its templates, and
+    the image build does not depend on the Region, so the Regions' manifests differ
+    only when a build was not reproducible or a Region published another tree. Its
+    key is ``<prefix>/<version>/images/images.json``, which a stack's image
+    bootstrap reads.
+    """
+    problems = []
+    hashes: dict[str, str] = {}
+    for region, basename, prefix in publish_targets():
+        url = f"{base_url(region, basename, prefix)}/{version}/images/images.json"
+        try:
+            hashes[region] = hashlib.sha256(fetch(url).encode()).hexdigest()
+        except Exception as e:  # noqa: BLE001 - reported, not raised
+            problems.append(f"{region}: could not read {url} ({e})")
+    if len(set(hashes.values())) > 1:
+        listed = ", ".join(f"{r} {h[:12]}" for r, h in sorted(hashes.items()))
+        problems.append(
+            f"the Regions published different images.json files ({listed}); their "
+            "templates pin different image digests"
+        )
+    elif hashes:
+        say(f"  images.json: identical in {len(hashes)} Regions")
     return problems
 
 

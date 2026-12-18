@@ -1783,7 +1783,7 @@ Accessed via `client.publish.*`.
 
 ### publish.build()
 
-Build and publish IDP CloudFormation artifacts (SAM templates, Lambda functions, Lambda layers, UI, container images) to S3. Optionally also generates a **headless** (no-UI) template variant.
+Build and publish IDP CloudFormation artifacts (every Lambda function's container image, SAM templates with the image digests stamped in, the UI) to S3. Optionally also generates a **headless** (no-UI) template variant.
 
 This is the programmatic equivalent of `idp-cli publish` — see [Headless Deployment](./headless-deployment.md) and [IDP CLI — publish](./idp-cli.md#publish) for end-to-end examples.
 
@@ -1800,7 +1800,7 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `verbose` (bool, optional): If `True`, enable verbose build output. Default: `False`.
 - `lint` (bool, optional): If `True`, enable ruff linting and cfn-lint, each at the version the repository `Makefile` pins (run through `uv tool run` when the copy on `PATH` differs or is absent). A linter that cannot be run at its pinned version fails the build. Default: `True`.
 - `terraform` (bool, optional): If `True`, also translate the published main template into a Terraform module and upload it (`publish.publish_terraform()`), and do the same for each variant `headless`/`govcloud` produce (`publish_terraform(..., variant="headless")`). Default: `False`.
-- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. After the publish, every image it built is pushed there with [`publish.push_images()`](#publishpush_images). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
+- `ecr_repository` (str, optional): URI of an ECR repository you own, in `region`. Every image the publish builds is pushed there (the copy [`publish.push_images()`](#publishpush_images) makes) right after the build and before any template is uploaded, and only `images.json` and the image manifests are uploaded to the artifacts bucket instead of the whole image layout, so a stack from this publish must be deployed with `ecr_repository` set to the same repository (see `stack.deploy`). A value is refused with `IDPConfigurationError` before anything is built when the checkout's templates declare no function image in the digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>`), because the publish would then build no image to push; an invalid URI, or one in another Region, is refused the same way. Default: `None`.
 - `python_index_url`, `python_extra_index_url` (list), `npm_registry`, `node_mirror`, `maven_mirror_url` (str, optional): Package and download mirrors. Each defaults from its standard environment variable and is exported to every tool the publish runs, the container image build included. Default: `None` (the variable, else the tool's own default).
 - `lambda_python_base_image`, `lambda_java_base_image`, `maven_image`, `lambda_adapter_image`, `buildkit_image` (str, optional): Replace one of the container images pinned in `images/base-images.lock.json`, as `<ref>@sha256:<digest>` (a base, Maven or adapter image without a digest is pinned by asking the registry; a BuildKit image without one is used as given). Default: `None` (the environment variable, else the pin).
 - `registry_mirrors` (list of str, optional): `PREFIX=REPLACEMENT` rewrites applied to every container image reference, keeping its digest. Default: `None` (`IDP_REGISTRY_MIRRORS`, comma-separated). The table of flags and variables is in [Dependency Mirroring](./dependency-mirroring.md#publish-flags-for-mirrors-and-registries).
@@ -1818,7 +1818,9 @@ This is the programmatic equivalent of `idp-cli publish` — see [Headless Deplo
 - `terraform_module_url`, `terraform_module_sha256`, `terraform_pointer_url`, `terraform_versions_index_url` (str, optional): The Terraform module zip's HTTPS URL, its SHA-256, the latest-pointer URL and the [versions index](./terraform.md#the-versions-index) URL (only when `terraform=True`)
 - `terraform_variant_modules` (dict): Variant name (`headless`, `govcloud`) to `{"moduleUrl", "sha256", "pointerUrl", "versionsIndexUrl", "version"}`, for the variant modules published with `terraform=True`
 - `image_push` (`ImagePushResult`, optional): What `ecr_repository` pushed (see [`publish.push_images()`](#publishpush_images))
-- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs last, so every other artifact was already published
+- `image_layout` (`ImageLayoutResult`, optional): What the publish uploaded under `<prefix>/<version>/images/`: `manifest_key` and `manifest_sha256` (the published `images.json`, which the stack's `ImageBootstrap` names), `images`, `blobs_total`, `blobs_uploaded`, `bytes_total`, `bytes_uploaded`, `manifest_uploaded` (whether `images.json` changed), and `manifests_only` (true with `ecr_repository`). A second publish of the same checkout reports `blobs_uploaded` 0 and `manifest_uploaded` false. `None` when the publish built no image
+- `extensions_left_out` (list of str): Bundled extensions not published, because an image of theirs was left out with `IDP_SKIP_DOCKERFILE_IMAGES=1`; they are not in the catalog and their templates were not uploaded
+- `error` (str, optional): Error message if the build failed. A failed image push is reported here; the push runs before any template is uploaded, so no template of that publish was published
 
 **Raises:**
 - `IDPConfigurationError`: If the source directory is invalid, the region cannot be determined, or `ecr_repository` is invalid, in another Region, or has nothing to push
@@ -1960,7 +1962,7 @@ client.publish.print_deployment_urls(
 
 ### publish.push_images()
 
-Push every image of a local OCI image layout to an ECR repository. This is what `build(ecr_repository=...)` calls after the publish. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
+Push every image of a local OCI image layout to an ECR repository. `build(ecr_repository=...)` makes the same copy from inside the publish; this method repeats it on its own, for instance after a failed push. The copier behind it, `idp_sdk/_core/oci_ecr.py`, imports only the standard library and boto3, so that a stack-side image copier can run the same code as inline Lambda code.
 
 The copy is byte-preserving: blobs go through ECR's layer-upload API (`InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`), each manifest is stored verbatim with `PutImage`, and no container engine is involved, so every image keeps its digest. Each blob is hashed while it streams and the upload is abandoned before it completes if the bytes do not match the digest. Blobs the repository already has are skipped, and an image already present with its tag is not put again, so a second push of the same layout uploads nothing. Each image is tagged `sha256-<hex of its digest>`, a tag that never moves, which suits a repository with `IMMUTABLE` tags. Nothing is deleted from the repository.
 
