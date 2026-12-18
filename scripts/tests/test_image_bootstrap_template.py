@@ -529,3 +529,51 @@ def test_the_bootstrap_premise_refuses_a_bootstrap_serving_another_resource(
     finally:
         gate_premises.load_template = original
     assert not holds and "Other" in why
+
+
+def _premise_over(tmp_path: Path, mode: str) -> tuple[bool, str]:
+    (tmp_path / "t.yaml").write_text(
+        "Resources:\n"
+        "  Fn:\n"
+        "    Type: AWS::Lambda::Function\n"
+        "    Properties:\n"
+        "      Code:\n"
+        f"        ZipFile: {image_bootstrap_inline.PLACEHOLDER}\n"
+        "  Boot:\n"
+        "    Type: Custom::IdpImageBootstrap\n"
+        "    Properties:\n"
+        "      ServiceToken: !GetAtt Fn.Arn\n"
+        f"      Mode: {mode}\n",
+        encoding="utf-8",
+    )
+    original = gate_premises.load_template
+    try:
+        gate_premises.load_template = lambda rel, root=None: original(rel, tmp_path)
+        return gate_premises.is_image_bootstrap("t.yaml#Fn")
+    finally:
+        gate_premises.load_template = original
+
+
+@pytest.mark.parametrize(
+    "mode", ["kms-key-check", "preflight", "!If [C, verify, copy]"]
+)
+def test_the_bootstrap_premise_accepts_the_modes_the_handler_implements(
+    tmp_path: Path, mode: str
+) -> None:
+    holds, why = _premise_over(tmp_path, mode)
+    assert holds, why
+
+
+@pytest.mark.parametrize("mode", ["send-email", "!If [C, copy, run-anything]"])
+def test_the_bootstrap_premise_refuses_a_duty_the_handler_does_not_implement(
+    tmp_path: Path, mode: str
+) -> None:
+    """The type is a label any resource can carry; the mode must be the handler's."""
+    holds, why = _premise_over(tmp_path, mode)
+    assert not holds and "does not implement" in why, why
+
+
+def test_the_premise_reads_the_handlers_modes() -> None:
+    from idp_sdk._core import image_bootstrap_handler
+
+    assert gate_premises.image_bootstrap_modes() == image_bootstrap_handler.MODES

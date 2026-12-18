@@ -240,6 +240,66 @@ def test_an_image_installs_every_first_party_package_its_code_imports(
     )
 
 
+#: The ``idp_common`` extras each root function got from the layers it attached
+#: before it became an image (base: docs_service, image, dmn; reporting:
+#: reporting; agents: agents). Recorded once, at the conversion, so an image cannot
+#: quietly lose what its layer gave it: its requirements file may name more
+#: extras, never fewer. A function that sheds an extra on purpose leaves this table
+#: in the same change.
+LAYER_EXTRAS_AT_CONVERSION: dict[str, tuple[str, ...]] = {
+    "AgentChatProcessorFunction": ("agents",),
+    "AgentCoreMCPHandlerFunction": ("agents",),
+    "AgentProcessorFunction": ("agents",),
+    "ApiHandlerFunction": ("dmn", "docs_service", "image"),
+    "BatchPreProcessorFunction": ("dmn", "docs_service", "image"),
+    "BlueprintOptimizationFunction": ("dmn", "docs_service", "image"),
+    "ChatStreamProcessorFunction": ("agents", "dmn", "docs_service", "image"),
+    "ChatWithDocumentProcessorFunction": ("dmn", "docs_service", "image"),
+    "CompleteSectionReviewFunction": ("dmn", "docs_service", "image"),
+    "DataMartRollupFunction": ("reporting",),
+    "DiscoveryProcessorFunction": ("dmn", "docs_service", "image"),
+    "ExternalIdPGroupMappingFunction": ("dmn", "docs_service", "image"),
+    "FinetuningJobsResolverFunction": ("dmn", "docs_service", "image"),
+    "FinetuningListDocumentsFunction": ("dmn", "docs_service", "image"),
+    "FinetuningMergeDataFunction": ("dmn", "docs_service", "image"),
+    "FinetuningProcessDocumentFunction": ("dmn", "docs_service", "image"),
+    "JobTracker": ("dmn", "docs_service", "image"),
+    "McpCredentialManagerFunction": ("dmn", "docs_service", "image"),
+    "McpDefaultCredentialFunction": ("dmn", "docs_service", "image"),
+    "McpIdentityInterceptorFunction": ("dmn", "docs_service", "image"),
+    "McpInterceptorAttachFunction": ("dmn", "docs_service", "image"),
+    "MeteringHourMigrationFunction": ("reporting",),
+    "MultiDocDiscoveryPrepareFunction": ("dmn", "docs_service", "image"),
+    "PostProcessingDecompressor": ("dmn", "docs_service", "image"),
+    "QueueProcessor": ("dmn", "docs_service", "image"),
+    "QueueSender": ("dmn", "docs_service", "image"),
+    "ReviewQueueSweeperFunction": ("dmn", "docs_service", "image"),
+    "SaveReportingDataFunctionV2": ("reporting",),
+    "TestRunSweeperFunction": ("dmn", "docs_service", "image"),
+    "TestSetFileCopierFunction": ("dmn", "docs_service", "image"),
+    "TestSetZipExtractorFunction": ("dmn", "docs_service", "image"),
+    "UpdateConfigurationFunction": ("dmn", "docs_service", "image"),
+    "UserManagementFunction": ("dmn", "docs_service", "image"),
+    "WorkflowTracker": ("dmn", "docs_service", "image"),
+}
+
+
+@pytest.mark.parametrize("lid", sorted(LAYER_EXTRAS_AT_CONVERSION))
+def test_an_image_keeps_the_extras_its_layer_gave_it(lid: str) -> None:
+    assert lid in _image_functions(), (
+        f"{lid} is no longer a root image function; drop it from "
+        "LAYER_EXTRAS_AT_CONVERSION"
+    )
+    source = _sources()[lid]
+    extras = idp_common_carriers.idp_common_extras(source)
+    assert extras is not None, f"{lid}'s image ({source}) no longer installs idp_common"
+    missing = sorted(set(LAYER_EXTRAS_AT_CONVERSION[lid]) - set(extras))
+    assert not missing, (
+        f"{lid}'s image ({source}) installs idp_common{list(extras)}, without "
+        f"{missing}, which its layer provided"
+    )
+
+
 def test_the_first_party_check_can_fail() -> None:
     """Non-vacuity: converted images do import idp_common and idp_sdk."""
     imported = set().union(

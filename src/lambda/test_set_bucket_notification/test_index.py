@@ -23,6 +23,7 @@ and exercised directly (same approach as webui_client_oauth_urls/test_index.py).
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import types
 from pathlib import Path
@@ -105,8 +106,12 @@ def _load_handler(fake_s3):
     sys.modules["botocore"] = fake_botocore
     sys.modules["botocore.exceptions"] = fake_exceptions
     try:
-        mod = types.ModuleType("testset_notification_handler")
-        exec(compile(code, str(_HERE / "index.py"), "exec"), mod.__dict__)  # nosec B102 - executes this repo's own shipped handler source under test
+        spec = importlib.util.spec_from_file_location(
+            "testset_notification_handler", _HERE / "index.py"
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
     finally:
         for k, v in saved.items():
             if v is None:

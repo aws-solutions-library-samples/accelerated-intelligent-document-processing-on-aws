@@ -12,6 +12,7 @@ source with a fake Cognito client:
 add-on-create, remove-on-delete, placeholder removal, and field preservation.
 """
 
+import importlib.util
 import sys
 import types
 from pathlib import Path
@@ -68,8 +69,12 @@ def _load_handler_module(fake_cognito):
     sys.modules["boto3"] = fake_boto3
     sys.modules["cfnresponse"] = fake_cfnresponse
     try:
-        mod = types.ModuleType("webui_oauth_handler")
-        exec(compile(code, str(_HERE / "index.py"), "exec"), mod.__dict__)  # nosec B102 - executes this repo's own shipped handler source under test
+        spec = importlib.util.spec_from_file_location(
+            "webui_oauth_handler", _HERE / "index.py"
+        )
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
     finally:
         for name, module in saved.items():
             if module is None:

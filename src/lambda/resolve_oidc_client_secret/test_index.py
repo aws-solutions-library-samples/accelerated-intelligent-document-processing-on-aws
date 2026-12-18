@@ -26,7 +26,9 @@ assert _spec and _spec.loader
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:idp-oidc-AbCdEf"
+PROVIDER_CREDENTIAL_ARN = (
+    "arn:aws:secretsmanager:us-east-1:123456789012:secret:idp-oidc-AbCdEf"
+)
 STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/IDP1/guid"
 
 
@@ -70,7 +72,7 @@ def _event(request):
         "RequestType": request,
         "StackId": STACK_ID,
         "LogicalResourceId": "ResolveOIDCClientSecret",
-        "ResourceProperties": {"SecretArn": SECRET_ARN},
+        "ResourceProperties": {"SecretArn": PROVIDER_CREDENTIAL_ARN},
     }
 
 
@@ -82,7 +84,7 @@ def test_the_secret_is_answered(world, request_type):
     assert sent["status"] == mod.cfnresponse.SUCCESS
     assert sent["data"] == {"SecretValue": "client-secret-value"}
     assert sent["physical"] == "IDP1-ResolveOIDCClientSecret"
-    assert world["sm"].calls == [SECRET_ARN]
+    assert world["sm"].calls == [PROVIDER_CREDENTIAL_ARN]
 
 
 def test_delete_reads_nothing(world):
