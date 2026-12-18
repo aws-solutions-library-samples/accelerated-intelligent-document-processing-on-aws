@@ -216,3 +216,22 @@ def test_reads_refused_while_iam_propagates_are_retried(bridge):
     s3, _ = wire(bridge, [("SUCCESS", "p", {}, "")])
     s3.denied_reads = 2
     assert bridge.handler(event("create", {}), context())["PhysicalResourceId"] == "p"
+
+
+def test_the_stack_id_is_the_one_the_image_bootstrap_recognises(bridge):
+    """The image bootstrap makes no CloudFormation call for the bridge's stack id,
+    which it recognises by its last segment (``TERRAFORM_STACK_ID_SUFFIX`` in
+    ``image_bootstrap_handler.py``, inline code that cannot import this module). Read
+    from that file's source, so a change to either side fails here."""
+    import re
+
+    handler = (
+        BRIDGE_DIR.parents[1] / "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py"
+    ).read_text(encoding="utf-8")
+    suffix = re.search(r'^TERRAFORM_STACK_ID_SUFFIX = "([^"]+)"$', handler, re.M)
+    assert suffix, "image_bootstrap_handler.py no longer declares the suffix"
+    _s3, lam = wire(bridge, [("SUCCESS", "phys-1", {}, "")])
+    bridge.handler(event("create", {}), context())
+    sent = lam.events[0]["StackId"]
+    assert sent == "arn:aws:cloudformation:us-west-2:111122223333:stack/stk/terraform"
+    assert sent.endswith(suffix.group(1))

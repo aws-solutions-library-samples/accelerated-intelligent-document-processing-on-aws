@@ -656,6 +656,17 @@ MANAGED_POLICY = SpecMapper(
     required_name=("ManagedPolicyName", "name", 128),
     global_name=True,
     import_id="{policy_arn}",
+    # The module keeps a policy's name for its life (generated_name_lifecycle), and
+    # IAM names are unique, so a change that forces a new policy could only create
+    # one with the name the old one still holds and fail with EntityAlreadyExists.
+    # The description is the one such property a release changes, and it is
+    # documentation, so a deployed policy keeps the description it was created
+    # with. CloudFormation, which generates a new name on replacement, replaces it.
+    ignore_changes=("description",),
+    ignore_reason=(
+        "description: forces a new policy, which would collide with the kept "
+        "name; a deployed policy keeps the description it was created with"
+    ),
     # Roles, Groups and Users (attachments) are unmapped: no template sets them.
     spec={
         "ManagedPolicyName": ("attr", "name"),

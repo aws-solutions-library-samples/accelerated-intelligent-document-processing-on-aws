@@ -1735,3 +1735,69 @@ class TestContract:
     def test_an_update_that_completed_is_not_a_rollback(self):
         assert not h.in_rollback("UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
         assert not h.in_rollback(None)
+
+
+class TestUnderTheTerraformBridge:
+    """The Terraform bridge sends ``arn:...:stack/<name>/terraform``, which names no
+    stack. No mode may call CloudFormation for it: a Terraform deployment may run
+    where a service control policy denies every ``cloudformation:`` action, and a
+    refused ``DescribeStacks`` in the preflight would fail the whole apply. Here
+    every CloudFormation read raises, as it would under such a policy."""
+
+    DENIED = client_error("DescribeStacks", "AccessDenied", "explicit deny")
+
+    def bridged(self, request, props, **kw):
+        body = event(request, props, **kw)
+        body["StackId"] = BRIDGE_STACK_ID
+        return body
+
+    @pytest.mark.parametrize("request_type", ["Create", "Update"])
+    def test_the_preflight_passes_without_calling_cloudformation(
+        self, world, request_type
+    ):
+        world.cfn.status = self.DENIED
+        world.cfn.imports = {EXPORTS[0]: ["IDP1-feature"]}
+        old = preflight_props() if request_type == "Update" else None
+
+        world.run(self.bridged(request_type, preflight_props(), old=old))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.cfn.calls == []
+
+    def test_the_preflight_still_refuses_a_long_name(self, world):
+        world.cfn.status = self.DENIED
+
+        world.run(self.bridged("Create", preflight_props("x" * 30)))
+
+        assert world.response["Status"] == "FAILED"
+        assert "too long - max length 25" in world.response["Reason"]
+        assert world.cfn.calls == []
+
+    @pytest.mark.parametrize("request_type", ["Create", "Update"])
+    def test_a_copy_runs_without_calling_cloudformation(self, world, request_type):
+        world.cfn.status = self.DENIED
+        v1 = world.layouts.publish("1", {"a": [layer(1), layer(2)]})
+        old = copy_props(v1) if request_type == "Update" else None
+
+        world.run(
+            self.bridged(
+                request_type,
+                copy_props(v1),
+                old=old,
+                physical="p" if old else None,
+            )
+        )
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert set(world.ecr.images) == set(v1["digests"].values())
+        assert world.cfn.calls == []
+
+    def test_a_stack_status_is_still_read_for_a_cloudformation_stack(self, world):
+        """Control: the same preflight under a CloudFormation stack id reads the
+        status, so the assertions above are not passing for want of a read."""
+        world.cfn.status = self.DENIED
+
+        world.run(event("Create", preflight_props()))
+
+        assert world.response["Status"] == "FAILED"
+        assert status_reads(world)

@@ -64,6 +64,15 @@ are reproduced by a small bridge Lambda function that the module creates. It cal
 handler the way CloudFormation would and passes the handler's answer back to Terraform.
 You do not interact with it, but you will see it among the deployment's resources.
 
+Every other function the module deploys is an `arm64` container image, pulled by
+digest from an ECR repository the module creates for the deployment. The images are
+built when the release is published, not when it is deployed: the module's image
+bootstrap copies them from the release's published image layout into that
+repository at the start of the apply. The module has no CodeBuild project and no
+Lambda layer. See
+[Upgrading to the release whose functions are container images](#upgrading-to-the-release-whose-functions-are-container-images)
+for what an upgrade from an earlier module changes.
+
 ## Prerequisites
 
 You need the following before you deploy:
@@ -93,8 +102,10 @@ You need the following before you deploy:
   whatever `lib/idp_common_pkg/idp_common/config/system_defaults/` names, plus any
   model your own configuration names.
 - Read access to the S3 bucket the module was published to. The module refers to the
-  Lambda code and other artifacts that the CloudFormation publish uploaded beside it,
-  exactly as the CloudFormation template does.
+  container image layout, the web UI bundle and the other artifacts that the
+  CloudFormation publish uploaded beside it, exactly as the CloudFormation template
+  does; the deployment's image bootstrap copies the images from that layout into the
+  deployment's own ECR repository during the apply. Docker is not needed.
 - For the `idp-cli` route, `idp-cli` installed from a checkout of this repository, as
   described in [IDP CLI](./idp-cli.md#installation).
 
@@ -981,10 +992,10 @@ module's bridge function calls their handlers itself. Nor do the deployment's La
 functions at run time, which matters where a service control policy denies
 `cloudformation:*` to every principal in the account, the functions' roles included:
 
-- The handlers that read their own stack's status on CloudFormation (the
-  customer-managed KMS key check, and the container-image build's rollback check)
-  recognise the stack id the bridge sends, which ends in `/terraform`, and do not
-  call CloudFormation for it.
+- The handlers that read their own stack's status on CloudFormation (the image
+  bootstrap, which also runs the customer-managed KMS key check, and every handler
+  built on the custom-resource contract in `idp_common.cfn`) recognise the stack id
+  the bridge sends, which ends in `/terraform`, and do not call CloudFormation for it.
 - `DataMartRollupFunction`, which walks the stack tree on CloudFormation, and the MCP
   handler (`AgentCoreMCPHandlerFunction`), whose batch tools read the stack's resources
   through the IDP SDK, read the deployment's resource directory from S3 instead. That object is written whether or
@@ -1250,6 +1261,60 @@ before upgrading it. The `idp-cli` deploy runs `init -upgrade` because the modul
 changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
+
+### Upgrading to the release whose functions are container images
+
+From this release every Lambda function of the module is a container image, and the
+upgrade from an earlier module is an ordinary `terraform apply` of the new module (or
+`idp-cli deploy --terraform` with the new module URL), with nothing to run before it.
+What the plan does, and why it is safe:
+
+- **Every function is replaced.** Each function becomes an `arm64` image
+  (`package_type = "Image"`) whose `image_uri` names the deployment's own image
+  repository and the image's digest, so each `aws_lambda_function` of the earlier
+  module is destroyed and a new one created. The two functions that are not images
+  are the custom-resource bridge and the image bootstrap. The Lambda layer versions,
+  the CodeBuild projects that built the web UI and the container images during
+  deployment, their ECR repositories and the custom resources that ran those builds
+  are destroyed and not replaced, because nothing is built at deployment any more.
+- **The image bootstrap fills the repository first.** A new
+  `aws_ecr_repository.image_repository` is created, and
+  `aws_lambda_invocation.image_bootstrap` copies the release's images into it from
+  the image layout published beside the module (`<prefix>/<version>/images/` in the
+  artifact bucket), byte for byte, before any function that uses them is created.
+  On a later upgrade it copies only the images that changed, and deletes the images
+  that are in neither the new release nor the one before it, so a deployment
+  holds two releases' images at most. The bootstrap is a zip function with inline
+  code, because it cannot be an image from the repository it fills. Docker is not
+  needed on the machine that runs Terraform.
+- **The web UI is deployed by a custom resource.** `aws_lambda_invocation.web_ui_deployment`
+  copies the UI bundle published with the release into the web UI bucket and writes
+  the deployment's runtime configuration, `runtime-config.json`, next to it, where the earlier module
+  built the UI in CodeBuild.
+- **Custom resources whose function was replaced are forgotten, not destroyed.**
+  Their logical ids gain a `G2` suffix in this release, and the module carries a
+  `removed` block with `lifecycle { destroy = false }` for each old one (see
+  [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)),
+  so Terraform drops the old invocation from the state without sending the earlier
+  release's handler its Delete, and creates the renamed one, which adopts what the
+  old one managed. Several of those old Deletes are destructive (one empties the test
+  set bucket, one revokes every MCP credential), so do not remove these blocks. The
+  plan lists them as `forget`, and `idp-cli deploy --terraform` refuses a plan that
+  would delete one. This is why the module needs OpenTofu 1.10 or later.
+- **The CloudFormation template's upgrade neutraliser is not in the module.** The
+  CloudFormation template carries a custom resource that stops the same old Deletes
+  during a stack update. Terraform sends none, so the translation leaves it, its
+  function and its log group out.
+
+With `DeployInVPC=true` the image bootstrap and the web UI deployer run in the
+VPC's private subnets, so the subnets need a route to Amazon ECR and Amazon S3 (the
+`ecr.api` and `ecr.dkr` interface endpoints and the S3 gateway endpoint, or NAT); see
+[VPC secured mode](./vpc-secured-mode.md). Under Terraform the bootstrap makes no
+CloudFormation call: the stack id the bridge sends names no stack, and the bootstrap
+recognises it, so the CloudFormation endpoint is not needed for it and a service
+control policy that denies every `cloudformation:` action does not stop it.
+
+<!-- WP10b-LIVE -->
 
 ### Upgrading from a module that used awscc
 
