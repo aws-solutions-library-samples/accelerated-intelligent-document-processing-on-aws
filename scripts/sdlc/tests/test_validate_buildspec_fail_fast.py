@@ -377,3 +377,91 @@ def test_every_tracked_buildspec_validates_in_process(path: str):
     cls = _load_validator()
     validator = cls(str(REPO_ROOT / path))
     assert validator.validate(), validator.errors
+
+
+# --- the validator's structural checks, and its multi-file summary ------------
+
+
+def _validate_text(tmp_path: Path, text: str):
+    path = tmp_path / "buildspec.yml"
+    path.write_text(text)
+    validator = _load_validator()(str(path))
+    return validator.validate(), validator
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("phases:\n  build:\n    commands: [echo]\n", "Missing required 'version'"),
+        ("version: 9\nphases:\n  build:\n    commands: [echo]\n", "Invalid version"),
+        ("version: 0.2\n", "Missing required 'phases'"),
+        ("version: 0.2\nphases: [build]\n", "'phases' must be a dictionary"),
+        (
+            "version: 0.2\nphases:\n  build: echo\n",
+            "Phase 'build' must be a dictionary",
+        ),
+        (
+            "version: 0.2\nphases:\n  build:\n    commands: echo\n",
+            "'commands' must be a list",
+        ),
+        (
+            "version: 0.2\nphases:\n  build:\n    commands: [{a: 1}]\n",
+            "must be a string",
+        ),
+        (
+            "version: 0.2\nphases:\n  build:\n    commands: [echo]\nenv: [a]\n",
+            "'env' must be a dictionary",
+        ),
+        (
+            "version: 0.2\nphases:\n  build:\n    commands: [echo]\nartifacts: [a]\n",
+            "'artifacts' must be a dictionary",
+        ),
+        ("version: 0.2\nphases: {build: {commands: [echo]}\n", "YAML parsing error"),
+    ],
+)
+def test_a_malformed_buildspec_is_an_error(tmp_path: Path, text: str, error: str):
+    valid, validator = _validate_text(tmp_path, text)
+    assert not valid
+    assert any(error in e for e in validator.errors), validator.errors
+
+
+def test_unknown_sections_and_empty_artifacts_are_warnings(tmp_path: Path):
+    valid, validator = _validate_text(
+        tmp_path,
+        "version: 0.2\n"
+        "env:\n  variables: {A: b}\n  nonsense: {}\n"
+        "phases:\n  prebuild:\n    commands: [echo]\n    oddity: 1\n"
+        "artifacts:\n  name: x\n",
+    )
+    assert valid, validator.errors
+    joined = " ".join(validator.warnings)
+    for fragment in (
+        "Unknown env section: 'nonsense'",
+        "Unknown phase 'prebuild'",
+        "unknown fields: oddity",
+        "no 'files' specified",
+    ):
+        assert fragment in joined, validator.warnings
+
+
+def test_several_files_get_one_summary_and_one_failure_fails_the_run(tmp_path: Path):
+    good = tmp_path / "good.yml"
+    good.write_text("version: 0.2\nphases:\n  build:\n    commands: [echo]\n")
+    bad = tmp_path / "bad.yml"
+    bad.write_text("phases:\n  build:\n    commands: [echo]\n")
+    result = subprocess.run(
+        [sys.executable, str(VALIDATOR), str(good), str(bad)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1, result.stdout
+    assert "OVERALL SUMMARY" in result.stdout
+    assert "Valid: 1" in result.stdout and "Invalid: 1" in result.stdout
+
+
+def test_no_argument_prints_usage_and_fails():
+    result = subprocess.run(
+        [sys.executable, str(VALIDATOR)], capture_output=True, text=True
+    )
+    assert result.returncode == 1
+    assert "Usage:" in result.stdout
