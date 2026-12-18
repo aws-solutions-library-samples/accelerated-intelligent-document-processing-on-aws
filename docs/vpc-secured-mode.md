@@ -268,7 +268,7 @@ After deployment, verify VPC configuration:
 1. **Lambda Functions**: Check that functions are deployed in the specified VPC and subnets. With `DeployInVPC=true` every function of the stack and its nested stacks has a `VpcConfig`; there is no exception list.
 2. **Network Connectivity**: Test document processing to ensure all services can communicate through VPC endpoints
 
-**Deleting the stack.** Lambda releases the network interfaces of a deleted in-VPC function afterwards, so deleting the stack takes longer than without a VPC, and the subnets and security groups can be removed only once the interfaces are gone. Delete the IDP stack first, and the endpoints, security groups and subnets after it has finished. The [private network guide](./deployment-private-network.md#every-function-runs-in-the-vpc) gives the time measured in a live test.
+**Deleting the stack.** CloudFormation's deletion of the last function on each subnet and security group waits until Lambda has released their shared network interface, so deleting the stack takes longer than without a VPC (31 minutes in a live test, most of it waiting on two functions), and the subnets and security groups can be removed only once the interfaces are gone. Delete the IDP stack first, and the endpoints, security groups and subnets after it has finished. The [private network guide](./deployment-private-network.md#every-function-runs-in-the-vpc) gives the time measured in a live test.
 
 ## Troubleshooting
 

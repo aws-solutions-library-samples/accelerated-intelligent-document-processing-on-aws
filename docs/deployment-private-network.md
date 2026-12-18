@@ -704,12 +704,16 @@ Things to know before relying on it:
   mean giving every function its own role. A function with its own role gets the same
   policy under `!If [DeployInVPC, ...]`, so with `DeployInVPC=false` that role carries
   no network-interface grant.
-- **Deleting the stack takes longer.** When a function in a VPC is deleted, Lambda
-  releases its network interfaces afterwards, and CloudFormation cannot delete the
-  subnets or security groups they sit in until it has. In the live test of this
-  change, deleting the stack took DELETION_TIME_TBD. Delete the IDP stack, and wait for
-  it to finish, before deleting the endpoints stack, the security groups or the
-  subnets.
+- **Deleting the stack takes longer.** Lambda shares one network interface per subnet
+  and security group among the functions that use them, and CloudFormation's deletion
+  of the last function on each pair waits until Lambda has released that interface.
+  In a live test with the workflows stack enabled (131 functions, 16 of them on the
+  egress subnets), deleting the stack took 31 minutes. The other functions were
+  deleted in seconds; the two functions left on the egress subnets took 20 and 25
+  minutes, and they decided the total. Delete the IDP stack, and wait for it to
+  finish, before deleting the endpoints stack, the security groups or the subnets:
+  they cannot be deleted while an interface Lambda has not released is still in
+  them.
 
 ### Monaco editor CDN egress (browser-only consideration)
 
