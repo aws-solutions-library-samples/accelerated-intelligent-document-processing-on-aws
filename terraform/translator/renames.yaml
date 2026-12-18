@@ -41,3 +41,302 @@
 # idp-cli refuses a plan that deletes it. OpenTofu needs 1.10 or later for the
 # block; idp-cli refuses an older one.
 renames: []
+
+# The custom resources that get a new logical id because their ServiceToken
+# changes (the `…G2` renames), in every template, including the feature stacks,
+# which are deployed on their own and so have no entry under `renames`.
+# CloudFormation refuses to change a custom resource's ServiceToken ("Modifying
+# service token is not allowed"), so a resource whose function is replaced is
+# renamed instead. The update then creates `to` through the new function, and in
+# UPDATE_COMPLETE_CLEANUP_IN_PROGRESS sends the Delete for `from` to the OLD
+# function, which runs the previous release's code. That Delete must be stopped
+# by the upgrade neutraliser (it answers SUCCESS without running the old
+# handler), so no entry's `from` may be in the neutraliser's pass-through list.
+#
+#   neutralise:
+#     - template: patterns/unified/template.yaml  # the source template holding it
+#       stack: PATTERNSTACK      # the nested-stack path from the main template:
+#                                # '' for the main template itself, null for a
+#                                # stack deployed on its own (a feature stack)
+#       from: UpdateSchemaConfig # the logical id the previous release deployed
+#       to: UpdateSchemaConfigG2 # the logical id this release deploys
+#       oldFunction: template.yaml#UpdateConfigurationFunction
+#                                # <template>#<logical id> of the function that
+#                                # served `from` before `since`, which is the one
+#                                # whose old code receives the Delete
+#       since: "0.7.0"           # the release that renames it
+#
+# scripts/tests/test_custom_resource_renames.py derives the set from the
+# templates and fails when this list and the templates disagree, and checks every
+# entry under `renames` that has `forget_old` against it.
+neutralise:
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: AdjustedStackName
+    to: AdjustedStackNameG2
+    oldFunction: nested/bedrockkb/template.yaml#GetAdjustedStackNameFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: GetSeedUrls
+    to: GetSeedUrlsG2
+    oldFunction: nested/bedrockkb/template.yaml#GetSeedUrlsFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: InvokeCreateOSSIndexLambdaFunction
+    to: InvokeCreateOSSIndexLambdaFunctionG2
+    oldFunction: nested/bedrockkb/template.yaml#CreateOSSIndexLambdaFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: KnowledgeBaseS3VectorsCustom
+    to: KnowledgeBaseS3VectorsCustomG2
+    oldFunction: nested/bedrockkb/template.yaml#S3VectorManagerFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: S3VectorBucketAndIndex
+    to: S3VectorBucketAndIndexG2
+    oldFunction: nested/bedrockkb/template.yaml#S3VectorManagerFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: S3VectorBucketNameLowercase
+    to: S3VectorBucketNameLowercaseG2
+    oldFunction: nested/bedrockkb/template.yaml#GetAdjustedStackNameFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: StartS3IngestionJob
+    to: StartS3IngestionJobG2
+    oldFunction: nested/bedrockkb/template.yaml#StartIngestionJobFunction
+    since: "0.7.0"
+  - template: nested/bedrockkb/template.yaml
+    stack: DOCUMENTKB
+    from: StartWebIngestionJob
+    to: StartWebIngestionJobG2
+    oldFunction: nested/bedrockkb/template.yaml#StartIngestionJobFunction
+    since: "0.7.0"
+  - template: patterns/unified/template.yaml
+    stack: PATTERNSTACK
+    from: BDAOCRProject
+    to: BDAOCRProjectG2
+    oldFunction: patterns/unified/template.yaml#BDAOCRProjectFunction
+    since: "0.7.0"
+  - template: patterns/unified/template.yaml
+    stack: PATTERNSTACK
+    from: TextractInsightsOCRProject
+    to: TextractInsightsOCRProjectG2
+    oldFunction: patterns/unified/template.yaml#TextractInsightsOCRProjectFunction
+    since: "0.7.0"
+  - template: patterns/unified/template.yaml
+    stack: PATTERNSTACK
+    from: UpdateDefaultConfig
+    to: UpdateDefaultConfigG2
+    oldFunction: template.yaml#UpdateConfigurationFunction
+    since: "0.7.0"
+  - template: patterns/unified/template.yaml
+    stack: PATTERNSTACK
+    from: UpdateSchemaConfig
+    to: UpdateSchemaConfigG2
+    oldFunction: template.yaml#UpdateConfigurationFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: AgentCoreGateway
+    to: AgentCoreGatewayG2
+    oldFunction: template.yaml#AgentCoreGatewayManagerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: BackfillCustomResource
+    to: BackfillCustomResourceG2
+    oldFunction: template.yaml#BackfillTriggerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: CopyConfigurationFiles
+    to: CopyConfigurationFilesG2
+    oldFunction: template.yaml#ConfigurationCopyFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: CopySampleFiles
+    to: CopySampleFilesG2
+    oldFunction: template.yaml#ConfigurationCopyFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: CustomerManagedKmsKeyCheck
+    to: CustomerManagedKmsKeyCheckG2
+    oldFunction: template.yaml#CustomerManagedKmsKeyCheckFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: DataMartRollupMigrationCustomResource
+    to: DataMartRollupMigrationCustomResourceG2
+    oldFunction: template.yaml#DataMartMigrationDispatcherFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: ExtractBenchProDeployment
+    to: ExtractBenchProDeploymentG2
+    oldFunction: template.yaml#ExtractBenchProDeployerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: FccDatasetDeployment
+    to: FccDatasetDeploymentG2
+    oldFunction: template.yaml#FccDatasetDeployerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: GetDomain
+    to: GetDomainG2
+    oldFunction: template.yaml#GetDomainLambda
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: GetLowercase
+    to: GetLowercaseG2
+    oldFunction: template.yaml#GetDomainLambda
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: InitializeConcurrencyTableCustomResource
+    to: InitializeConcurrencyTableCustomResourceG2
+    oldFunction: template.yaml#InitializeConcurrencyTableLambda
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: McpCredentialsCleanup
+    to: McpCredentialsCleanupG2
+    oldFunction: template.yaml#McpCredentialManagerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: McpDefaultCredential
+    to: McpDefaultCredentialG2
+    oldFunction: template.yaml#McpDefaultCredentialFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: McpGatewayInterceptorAttachment
+    to: McpGatewayInterceptorAttachmentG2
+    oldFunction: template.yaml#McpInterceptorAttachFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: MergedDashboard
+    to: MergedDashboardG2
+    oldFunction: template.yaml#DashboardMergerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: MeteringHourMigrationCustomResource
+    to: MeteringHourMigrationCustomResourceG2
+    oldFunction: template.yaml#MeteringHourMigrationFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: OcrBenchmarkDeployment
+    to: OcrBenchmarkDeploymentG2
+    oldFunction: template.yaml#OcrBenchmarkDeployerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: PreviousIDPPatternValue
+    to: PreviousIDPPatternValueG2
+    oldFunction: template.yaml#ReadPreviousIDPPatternFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: ResolveOIDCClientSecret
+    to: ResolveOIDCClientSecretG2
+    oldFunction: template.yaml#ResolveOIDCClientSecretFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: RvlCdipNmpDeployment
+    to: RvlCdipNmpDeploymentG2
+    oldFunction: template.yaml#RvlCdipNmpDeployerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: TestSetBucketAutoDelete
+    to: TestSetBucketAutoDeleteG2
+    oldFunction: template.yaml#TestSetBucketAutoDeleteFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: TestSetBucketNotificationConfiguration
+    to: TestSetBucketNotificationConfigurationG2
+    oldFunction: template.yaml#TestSetBucketNotificationFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: UpdateSettingsValues
+    to: UpdateSettingsValuesG2
+    oldFunction: template.yaml#UpdateSettingsFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: W2DatasetDeployment
+    to: W2DatasetDeploymentG2
+    oldFunction: template.yaml#W2DatasetDeployerFunction
+    since: "0.7.0"
+  - template: template.yaml
+    stack: ''
+    from: WebUIClientOAuthUrls
+    to: WebUIClientOAuthUrlsG2
+    oldFunction: template.yaml#WebUIClientOAuthUrlsFunction
+    since: "0.7.0"
+  - template: feature-platform/confbench-testset/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/confbench-testset/template.yaml#UiDeployerFunction
+    since: "0.7.0"
+  - template: feature-platform/decision-model-decider/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/decision-model-decider/template.yaml#UiDeployerFunction
+    since: "0.7.0"
+  - template: feature-platform/feature-template/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/feature-template/template.yaml#UiDeployerFunction
+    since: "0.7.0"
+  - template: feature-platform/idp-data-generator/template.yaml
+    stack: null
+    from: GeneratorAgentRuntime
+    to: GeneratorAgentRuntimeG2
+    oldFunction: feature-platform/idp-data-generator/template.yaml#AgentCoreRuntimeManagerFunction
+    since: "0.7.0"
+  - template: feature-platform/idp-data-generator/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/idp-data-generator/template.yaml#UiDeployerFunction
+    since: "0.7.0"
+  - template: feature-platform/pii-anonymizer/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/pii-anonymizer/template.yaml#UiDeployerFunction
+    since: "0.7.0"
+  - template: feature-platform/sample-feature/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/sample-feature/template.yaml#UiDeployerFunction
+    since: "0.7.0"
+  - template: feature-platform/sample-health-insurance-review/template.yaml
+    stack: null
+    from: RegisterFeatureResource
+    to: RegisterFeatureResourceG2
+    oldFunction: feature-platform/sample-health-insurance-review/template.yaml#UiDeployerFunction
+    since: "0.7.0"
