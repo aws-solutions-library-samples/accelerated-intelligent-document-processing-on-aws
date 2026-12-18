@@ -225,6 +225,32 @@ def test_every_pass_delete_names_a_removed_custom_resource(result):
         assert len(reason) > 40, f"{cr}: give the reason its old Delete may run"
 
 
+def test_the_repository_the_old_cleanup_empties_cannot_be_the_new_one():
+    """``PATTERNSTACK/EcrRepositoryCleanup``'s old Delete empties the repository its
+    ``RepositoryName`` names, which in every supported release is the pattern
+    stack's ``!Ref ECRRepository``, a repository with a generated name. That is safe
+    only while the repository this release's functions pull from is a different
+    one. The new ``ImageRepository`` is created during the update, while the old
+    repository still exists, and ECR names are unique per account and Region, so a
+    generated name cannot coincide with the old one; an explicit ``RepositoryName``
+    could, and so could another core template keeping a repository of its own."""
+    root = unt.REPO_ROOT
+    paths = ["template.yaml"] + sorted(
+        str(p.relative_to(root))
+        for pattern in ("nested/*/template.yaml", "patterns/*/template.yaml")
+        for p in root.glob(pattern)
+    )
+    assert len(paths) > 5, paths
+    found = {}
+    for path in paths:
+        template = unt.image_inventory.load_template(path)
+        for lid, res in (template.get("Resources") or {}).items():
+            if res.get("Type") == "AWS::ECR::Repository":
+                found[f"{path}:{lid}"] = res.get("Properties", {})
+    assert set(found) == {"template.yaml:ImageRepository"}, found
+    assert "RepositoryName" not in found["template.yaml:ImageRepository"]
+
+
 def test_the_rename_list_is_covered(neutraliser, current, result, snapshot):
     """Every core-stack ``neutralise`` entry of ``renames.yaml`` is covered, and its
     ``oldFunction`` is checked against the releases rather than the current tree: for

@@ -98,8 +98,10 @@ PASS_DELETES: dict[str, str] = {
         "cleanup Delete of the repository needs this Delete to have run"
     ),
     "MULTIDOCDISCOVERYSTACK/DockerBuildRun": (
-        "the old image build's Delete is ignored by start_codebuild for the build "
-        "resource types in every supported release, so passing it changes nothing"
+        "the old image build's Delete only answers SUCCESS: through 0.6.14 its own "
+        "docker_build_lambda returns before reading any property, and from 0.6.15 "
+        "start_codebuild ignores Custom::DockerBuild Deletes, so passing it changes "
+        "nothing"
     ),
     "CodeBuildRun": (
         "the old web UI build's Delete is ignored by start_codebuild for the build "
