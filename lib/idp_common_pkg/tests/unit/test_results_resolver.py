@@ -4314,3 +4314,43 @@ def test_compressed_detail_is_bounded_by_the_response_budget():
     assert len(detail) <= 100_000
     assert table.item["testRunResult"][index._CACHE_OMITTED_KEY]
     assert float(result["overallAccuracy"]) == pytest.approx(0.81)
+
+
+@pytest.mark.unit
+def test_an_unreadable_detail_blob_keeps_the_headline_figures():
+    table, _, _ = _cache_then_read(_large_aggregation(3000), 60_000)
+    table.item[index._CACHE_DETAIL_ATTR] = b"not gzip"
+
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(index, "_get_test_run_config", return_value={}),
+        patch.object(index, "_queue_cache_update") as queue,
+    ):
+        result = index.get_test_results("run-ebp")
+
+    assert float(result["overallAccuracy"]) == pytest.approx(0.81)
+    assert float(result["totalCost"]) == pytest.approx(12.5)
+    assert result["fieldMetrics"] == {}
+    assert result["confidenceMetrics"] is None
+    queue.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_record_too_large_even_for_the_headline_is_reported_as_not_retryable(
+    caplog,
+):
+    test_run_id = "run-full"
+    table = _SizeLimitedTable(
+        _stale_cache_metadata(test_run_id, None) | {"TestRunId": test_run_id}, 10
+    )
+    table.item.pop("testRunResult")
+
+    with pytest.raises(ValueError):
+        index._write_cached_metrics(
+            table, test_run_id, {"overallAccuracy": 0.5, "totalCost": 1.0}
+        )
+
+    assert len(table.calls) == 1 + len(index._CACHE_OMISSION_STEPS)
+    assert "testRunResult" not in table.item
+    assert "not retryable" in caplog.text

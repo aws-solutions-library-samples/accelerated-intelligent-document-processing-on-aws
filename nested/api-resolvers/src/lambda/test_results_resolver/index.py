@@ -696,11 +696,13 @@ def _detail_default(key):
 
 # Ceiling on the uncompressed size of the detail a compressed write stores.
 # The item limit bounds only the compressed bytes, and per-field metric JSON
-# compresses several times over, so without this ``get_test_results`` could
-# return a response past the 6 MB synchronous Lambda limit (which its answer
-# crosses twice, the dispatcher re-wrapping it as a string), and
-# ``compare_test_runs`` carries one such response per run compared. A detail
-# over this size is treated as not fitting and goes to the next omission step.
+# compresses several times over, so without this the detail alone could grow a
+# ``get_test_results`` response by several megabytes. It bounds that term only:
+# the same response also carries the run's captured configuration, and
+# ``compare_test_runs`` returns one response per run compared, so this keeps the
+# detail at most about what the inline form could hold, not the whole response
+# under the 6 MB synchronous Lambda limit. A detail over this size is treated as
+# not fitting and goes to the next omission step.
 _CACHE_DETAIL_MAX_BYTES = 1_000_000
 
 # What the compressed form drops, cumulatively and in this order, when even it
