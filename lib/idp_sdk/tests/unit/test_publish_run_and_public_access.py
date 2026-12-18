@@ -91,8 +91,6 @@ _SIMPLE_PHASES = (
     "check_prerequisites",
     "setup_artifacts_bucket",
     "upload_config_library",
-    "package_multi_doc_discovery_source",
-    "package_workflows_dmn_engine_source",
     "write_catalog_file",
     "_upload_catalog_to_artifacts",
     "generate_samples_manifest",
@@ -155,11 +153,6 @@ class _Harness:
         )
         monkeypatch.setattr(
             pub, "package_ui", self._recorder("package_ui", "webui-1234.zip")
-        )
-        monkeypatch.setattr(
-            pub,
-            "package_unified_source",
-            self._recorder("package_unified_source", "unified-source-abcd.zip"),
         )
         monkeypatch.setattr(
             pub,
@@ -258,9 +251,6 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "_discover_existing_layer_zips",
         "upload_config_library",
         "package_ui",
-        "package_unified_source",
-        "package_multi_doc_discovery_source",
-        "package_workflows_dmn_engine_source",
         "build_and_upload_sample_features",
         "write_catalog_file",
         "_upload_catalog_to_artifacts",
@@ -663,9 +653,8 @@ def test_run_passes_the_sample_feature_results_into_the_main_template_build(
         monkeypatch, pub, rebuild=[{"component": "main"}], lib_changed=True
     )
 
-    def build_main(webui, unified, components, **kwargs):
+    def build_main(webui, components, **kwargs):
         recorded["webui"] = webui
-        recorded["unified"] = unified
         recorded["components"] = components
         recorded.update(kwargs)
         harness._record("build_main_template")
@@ -674,7 +663,6 @@ def test_run_passes_the_sample_feature_results_into_the_main_template_build(
     pub.run(_args())
 
     assert recorded["webui"] == "webui-1234.zip"
-    assert recorded["unified"] == "unified-source-abcd.zip"
     assert recorded["components"] == [{"component": "main"}]
     assert recorded["sample_features_hash"] == "feathash"
     assert recorded["sample_features_list"] == ["sf"]

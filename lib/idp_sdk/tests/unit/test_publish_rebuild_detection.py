@@ -56,7 +56,7 @@ import pytest
 from rich.console import Console
 
 from idp_sdk._core import publish as publish_mod
-from idp_sdk._core.publish import MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP, IDPPublisher
+from idp_sdk._core.publish import IDPPublisher
 
 _BUCKET = "artifacts-bucket"
 _PREFIX = "idp"
@@ -183,7 +183,6 @@ def _build_repo_tree(root):
     """
     files = {
         "template.yaml": "Resources: {}\n",
-        "Dockerfile.optimized": "FROM public.ecr.aws/lambda/python:3.12\n",
         "src/lambda/multi_doc_discovery/index.py": "def handler(e, c): return 1\n",
         "src/lambda/other/handler.py": "def handler(e, c): return 2\n",
         "config_library/pattern/config.yaml": "classes: []\n",
@@ -195,17 +194,11 @@ def _build_repo_tree(root):
         "nested/bedrockkb/template.yaml": "Resources: {}\n",
         "nested/bedrockkb/src/handler.py": "def handler(): pass\n",
         "nested/multi-doc-discovery/template.yaml": "Resources: {}\n",
-        "nested/multi-doc-discovery/Dockerfile": "FROM scratch\n",
-        "nested/multi-doc-discovery/requirements.txt": "boto3==1.40.0\n",
-        "src/lambda/start_codebuild/index.py": "def h(): pass\n",
         "nested/workflows/template.yaml": "Resources: {}\n",
-        "nested/workflows/src/engine_build/index.py": "def handler(e, c): pass\n",
         "nested/workflows/src/workflows_api/index.py": "def handler(e, c): pass\n",
-        "nested/workflows/src/dmn_engine/pom.xml": "<project/>\n",
         "patterns/unified/template.yaml": "Resources: {}\n",
         "patterns/unified/src/ocr/index.py": "def handler(): pass\n",
         "patterns/unified/statemachine/workflow.asl.json": '{"StartAt": "A"}\n',
-        "patterns/unified/buildspec.yml": "version: 0.2\n",
         "feature-platform/main-stack-extensions/template.yaml": "Resources: {}\n",
         "feature-platform/main-stack-extensions/lambdas/index.py": "def h(): pass\n",
         "feature-platform/main-stack-extensions/appsync/schema.graphql": "type Q\n",
@@ -633,22 +626,23 @@ def test_compute_directory_hash_counts_what_the_source_checksum_ignores(
 # ---------------------------------------------------------------------------
 
 
-def test_the_dependency_map_covers_every_component_and_its_build_inputs():
-    """Every component names its template, and the container inputs are present.
+def test_the_dependency_map_covers_every_component_and_its_sources():
+    """Every component names its template and the source trees it is built from.
 
-    The two `MULTI_DOC_DISCOVERY_BUILD_INPUTS` entries are the reason this
-    assertion exists: a Dependabot bump to that `requirements.txt` used to leave
-    the component's checksum unchanged, so the vulnerable image stayed
-    published.
+    The container images are built at publish time by the image build stage, so
+    no component lists the in-stack CodeBuild inputs that build used to read.
     """
     deps = _publisher().get_component_dependencies()
     assert set(deps) == _ALL_COMPONENTS
 
-    assert "nested/multi-doc-discovery/Dockerfile" in deps["nested/multi-doc-discovery"]
-    assert (
-        "nested/multi-doc-discovery/requirements.txt"
-        in deps["nested/multi-doc-discovery"]
-    )
+    retired = {
+        "Dockerfile.optimized",
+        "patterns/unified/buildspec.yml",
+        "nested/multi-doc-discovery/Dockerfile",
+        "nested/multi-doc-discovery/requirements.txt",
+        "nested/workflows/src/engine_build",
+    }
+    assert {path for paths in deps.values() for path in paths} & retired == set()
     # The handler source is a separate tree from the nested stack directory.
     assert "src/lambda/multi_doc_discovery" in deps["nested/multi-doc-discovery"]
 
@@ -779,34 +773,6 @@ def test_editing_the_shared_library_fans_out_to_every_dependent_component(
     by_name = {i["component"]: i["changed_dependencies"] for i in items}
     assert by_name["lib"] == ["./lib/idp_common_pkg"]
     assert by_name["patterns/unified"] == ["./lib/idp_common_pkg/idp_common"]
-
-
-def test_a_changed_container_build_input_rebuilds_multi_doc_discovery(
-    monkeypatch, tmp_path
-):
-    """A dependency bump in `requirements.txt` must invalidate the component.
-
-    This is the regression the two `MULTI_DOC_DISCOVERY_BUILD_INPUTS` entries
-    exist for: without them the checksum covered only the handler directory, so
-    a CVE patch to the image's dependencies left the component "up to date" and
-    the old image deployed.
-    """
-    monkeypatch.chdir(tmp_path)
-    _build_repo_tree(tmp_path)
-    seed = _publisher(capture=True)
-    seed.update_component_checksum(seed.get_components_needing_rebuild())
-
-    _write(tmp_path, "nested/multi-doc-discovery/requirements.txt", "boto3==1.41.0\n")
-
-    pub = _publisher(capture=True)
-    items = pub.get_components_needing_rebuild()
-    assert {i["component"] for i in items} == {"nested/multi-doc-discovery"}
-    # The bump moves the image's BuildHash too, which is recorded as its own
-    # dependency so changes the source checksum cannot see still rebuild (#1856).
-    assert items[0]["changed_dependencies"] == [
-        "nested/multi-doc-discovery/requirements.txt",
-        MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP,
-    ]
 
 
 def test_deleting_a_dependency_file_is_detected_as_a_change(monkeypatch, tmp_path):

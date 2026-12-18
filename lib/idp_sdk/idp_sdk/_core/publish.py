@@ -120,57 +120,6 @@ def nested_build_templates(template_text: str, build_dir: str) -> list[str]:
     return paths
 
 
-# Files the multi-doc discovery CodeBuild project needs from the source zip in
-# order to build its container image. Kept as a constant so the packaging step
-# and its test assert on the same list.
-MULTI_DOC_DISCOVERY_BUILD_INPUTS = (
-    "nested/multi-doc-discovery/Dockerfile",
-    "nested/multi-doc-discovery/requirements.txt",
-)
-
-# Directories never copied from lib/idp_common_pkg into the multi-doc discovery
-# source zip. A developer checkout commonly carries a virtualenv and build
-# leftovers in there: host-architecture wheels the image must not inherit, and
-# the venv alone is ~900 MB. `<dist>.egg-info` is matched by suffix separately.
-MULTI_DOC_DISCOVERY_LIB_EXCLUDED_DIRS = frozenset(
-    {
-        "__pycache__",
-        ".pytest_cache",
-        ".venv",
-        "venv",
-        ".tox",
-        ".mypy_cache",
-        ".ruff_cache",
-        "dist",
-        "build",
-        # Local tool output, never part of the package.
-        ".aws-sam",
-        "node_modules",
-        "test-reports",
-        "htmlcov",
-    }
-)
-MULTI_DOC_DISCOVERY_HANDLER_EXCLUDED_DIRS = frozenset({"__pycache__", ".pytest_cache"})
-MULTI_DOC_DISCOVERY_ZIP_PREFIX = "multi-doc-discovery-source-"
-# The key under which a component checksum records the multi-doc image inputs.
-# The smart-rebuild checksum reads source-extension files only and skips tests,
-# while BuildHash covers every file the image is built from; recording the
-# BuildHash as a dependency makes any change that moves it regenerate the main
-# template, which is where BuildHash and the source zip's key are written.
-MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP = "multi-doc discovery image inputs (BuildHash)"
-
-# The workflows DMN engine (nested/workflows): a Maven project that the workflows
-# stack's CodeBuild project compiles during deployment, so publishing needs no JDK.
-# Its source zip is content-addressed like the multi-doc discovery one, and the same
-# hash names the jar the stack stores, so an unchanged source rebuilds nothing.
-WORKFLOWS_DMN_ENGINE_DIR = "nested/workflows/src/dmn_engine"
-WORKFLOWS_DMN_ENGINE_EXCLUDED_DIRS = frozenset(
-    {"target", ".idea", ".mvn", "__pycache__"}
-)
-WORKFLOWS_DMN_ENGINE_ZIP_PREFIX = "workflows-dmn-engine-source-"
-WORKFLOWS_DMN_ENGINE_INPUTS_DEP = "workflows DMN engine inputs (BuildHash)"
-
-
 # ---------------------------------------------------------------------------
 # Pinned linters.
 #
@@ -1351,7 +1300,7 @@ STDERR:
         build_start = time.time()
 
         try:
-            # Container-image Lambdas are built during stack deployment by CodeBuild
+            # Container-image Lambdas are built by the image build stage
             # SAM build with SkipBuild: True just prepares template
             cmd = ["sam", "build", "--template-file", "template.yaml"]
 
@@ -1804,351 +1753,6 @@ STDERR:
             else:
                 self.console.print("[red]Error checking S3 for UI zipfile:[/red]")
                 self.console.print(str(e), style="red", markup=False)
-                sys.exit(1)
-
-        return zipfile_name
-
-    def package_unified_source(self):
-        """Package unified pattern source code for CodeBuild to build all Docker images"""
-        self.console.print(
-            "[bold cyan]📦 Packaging unified pattern source for Docker builds[/bold cyan]"
-        )
-
-        # Calculate content hash for versioning
-        paths_to_hash = [
-            "Dockerfile.optimized",
-            "patterns/unified/buildspec.yml",
-            "lib/idp_common_pkg",
-            "patterns/unified/src",
-        ]
-
-        combined_hash = hashlib.sha256()
-        for path in paths_to_hash:
-            if os.path.isfile(path):
-                file_hash = self.get_file_checksum(path)
-                if file_hash:
-                    combined_hash.update(file_hash.encode())
-            elif os.path.isdir(path):
-                dir_hash = self.get_component_checksum(path)
-                if dir_hash:
-                    combined_hash.update(dir_hash.encode())
-
-        content_hash = combined_hash.hexdigest()[:8]
-        zipfile_name = f"unified-source-{content_hash}.zip"
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
-
-        # Create zip if it doesn't exist
-        if not os.path.exists(zipfile_path):
-            os.makedirs(".aws-sam", exist_ok=True)
-            self.console.print(
-                f"[cyan]Creating unified source zip: {zipfile_name}[/cyan]"
-            )
-
-            with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                # Add Dockerfile
-                zipf.write("Dockerfile.optimized", "Dockerfile.optimized")
-
-                # Add unified buildspec
-                zipf.write(
-                    "patterns/unified/buildspec.yml",
-                    "patterns/unified/buildspec.yml",
-                )
-
-                # Add lib/idp_common_pkg
-                for root, dirs, files in os.walk("lib/idp_common_pkg"):
-                    dirs[:] = [
-                        d
-                        for d in dirs
-                        if d
-                        not in {
-                            "__pycache__",
-                            ".pytest_cache",
-                            "dist",
-                            "build",
-                            "*.egg-info",
-                        }
-                    ]
-                    for file in files:
-                        if file.endswith((".pyc", ".pyo")):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, ".")
-                        zipf.write(file_path, arcname)
-
-                # Add patterns/unified/src (all 12 function directories)
-                for root, dirs, files in os.walk("patterns/unified/src"):
-                    dirs[:] = [
-                        d
-                        for d in dirs
-                        if d not in {"__pycache__", ".pytest_cache", ".aws-sam"}
-                    ]
-                    for file in files:
-                        if file.endswith((".pyc", ".pyo")):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, ".")
-                        zipf.write(file_path, arcname)
-
-            self.console.print(
-                f"[green]✅ Created unified source zip ({os.path.getsize(zipfile_path) / 1024 / 1024:.2f} MB)[/green]"
-            )
-
-        # Upload to S3 if needed
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
-        try:
-            self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-            self.console.print(
-                f"[green]Unified source already exists in S3: {zipfile_name}[/green]"
-            )
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                self.console.print(
-                    f"[cyan]Uploading unified source to S3: {s3_key}[/cyan]"
-                )
-                try:
-                    self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                    self.console.print(
-                        "[green]✅ Uploaded unified source to S3[/green]"
-                    )
-                except ClientError as upload_error:
-                    self.console.print(
-                        f"[red]❌ Error uploading unified source: {upload_error}[/red]"
-                    )
-                    sys.exit(1)
-            else:
-                self.console.print(
-                    f"[red]❌ Error checking S3 for unified source: {e}[/red]"
-                )
-                sys.exit(1)
-
-        return zipfile_name
-
-    def multi_doc_discovery_source_members(self, require_build_inputs=True):
-        """Every (path, arcname) pair the multi-doc discovery source zip holds.
-
-        The single definition of the zip's contents: `package_multi_doc_discovery_source`
-        writes exactly these members and `multi_doc_discovery_build_hash` hashes
-        exactly these members, so the image tag cannot describe a different set of
-        files than the one CodeBuild receives. Sorted, so the hash does not depend
-        on directory listing order.
-
-        The image installs lib/idp_common_pkg, so it is a member here and part of
-        the hash: a release that changed only idp_common used to leave BuildHash,
-        and therefore the deployed image, unchanged (#1856).
-        """
-        members = []
-        for top, excluded_dirs in (
-            ("lib/idp_common_pkg", MULTI_DOC_DISCOVERY_LIB_EXCLUDED_DIRS),
-            (
-                "src/lambda/multi_doc_discovery",
-                MULTI_DOC_DISCOVERY_HANDLER_EXCLUDED_DIRS,
-            ),
-        ):
-            for root, dirs, files in os.walk(top):
-                dirs[:] = sorted(
-                    d
-                    for d in dirs
-                    if d not in excluded_dirs and not d.endswith(".egg-info")
-                )
-                for file in sorted(files):
-                    if file.endswith((".pyc", ".pyo")):
-                        continue
-                    file_path = os.path.join(root, file)
-                    members.append(
-                        (
-                            file_path,
-                            os.path.relpath(file_path, ".").replace(os.sep, "/"),
-                        )
-                    )
-
-        # The build inputs themselves. The CodeBuild buildspec builds
-        # `-f nested/multi-doc-discovery/Dockerfile`, which COPYs
-        # nested/multi-doc-discovery/requirements.txt, so both must be present.
-        for build_input in MULTI_DOC_DISCOVERY_BUILD_INPUTS:
-            if not os.path.isfile(build_input):
-                if not require_build_inputs:
-                    # Change detection only: a missing input is itself a change,
-                    # and the packaging step is what refuses it.
-                    continue
-                self.console.print(
-                    f"[red]❌ Missing multi-doc discovery build input: "
-                    f"{build_input}[/red]"
-                )
-                sys.exit(1)
-            members.append((build_input, build_input))
-
-        return sorted(members, key=lambda member: member[1])
-
-    def multi_doc_discovery_build_hash(self, members=None):
-        """Content hash of the multi-doc discovery image's inputs (16 hex chars).
-
-        Covers each member's archive name and bytes, so adding, removing,
-        renaming or editing any file in the zip moves it, and nothing outside the
-        zip does.
-        """
-        if members is None:
-            members = self.multi_doc_discovery_source_members()
-        digest = hashlib.sha256()
-        for file_path, arcname in members:
-            digest.update(arcname.encode("utf-8") + b"\0")
-            digest.update(self.get_file_checksum(file_path).encode("ascii") + b"\0")
-        return digest.hexdigest()[:16]
-
-    def multi_doc_discovery_build_hash_from_zipfile(self, zipfile_name):
-        """The BuildHash a content-addressed source zip name carries."""
-        prefix, suffix = MULTI_DOC_DISCOVERY_ZIP_PREFIX, ".zip"
-        build_hash = zipfile_name[len(prefix) : -len(suffix)]
-        if (
-            not zipfile_name.startswith(prefix)
-            or not zipfile_name.endswith(suffix)
-            or len(build_hash) != 16
-        ):
-            raise ValueError(
-                f"not a content-addressed multi-doc discovery source zip: {zipfile_name}"
-            )
-        return build_hash
-
-    def workflows_dmn_engine_source_members(self):
-        """Every (path, arcname) pair of the DMN engine source zip, sorted.
-
-        Archive names keep the repository path, because the workflows buildspec
-        builds in ``nested/workflows/src/dmn_engine``. Maven output (``target/``) is
-        never included, so a local build cannot change the hash.
-        """
-        members = []
-        for root, dirs, files in os.walk(WORKFLOWS_DMN_ENGINE_DIR):
-            dirs[:] = sorted(
-                d for d in dirs if d not in WORKFLOWS_DMN_ENGINE_EXCLUDED_DIRS
-            )
-            for file in sorted(files):
-                file_path = os.path.join(root, file)
-                members.append(
-                    (file_path, os.path.relpath(file_path, ".").replace(os.sep, "/"))
-                )
-        return sorted(members, key=lambda member: member[1])
-
-    def workflows_dmn_engine_build_hash(self, members=None):
-        """Content hash of the DMN engine source (16 hex chars), as for multi-doc."""
-        if members is None:
-            members = self.workflows_dmn_engine_source_members()
-        digest = hashlib.sha256()
-        for file_path, arcname in members:
-            digest.update(arcname.encode("utf-8") + b"\0")
-            digest.update(self.get_file_checksum(file_path).encode("ascii") + b"\0")
-        return digest.hexdigest()[:16]
-
-    def workflows_dmn_engine_source_zipfile_name(self, members=None):
-        """The content-addressed name of the DMN engine source zip."""
-        build_hash = self.workflows_dmn_engine_build_hash(members)
-        return f"{WORKFLOWS_DMN_ENGINE_ZIP_PREFIX}{build_hash}.zip"
-
-    def package_workflows_dmn_engine_source(self):
-        """Zip the DMN engine source and upload it unless that content is already there.
-
-        The workflows stack's CodeBuild project reads it only when the stack is
-        deployed with EnableWorkflows=true, but it is always published so that a
-        template URL never names a missing object.
-        """
-        members = self.workflows_dmn_engine_source_members()
-        if not members:
-            self.console.print(
-                f"[red]❌ No DMN engine source under {WORKFLOWS_DMN_ENGINE_DIR}[/red]"
-            )
-            sys.exit(1)
-        zipfile_name = self.workflows_dmn_engine_source_zipfile_name(members)
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
-        os.makedirs(".aws-sam", exist_ok=True)
-        with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-            for file_path, arcname in members:
-                zipf.write(file_path, arcname)
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
-        try:
-            self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-            self.console.print(
-                f"[green]DMN engine source already in S3: {zipfile_name}[/green]"
-            )
-        except ClientError as e:
-            if e.response["Error"]["Code"] != "404":
-                self.console.print(
-                    f"[red]❌ Error checking S3 for the DMN engine source: {e}[/red]"
-                )
-                sys.exit(1)
-            try:
-                self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                self.console.print(
-                    f"[green]✅ Uploaded DMN engine source: {zipfile_name}[/green]"
-                )
-            except ClientError as upload_error:
-                self.console.print(
-                    f"[red]❌ Error uploading the DMN engine source: {upload_error}[/red]"
-                )
-                sys.exit(1)
-        return zipfile_name
-
-    def multi_doc_discovery_source_zipfile_name(self, members=None):
-        """The content-addressed name of the multi-doc discovery source zip."""
-        build_hash = self.multi_doc_discovery_build_hash(members)
-        return f"{MULTI_DOC_DISCOVERY_ZIP_PREFIX}{build_hash}.zip"
-
-    def package_multi_doc_discovery_source(self):
-        """Package multi-doc discovery source code for CodeBuild to build Docker image.
-
-        CodeBuild downloads this zip and uses the inline buildspec to create a Docker
-        image containing lib/idp_common_pkg and src/lambda/multi_doc_discovery/*.py.
-        """
-        self.console.print(
-            "[bold cyan]📦 Packaging multi-doc discovery source for Docker builds[/bold cyan]"
-        )
-
-        # One member list feeds both the zip and BuildHash, and the zip is named
-        # by that hash (#1856). BuildHash is what decides whether the stack
-        # rebuilds the image and is the image's tag, so it has to cover exactly
-        # what the image is built from; and the S3 key has to change whenever
-        # the contents do, or the skip-if-present upload below keeps serving an
-        # older zip to CodeBuild under the new tag.
-        members = self.multi_doc_discovery_source_members()
-        zipfile_name = self.multi_doc_discovery_source_zipfile_name(members)
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
-
-        os.makedirs(".aws-sam", exist_ok=True)
-        self.console.print(
-            f"[cyan]Creating multi-doc discovery source zip: {zipfile_name}[/cyan]"
-        )
-
-        with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-            for file_path, arcname in members:
-                zipf.write(file_path, arcname)
-
-        self.console.print(
-            f"[green]✅ Created multi-doc discovery source zip ({os.path.getsize(zipfile_path) / 1024 / 1024:.2f} MB)[/green]"
-        )
-
-        # Upload to S3
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
-        try:
-            self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-            self.console.print(
-                f"[green]Multi-doc discovery source already in S3: {zipfile_name}[/green]"
-            )
-        except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                self.console.print(
-                    f"[cyan]Uploading multi-doc discovery source to S3: {s3_key}[/cyan]"
-                )
-                try:
-                    self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                    self.console.print(
-                        "[green]✅ Uploaded multi-doc discovery source to S3[/green]"
-                    )
-                except ClientError as upload_error:
-                    self.console.print(
-                        f"[red]❌ Error uploading multi-doc discovery source: {upload_error}[/red]"
-                    )
-                    sys.exit(1)
-            else:
-                self.console.print(
-                    f"[red]❌ Error checking S3 for multi-doc discovery source: {e}[/red]"
-                )
                 sys.exit(1)
 
         return zipfile_name
@@ -3321,20 +2925,11 @@ STDERR:
     def build_main_template(
         self,
         webui_zipfile,
-        unified_source_zipfile,
         components_needing_rebuild,
         sample_features_hash="",
         sample_features_list=None,
-        multi_doc_discovery_source_zipfile=None,
-        workflows_dmn_engine_source_zipfile=None,
     ):
         """Build and package main template with smart detection.
-
-        ``multi_doc_discovery_source_zipfile`` is the name
-        :meth:`package_multi_doc_discovery_source` returned. The template's
-        BuildHash and source-zip key are both taken from it, so the template
-        names the object that was uploaded; it is derived afresh only for a
-        caller that packaged nothing.
 
         ``sample_features_hash`` / ``sample_features_list`` carry the result of
         :meth:`build_and_upload_sample_features` so the main template's
@@ -3425,12 +3020,6 @@ STDERR:
                     sample_hash_material.encode()
                 ).hexdigest()[:16]
 
-                # Extract content-based hash from unified source zipfile name for ImageVersion
-                # Format: unified-source-{hash}.zip -> extract {hash}
-                unified_image_version = unified_source_zipfile.replace(
-                    "unified-source-", ""
-                ).replace(".zip", "")
-
                 # Get various hashes
                 workforce_url_file = "src/lambda/get-workforce-url/index.py"
                 a2i_resources_file = "src/lambda/create_a2i_resources/index.py"
@@ -3451,24 +3040,6 @@ STDERR:
                     if os.path.exists(cognito_client_file)
                     else ""
                 )
-
-                # The multi-doc discovery image's BuildHash and its source zip's
-                # key both come from the zip the packager uploaded.
-                if multi_doc_discovery_source_zipfile is None:
-                    multi_doc_discovery_source_zipfile = (
-                        self.multi_doc_discovery_source_zipfile_name()
-                    )
-                multi_doc_build_hash = self.multi_doc_discovery_build_hash_from_zipfile(
-                    multi_doc_discovery_source_zipfile
-                )
-                # The DMN engine's hash and zip key, likewise from the uploaded zip.
-                if workflows_dmn_engine_source_zipfile is None:
-                    workflows_dmn_engine_source_zipfile = (
-                        self.workflows_dmn_engine_source_zipfile_name()
-                    )
-                workflows_dmn_engine_build_hash = workflows_dmn_engine_source_zipfile[
-                    len(WORKFLOWS_DMN_ENGINE_ZIP_PREFIX) : -len(".zip")
-                ]
 
                 # Replace tokens in template
 
@@ -3498,9 +3069,6 @@ STDERR:
                     "<PUBLIC_ARTIFACTS_BUCKET_TOKEN>": self.bucket,
                     "<PUBLIC_ARTIFACTS_PREFIX_TOKEN>": self.prefix,
                     "<WEBUI_ZIPFILE_TOKEN>": webui_zipfile,
-                    "<UNIFIED_SOURCE_ZIPFILE_TOKEN>": unified_source_zipfile,
-                    # Unified image version extracted from source zipfile hash
-                    "<UNIFIED_IMAGE_VERSION>": unified_image_version,
                     # Lambda Layer zip filenames
                     "<IDP_COMMON_BASE_LAYER_ZIP>": self._layer_arns.get("base", {}).get(
                         "zip_name", "idp-common-base.zip"
@@ -3554,26 +3122,6 @@ STDERR:
                     "<extractbenchpro_dataset_deployer_HASH_TOKEN>": self.get_directory_checksum(
                         "src/lambda/extractbenchpro_dataset_deployer"
                     )[:16],
-                    # BuildHash is the only property of the multi-doc
-                    # DockerBuildRun custom resource that changes between
-                    # publishes, so it alone decides whether a stack update
-                    # rebuilds the image, and it is the image tag. It is the
-                    # content hash of exactly the files the source zip holds,
-                    # and the zip is named by the same hash, so the build always
-                    # receives the inputs its tag describes (#1856). Covering
-                    # only the handler and its build inputs let a change to
-                    # idp_common alone leave the deployed image unchanged on an
-                    # in-place upgrade (a fresh create always builds).
-                    "<MULTI_DOC_DISCOVERY_BUILD_HASH_TOKEN>": multi_doc_build_hash,
-                    "<MULTI_DOC_DISCOVERY_SOURCE_ZIPFILE_TOKEN>": (
-                        multi_doc_discovery_source_zipfile
-                    ),
-                    "<WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>": (
-                        workflows_dmn_engine_build_hash
-                    ),
-                    "<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>": (
-                        workflows_dmn_engine_source_zipfile
-                    ),
                     "<SAMPLE_FEATURES_HASH_TOKEN>": sample_features_hash,
                     "<SAMPLE_FEATURES_LIST_TOKEN>": json.dumps(
                         sample_features_list or []
@@ -3933,22 +3481,11 @@ STDERR:
             ],
             "nested/multi-doc-discovery": [
                 LIB_DEPENDENCY,
-                # The build-run custom resource's handler, shared with the
-                # unified pattern (#1824).
-                "src/lambda/start_codebuild",
                 "nested/multi-doc-discovery/template.yaml",
-                # The container image's build inputs. Without these two, a
-                # Dependabot bump to requirements.txt (or a Dockerfile change)
-                # would not invalidate the checksum, so the smart-rebuild logic
-                # would skip the component and keep shipping the old image.
-                *MULTI_DOC_DISCOVERY_BUILD_INPUTS,
                 "src/lambda/multi_doc_discovery",
             ],
-            # Workflows (EnableWorkflows=true only): the DMN engine's build
-            # custom resource and template. The engine's Maven source is hashed
-            # separately (WORKFLOWS_DMN_ENGINE_INPUTS_DEP), as multi-doc's image is.
+            # Workflows (EnableWorkflows=true only).
             "nested/workflows": [
-                "nested/workflows/src/engine_build",
                 "nested/workflows/src/workflows_api",
                 "nested/workflows/template.yaml",
             ],
@@ -3958,11 +3495,6 @@ STDERR:
                 "patterns/unified/src",
                 "patterns/unified/template.yaml",
                 "patterns/unified/statemachine",
-                "patterns/unified/buildspec.yml",
-                "Dockerfile.optimized",
-                # CodeBuildTrigger's handler (DockerBuildRun), shared with the
-                # multi-doc-discovery stack (#1824).
-                "src/lambda/start_codebuild",
             ],
             # Feature Platform plumbing nested stack — InstalledFeatures DDB
             # table + AppSync resolvers/Lambdas. Deployed only when
@@ -3993,16 +3525,6 @@ STDERR:
                 checksums[dep] = self.get_source_files_checksum(dep)
             elif record_missing:
                 checksums[dep] = ""
-        if component == "nested/workflows":
-            checksums[WORKFLOWS_DMN_ENGINE_INPUTS_DEP] = (
-                self.workflows_dmn_engine_build_hash()
-            )
-        if component == "nested/multi-doc-discovery":
-            checksums[MULTI_DOC_DISCOVERY_IMAGE_INPUTS_DEP] = (
-                self.multi_doc_discovery_build_hash(
-                    self.multi_doc_discovery_source_members(require_build_inputs=False)
-                )
-            )
         return checksums
 
     def get_components_needing_rebuild(self):
@@ -5446,11 +4968,7 @@ STDERR:
                     f"[green]Auto-detected {self.max_workers} concurrent workers (CPUs: {cpu_count})[/green]"
                 )
 
-            # All container images are built during CloudFormation deployment via CodeBuild
-            # CodeBuild will download source from S3 and build images - no pre-build required
-            self.console.print(
-                "\n[cyan]ℹ️  Container images will be built during stack deployment via CodeBuild[/cyan]"
-            )
+            # Container images are built later in run(), by build_container_images.
 
             # Build nested and patterns concurrently (no dependencies on each other)
             self.console.print(
@@ -5548,29 +5066,6 @@ STDERR:
             webui_zipfile = self.package_ui()
             timing_breakdown["Package UI"] = time.time() - step_start
 
-            # Package unified pattern source for CodeBuild Docker builds
-            step_start = time.time()
-            unified_source_zipfile = self.package_unified_source()
-            timing_breakdown["Package unified source"] = time.time() - step_start
-
-            # Package multi-doc discovery source for CodeBuild Docker builds
-            step_start = time.time()
-            multi_doc_discovery_source_zipfile = (
-                self.package_multi_doc_discovery_source()
-            )
-            timing_breakdown["Package multi-doc discovery source"] = (
-                time.time() - step_start
-            )
-
-            # Package the workflows DMN engine source for its CodeBuild build
-            step_start = time.time()
-            workflows_dmn_engine_source_zipfile = (
-                self.package_workflows_dmn_engine_source()
-            )
-            timing_breakdown["Package workflows DMN engine source"] = (
-                time.time() - step_start
-            )
-
             # Build + package the Feature Platform plumbing nested stack so the
             # `feature-platform/main-stack-extensions/.aws-sam/packaged.yaml`
             # URL the main template references resolves. It carries its own
@@ -5635,12 +5130,9 @@ STDERR:
             step_start = time.time()
             self.build_main_template(
                 webui_zipfile,
-                unified_source_zipfile,
                 components_needing_rebuild,
                 sample_features_hash=sample_features_hash,
                 sample_features_list=sample_features_list,
-                multi_doc_discovery_source_zipfile=multi_doc_discovery_source_zipfile,
-                workflows_dmn_engine_source_zipfile=workflows_dmn_engine_source_zipfile,
             )
             timing_breakdown["Build & upload main template"] = time.time() - step_start
 
