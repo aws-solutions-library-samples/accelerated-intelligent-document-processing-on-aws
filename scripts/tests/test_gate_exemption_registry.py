@@ -156,6 +156,27 @@ def _registry() -> dict[str, dict]:
     return json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))["exemptions"]
 
 
+def test_no_key_is_registered_twice() -> None:
+    """A repeated key silently drops all but its last body when the file is read.
+
+    Two changes can register the same surface independently; a JSON reader then
+    keeps only the second entry and every check above reads that one, so the first
+    body's judgement vanishes without a failure. Read the raw pairs instead.
+    """
+    repeated: list[str] = []
+
+    def collect(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        seen: set[str] = set()
+        for key, _ in pairs:
+            if key in seen:
+                repeated.append(key)
+            seen.add(key)
+        return dict(pairs)
+
+    json.loads(REGISTRY_PATH.read_text(encoding="utf-8"), object_pairs_hook=collect)
+    assert not repeated, f"keys registered more than once: {repeated}"
+
+
 def test_every_discovered_exemption_is_registered() -> None:
     """A new exemption surface arrives as a failure asking for a decision.
 
