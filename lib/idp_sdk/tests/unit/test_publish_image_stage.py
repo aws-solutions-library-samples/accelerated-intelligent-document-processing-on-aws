@@ -499,6 +499,26 @@ def test_a_bad_remote_arm64_builder_environment_value_fails_the_image_stage(
         publisher.build_container_images()
 
 
+def test_a_publish_that_builds_no_dockerfile_image_never_reads_the_mode(monkeypatch):
+    """With the images left out, a bad remote-builder setting cannot fail it."""
+    seen = {}
+
+    def fake_build(specs, options):
+        seen["options"] = options
+        return images.BuildReport([], Path("images.json"), [], [], 0.0, 0, 0)
+
+    monkeypatch.setattr(images, "build_images", fake_build)
+    monkeypatch.setattr(images, "specs_from_inventory", lambda _root: list(_SPECS))
+    monkeypatch.setenv("IDP_SKIP_DOCKERFILE_IMAGES", "1")
+    monkeypatch.setenv("IDP_REMOTE_ARM64_BUILDER", "sometimes")
+    publisher = make_publisher()
+    publisher.mirror_settings = images.MirrorSettings()
+    publisher.log_verbose = lambda *_a, **_k: None
+    publisher.region, publisher.bucket = "us-west-2", "artifacts-us-west-2"
+    publisher.build_container_images()
+    assert seen["options"].remote_builder is None
+
+
 def test_every_sdk_mirror_setting_is_a_publisher_flag():
     flags = set(publish_mod.MIRROR_FLAGS.values())
     assert (

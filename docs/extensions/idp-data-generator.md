@@ -77,11 +77,16 @@ Once installed, the generator is reachable from these places, for users in the
 Install like any Feature Platform extension: open **Extensions (Preview)** in the
 web UI, select **Test Set Generator**, and launch the CloudFormation stack (it
 attaches to the host by `MainStackName`). The generator's AgentCore Runtime
-container is built when the release is published, from
+container is built when you publish the solution from source, from
 `feature-platform/idp-data-generator/agent-source/Dockerfile`, and the install
 copies it into the extension's ECR repository and starts the runtime from it,
-pinned by digest. Nothing is built in your account; allow a few minutes on first
-install for the runtime to start.
+pinned by digest. The project's public release does not carry this image, so
+install the extension from a stack you published yourself. Its build runs arm64
+commands: on an arm64 host or under QEMU the publish builds it locally, and
+otherwise in an AWS CodeBuild build in the publishing account (see
+[Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
+The stack you install builds nothing; allow a few minutes on first install for
+the runtime to start.
 
 The generator requires Amazon Bedrock model access for the models SEED uses
 (Claude, Nova, GPT-OSS, etc.); requests run in your account.

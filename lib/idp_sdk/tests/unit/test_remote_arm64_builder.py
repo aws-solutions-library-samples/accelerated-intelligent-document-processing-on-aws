@@ -556,7 +556,7 @@ def test_a_build_streams_its_log_downloads_and_checks_the_image(tmp_path):
     assert result.build_id == BUILD_ID
     assert result.manifest_digest == "sha256:" + "d" * 64
     assert result.details["buildSeconds"] == 570
-    assert "  [codebuild] #2 RUN make" in logged
+    assert "  [codebuild f/decider] #2 RUN make" in logged
     assert any(f"CodeBuild build {BUILD_ID} started" in line for line in logged)
     assert c.sleeps == [rab.POLL_SECONDS]
 
@@ -1006,3 +1006,100 @@ def test_the_delete_command_says_when_there_is_nothing(monkeypatch, capsys):
     monkeypatch.setattr(rab, "CodeBuildArm64Builder", Empty)
     assert rab.main(["delete", "--region", REGION, "--bucket", BUCKET]) == 0
     assert "nothing to remove" in capsys.readouterr().out
+
+
+def test_delete_checks_every_tag_before_deleting_anything():
+    """A foreign role refuses the delete with the (ours) project still in place."""
+    with Clients() as c:
+        c.codebuild.add_response(
+            "batch_get_projects",
+            {"projects": [{"name": NAME, "tags": _tags_list(TAGS, "key", "value")}]},
+            None,
+        )
+        c.iam.add_response("get_role", _role(tags={"owner": "someone"}), None)
+        # No delete_project is queued: the Stubber fails if it is called.
+        with pytest.raises(BuildError, match="left alone"):
+            c.builder().delete(lambda _l: None)
+
+
+def test_an_aws_managed_policy_is_accepted_as_a_boundary():
+    arn = "arn:aws:iam::aws:policy/PowerUserAccess"
+    builder = rab.CodeBuildArm64Builder(
+        REGION, BUCKET, environ={rab.BOUNDARY_VARIABLE: arn}
+    )
+    assert builder.permissions_boundary == arn
+
+
+def test_a_denied_role_create_suggests_the_boundary_variable():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+        c.iam.add_client_error("create_role", "AccessDenied", http_status_code=403)
+        with pytest.raises(BuildError, match=rab.BOUNDARY_VARIABLE):
+            c.builder().ensure(lambda _l: None)
+
+
+def test_the_own_account_owner_is_resolved_from_the_credentials():
+    with Clients() as c:
+        builder = c.builder(expected_bucket_owner=rab.OWN_ACCOUNT)
+        assert builder._s3_extra() == {"ExpectedBucketOwner": ACCOUNT}
+
+
+def test_cancel_from_another_thread_stops_a_waiting_build(tmp_path):
+    """The engine runs build() on a worker thread, where an interrupt never
+    arrives, and calls cancel() from the interrupted thread instead."""
+    import threading
+    import time
+
+    with Clients() as c:
+        builder = _ready(
+            rab.CodeBuildArm64Builder(
+                REGION,
+                BUCKET,
+                clients=c.clients,
+                expected_bucket_owner=ACCOUNT,
+                environ={},
+                poll_seconds=600,  # the real event wait, interrupted by cancel()
+            )
+        )
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response(
+            "batch_get_builds",
+            _build("IN_PROGRESS", complete=False, stream=None),
+            None,
+        )
+        c.codebuild.add_response(
+            "stop_build", {"build": {"id": BUILD_ID}}, {"id": BUILD_ID}
+        )
+        expect_cleanup(c)
+        logged: list[str] = []
+        outcome: dict = {}
+
+        def run():
+            try:
+                builder.build(_request(tmp_path), tmp_path / "o.tar", logged.append)
+            except BuildError as error:
+                outcome["error"] = str(error)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        deadline = time.monotonic() + 30
+        while not any("started" in line for line in logged):
+            assert time.monotonic() < deadline, logged
+            time.sleep(0.05)
+        began = time.monotonic()
+        builder.cancel()
+        worker.join(30)
+        assert not worker.is_alive()
+        assert time.monotonic() - began < 10  # woke at once, not after 600 s
+    assert "was cancelled" in outcome["error"]
+    assert any(f"stopped CodeBuild build {BUILD_ID}" in line for line in logged)
+
+
+def test_a_cancelled_builder_starts_no_new_build(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        builder.cancel()
+        with pytest.raises(BuildError, match="was cancelled"):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)

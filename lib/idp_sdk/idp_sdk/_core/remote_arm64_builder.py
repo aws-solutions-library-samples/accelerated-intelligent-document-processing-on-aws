@@ -53,11 +53,11 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import tempfile
 import threading
 import time
-import uuid
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -88,13 +88,15 @@ ROLE_PROPAGATION_SECONDS = 5
 LOG_TAIL_LINES = 25
 
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
-_POLICY_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:policy/[\w+=,.@/-]+$")
+_POLICY_ARN = re.compile(r"^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/[\w+=,.@/-]+$")
 #: An IAM managed policy ARN attached to the role as its permissions boundary,
 #: for accounts whose policy requires one on every role created.
 BOUNDARY_VARIABLE = "IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY"
 #: Random hex digits in each build's staging key. The role cannot list the bucket,
 #: so another build's output key can only be guessed, which these make infeasible.
 TOKEN_HEX_DIGITS = 32
+#: ``expected_bucket_owner`` meaning "the account these credentials are in".
+OWN_ACCOUNT = "self"
 
 #: What the publishing identity needs, for the refusal when a call is denied.
 PUBLISHER_PERMISSIONS = (
@@ -170,6 +172,7 @@ class CodeBuildArm64Builder:
         self._clock = clock
         self._poll = poll_seconds
         self._lock = threading.Lock()
+        self._cancelled = threading.Event()
         self._ready = False
         self._identity: tuple[str, str] | None = None
 
@@ -227,8 +230,10 @@ class CodeBuildArm64Builder:
             return BuildError(
                 f"the remote arm64 builder could not {doing}: {detail}. Building in "
                 f"CodeBuild needs, in the publishing account: {PUBLISHER_PERMISSIONS}. "
-                "Grant them, publish from an arm64 Linux host, or leave the "
-                "dockerfile-recipe images out with IDP_SKIP_DOCKERFILE_IMAGES=1"
+                "Grant them (where your account requires a permissions boundary "
+                f"on new roles, set {BOUNDARY_VARIABLE}), publish from an arm64 "
+                "Linux host, or leave the dockerfile-recipe images out with "
+                "IDP_SKIP_DOCKERFILE_IMAGES=1"
             )
         return BuildError(f"the remote arm64 builder could not {doing}: {detail}")
 
@@ -486,9 +491,10 @@ class CodeBuildArm64Builder:
         output: Path,
         log: Callable[[str], None],
     ) -> remote.RemoteBuildResult:
+        self._raise_if_cancelled(request.key)
         self.ensure(log)
         token = re.sub(r"[^A-Za-z0-9-]+", "-", request.key).strip("-")[:60]
-        token = f"{token}-{uuid.uuid4().hex[:TOKEN_HEX_DIGITS]}"
+        token = f"{token}-{secrets.token_hex(TOKEN_HEX_DIGITS // 2)}"
         base = f"{STAGING_PREFIX}/{token}"
         input_key = f"{base}/input/build-input.tar.gz"
         output_prefix = f"{base}/output"
@@ -520,6 +526,7 @@ class CodeBuildArm64Builder:
             )
             build = self._wait(build_id, request.key, minutes, log)
             finished = True
+            self._raise_if_cancelled(request.key)
             result = self._collect(build, output_prefix, output, log)
             return remote.RemoteBuildResult(
                 build_id=result.build_id,
@@ -549,9 +556,31 @@ class CodeBuildArm64Builder:
                     )
             self._delete_staged(staged)
 
+    def cancel(self) -> None:
+        """Stop every build this builder is running, from any thread.
+
+        The engine runs each build on a worker thread, where an interrupt of the
+        publish never arrives; it calls this instead, and each running build's
+        wait wakes at once, stops its CodeBuild build and deletes its staged
+        objects. A build not yet started refuses to start."""
+        self._cancelled.set()
+
+    def _raise_if_cancelled(self, key: str) -> None:
+        if self._cancelled.is_set():
+            raise BuildError(f"the remote build of {key} was cancelled")
+
+    def _pause(self, seconds: float) -> None:
+        if self._sleep is time.sleep:
+            self._cancelled.wait(seconds)
+        else:
+            self._sleep(seconds)
+
     def _s3_extra(self) -> dict:
-        if self.expected_bucket_owner:
-            return {"ExpectedBucketOwner": self.expected_bucket_owner}
+        owner = self.expected_bucket_owner
+        if owner == OWN_ACCOUNT:
+            owner = self._account()[0]
+        if owner:
+            return {"ExpectedBucketOwner": owner}
         return {}
 
     def _upload(self, path: Path, key: str) -> None:
@@ -599,7 +628,7 @@ class CodeBuildArm64Builder:
             if not builds:
                 raise BuildError(f"CodeBuild build {build_id} of {key} is not found")
             build = builds[0]
-            self._tail_logs(build, cursor, tail, log)
+            self._tail_logs(build, cursor, tail, log, key)
             if build.get("buildComplete"):
                 break
             if self._clock() > deadline:
@@ -607,8 +636,9 @@ class CodeBuildArm64Builder:
                     f"CodeBuild build {build_id} of {key} did not finish within "
                     f"{minutes + QUEUED_TIMEOUT_MINUTES + 15} minutes; stopping it"
                 )
-            self._sleep(self._poll)
-        self._tail_logs(build, cursor, tail, log)
+            self._pause(self._poll)
+            self._raise_if_cancelled(key)
+        self._tail_logs(build, cursor, tail, log, key)
         status = build.get("buildStatus")
         if status != "SUCCEEDED":
             raise BuildError(_failure(build, key, status, tail, self.log_group))
@@ -620,6 +650,7 @@ class CodeBuildArm64Builder:
         cursor: dict,
         tail: collections.deque,
         log: Callable[[str], None],
+        key: str = "",
     ) -> None:
         """Print the build's new log lines; quiet until the stream exists."""
         stream = (build.get("logs") or {}).get("streamName")
@@ -647,7 +678,11 @@ class CodeBuildArm64Builder:
             for event in page.get("events", []):
                 for line in str(event.get("message", "")).rstrip("\n").splitlines():
                     tail.append(line)
-                    log(f"  [codebuild] {line}")
+                    log(
+                        f"  [codebuild {key}] {line}"
+                        if key
+                        else f"  [codebuild] {line}"
+                    )
             token = page.get("nextForwardToken")
             if not token or token == cursor.get("token"):
                 cursor["token"] = token or cursor.get("token")
@@ -754,12 +789,12 @@ class CodeBuildArm64Builder:
             self._client("iam"),
             self._client("logs"),
         )
+        # Every ownership check runs before anything is deleted, so a refusal
+        # leaves all three as they were.
         projects = codebuild.batch_get_projects(names=[self.name]).get("projects", [])
         if projects:
             tags = {t["key"]: t["value"] for t in projects[0].get("tags", [])}
             self._owned(tags, f"the CodeBuild project {self.name}")
-            codebuild.delete_project(name=self.name)
-            removed.append(f"CodeBuild project {self.name}")
         try:
             role = iam.get_role(RoleName=self.role_name)["Role"]
         except ClientError as error:
@@ -769,22 +804,27 @@ class CodeBuildArm64Builder:
         if role is not None:
             tags = {t["Key"]: t["Value"] for t in role.get("Tags", [])}
             self._owned(tags, f"the IAM role {self.role_name}")
+        try:
+            group_tags = logs.list_tags_for_resource(
+                resourceArn=self._arn("logs", f"log-group:{self.log_group}")
+            ).get("tags", {})
+        except ClientError as error:
+            if _error_code(error) != "ResourceNotFoundException":
+                raise
+            group_tags = None
+        if group_tags is not None:
+            self._owned(group_tags, f"the log group {self.log_group}")
+
+        if projects:
+            codebuild.delete_project(name=self.name)
+            removed.append(f"CodeBuild project {self.name}")
+        if role is not None:
             names = iam.list_role_policies(RoleName=self.role_name)["PolicyNames"]
             for policy in names:
                 iam.delete_role_policy(RoleName=self.role_name, PolicyName=policy)
             iam.delete_role(RoleName=self.role_name)
             removed.append(f"IAM role {self.role_name}")
-        try:
-            tags = logs.list_tags_for_resource(
-                resourceArn=self._arn("logs", f"log-group:{self.log_group}")
-            ).get("tags", {})
-            found = True
-        except ClientError as error:
-            if _error_code(error) != "ResourceNotFoundException":
-                raise
-            found = False
-        if found:
-            self._owned(tags, f"the log group {self.log_group}")
+        if group_tags is not None:
             logs.delete_log_group(logGroupName=self.log_group)
             removed.append(f"log group {self.log_group}")
         if sweep_bucket:

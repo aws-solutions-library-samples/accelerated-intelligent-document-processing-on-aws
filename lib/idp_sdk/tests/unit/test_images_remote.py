@@ -596,6 +596,72 @@ def test_a_remote_image_whose_digest_differs_from_the_reported_one_is_refused(
     )
 
 
+def test_a_remote_buildkit_other_than_the_keys_is_noted(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+):
+    _qemu_unsafe(checkout)
+    builder = LocalStandIn(tmp_path / "s", tamper={"buildkitVersion": "v9.9.9"})
+    _, logged = _build(
+        checkout,
+        tmp_path,
+        "one",
+        arm64_execution=lambda: "emulated",
+        remote_builder=builder,
+    )
+    assert any("built remotely with BuildKit 9.9.9" in line for line in logged)
+
+
+def test_an_interrupt_on_the_calling_thread_cancels_the_remote_builds(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+):
+    """A remote build waits on a worker thread, which never sees an interrupt of
+    the publish, so the engine cancels it from the calling thread."""
+    import threading
+
+    second = checkout / "features" / "f" / "second"
+    shutil.copytree(checkout / "features" / "f" / "runtime", second)
+    _descriptor(second, qemuSafe=False)
+    _qemu_unsafe(checkout)
+    released = threading.Event()
+
+    class Blocking:
+        cancelled = False
+
+        def build(self, request, output, log):
+            if request.key == "f/second":
+                raise KeyboardInterrupt  # stands in for the interrupt the pool re-raises
+            assert released.wait(30), "the engine never cancelled this build"
+            raise BuildError("cancelled")
+
+        def cancel(self):
+            Blocking.cancelled = True
+            released.set()
+
+    # The interrupt surfaces first, as a real one would while the main thread waits.
+    specs = (remote_spec("f/second", "features/f/second"), SPEC)
+    with pytest.raises(KeyboardInterrupt):
+        _build(
+            checkout,
+            tmp_path,
+            "one",
+            specs=specs,
+            jobs=2,
+            arm64_execution=lambda: "emulated",
+            remote_builder=Blocking(),
+        )
+    assert Blocking.cancelled
+
+
+def remote_spec(key, source):
+    from idp_sdk._core.images import ImageSpec
+
+    return ImageSpec(key, "dockerfile", source)
+
+
 def test_without_a_remote_builder_the_refusal_says_how_to_configure_one(
     tools,  # noqa: F811
     checkout,  # noqa: F811

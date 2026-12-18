@@ -900,7 +900,16 @@ STDERR:
 
         try:
             specs = self._buildable_image_specs(specs_from_inventory(Path.cwd()))
-            mode = remote.resolve_mode(self.remote_arm64_builder)
+            # The mode and the builder matter only to a dockerfile-recipe image, so
+            # neither a bad setting nor the builder's construction can fail a publish
+            # that builds none (for example one with IDP_SKIP_DOCKERFILE_IMAGES=1).
+            from .images import recipes
+
+            if any(s.recipe in recipes.DOCKERFILE_RECIPES for s in specs):
+                mode = remote.resolve_mode(self.remote_arm64_builder)
+                remote_builder = self._remote_arm64_builder(mode)
+            else:
+                mode, remote_builder = remote.DEFAULT_MODE, None
             self.console.print(
                 f"[bold cyan]Building {len(specs)} container images (arm64, into "
                 f"{IMAGE_LAYOUT_DIR})[/bold cyan]"
@@ -919,7 +928,7 @@ STDERR:
                     prune=not getattr(self, "images_left_out", []),
                     log=self.log_verbose,
                     remote_arm64_builder=mode,
-                    remote_builder=self._remote_arm64_builder(mode),
+                    remote_builder=remote_builder,
                     remote_unavailable=(
                         "it is forbidden by --remote-arm64-builder never"
                         if mode == "never"

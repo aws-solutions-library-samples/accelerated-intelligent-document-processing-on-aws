@@ -96,7 +96,10 @@ def remote_builder(mode: str, bucket: str | None, region: str | None):
     if not region:
         raise ValueError("--remote-bucket needs --region")
     module = importlib.import_module(REMOTE_BUILDER_MODULE)
-    return module.CodeBuildArm64Builder(region, bucket)
+    # The bucket must be this account's: the role in it can reach no other.
+    return module.CodeBuildArm64Builder(
+        region, bucket, expected_bucket_owner=module.OWN_ACCOUNT
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -430,6 +430,14 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             )
 
         results = list(pool.map(build_one, specs))
+    except BaseException:
+        # An interrupt (or a failed image) arrives here, on the calling thread; a
+        # remote build is waiting on a worker thread, which never sees it. Cancel
+        # those builds so they stop and clean up instead of running to the end.
+        cancel = getattr(options.remote_builder, "cancel", None)
+        if callable(cancel):
+            cancel()
+        raise
     finally:
         pool.shutdown(wait=True)
 
@@ -645,6 +653,14 @@ def _build_image(
         manifest = store.import_oci_tar(output)
         if remote_result is not None:
             remote.verify_import(manifest.digest, remote_result)
+            used = remote_result.buildkit_version.lstrip("v")
+            if used and used != "unknown" and used != buildkit_version:
+                options.log(
+                    f"  note: {spec.key} was built remotely with BuildKit {used}, and "
+                    f"its cache key names this host's builder's BuildKit "
+                    f"{buildkit_version}; remove the {options.builder} builder to "
+                    "recreate it from the pinned BuildKit image"
+                )
         output.unlink()
         if descriptor is None:
             shutil.rmtree(context)

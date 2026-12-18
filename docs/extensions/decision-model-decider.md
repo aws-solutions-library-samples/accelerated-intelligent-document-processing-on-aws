@@ -17,8 +17,9 @@ Installing it:
 
 1. deploys the [Strands Decider](https://github.com/strands-labs/strands-decider)'s
    AWS Lambda image as the Lambda function `GENAIIDP-decider`, with a `live` alias.
-   The image is built when the release is published, from a pinned source commit
-   and a pinned model commit, not in your account;
+   The image is built when you publish the solution from source, from a pinned
+   source commit and a pinned model commit; the stack you install builds
+   nothing (see [How the image is built](#how-the-image-is-built));
 2. adds a configuration profile named `decision-model-decider` that selects the
    function for section classification.
 
