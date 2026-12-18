@@ -1,17 +1,26 @@
 # Optimized Dockerfile for Lambda functions with minimal dependencies
 # This builds each function with ONLY the dependencies it needs
 
-# checkov:skip=CKV_DOCKER_3: "The Dockerfile uses the official AWS Lambda Python base image (public.ecr.aws/lambda/python:3.12-${BASE_IMAGE_SUFFIX}), which already configures the appropriate non-root user for Lambda execution"
+# checkov:skip=CKV_DOCKER_3: "The Dockerfile uses the official AWS Lambda Python base image (public.ecr.aws/lambda/python:3.12-${BASE_IMAGE_SUFFIX} by default, or the mirror of it passed as BASE_IMAGE), which already configures the appropriate non-root user for Lambda execution"
 # checkov:skip=CKV_DOCKER_2: "The Dockerfile.optimized is specifically designed for AWS Lambda container images, which don't use Docker HEALTHCHECK instructions."
 
 # Architecture selection: pass --build-arg BASE_IMAGE_SUFFIX=x86_64 for AMD64
 ARG BASE_IMAGE_SUFFIX=arm64
 
-# Use specific version to avoid network issues
-FROM ghcr.io/astral-sh/uv:0.9.6 AS uv
+# Every image this file pulls is a build argument, so a build that may pull only
+# from a private registry mirror passes its own references (issue #2582). The
+# defaults are the public images, so a build that passes neither is unchanged.
+# BASE_IMAGE must be built for the platform being built (BASE_IMAGE_SUFFIX).
+# `--build-arg BASE_IMAGE=` with an empty value replaces the default with nothing
+# and the FROM fails, so a caller passes each argument only when it has a value.
+ARG BASE_IMAGE=public.ecr.aws/lambda/python:3.12-${BASE_IMAGE_SUFFIX}
+# A specific uv version, to avoid network issues.
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.6
+
+FROM ${UV_IMAGE} AS uv
 
 # Builder stage - bundle dependencies into Lambda task root
-FROM public.ecr.aws/lambda/python:3.12-${BASE_IMAGE_SUFFIX} AS builder
+FROM ${BASE_IMAGE} AS builder
 
 # Enable bytecode compilation to improve cold-start performance
 ENV UV_COMPILE_BYTECODE=1
@@ -54,7 +63,7 @@ RUN --mount=from=uv,source=/uv,target=/bin/uv \
   rm -rf /tmp/idp_common_pkg
 
 # Final stage - minimal runtime
-FROM public.ecr.aws/lambda/python:3.12-${BASE_IMAGE_SUFFIX}
+FROM ${BASE_IMAGE}
 
 # Conditionally install git (required for mlflow/gitpython)
 ARG INSTALL_GIT=false

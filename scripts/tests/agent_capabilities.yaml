@@ -354,10 +354,18 @@ roles:
       - {kind: read, bucket: DiscoveryBucket, key: /*,
          uses: "reads the uploaded document and its ground-truth file
            (classes_discovery.py, discovery_classes_with_document and _load_ground_truth)"}
+      - {kind: write, bucket: DiscoveryBucket, key: /temp/lambdahook/*,
+         uses: "stages the sample document for a LambdaHook model to read
+           (bedrock/client.py, _convert_documents_to_s3_refs; #2606)"}
       - {kind: write, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
       - {kind: delete, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
+    invoke:
+      - {resource: "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*",
+         uses: "LambdaHook inference for discovery.without_ground_truth, with_ground_truth and rules (#2606), whose function names must start with
+           GENAIIDP- (bedrock/client.py, _invoke_lambda_hook). The ARN is chosen by
+           configuration, not by a tool."}
   # The Discovery page's resolver: it presigns the browser's uploads into the
   # discovery bucket, runs auto_detect_sections over an uploaded document, and saves
   # profiles.
@@ -375,6 +383,11 @@ roles:
          uses: configuration profile saves cut a revision (#1778)}
       - {kind: delete, bucket: ConfigurationBucket, key: /config_revisions/*,
          uses: configuration profile saves cut a revision (#1778)}
+    invoke:
+      - {resource: "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*",
+         uses: "LambdaHook inference for discovery.auto_split (#2606), whose function names must start with
+           GENAIIDP- (bedrock/client.py, _invoke_lambda_hook). The ARN is chosen by
+           configuration, not by a tool."}
   # The MCP handler's batch tools upload and read documents through idp_sdk; its S3
   # scope is the batch tools' and is declared as granted. It deletes nothing: the
   # reprocess tool invokes the reprocess resolver, which clears and queues a
@@ -861,7 +874,10 @@ entries:
       The reflection call and the configuration write run in
       MultiDocDiscoverySaveFunction, which holds no tools, so it is not a role here.
       The reflection call reads every cluster's cleaned schema and its report is
-      rendered as markdown; it uses the regional default model, not the profile's.
+      rendered as markdown; it uses the regional default model, not the profile's,
+      unless the profile's discovery.multi_document.analysis_model_id is LambdaHook:
+      then its prompt, every cluster's cleaned schema included, is sent to a
+      GENAIIDP-* Lambda the configuration names instead of to Bedrock.
     roles: [MultiDocDiscoveryAnalyzeFunction]
     reads: [discovery_samples]
     inputs: [document_content, configuration]
@@ -927,7 +943,12 @@ entries:
       reads only tool-holding constructions, and the result is saved into a
       profile and shown in the UI. The discovery pages show this entry's output as
       text; the markdown renderer applies only where another page, such as the
-      Quick Start chat, renders it.
+      Quick Start chat, renders it. With the LambdaHook route (a discovery model
+      of LambdaHook with its model_lambda_hook_arn), the prompts, the ground truth
+      and the sample document are sent to a GENAIIDP-* Lambda the configuration
+      names instead of to Bedrock; the document goes by S3 reference, staged under
+      temp/lambdahook/ in the discovery bucket. Agentic rule discovery has no hook
+      route and refuses a LambdaHook model.
     roles: [DiscoveryProcessorFunction, DiscoveryUploadResolverFunction]
     reads: [this_document]
     inputs: [document_content, configuration, user_prompt]
@@ -1026,8 +1047,9 @@ entries:
       reasoning and supporting pages go into the report's table; the rule and the
       reasoning are HTML-escaped there and the recommendation and supporting pages
       are not, so the page's markdown renderer is their only limit. With the
-      LambdaHook route, the summarization prompt is sent
-      to a GENAIIDP-* Lambda the configuration names instead of to Bedrock.
+      LambdaHook route, the summarization prompt, and the rule-validation fact
+      extraction, per-rule summarization and Z3 value extraction prompts, are each
+      sent to a GENAIIDP-* Lambda the configuration names instead of to Bedrock.
     reads: [this_document]
     inputs: [document_content, configuration]
     outputs: [processing_results, ui_rendered]
@@ -1186,7 +1208,11 @@ entries:
       a profile through merge_class_into_version. The catalog includes the classes
       of existing profiles, discovered ones included, and a matched class is the
       seed schema the author adapts. The authored schema is saved as written: the
-      discovery text cleanup is not applied on this path.
+      discovery text cleanup is not applied on this path. With a
+      model_lambda_hook_arn (idp-cli bootstrap --model-lambda-hook-arn, or the
+      SDK's config.bootstrap), the catalog-matching and schema-authoring prompts,
+      which carry the description and the seed schema, are sent to that
+      GENAIIDP-* Lambda instead of to Bedrock.
     reads: [configuration_profiles]
     inputs: [user_prompt, generation_request, configuration]
     outputs: [configuration_write, ui_rendered]
@@ -1259,7 +1285,9 @@ entries:
       given the expected and the extracted value, answering match, score and
       reason. The reason is stored in the evaluation results and written,
       with &, < and > escaped, into the evaluation report (evaluation/models.py,
-      to_markdown), which the web UI renders.
+      to_markdown), which the web UI renders. With the LambdaHook route
+      (evaluation.llm_method.model), the expected and the extracted value are sent
+      to a GENAIIDP-* Lambda the configuration names instead of to Bedrock.
     reads: [this_document]
     inputs: [document_content, configuration]
     outputs: [processing_results, ui_rendered]

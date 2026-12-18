@@ -40,6 +40,41 @@ in both processing modes**, so a hook there applies to Blueprint mode as well:
 | **Extraction** | `extraction.model` | Structured data extraction |
 | **Assessment** | `extraction.confidence.model` | Confidence scoring |
 | **Summarization** | `summarization.model` | Document summarization |
+| **Evaluation** (LLM method) | `evaluation.llm_method.model` | The LLM judge that compares an extracted value with the baseline |
+| **Rule validation** (fact extraction) | `rule_validation.fact_extraction.model` | Fact extraction per rule, and the Z3 value extraction that reuses it in the pipeline |
+| **Rule validation** (summarization) | `rule_validation.rule_validation_orchestrator.model` | The per-rule verdict summary |
+| **Z3 rule generation** | `rule_validation.z3_rule_translator.model` | **Generate RuleJSON** for a Z3 policy rule in the schema builder (`generateRuleJson`), and the notebook or standalone translator |
+| **Z3 value extraction** (notebook or standalone) | `rule_validation.z3_value_extraction.model` | Value extraction when the Z3 engine runs outside the pipeline |
+| **Class discovery** | `discovery.without_ground_truth.model_id`, `discovery.with_ground_truth.model_id` | Discovering a class schema from a sample document |
+| **Auto-split** | `discovery.auto_split.model_id` | Detecting section boundaries in a discovery sample |
+| **Policy discovery** | `discovery.rules.model` | Discovering rules from a policy document (traditional path) |
+| **Multi-document discovery** (reflection report) | `discovery.multi_document.analysis_model_id` | The single-call reflection report only; YAML or JSON only |
+| **`idp-cli bootstrap`** and SDK `config.bootstrap` | `--model-lambda-hook-arn` / `model_lambda_hook_arn` | Catalog matching and schema authoring |
+
+Each of these settings has a `model_lambda_hook_arn` beside its model (an
+option, for `idp-cli bootstrap`), used only when the model is `LambdaHook`.
+Evaluation, rule validation and discovery run in both processing modes.
+
+Some model calls do not take a hook yet, and with direct Bedrock calls denied
+they fail:
+
+- **Multi-document discovery's per-cluster analysis** and its embeddings. The
+  analysis agent reads `discovery.multi_document.analysis_model_id` too, so
+  setting it to `LambdaHook` makes the analysis step fail; the picklist does not
+  offer it for that reason.
+- **Policy discovery with `discovery.rules.agentic.enabled`**, and its review
+  agent. With `discovery.rules.model` set to `LambdaHook` and agentic mode on,
+  policy discovery stops with a configuration error naming both settings before
+  any model call
+  ([#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610));
+  turn agentic mode off to send it to the hook.
+- **Synthetic test-set generation** in `idp-cli bootstrap`. With
+  `--model-lambda-hook-arn` the configuration profile is still created and the
+  test set is skipped, with a message saying so.
+- The Z3 rule-generation request reads only the model and hook of the active
+  profile's `rule_validation.z3_rule_translator` block; its prompts are the
+  packaged ones. With no such block it uses the packaged model. When the active
+  profile cannot be read, **Generate RuleJSON** returns an error and calls no model.
 
 ## Configuration
 
@@ -130,11 +165,36 @@ Your Lambda function receives a **Converse API-compatible** payload:
 
 1. **Images use S3 references** — To avoid the Lambda 6MB payload limit, inline image bytes are automatically uploaded to S3 and replaced with `s3Location` references. Your Lambda needs `s3:GetObject` permission on the working bucket.
 
-2. **`<<CACHEPOINT>>` tags are stripped** — These Bedrock-specific tags are removed from text content before sending to your Lambda.
+2. **Documents use S3 references too** — A Converse `document` block (class,
+   policy and auto-split discovery send the sample PDF this way) is uploaded to S3
+   and replaced with `document.source.s3Location`; `format` and `name` are kept.
+   A JSON payload cannot carry the bytes, so a document that cannot be staged
+   fails the call rather than being sent inline. Processing functions stage in
+   the working bucket and the discovery functions in the discovery bucket, both
+   under `temp/lambdahook/`, so your Lambda needs `s3:GetObject` there (and
+   `kms:Decrypt` on the stack's key). `idp-cli discover` and the SDK, run
+   against a stack, stage in that stack's discovery bucket too, with your own
+   credentials, so those need `s3:PutObject` on its `temp/lambdahook/` prefix
+   and `kms:GenerateDataKey` on the key. Run another way, set `WORKING_BUCKET` or
+   `DISCOVERY_BUCKET` to a bucket the hook can read. The stack expires what is
+   staged under `temp/lambdahook/` in its working and discovery buckets after a
+   day, noncurrent versions included, so the hook must read the object during
+   the call rather than keep the reference for later.
 
-3. **`context` field is added** — Indicates which stage is calling: `OCR`,
+   ```json
+   {"document": {"format": "pdf", "name": "document_messages",
+     "source": {"s3Location": {"uri": "s3://discovery-bucket/temp/lambdahook/abc123.pdf"}}}}
+   ```
+
+3. **`<<CACHEPOINT>>` tags are stripped** — These Bedrock-specific tags are removed from text content before sending to your Lambda.
+
+4. **`context` field is added** — Indicates which stage is calling: `OCR`,
    `Classification`, `Splitting`, `SectionClassification`, `Extraction`,
-   `Assessment` or `Summarization`. ⚠️ Classification contributes **three**
+   `Assessment` or `Summarization` for the pipeline steps;
+   `Evaluation`, `RuleValidation`, `Z3ValueExtraction`, `Z3RuleTranslation`,
+   `ClassesDiscovery`, `ClassesDiscoveryWithGroundTruth`, `AutoDetectSections`,
+   `RulesDiscovery`, `discovery/reflection`, `CatalogMatch` and `SchemaAuthor` for
+   the others. ⚠️ Classification contributes **three**
    possible values, because the context names the stage rather than the step. A
    `combined` configuration calls your hook with `Classification`; a
    `split_then_classify` configuration calls it with `Splitting` for the splitting call

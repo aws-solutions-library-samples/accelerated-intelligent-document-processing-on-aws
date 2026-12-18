@@ -31,3 +31,11 @@ License, Version 2.0. They are in
 lib/idp_common_pkg/tests/unit/decision_tables/tck/, with the license text 
 (LICENSE) and their source, commit and checksums (PROVENANCE.md) beside them. 
 They are used only by unit tests and are not part of any deployed artifact.
+
+Third-party software in the Web UI
+
+src/ui/vendor/xlsx-0.20.2.tgz is the unmodified SheetJS Community Edition
+package xlsx 0.20.2 (https://sheetjs.com/), copyright SheetJS LLC, licensed
+under the Apache License, Version 2.0. Its license text (LICENSE) and its
+source and checksums (PROVENANCE.md) are beside it. It is built into the
+deployed Web UI.

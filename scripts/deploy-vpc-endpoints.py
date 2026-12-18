@@ -7,7 +7,10 @@ deploy-vpc-endpoints.py
 Cross-platform script (Windows, macOS, Linux) that:
   1. Reads LambdaSubnetIds and LambdaVpcSecurityGroupId from the IDP stack
   2. Checks which of the required VPC Interface Endpoints already exist
-  3. Deploys only the MISSING ones via CloudFormation
+  3. Deploys only the MISSING ones via CloudFormation, and updates the
+     endpoints stack when the IDP stack's Lambda security group has changed
+     since it was deployed (so the endpoint security group admits the group
+     the functions now use)
   4. Waits for the deployment to complete and reports the result
 
 Usage:
@@ -136,6 +139,26 @@ def get_stack_parameter(cf_client, stack_name, param_key):
     return None
 
 
+def describe_endpoints_stack(cf_client, stack_name):
+    """Return ``(status, {parameter: value})`` for the endpoints stack, or ``None``.
+
+    ``None`` means the stack does not exist (for example, because the endpoints
+    were created outside this script).
+    """
+    try:
+        resp = cf_client.describe_stacks(StackName=stack_name)
+    except ClientError as e:
+        if "does not exist" in str(e):
+            return None
+        raise
+    stack = resp["Stacks"][0]
+    params = {
+        p["ParameterKey"]: p.get("ParameterValue", "")
+        for p in stack.get("Parameters", [])
+    }
+    return stack["StackStatus"], params
+
+
 def endpoint_exists(ec2_client, vpc_id, region, service_suffix):
     """Return True if an active endpoint for the service already exists in the VPC."""
     full_service = f"com.amazonaws.{region}.{service_suffix}"
@@ -164,6 +187,10 @@ def wait_for_stack(cf_client, stack_name, target_status="CREATE_COMPLETE"):
             status = resp["Stacks"][0]["StackStatus"]
         except ClientError as e:
             if "does not exist" in str(e):
+                if target_status == "DELETE_COMPLETE":
+                    # A deleted stack stops being describable: that is success.
+                    print()
+                    return True
                 print(f"\n❌ Stack '{stack_name}' does not exist.")
                 return False
             raise
@@ -228,7 +255,6 @@ def main():
     if not subnet_ids:
         print("❌ Could not determine subnet IDs. Pass --subnet-ids explicitly.")
         sys.exit(1)
-    print(f"   Subnets:   {subnet_ids}")
 
     # ── Check each endpoint ───────────────────────────────────────────────
     print(f"\n🔍 Checking existing VPC endpoints in {args.vpc_id} (region: {region})...\n")
@@ -236,6 +262,7 @@ def main():
     skip_params = {}    # CFN param name → "false"
     create_list = []    # service suffixes to create
     skip_list = []      # service suffixes to skip
+    create_params = []  # CFN param names to set to "true"
 
     for param, service in sorted(REQUIRED_ENDPOINTS.items()):
         full = f"com.amazonaws.{region}.{service}"
@@ -246,6 +273,7 @@ def main():
         else:
             print(f"   ➕ {full:<50} missing — will create")
             create_list.append(service)
+            create_params.append(param)
 
     # ── Warn if Cognito endpoints exist (they break login) ───────────────
     cognito_found = []
@@ -263,7 +291,33 @@ def main():
 
     print(f"\n📊 Summary: {len(create_list)} to create, {len(skip_list)} already exist")
 
-    if not create_list:
+    # ── Check the endpoint security group's Lambda source ────────────────
+    # The endpoint security group admits HTTPS from the Lambda security group
+    # passed as LambdaSecurityGroupId. When the IDP stack's
+    # LambdaVpcSecurityGroupId output has changed since this stack was last
+    # deployed (an upgrade from 0.6.18 or earlier moves every function onto
+    # the group you supply), the ingress rule still names the old group, so
+    # the endpoints stack is updated even when no endpoint is missing.
+    existing = describe_endpoints_stack(cf, endpoints_stack_name)
+    sg_drift = False
+    if existing is not None and existing[0] != "ROLLBACK_COMPLETE":
+        previous_sg = existing[1].get("LambdaSecurityGroupId")
+        if previous_sg is not None and previous_sg != lambda_sg:
+            sg_drift = True
+            print(
+                f"\n🔁 Endpoint security group admits {previous_sg}, but the IDP stack's "
+                f"Lambda security group is now {lambda_sg} — will update "
+                f"'{endpoints_stack_name}'."
+            )
+    elif (existing is None or existing[0] == "ROLLBACK_COMPLETE") and not create_list:
+        print(
+            f"\nℹ️  No usable stack named '{endpoints_stack_name}' exists (none, or one "
+            "in ROLLBACK_COMPLETE), so the endpoints were created elsewhere. Make sure "
+            "their security group admits "
+            f"{lambda_sg} on port 443."
+        )
+
+    if not create_list and not sg_drift:
         print("\n✅ All required VPC endpoints already exist. Nothing to deploy.")
         sys.exit(0)
 
@@ -282,29 +336,42 @@ def main():
 
     # Check if stack already exists (must happen before building parameters below)
     stack_exists = False
-    try:
-        resp = cf.describe_stacks(StackName=endpoints_stack_name)
-        existing_status = resp["Stacks"][0]["StackStatus"]
+    previous_params = {}
+    if existing is not None:
+        existing_status, previous_params = existing
         if existing_status == "ROLLBACK_COMPLETE":
-            print("   Stack is in ROLLBACK_COMPLETE — deleting before re-creating...")
-            cf.delete_stack(StackName=endpoints_stack_name)
-            if not wait_for_stack(cf, endpoints_stack_name, "DELETE_COMPLETE"):
-                # Stack deleted successfully (won't exist anymore)
-                pass
-            stack_exists = False
+            if args.dry_run:
+                print("   Stack is in ROLLBACK_COMPLETE — would delete before re-creating.")
+            else:
+                print("   Stack is in ROLLBACK_COMPLETE — deleting before re-creating...")
+                cf.delete_stack(StackName=endpoints_stack_name)
+                wait_for_stack(cf, endpoints_stack_name, "DELETE_COMPLETE")
+            previous_params = {}
         else:
             stack_exists = True
-    except ClientError as e:
-        if "does not exist" in str(e):
-            stack_exists = False
-        else:
-            raise
 
     # ── Build CFN parameters ──────────────────────────────────────────────
+    keep_subnets = stack_exists and not args.subnet_ids and "SubnetIds" in previous_params
+    if keep_subnets:
+        print(
+            f"   Subnets:   {previous_params['SubnetIds']} (kept from "
+            f"'{endpoints_stack_name}'; pass --subnet-ids to move the endpoints)"
+        )
+    else:
+        print(f"   Subnets:   {subnet_ids}")
     parameters = [
         {"ParameterKey": "IDPStackName",           "ParameterValue": args.stack_name},
         {"ParameterKey": "VpcId",                  "ParameterValue": args.vpc_id},
-        {"ParameterKey": "SubnetIds",              "ParameterValue": subnet_ids},
+        # An update keeps the subnets the endpoints were deployed in, which may
+        # be dedicated endpoint subnets given with --subnet-ids on the first run,
+        # unless --subnet-ids is given again; LambdaSubnetIds is only the default
+        # for a new stack. Moving every endpoint's ENIs is not a side effect a
+        # re-run for the security group should have.
+        (
+            {"ParameterKey": "SubnetIds", "UsePreviousValue": True}
+            if keep_subnets
+            else {"ParameterKey": "SubnetIds", "ParameterValue": subnet_ids}
+        ),
         {"ParameterKey": "LambdaSecurityGroupId",  "ParameterValue": lambda_sg},
         {"ParameterKey": "VpcCidr",                "ParameterValue": vpc_cidr},
     ]
@@ -320,6 +387,19 @@ def main():
             parameters.append({"ParameterKey": param, "UsePreviousValue": True})
         else:
             parameters.append({"ParameterKey": param, "ParameterValue": "false"})
+    # A missing endpoint is created even if an earlier run recorded its flag as
+    # "false" (the endpoint existed then and has since been deleted).
+    for param in create_params:
+        parameters.append({"ParameterKey": param, "ParameterValue": "true"})
+    # On update, keep every other parameter the stack already has (for example
+    # RouteTableIds and EnvironmentTag) rather than letting it fall back to the
+    # template default, which for RouteTableIds would delete the gateway
+    # endpoints.
+    if stack_exists:
+        named = {p["ParameterKey"] for p in parameters}
+        for key in sorted(previous_params):
+            if key not in named:
+                parameters.append({"ParameterKey": key, "UsePreviousValue": True})
 
     # ── Dry run ───────────────────────────────────────────────────────────
     if args.dry_run:

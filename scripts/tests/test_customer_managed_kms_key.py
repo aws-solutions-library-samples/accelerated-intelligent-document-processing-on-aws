@@ -44,6 +44,11 @@ CHECK_FUNCTION = "CustomerManagedKmsKeyCheckFunction"
 CHECK_LOG_GROUP = "CustomerManagedKmsKeyCheckFunctionLogGroup"
 ALIAS = "CustomerManagedEncryptionKeyAlias"
 CHECK_TRIO = {CHECK, CHECK_FUNCTION, CHECK_LOG_GROUP}
+# Exists only with a supplied key (#2626).
+GRANT_CHECK = "CustomerManagedKmsKeyCloudFrontGrantCheck"
+# The one UseSuppliedKmsKey choice that is not a key reference: it orders the
+# UI build after the grant check, and is "" on the default branch.
+GRANT_CHECK_ORDERING = "Resources/CodeBuildRun/Properties/KmsKeyCloudFrontGrantCheck"
 
 
 @pytest.fixture(scope="module")
@@ -65,8 +70,10 @@ def _walk(node: Any, path: str, out: list[tuple[str, Any]]) -> None:
     if dk.is_deployment_key_arn(node) or dk.is_deployment_key_id(node):
         out.append(("ok", path))
         return
-    if dk.branches(node) is not None and not path.startswith(
-        f"Resources/{CHECK_FUNCTION}/"
+    if (
+        dk.branches(node) is not None
+        and not path.startswith(f"Resources/{CHECK_FUNCTION}/")
+        and path != GRANT_CHECK_ORDERING
     ):
         # Any other UseSuppliedKmsKey choice would change what the default
         # branch deploys, or what a supplied key replaces.
@@ -162,6 +169,13 @@ DEFAULT_FORM_BY_PROPERTY = {
         "AWS::CloudFormation::Stack",
         "/Parameters/pCustomerManagedEncryptionKeyArn",
     ): "arn",
+    # WEBAPP_KMS_KEY_ARN, new with the UI build's re-encryption of earlier
+    # assets: an ARN, because HeadObject reports SSEKMSKeyId as one and the
+    # build compares the two.
+    (
+        "AWS::CodeBuild::Project",
+        "/Environment/EnvironmentVariables[WEBAPP_KMS_KEY_ARN]/Value",
+    ): "arn",
     ("AWS::SQS::Queue", "/KmsMasterKeyId"): "id",
     ("AWS::SNS::Topic", "/KmsMasterKeyId"): "id",
     ("AWS::DynamoDB::Table", "/SSESpecification/KMSMasterKeyId"): "id",
@@ -187,7 +201,13 @@ def _default_forms(template: dict) -> list[tuple[str, str, str, str]]:
                 walk(v, lid, rtype, f"{path}/{k}")
         elif isinstance(node, list):
             for i, v in enumerate(node):
-                walk(v, lid, rtype, f"{path}[{i}]")
+                # A CodeBuild environment variable is decided by its name, so a
+                # second variable naming the key is a new decision, not a match.
+                name = v.get("Name") if isinstance(v, dict) else None
+                if path.endswith("/EnvironmentVariables") and isinstance(name, str):
+                    walk(v, lid, rtype, f"{path}[{name}]")
+                else:
+                    walk(v, lid, rtype, f"{path}[{i}]")
 
     for lid, body in (template.get("Resources") or {}).items():
         walk(body.get("Properties") or {}, lid, body.get("Type", ""), "")
@@ -254,9 +274,13 @@ def test_the_default_branch_is_the_template_without_the_feature(template):
     t = copy.deepcopy(template)
     resources = _collapse(t["Resources"], 2)
     outputs = _collapse(t.get("Outputs") or {}, 2)
-    for lid in CHECK_TRIO:
+    for lid in CHECK_TRIO | {GRANT_CHECK}:
         assert lid in resources, f"{lid} is gone; revisit this test"
         del resources[lid]
+    # The grant check exists only with a supplied key, so the one property that
+    # orders the UI build after it is "" in the default render.
+    run = resources["CodeBuildRun"]["Properties"]
+    assert run.pop("KmsKeyCloudFrontGrantCheck") == ""
     key = resources[dk.KEY]
     assert key.pop("Condition") == dk.CREATE_OWN
     assert resources[ALIAS].pop("Condition") == dk.CREATE_OWN
@@ -303,6 +327,48 @@ def test_the_check_runs_first_and_is_unconditional(template):
     assert "KmsKeyId" not in resources[CHECK_LOG_GROUP]["Properties"]
 
 
+def test_the_cloudfront_grant_check_exists_exactly_where_it_is_needed(template):
+    """With a supplied key only; it reads the key as the first check accepted
+    it, for this stack's distribution when there is one, and the UI build waits
+    for it (#2626)."""
+    resources = template["Resources"]
+    check = resources[GRANT_CHECK]
+    assert check["Condition"] == dk.USE_SUPPLIED
+    props = check["Properties"]
+    assert props["ServiceToken"] == {"!GetAtt": f"{CHECK_FUNCTION}.Arn"}
+    assert props["Check"] == "CloudFrontDecryptGrant"
+    assert dk.is_checked_supplied_key(props["KeyArn"])
+    hosting, cloudfront, apigateway = props["DistributionArn"]["!If"]
+    assert hosting == "UseCloudFrontHosting" and apigateway == ""
+    assert "${CloudFrontDistribution}" in cloudfront["!Sub"]
+    ordering = resources["CodeBuildRun"]["Properties"]["KmsKeyCloudFrontGrantCheck"]
+    assert ordering == {"!If": [dk.USE_SUPPLIED, {"!Ref": GRANT_CHECK}, ""]}
+
+
+def test_the_stack_key_lets_cloudfront_read_the_web_ui(template):
+    """WebUIBucket is encrypted with the key, so CloudFront hosting needs a
+    decrypt grant for this account's distributions (#2626)."""
+    statements = template["Resources"][dk.KEY]["Properties"]["KeyPolicy"]["Statement"]
+    found = [
+        s["!If"]
+        for s in statements
+        if isinstance(s, dict) and "!If" in s and s["!If"][0] == "UseCloudFrontHosting"
+    ]
+    assert len(found) == 1, "no CloudFront statement in the key policy"
+    statement = found[0][1]
+    assert statement["Principal"] == {
+        "Service": {"!Sub": "cloudfront.${AWS::URLSuffix}"}
+    }
+    assert statement["Action"] == "kms:Decrypt"
+    assert statement["Condition"] == {
+        "ArnLike": {
+            "AWS:SourceArn": {
+                "!Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+            }
+        }
+    }
+
+
 def test_the_check_is_granted_only_what_it_calls(template):
     policies = template["Resources"][CHECK_FUNCTION]["Properties"]["Policies"]
     allows: list[tuple[Any, Any, bool]] = []
@@ -325,6 +391,8 @@ def test_the_check_is_granted_only_what_it_calls(template):
             [
                 ("cloudformation:DescribeStacks", {"!Ref": "AWS::StackId"}, False),
                 ("kms:DescribeKey", {"!Ref": dk.PARAMETER}, True),
+                # The CloudFront grant check reads the supplied key's policy.
+                ("kms:GetKeyPolicy", {"!Ref": dk.PARAMETER}, True),
             ],
         )
     )
@@ -383,3 +451,35 @@ def test_the_allowed_pattern_is_a_partition_agnostic_key_arn(template, value, ac
     pattern = template["Parameters"][dk.PARAMETER]["AllowedPattern"]
     # CloudFormation anchors AllowedPattern on the whole value.
     assert bool(re.fullmatch(pattern, value)) is accepted
+
+
+def test_a_second_codebuild_variable_naming_the_key_is_not_already_decided():
+    """The entry for the UI build covers WEBAPP_KMS_KEY_ARN only."""
+    arn = {
+        "Fn::If": [
+            "UseSuppliedKmsKey",
+            {"Fn::GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"},
+            {"Fn::GetAtt": "CustomerManagedEncryptionKey.Arn"},
+        ]
+    }
+    template = {
+        "Resources": {
+            "Build": {
+                "Type": "AWS::CodeBuild::Project",
+                "Properties": {
+                    "Environment": {
+                        "EnvironmentVariables": [
+                            {"Name": "WEBAPP_KMS_KEY_ARN", "Value": arn},
+                            {"Name": "OTHER_KEY", "Value": arn},
+                        ]
+                    }
+                },
+            }
+        }
+    }
+    undecided = [
+        f[2]
+        for f in _default_forms(template)
+        if DEFAULT_FORM_BY_PROPERTY.get((f[1], f[2])) != f[3]
+    ]
+    assert undecided == ["/Environment/EnvironmentVariables[OTHER_KEY]/Value"]

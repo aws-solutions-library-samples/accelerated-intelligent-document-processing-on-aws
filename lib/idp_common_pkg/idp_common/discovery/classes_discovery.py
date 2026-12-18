@@ -30,6 +30,7 @@ from idp_common.config.models import IDPConfig
 from idp_common.config.revisions import RevisionNotRecordedError
 from idp_common.config.schema_constants import X_AWS_IDP_MULTI_INSTANCE
 from idp_common.discovery.discovered_text import clean_schema_text
+from idp_common.discovery.lambda_hook import discovery_lambda_hook_staging_bucket
 from idp_common.discovery.save_lease import discovery_save_lease
 from idp_common.utils.s3util import S3Util
 
@@ -228,7 +229,12 @@ class ClassesDiscovery:
         input_prefix: str,
         region: Optional[str] = None,
         version: Optional[str] = None,
+        lambda_hook_staging_bucket: Optional[str] = None,
     ):
+        """``lambda_hook_staging_bucket`` is where a LambdaHook call stages the
+        sample document; when None it comes from the environment
+        (``discovery_lambda_hook_staging_bucket``), as in the discovery Lambdas.
+        """
         self.input_bucket = input_bucket
         self.input_prefix = input_prefix
         # #765: diagnostic record count from the most recent model reply
@@ -279,7 +285,14 @@ class ClassesDiscovery:
         self.with_gt_config = self.discovery_config.with_ground_truth
 
         # Initialize Bedrock client using the common pattern
-        self.bedrock_client = bedrock.BedrockClient(region=self.region)
+        # A LambdaHook call stages the PDF in S3 for the hook to read. Discovery
+        # functions carry DISCOVERY_BUCKET rather than WORKING_BUCKET.
+        self.bedrock_client = bedrock.BedrockClient(
+            region=self.region,
+            lambda_hook_staging_bucket=(
+                lambda_hook_staging_bucket or discovery_lambda_hook_staging_bucket()
+            ),
+        )
 
         return
 
@@ -445,6 +458,7 @@ class ClassesDiscovery:
                 top_p=top_p,
                 max_tokens=max_tokens,
                 context="AutoDetectSections",
+                model_lambda_hook_arn=auto_split_config.model_lambda_hook_arn,
             )
 
             from idp_common import bedrock as bedrock_mod
@@ -1032,6 +1046,7 @@ class ClassesDiscovery:
                     top_p=top_p,
                     max_tokens=max_tokens,
                     context="ClassesDiscovery",
+                    model_lambda_hook_arn=self.without_gt_config.model_lambda_hook_arn,
                 )
 
                 # Extract text from response using the common pattern
@@ -1168,6 +1183,7 @@ class ClassesDiscovery:
                     top_p=top_p,
                     max_tokens=max_tokens,
                     context="ClassesDiscoveryWithGroundTruth",
+                    model_lambda_hook_arn=self.with_gt_config.model_lambda_hook_arn,
                 )
 
                 # Extract text from response using the common pattern
