@@ -345,7 +345,9 @@ def test_delete_follows_the_table(monkeypatch, row, adopted):
         testing.event("Delete", _props(), physical_id=pid, stack_id=stack_id), None
     )
     assert sent["status"] == "SUCCESS"
-    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    action = testing.expected_action(
+        kind, adopted, cr.DeleteAction.DESTROY_UNLESS_RENAMED
+    )
     if action is cr.DeleteAction.KEEP:
         assert fake.updated_with is None, (kind, adopted)
         return
@@ -365,3 +367,27 @@ def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_urls(monkeypatch):
     )
     mod.handler(testing.event("Delete", _props(), physical_id="old"), None)
     assert fake.updated_with is None
+
+
+@pytest.mark.parametrize(
+    "resources,cleanup", testing.CLEANUP_ROWS, ids=lambda v: getattr(v, "value", None)
+)
+def test_a_cleanup_delete_removes_the_urls_only_when_the_resource_is_gone(
+    monkeypatch, resources, cleanup
+):
+    """A rename keeps them for the successor; leaving API Gateway hosting removes them."""
+    fake = _FakeCognito(callback=BOTH, logout=BOTH)
+    mod, _sent = _load_handler_module(
+        fake, monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+    )
+    monkeypatch.setattr(cr, "classify_cleanup", lambda _event: cleanup)
+    mod.handler(testing.event("Delete", _props(), physical_id="old"), None)
+    action = testing.expected_action(
+        cr.DeleteKind.UPDATE_CLEANUP,
+        False,
+        cr.DeleteAction.DESTROY_UNLESS_RENAMED,
+        cleanup,
+    )
+    assert (fake.updated_with is not None) is (action is cr.DeleteAction.DESTROY), (
+        cleanup
+    )

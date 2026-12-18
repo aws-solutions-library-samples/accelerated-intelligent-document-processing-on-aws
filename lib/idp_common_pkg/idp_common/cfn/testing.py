@@ -70,6 +70,27 @@ def event(
     return built
 
 
+def resource(
+    logical_id: str, resource_type: str, status: str = "UPDATE_COMPLETE"
+) -> Dict[str, Any]:
+    """One ``ListStackResources`` summary, for :class:`Harness`'s ``resources``."""
+    return {
+        "LogicalResourceId": logical_id,
+        "ResourceType": resource_type,
+        "ResourceStatus": status,
+    }
+
+
+#: ``(the stack's resources, the classification)`` for a Delete of ``Resource`` of
+#: type ``Custom::Test`` in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS.
+CLEANUP_ROWS: Tuple[Tuple[Optional[List[Dict[str, Any]]], cr.Cleanup], ...] = (
+    ([resource("Resource", "Custom::Test")], cr.Cleanup.REPLACED),
+    ([resource("ResourceG2", "Custom::Test")], cr.Cleanup.RENAMED),
+    ([resource("Other", "Custom::Other")], cr.Cleanup.REMOVED),
+    (None, cr.Cleanup.UNKNOWN),
+)
+
+
 def adopted_id(base: str) -> str:
     """The physical id a Create that adopted ``base`` reports."""
     return cr.physical_id_with(base, adopted=True)
@@ -82,8 +103,15 @@ class Harness:
     that cannot be read. Pass ``monkeypatch`` from pytest.
     """
 
-    def __init__(self, monkeypatch: Any, status: Optional[str] = None):
+    def __init__(
+        self,
+        monkeypatch: Any,
+        status: Optional[str] = None,
+        resources: Optional[List[Dict[str, Any]]] = None,
+    ):
         self.status = status
+        #: What ``ListStackResources`` would report (summaries); ``None`` is unreadable.
+        self.resources = resources
         self.responses: List[cr.Response] = []
         self.status_reads = 0
 
@@ -98,7 +126,11 @@ class Harness:
         ) -> None:
             self.responses.append(response)
 
+        def _resources(_event: Mapping[str, Any]) -> Optional[List[Dict[str, Any]]]:
+            return None if self.resources is None else list(self.resources)
+
         monkeypatch.setattr(cr, "stack_status", _status)
+        monkeypatch.setattr(cr, "stack_resources", _resources)
         monkeypatch.setattr(cr, "send", _send)
 
     def invoke(
@@ -116,6 +148,7 @@ def expected_action(
     kind: cr.DeleteKind,
     adopted: bool,
     update_cleanup: cr.DeleteAction = cr.DeleteAction.DESTROY,
+    cleanup: Optional[cr.Cleanup] = None,
 ) -> cr.DeleteAction:
     """What the contract's table says a Delete of this kind does.
 
@@ -128,6 +161,11 @@ def expected_action(
         cr.DeleteAction.KEEP,
         cr.DeleteAction.REMOVE_CREATED,
     )
+    if update_cleanup is cr.DeleteAction.DESTROY_UNLESS_RENAMED:
+        # Only a replacement or a removal destroys; a rename or an unreadable list keeps.
+        update_cleanup = (
+            destroy if cleanup in (cr.Cleanup.REPLACED, cr.Cleanup.REMOVED) else keep
+        )
     table = {
         cr.DeleteKind.STACK_DELETE: (destroy, destroy),
         cr.DeleteKind.CREATE_ROLLBACK: (destroy, destroy),

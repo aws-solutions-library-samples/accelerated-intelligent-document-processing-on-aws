@@ -540,7 +540,9 @@ def test_delete_follows_the_table(manager, row, adopted):
     pid = cr.physical_id_with("mcp-credentials-cleanup", adopted=adopted)
     manager.module.handler(cfn("Delete", physical_id=pid, stack_id=stack_id), None)
     assert manager.sent == [("SUCCESS", pid)]
-    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    action = testing.expected_action(
+        kind, adopted, cr.DeleteAction.DESTROY_UNLESS_RENAMED
+    )
     # remove_created is None: only DESTROY revokes.
     revoked = action is cr.DeleteAction.DESTROY
     assert [c[0] for c in manager.calls] == (["revoke_all"] if revoked else []), (
@@ -563,3 +565,24 @@ def test_an_unreadable_stack_status_revokes_nothing(manager):
     assert manager.calls == [] and manager.sent == [
         ("SUCCESS", "mcp-credentials-cleanup")
     ]
+
+
+@pytest.mark.parametrize(
+    "resources,cleanup", testing.CLEANUP_ROWS, ids=lambda v: getattr(v, "value", None)
+)
+def test_a_cleanup_delete_revokes_only_when_mcp_was_removed(
+    manager, monkeypatch, resources, cleanup
+):
+    """Switching MCP off removes the resource and revokes; a rename revokes nothing."""
+    manager.harness.status = "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+    monkeypatch.setattr(cr, "classify_cleanup", lambda _event: cleanup)
+    manager.module.handler(cfn("Delete"), None)
+    action = testing.expected_action(
+        cr.DeleteKind.UPDATE_CLEANUP,
+        False,
+        cr.DeleteAction.DESTROY_UNLESS_RENAMED,
+        cleanup,
+    )
+    assert [c[0] for c in manager.calls] == (
+        ["revoke_all"] if action is cr.DeleteAction.DESTROY else []
+    )

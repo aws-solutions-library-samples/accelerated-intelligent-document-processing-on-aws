@@ -33,6 +33,11 @@ the Terraform bridge (``StackId`` ending ``/terraform``)  destroy              d
 anything else, or a status that cannot be read         keep                    keep
 =====================================================  ======================  ======================
 
+With ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided by
+:func:`classify_cleanup`, from ``ListStackResources``: a replacement or a removal
+destroys; a rename (another resource of the same type in the stack), or a resource
+list that cannot be read, keeps.
+
 The last row matters as much as the first. A rollback reverts a role the update
 changed in place before CloudFormation sends the rollback Delete, so a permission the
 update added (``cloudformation:DescribeStacks`` among them) can be gone when the
@@ -129,6 +134,24 @@ class DeleteAction(str, Enum):
     DESTROY = "destroy"
     REMOVE_CREATED = "remove-created"
     KEEP = "keep"
+    #: An ``update_cleanup`` choice only: destroy unless the update renamed the
+    #: resource (:func:`classify_cleanup`), in which case the successor owns the state.
+    DESTROY_UNLESS_RENAMED = "destroy-unless-renamed"
+
+
+class Cleanup(str, Enum):
+    """Why a Delete arrived in ``UPDATE_COMPLETE_CLEANUP_IN_PROGRESS``."""
+
+    #: The logical id is still in the stack: the update replaced the resource (a new
+    #: physical id), so what the old id names is no longer used.
+    REPLACED = "replaced"
+    #: The logical id is gone and another resource of the same type is in the stack:
+    #: most likely a rename, whose successor has adopted the state.
+    RENAMED = "renamed"
+    #: Neither: the update removed the resource.
+    REMOVED = "removed"
+    #: The stack's resources could not be read.
+    UNKNOWN = "unknown"
 
 
 #: The kinds whose Delete is a real deletion of what the physical id names.
@@ -253,17 +276,74 @@ def delete_action(
     kind: DeleteKind,
     adopted: bool,
     update_cleanup: DeleteAction = DeleteAction.DESTROY,
+    cleanup: Optional["Cleanup"] = None,
 ) -> DeleteAction:
-    """The table in this module's docstring, as a function."""
+    """The table in this module's docstring, as a function.
+
+    ``cleanup`` is needed only for ``update_cleanup=DESTROY_UNLESS_RENAMED`` in
+    ``UPDATE_CLEANUP``; a rename, or a cleanup that could not be classified, keeps.
+    """
     if kind in DESTROY_KINDS:
         return DeleteAction.DESTROY
     if kind is DeleteKind.UPDATE_ROLLBACK:
         return DeleteAction.KEEP if adopted else DeleteAction.REMOVE_CREATED
     if kind is DeleteKind.UPDATE_CLEANUP:
         if update_cleanup is DeleteAction.REMOVE_CREATED:
-            raise ValueError("update_cleanup is DESTROY or KEEP")
+            raise ValueError(
+                "update_cleanup is DESTROY, KEEP or DESTROY_UNLESS_RENAMED"
+            )
+        if update_cleanup is DeleteAction.DESTROY_UNLESS_RENAMED:
+            if cleanup in (Cleanup.REPLACED, Cleanup.REMOVED):
+                return DeleteAction.DESTROY
+            return DeleteAction.KEEP
         return update_cleanup
     return DeleteAction.KEEP
+
+
+def stack_resources(event: Mapping[str, Any]) -> Optional[list]:
+    """The owning stack's resource summaries (``ListStackResources``, paginated), or
+    ``None`` when they cannot be read. Never ``DescribeStackResources``, which stops
+    at 100 resources."""
+    stack_id = str(event.get("StackId", ""))
+    if not stack_id or is_terraform(event):
+        return None
+    found: list = []
+    params: Dict[str, Any] = {"StackName": stack_id}
+    try:
+        cfn = client("cloudformation", region_of(event))
+        while True:
+            page = cfn.list_stack_resources(**params)
+            found.extend(page.get("StackResourceSummaries") or [])
+            if not page.get("NextToken"):
+                return found
+            params["NextToken"] = page["NextToken"]
+    except Exception as error:  # noqa: BLE001 - unreadable means keep
+        LOG.warning("cannot list the resources of %s: %r", stack_id, error)
+        return None
+
+
+def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
+    """Whether a cleanup Delete follows a replacement, a rename or a removal.
+
+    Read from the stack's resource list: the resource's own logical id still there
+    (and not being deleted) is a replacement; another resource of the same type is
+    a rename; neither is a removal. A stack holding two resources of one type that
+    loses one reads as a rename, which keeps: the safe direction.
+    """
+    resources = stack_resources(event)
+    if resources is None:
+        return Cleanup.UNKNOWN
+    logical_id = str(event.get("LogicalResourceId", ""))
+    resource_type = str(event.get("ResourceType", ""))
+    renamed = False
+    for resource in resources:
+        if str(resource.get("ResourceStatus", "")).startswith("DELETE"):
+            continue
+        if resource.get("LogicalResourceId") == logical_id:
+            return Cleanup.REPLACED
+        if resource_type and resource.get("ResourceType") == resource_type:
+            renamed = True
+    return Cleanup.RENAMED if renamed else Cleanup.REMOVED
 
 
 # --- physical ids -------------------------------------------------------------------
@@ -489,7 +569,14 @@ def _handle(
             return Response(SUCCESS, _event_physical_id(request), reason)
         kind = classify_delete(request.event)
         request.delete_kind = kind
-        action = delete_action(kind, request.adopted, update_cleanup)
+        cleanup = None
+        if (
+            kind is DeleteKind.UPDATE_CLEANUP
+            and update_cleanup is DeleteAction.DESTROY_UNLESS_RENAMED
+        ):
+            cleanup = classify_cleanup(request.event)
+            LOG.info("cleanup Delete of %s: %s", request.logical_id, cleanup.value)
+        action = delete_action(kind, request.adopted, update_cleanup, cleanup)
         callback = {
             DeleteAction.DESTROY: destroy,
             DeleteAction.REMOVE_CREATED: remove_created,

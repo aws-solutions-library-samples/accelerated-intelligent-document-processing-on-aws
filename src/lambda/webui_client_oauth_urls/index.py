@@ -14,9 +14,10 @@ adds the API Gateway ``/api`` URLs to them. Under the custom-resource contract
 * ``remove_created`` (a rollback Delete of a Create that added URLs) removes only the
   URLs that Create added; an adopted Create's rollback removes nothing, because the
   resource the rollback returns to still needs them.
-* ``update_cleanup`` is KEEP: a renamed or removed resource's successor serves the same
-  base URL, so removing the URLs would break the web UI's sign-in with a
-  redirect_mismatch (the audit's DESTRUCTIVE row).
+* ``update_cleanup`` is DESTROY_UNLESS_RENAMED: a renamed resource's successor serves
+  the same base URL, so removing the URLs then would break the web UI's sign-in with a
+  redirect_mismatch (the audit's DESTRUCTIVE row); a resource the update removed (the
+  stack left API Gateway hosting) takes its URLs with it.
 """
 
 import logging
@@ -151,5 +152,5 @@ def handler(event, context):
         update=update,
         destroy=remove_urls,
         remove_created=remove_added_urls,
-        update_cleanup=custom_resource.DeleteAction.KEEP,
+        update_cleanup=custom_resource.DeleteAction.DESTROY_UNLESS_RENAMED,
     )

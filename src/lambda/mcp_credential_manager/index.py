@@ -19,11 +19,12 @@ credentials were made at run time, so nothing else removes them; under the
 custom-resource contract (``idp_common.cfn.custom_resource``) its ``destroy`` revokes
 every one, and runs only on a stack delete, a failed first create or a Terraform
 destroy. ``remove_created`` is ``None`` (its Create makes nothing) and
-``update_cleanup`` is KEEP, because the credentials an Admin issued are not
-recoverable once revoked (their secrets are deleted), and a Delete sent when an update
-renames or replaces this resource must not revoke them (the audit's DESTRUCTIVE row).
-So a downgrade to a release without the registry, or switching MCP off, no longer
-revokes them through this resource; revoke them on the MCP Configuration page first.
+``update_cleanup`` is DESTROY_UNLESS_RENAMED: the credentials an Admin issued are not
+recoverable once revoked (their secrets are deleted), so a Delete sent when an update
+renames this resource must not revoke them (the audit's DESTRUCTIVE row), while an
+update that removes it (switching MCP off) still revokes them, as before. A rename is
+told apart by another resource of the same type in the stack (``ListStackResources``);
+when the list cannot be read, nothing is revoked.
 
 A gateway update can take minutes and an API request must answer in well under
 thirty seconds, so the API path does not wait for one. ``revokeMcpCredential``
@@ -479,7 +480,7 @@ def handler(event: Dict[str, Any], context: Any):
             create=_cleanup_create,
             destroy=_revoke_every_credential,
             remove_created=None,
-            update_cleanup=custom_resource.DeleteAction.KEEP,
+            update_cleanup=custom_resource.DeleteAction.DESTROY_UNLESS_RENAMED,
         )
     if _is_internal_task(event):
         return _run_task(event, context)

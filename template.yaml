@@ -3806,10 +3806,13 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref McpCredentialManagerLogGroup
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The contract's Delete reads the owning stack's status and resources (idp_common.cfn).
         - Statement:
             - Effect: Allow
-              Action: cloudformation:DescribeStacks
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
               Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow
@@ -15439,9 +15442,12 @@ Resources:
           PolicyDocument:
             Version: 2012-10-17
             Statement:
-              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              # The contract's Delete reads the owning stack's status and resources (idp_common.cfn).
               - Effect: Allow
-                Action: cloudformation:DescribeStacks
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
                 Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action:
@@ -16591,10 +16597,13 @@ Resources:
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       Policies:
-        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        # The contract's Delete reads the owning stack's status and resources (idp_common.cfn).
         - Statement:
             - Effect: Allow
-              Action: cloudformation:DescribeStacks
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
               Resource: !Ref AWS::StackId
         - Statement:
             - Effect: Allow

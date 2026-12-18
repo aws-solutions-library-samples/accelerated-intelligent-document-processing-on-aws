@@ -604,3 +604,131 @@ def test_the_contract_never_calls_describe_stack_resources():
     import inspect
 
     assert "describe_stack_resources" not in inspect.getsource(cr)
+
+
+# --- rename, replacement or removal in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS ----------
+
+
+class _ListingCfn:
+    def __init__(self, pages=None, error=None):
+        self.pages = pages or [[]]
+        self.error = error
+        self.calls = []
+
+    def list_stack_resources(self, StackName, NextToken=None):
+        self.calls.append((StackName, NextToken))
+        if self.error is not None:
+            raise self.error
+        index = int(NextToken or 0)
+        page = {"StackResourceSummaries": self.pages[index]}
+        if index + 1 < len(self.pages):
+            page["NextToken"] = str(index + 1)
+        return page
+
+    def describe_stack_resources(
+        self, **kwargs
+    ):  # pragma: no cover - must not be called
+        raise AssertionError("DescribeStackResources truncates at 100 resources")
+
+
+def _cleanup_event():
+    return testing.event(
+        "Delete", physical_id="p", logical_id="Resource", resource_type="Custom::Test"
+    )
+
+
+@pytest.mark.parametrize(
+    "pages,expected",
+    [
+        (
+            [
+                [testing.resource("Other", "Custom::Other")],
+                [testing.resource("Resource", "Custom::Test")],
+            ],
+            cr.Cleanup.REPLACED,
+        ),
+        (
+            [
+                [
+                    testing.resource("Resource", "Custom::Test", "DELETE_IN_PROGRESS"),
+                    testing.resource("ResourceG2", "Custom::Test"),
+                ]
+            ],
+            cr.Cleanup.RENAMED,
+        ),
+        (
+            [
+                [
+                    testing.resource("Resource", "Custom::Test", "DELETE_IN_PROGRESS"),
+                    testing.resource("Other", "Custom::Other"),
+                ]
+            ],
+            cr.Cleanup.REMOVED,
+        ),
+        (
+            [[testing.resource("ResourceG2", "Custom::Test", "DELETE_COMPLETE")]],
+            cr.Cleanup.REMOVED,
+        ),
+    ],
+    ids=[
+        "replaced-on-page-2",
+        "renamed",
+        "removed",
+        "deleted-successor-is-no-successor",
+    ],
+)
+def test_a_cleanup_delete_is_classified_from_the_resource_list(
+    monkeypatch, pages, expected
+):
+    fake = _ListingCfn(pages)
+    monkeypatch.setattr(cr, "client", lambda service, region="": fake)
+    assert cr.classify_cleanup(_cleanup_event()) is expected
+    assert fake.calls[0] == (testing.STACK_ID, None)
+
+
+def test_an_unreadable_resource_list_is_unknown(monkeypatch):
+    fake = _ListingCfn(error=_denied())
+    monkeypatch.setattr(cr, "client", lambda service, region="": fake)
+    assert cr.classify_cleanup(_cleanup_event()) is cr.Cleanup.UNKNOWN
+    terraform = dict(_cleanup_event(), StackId=testing.TERRAFORM_STACK_ID)
+    assert cr.stack_resources(terraform) is None
+
+
+@pytest.mark.parametrize(
+    "resources,cleanup", testing.CLEANUP_ROWS, ids=lambda v: getattr(v, "value", None)
+)
+def test_destroy_unless_renamed_keeps_only_a_renamed_or_unknown_resource(
+    monkeypatch, resources, cleanup
+):
+    harness = testing.Harness(
+        monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", resources
+    )
+    seen, callbacks = _calls()
+    harness.invoke(
+        lambda e, c: cr.run(
+            e, c, update_cleanup=cr.DeleteAction.DESTROY_UNLESS_RENAMED, **callbacks
+        ),
+        _cleanup_event(),
+    )
+    expected = testing.expected_action(
+        cr.DeleteKind.UPDATE_CLEANUP,
+        False,
+        cr.DeleteAction.DESTROY_UNLESS_RENAMED,
+        cleanup,
+    )
+    assert seen == (["destroy"] if expected is cr.DeleteAction.DESTROY else [])
+    assert expected is cr.delete_action(
+        cr.DeleteKind.UPDATE_CLEANUP,
+        False,
+        cr.DeleteAction.DESTROY_UNLESS_RENAMED,
+        cleanup,
+    )
+
+
+def test_the_resource_list_is_read_only_for_that_choice(monkeypatch):
+    reads = []
+    testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+    monkeypatch.setattr(cr, "stack_resources", lambda e: reads.append(1) or [])
+    seen, callbacks = _calls()
+    cr.run(_cleanup_event(), None, **callbacks)
+    assert seen == ["destroy"] and reads == []

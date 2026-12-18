@@ -384,7 +384,9 @@ def test_delete_follows_the_table(monkeypatch, row, adopted):
     )
     mod.handler(_event("Delete", physical_id=pid, stack_id=stack_id), _Context())
     assert sent["status"] == "SUCCESS"
-    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    action = testing.expected_action(
+        kind, adopted, cr.DeleteAction.DESTROY_UNLESS_RENAMED
+    )
     expected = {
         cr.DeleteAction.DESTROY: [(_BUCKET, {})],
         cr.DeleteAction.REMOVE_CREATED: [(_BUCKET, _OLD)],
@@ -425,3 +427,25 @@ def test_notification_resource_depends_on_the_bucket_policy(monkeypatch):
         "DependsOn"
     ]
     assert "TestSetBucketPolicy" in [str(d) for d in depends]
+
+
+@pytest.mark.parametrize(
+    "resources,cleanup", testing.CLEANUP_ROWS, ids=lambda v: getattr(v, "value", None)
+)
+def test_a_cleanup_delete_clears_the_trigger_only_when_the_resource_is_gone(
+    monkeypatch, resources, cleanup
+):
+    s3 = _FakeS3(current=_DESIRED)
+    mod, sent = _load_handler(s3, monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+    monkeypatch.setattr(cr, "classify_cleanup", lambda _event: cleanup)
+    mod.handler(_event("Delete", physical_id="test-stack-R"), _Context())
+    assert sent["status"] == "SUCCESS"
+    action = testing.expected_action(
+        cr.DeleteKind.UPDATE_CLEANUP,
+        False,
+        cr.DeleteAction.DESTROY_UNLESS_RENAMED,
+        cleanup,
+    )
+    assert s3.calls == ([(_BUCKET, {})] if action is cr.DeleteAction.DESTROY else []), (
+        cleanup
+    )

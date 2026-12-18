@@ -98,9 +98,16 @@ def handler(event, context):
 - **`destroy`** removes what the physical id names. **`remove_created`** removes what
   this resource's own Create made, for a rollback Delete of a resource that did not
   adopt; it defaults to `destroy`, and `None` means there is nothing to remove.
-  **`update_cleanup`** is `DeleteAction.DESTROY` or `DeleteAction.KEEP`: choose `KEEP`
-  when the state outlives the resource (a bucket's contents, a counter the running
-  workflows use, credentials users issued). A handler with neither `destroy` nor
+  **`update_cleanup`** is `DeleteAction.DESTROY`, `DeleteAction.KEEP` or
+  `DeleteAction.DESTROY_UNLESS_RENAMED`. Choose `KEEP` when the state outlives the
+  resource (a bucket's contents, a counter the running workflows use). Choose
+  `DESTROY_UNLESS_RENAMED` when a rename must keep the state but a removal must still
+  clean up (credentials users issued, a bucket's notification trigger, callback URLs):
+  `classify_cleanup` reads the stack's resources with `ListStackResources` and calls
+  the Delete a replacement when the logical id is still there, a rename when another
+  resource of the same type is, and a removal otherwise. A rename, or a list that
+  cannot be read, keeps; that choice needs `cloudformation:ListStackResources` on the
+  owning stack as well. A handler with neither `destroy` nor
   `remove_created` reads no stack status, so it needs no
   `cloudformation:DescribeStacks` grant.
 - **A Create that is part of an update** (a resource added or renamed by the update)
