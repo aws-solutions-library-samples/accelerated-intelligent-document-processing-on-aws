@@ -584,15 +584,18 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     # SAM adds its own grants to a generated role for DeadLetterQueue, Tracing,
     # VpcConfig, Events and others, so only the properties the function has
     # today are accepted; a new one has to be judged here before it ships.
+    # The packaging keys (an image's PackageType, ImageUri, Architectures and
+    # ImageConfig) add no grant to the generated role.
     assert set(properties) <= {
-        "CodeUri",
+        "Architectures",
         "Environment",
-        "Handler",
+        "ImageConfig",
+        "ImageUri",
         "LoggingConfig",
         "MemorySize",
+        "PackageType",
         "PermissionsBoundary",
         "Policies",
-        "Runtime",
         "Timeout",
     }, sorted(properties)
 

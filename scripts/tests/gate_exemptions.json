@@ -3737,7 +3737,7 @@
       "premise": [
         "is_image_bootstrap"
       ],
-      "reason": "The image bootstrap fills the repository every other function's image comes from, so it cannot be one of those images; it is inline code built from idp_sdk/_core/oci_ecr.py and image_bootstrap_handler.py, which import only the standard library and boto3. The premise is computed per member by test_each_image_bootstrap_exemption_is_a_bootstrap, and the count is pinned at one per template declaring a Custom::IdpImageBootstrap by test_one_image_bootstrap_is_exempt_per_image_owning_stack.",
+      "reason": "The image bootstrap fills the repository every other function's image comes from, so it cannot be one of those images; it is inline code built from idp_sdk/_core/oci_ecr.py and image_bootstrap_handler.py, which import only the standard library and boto3. In the root stack the same inline code also answers CustomerManagedKmsKeyCheck (its kms-key-check mode), because ImageRepository is encrypted with the key that check answers for, so an image function serving the check would wait on the repository that waits on the check; the check is typed Custom::IdpImageBootstrap, and the premise still holds that the function serves nothing else. The premise is computed per member by test_each_image_bootstrap_exemption_is_a_bootstrap, and the count is pinned at one per template declaring a Custom::IdpImageBootstrap by test_one_image_bootstrap_is_exempt_per_image_owning_stack.",
       "ratchet": "count-pinned",
       "ratchetEvidence": "scripts/tests/test_image_inventory.py",
       "issues": [

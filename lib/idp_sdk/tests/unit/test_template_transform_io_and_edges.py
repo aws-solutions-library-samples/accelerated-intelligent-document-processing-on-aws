@@ -1394,6 +1394,21 @@ def test_uses_lwa_layer_matches_the_layer_behind_an_fn_if():
     assert GovCloudTemplateTransformer._uses_lwa_layer(resource) is True
 
 
+@pytest.mark.parametrize(
+    "recipe,expected", [("python-lwa", True), ("python", False), ("java", False)]
+)
+def test_uses_lwa_layer_matches_an_image_built_with_the_adapter(recipe, expected):
+    """An image carries the adapter itself, so no layer marker is left to match; the
+    recipe says it is a Function URL app, and GovCloud has no Function URLs."""
+    resource = {
+        "Type": "AWS::Serverless::Function",
+        "Metadata": {"IdpImage": {"source": "src/lambda/x", "recipe": recipe}},
+        "Properties": {"PackageType": "Image"},
+    }
+
+    assert GovCloudTemplateTransformer._uses_lwa_layer(resource) is expected
+
+
 def test_lwa_parameter_survives_while_a_surviving_resource_still_references_it():
     """`_parameter_still_used` probes everything except `Parameters` and
     `Metadata`. A parameter a surviving resource still references must not be

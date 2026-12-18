@@ -2205,18 +2205,6 @@ Resources:
     Properties:
       Source: <UNIFIED_SOURCE_ZIPFILE_TOKEN>
       ImageVersion: <UNIFIED_IMAGE_VERSION>
-  BaseLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_BASE_LAYER_ZIP>
-  ReportingLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_REPORTING_LAYER_ZIP>
-  AgentsLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_AGENTS_LAYER_ZIP>
-  DiscoveryLayer:
-    Properties:
-      Key: layers/<IDP_COMMON_MULTI_DOC_DISCOVERY_LAYER_ZIP>
   Config:
     Properties:
       Files: '<CONFIG_FILES_LIST_TOKEN>'
@@ -2327,8 +2315,6 @@ def test_build_main_template_substitutes_every_token_and_uploads_both_keys(
     assert "Source: unified-source-beef0002.zip" in built
     # The image version is the hash carved out of the source zip filename.
     assert "ImageVersion: beef0002" in built
-    assert "Key: layers/idp-common-base-aaaa1111.zip" in built
-    assert "Key: layers/idp-common-multi_document_discovery-aaaa1111.zip" in built
     assert "Hash: feat0003" in built
     # BuildHash and the source zip it is built from carry the same content hash
     # (#1856), so the image tag always names the inputs CodeBuild receives.
