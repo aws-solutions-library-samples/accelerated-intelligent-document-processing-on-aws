@@ -19,8 +19,10 @@ time at the commit `image/image.json` pins, with its `BASE` argument set to the
 pinned AWS Lambda python3.12 arm64 base. Both revisions must be full commit SHAs;
 the build refuses a source commit no branch or tag of the repository contains,
 and asks the Hub that the model revision is a commit. The Dockerfile's steps run
-arm64 code, so the publish needs an arm64 host (under QEMU the model conversion
-crashes; see the user guide). Changing a pin is an
+arm64 code natively: under QEMU the model conversion crashes, so `image.json` does
+not declare it `qemuSafe`, and from an x86_64 host the publish builds it in the
+remote arm64 builder, an AWS CodeBuild arm64 build in the publishing account (see
+the user guide and `lib/idp_sdk/idp_sdk/_core/images/remote.py`). Changing a pin is an
 extension release: bump `version` in `feature.yaml`, and check the new model
 commit's licence.
 

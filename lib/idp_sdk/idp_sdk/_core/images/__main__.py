@@ -5,6 +5,7 @@
     build --source-dir . --store <layout> --work <dir> [--plan plan.json]
           [--jobs N] [--no-cache] [--builder NAME] [--only KEY ...]
           [--skip-recipe RECIPE ...] [mirror options]
+          [--remote-arm64-builder auto|always|never --remote-bucket B --region R]
     check-bytecode --store <layout>
 
 ``build`` builds the checkout's digest-form images (the template inventory), or the
@@ -17,10 +18,12 @@ Mirror options are the publish flags; their environment variables apply as well.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import sys
 from pathlib import Path
 
+from . import remote
 from .engine import (
     DEFAULT_BUILDER,
     BuildOptions,
@@ -80,6 +83,22 @@ def select_specs(
     return specs
 
 
+#: The CodeBuild implementation of the remote arm64 builder. It needs boto3, which
+#: this package must not import (it is loaded standalone in CI jobs that install
+#: nothing else), so it is loaded by name only when ``--remote-bucket`` asks for it.
+REMOTE_BUILDER_MODULE = "idp_sdk._core.remote_arm64_builder"
+
+
+def remote_builder(mode: str, bucket: str | None, region: str | None):
+    """The CodeBuild remote arm64 builder, or ``None`` when not asked for."""
+    if mode == "never" or not bucket:
+        return None
+    if not region:
+        raise ValueError("--remote-bucket needs --region")
+    module = importlib.import_module(REMOTE_BUILDER_MODULE)
+    return module.CodeBuildArm64Builder(region, bucket)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m idp_sdk._core.images")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -110,6 +129,21 @@ def main(argv: list[str] | None = None) -> int:
         help="leave out every image of this recipe (repeatable), for example "
         "dockerfile, whose arm64 build steps need an arm64 host or QEMU",
     )
+    build.add_argument(
+        "--remote-arm64-builder",
+        choices=remote.MODES,
+        default=None,
+        help="where a dockerfile-recipe image is built when this host cannot run "
+        f"its arm64 steps (default: {remote.MODE_VARIABLE}, then auto); the remote "
+        "builder needs --remote-bucket and --region",
+    )
+    build.add_argument(
+        "--remote-bucket",
+        metavar="BUCKET",
+        help="S3 bucket, in --region, for the remote arm64 builder's staged input "
+        "and output (the publish uses its artifacts bucket)",
+    )
+    build.add_argument("--region", help="AWS Region of the remote arm64 builder")
     check = sub.add_parser("check-bytecode")
     check.add_argument("--store", required=True)
     args = parser.parse_args(argv)
@@ -140,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
             read_plan(Path(args.plan)) if args.plan else specs_from_inventory(source)
         )
         specs = select_specs(specs, args.only, args.skip_recipe)
+        mode = remote.resolve_mode(args.remote_arm64_builder)
         report = build_images(
             specs,
             BuildOptions(
@@ -150,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
                 builder=args.builder,
                 jobs=args.jobs,
                 no_cache=args.no_cache,
+                remote_arm64_builder=mode,
+                remote_builder=remote_builder(mode, args.remote_bucket, args.region),
             ),
         )
     except (BuildError, SettingsError, ValueError) as error:

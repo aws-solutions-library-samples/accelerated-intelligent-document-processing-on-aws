@@ -1,0 +1,830 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The CodeBuild remote arm64 builder, against botocore Stubbers.
+
+``idp_sdk/_core/remote_arm64_builder.py`` creates (or finds and reuses) a log group,
+an IAM role and a CodeBuild project in the publishing account, runs one build per
+image, streams its log, and downloads and checks the result. Every AWS call is
+stubbed here, in order, so a test fails on any call the code makes that it does not
+expect, and on any it expected but the code did not make.
+"""
+
+import datetime
+import hashlib
+import io
+import json
+from pathlib import Path
+
+import boto3
+import pytest
+from botocore.response import StreamingBody
+from botocore.stub import ANY, Stubber
+
+from idp_sdk._core import remote_arm64_builder as rab
+from idp_sdk._core.images import BuildError, remote
+
+pytestmark = pytest.mark.unit
+
+ACCOUNT = "123456789012"
+REGION = "us-west-2"
+BUCKET = "artifacts-123456789012-us-west-2"
+NAME = "idp-publish-arm64"
+ROLE = f"{NAME}-{REGION}"
+GROUP = f"/aws/codebuild/{NAME}"
+GROUP_ARN = f"arn:aws:logs:{REGION}:{ACCOUNT}:log-group:{GROUP}"
+ROLE_ARN = f"arn:aws:iam::{ACCOUNT}:role/{ROLE}"
+TAGS = {rab.TAG_KEY: NAME, "idp:created-by": "idp-publish"}
+BUILD_ID = f"{NAME}:0123-abcd"
+
+
+class Clients:
+    """One stubbed client per service, and the builder that uses them."""
+
+    def __init__(self, partition="aws"):
+        session = boto3.session.Session(
+            aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
+            aws_secret_access_key="EXAMPLEKEYEXAMPLEKEYEXAMPLEKEYEXAMPLEKEY",
+            region_name=REGION,
+        )
+        self.clients = {
+            s: session.client(s, region_name=REGION)
+            for s in ("logs", "iam", "codebuild", "s3")
+        }
+        self.stubs = {s: Stubber(c) for s, c in self.clients.items()}
+        self.sleeps: list[float] = []
+        self.now = [0.0]
+        self.partition = partition
+        self.identity_calls = 0
+        # The transfer manager's upload_file and download_file run their own
+        # concurrent part calls, which a Stubber's ordered queue cannot describe;
+        # they are recorded fakes, and every other S3 call is stubbed.
+        self.uploads: list[tuple] = []
+        self.downloads: list[tuple] = []
+        self.download_bytes = TAR
+        s3 = self.clients["s3"]
+        s3.upload_file = self._upload
+        s3.download_file = self._download
+        self.clients["sts"] = self
+
+    def get_caller_identity(self):
+        self.identity_calls += 1
+        return {
+            "Account": ACCOUNT,
+            "Arn": f"arn:{self.partition}:sts::{ACCOUNT}:assumed-role/r/s",
+        }
+
+    def _upload(self, filename, bucket, key, ExtraArgs=None):  # noqa: N803 - boto3's
+        self.uploads.append((bucket, key, ExtraArgs, Path(filename).read_bytes()))
+
+    def _download(self, bucket, key, filename, ExtraArgs=None):  # noqa: N803 - boto3's
+        self.downloads.append((bucket, key, ExtraArgs))
+        Path(filename).write_bytes(self.download_bytes)
+
+    def builder(self, **kwargs):
+        kwargs.setdefault("environ", {})
+        return rab.CodeBuildArm64Builder(
+            REGION,
+            BUCKET,
+            clients=self.clients,
+            sleep=self._sleep,
+            clock=lambda: self.now[0],
+            **kwargs,
+        )
+
+    def _sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now[0] += seconds
+
+    def __getattr__(self, service):
+        return self.__dict__["stubs"][service]
+
+    def __enter__(self):
+        for stub in self.stubs.values():
+            stub.activate()
+        return self
+
+    def __exit__(self, *exc):
+        for stub in self.stubs.values():
+            stub.deactivate()
+        if exc[0] is None:
+            for stub in self.stubs.values():
+                stub.assert_no_pending_responses()
+
+
+def _tags_list(tags, key="Key", value="Value"):
+    return [{key: k, value: v} for k, v in tags.items()]
+
+
+def _role(tags=None):
+    return {
+        "Role": {
+            "Path": "/",
+            "RoleName": ROLE,
+            "RoleId": "AROAEXAMPLEEXAMPLE",
+            "Arn": ROLE_ARN,
+            "CreateDate": datetime.datetime(2026, 12, 18),
+            "Tags": _tags_list(TAGS if tags is None else tags),
+        }
+    }
+
+
+def expect_fresh_setup(c: Clients, propagation_retries=0):
+    c.logs.add_response("create_log_group", {}, {"logGroupName": GROUP, "tags": TAGS})
+    c.logs.add_response(
+        "put_retention_policy",
+        {},
+        {"logGroupName": GROUP, "retentionInDays": rab.LOG_RETENTION_DAYS},
+    )
+    c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+    c.iam.add_response(
+        "create_role",
+        _role(),
+        {
+            "RoleName": ROLE,
+            "AssumeRolePolicyDocument": ANY,
+            "Description": ANY,
+            "MaxSessionDuration": 3600,
+            "Tags": _tags_list(TAGS),
+        },
+    )
+    expect_role_policies(c)
+    c.codebuild.add_response("batch_get_projects", {"projects": []}, {"names": [NAME]})
+    for _ in range(propagation_retries):
+        c.codebuild.add_client_error(
+            "create_project",
+            "InvalidInputException",
+            "CodeBuild is not authorized to perform: sts:AssumeRole on role",
+        )
+    c.codebuild.add_response("create_project", {"project": {"name": NAME}}, ANY_PROJECT)
+
+
+ANY_PROJECT = {
+    k: ANY
+    for k in (
+        "name",
+        "description",
+        "source",
+        "artifacts",
+        "environment",
+        "serviceRole",
+        "timeoutInMinutes",
+        "queuedTimeoutInMinutes",
+        "logsConfig",
+        "tags",
+    )
+}
+
+
+def expect_role_policies(c: Clients):
+    c.iam.add_response(
+        "update_assume_role_policy", {}, {"RoleName": ROLE, "PolicyDocument": ANY}
+    )
+    c.iam.add_response(
+        "put_role_policy",
+        {},
+        {"RoleName": ROLE, "PolicyName": "logs", "PolicyDocument": ANY},
+    )
+    c.iam.add_response(
+        "put_role_policy",
+        {},
+        {"RoleName": ROLE, "PolicyName": ANY, "PolicyDocument": ANY},
+    )
+
+
+def expect_reuse(c: Clients):
+    c.logs.add_client_error("create_log_group", "ResourceAlreadyExistsException")
+    c.logs.add_response(
+        "list_tags_for_resource", {"tags": TAGS}, {"resourceArn": GROUP_ARN}
+    )
+    c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+    c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+    expect_role_policies(c)
+    c.codebuild.add_response(
+        "batch_get_projects",
+        {"projects": [{"name": NAME, "tags": _tags_list(TAGS, "key", "value")}]},
+        {"names": [NAME]},
+    )
+    update = {k: v for k, v in ANY_PROJECT.items() if k != "tags"}
+    c.codebuild.add_response("update_project", {"project": {"name": NAME}}, update)
+
+
+ANY_RETENTION = {"logGroupName": GROUP, "retentionInDays": rab.LOG_RETENTION_DAYS}
+
+
+# --------------------------------------------------------------------------- #
+# Create, reuse, and never touching what is not ours
+# --------------------------------------------------------------------------- #
+
+
+def test_a_first_build_creates_the_log_group_role_and_project():
+    with Clients() as c:
+        expect_fresh_setup(c)
+        logged: list[str] = []
+        c.builder().ensure(logged.append)
+    assert any("created IAM role" in line for line in logged)
+    assert any("created CodeBuild project" in line for line in logged)
+
+
+def test_a_new_role_that_is_not_yet_assumable_is_retried():
+    with Clients() as c:
+        expect_fresh_setup(c, propagation_retries=2)
+        c.builder().ensure(lambda _l: None)
+    assert c.sleeps == [rab.ROLE_PROPAGATION_SECONDS] * 2
+
+
+def test_a_second_publish_reuses_and_updates_what_exists():
+    with Clients() as c:
+        expect_reuse(c)
+        logged: list[str] = []
+        builder = c.builder()
+        builder.ensure(logged.append)
+        builder.ensure(logged.append)  # once per builder: no second round of calls
+    assert not any("created" in line for line in logged)
+
+
+def test_a_role_created_concurrently_by_another_publish_is_used():
+    with Clients() as c:
+        c.logs.add_response(
+            "create_log_group", {}, {"logGroupName": GROUP, "tags": TAGS}
+        )
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+        c.iam.add_client_error(
+            "create_role", "EntityAlreadyExists", http_status_code=409
+        )
+        c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+        expect_role_policies(c)
+        c.codebuild.add_response(
+            "batch_get_projects", {"projects": []}, {"names": [NAME]}
+        )
+        c.codebuild.add_client_error("create_project", "ResourceAlreadyExistsException")
+        c.codebuild.add_response(
+            "batch_get_projects",
+            {"projects": [{"name": NAME, "tags": _tags_list(TAGS, "key", "value")}]},
+            {"names": [NAME]},
+        )
+        c.codebuild.add_response("update_project", {"project": {"name": NAME}}, None)
+        c.builder().ensure(lambda _l: None)
+
+
+def test_a_log_group_of_that_name_not_created_here_is_left_alone():
+    with Clients() as c:
+        c.logs.add_client_error("create_log_group", "ResourceAlreadyExistsException")
+        c.logs.add_response(
+            "list_tags_for_resource",
+            {"tags": {"team": "x"}},
+            {"resourceArn": GROUP_ARN},
+        )
+        with pytest.raises(
+            BuildError, match="log group .* was not created by the remote"
+        ):
+            c.builder().ensure(lambda _l: None)
+    # No retention change, no IAM call, no CodeBuild call (the Stubber would fail).
+
+
+def test_a_role_of_that_name_not_created_here_is_left_alone():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_response("get_role", _role(tags={}), {"RoleName": ROLE})
+        with pytest.raises(BuildError, match=f"IAM role {ROLE} already exists"):
+            c.builder().ensure(lambda _l: None)
+
+
+def test_a_project_of_that_name_not_created_here_is_left_alone():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+        expect_role_policies(c)
+        c.codebuild.add_response(
+            "batch_get_projects", {"projects": [{"name": NAME, "tags": []}]}, None
+        )
+        with pytest.raises(BuildError, match="IDP_REMOTE_ARM64_BUILDER_NAME"):
+            c.builder().ensure(lambda _l: None)
+
+
+def test_a_denied_create_names_the_permissions_and_the_alternatives():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+        c.iam.add_client_error("create_role", "AccessDenied", http_status_code=403)
+        with pytest.raises(BuildError) as raised:
+            c.builder().ensure(lambda _l: None)
+    message = str(raised.value)
+    for text in (
+        "iam:CreateRole",
+        "codebuild:StartBuild",
+        "IDP_SKIP_DOCKERFILE_IMAGES=1",
+    ):
+        assert text in message
+
+
+@pytest.mark.parametrize("name", ["1bad", "has space", "x" * 41, ""])
+def test_a_bad_name_is_refused_before_any_call(name):
+    with pytest.raises(BuildError, match="must start with a letter"):
+        rab.CodeBuildArm64Builder(REGION, BUCKET, name=name or " ", environ={})
+
+
+def test_the_name_and_compute_type_come_from_the_environment():
+    builder = rab.CodeBuildArm64Builder(
+        REGION,
+        BUCKET,
+        environ={
+            rab.NAME_VARIABLE: "rab-test",
+            rab.COMPUTE_VARIABLE: "BUILD_GENERAL1_XLARGE",
+        },
+    )
+    assert (builder.name, builder.role_name, builder.log_group) == (
+        "rab-test",
+        f"rab-test-{REGION}",
+        "/aws/codebuild/rab-test",
+    )
+    assert builder.compute_type == "BUILD_GENERAL1_XLARGE"
+
+
+# --------------------------------------------------------------------------- #
+# Least privilege
+# --------------------------------------------------------------------------- #
+
+
+def _actions(policy):
+    found = []
+    for statement in policy["Statement"]:
+        actions = statement["Action"]
+        found += [actions] if isinstance(actions, str) else actions
+    return found
+
+
+@pytest.mark.parametrize("partition", ["aws", "aws-us-gov"])
+def test_the_role_reaches_only_its_log_group_and_its_staging_prefix(partition):
+    with Clients(partition) as c:
+        builder = c.builder()
+        trust = builder.trust_policy()
+        logs = builder.logs_policy()
+        staging = builder.staging_policy()
+
+    (statement,) = trust["Statement"]
+    assert statement["Principal"] == {"Service": "codebuild.amazonaws.com"}
+    assert statement["Condition"]["StringEquals"] == {"aws:SourceAccount": ACCOUNT}
+    assert statement["Condition"]["ArnLike"] == {
+        "aws:SourceArn": f"arn:{partition}:codebuild:{REGION}:{ACCOUNT}:project/{NAME}"
+    }
+
+    group = f"arn:{partition}:logs:{REGION}:{ACCOUNT}:log-group:{GROUP}"
+    assert logs["Statement"][0]["Resource"] == [group, f"{group}:*"]
+    assert sorted(_actions(logs)) == ["logs:CreateLogStream", "logs:PutLogEvents"]
+
+    prefix = f"arn:{partition}:s3:::{BUCKET}/{rab.STAGING_PREFIX}"
+    assert {s["Action"]: s["Resource"] for s in staging["Statement"]} == {
+        "s3:GetObject": f"{prefix}/*/input/*",
+        "s3:PutObject": f"{prefix}/*/output/*",
+    }
+    every = _actions(logs) + _actions(staging)
+    assert not [a for a in every if a.split(":")[0] in ("ecr", "kms", "iam", "sts")]
+    assert not [a for a in every if "*" in a]
+    assert all(s["Effect"] == "Allow" for s in logs["Statement"] + staging["Statement"])
+
+
+def test_each_bucket_gets_its_own_policy_so_publishes_do_not_overwrite_each_other():
+    a = rab.CodeBuildArm64Builder(REGION, "bucket-a", environ={})
+    b = rab.CodeBuildArm64Builder(REGION, "bucket-b", environ={})
+    assert a.staging_policy_name() != b.staging_policy_name()
+    assert a.staging_policy_name().startswith("staging-")
+
+
+def test_the_project_is_privileged_arm64_with_no_source_or_artifacts():
+    builder = rab.CodeBuildArm64Builder(REGION, BUCKET, environ={})
+    definition = builder.project_definition(ROLE_ARN)
+    environment = definition["environment"]
+    assert environment["type"] == "ARM_CONTAINER"
+    assert environment["image"] == rab.BUILD_IMAGE
+    assert environment["image"].endswith(":3.0")
+    assert environment["privilegedMode"] is True
+    assert definition["source"] == {"type": "NO_SOURCE", "buildspec": remote.BUILDSPEC}
+    assert definition["artifacts"] == {"type": "NO_ARTIFACTS"}
+    assert definition["logsConfig"]["cloudWatchLogs"]["groupName"] == GROUP
+    assert definition["timeoutInMinutes"] == rab.MAX_BUILD_MINUTES == 2160
+
+
+# --------------------------------------------------------------------------- #
+# One build
+# --------------------------------------------------------------------------- #
+
+
+def _request(tmp_path, timeout=600):
+    context = tmp_path / "ctx"
+    context.mkdir(exist_ok=True)
+    (context / "Dockerfile").write_text("FROM x\n")
+    return remote.RemoteBuildRequest(
+        key="f/decider",
+        context=context,
+        contexts={},
+        command=("docker", "buildx", "build", str(remote.REMOTE_CONTEXT)),
+        buildkit_image="docker.io/moby/buildkit:v0.35.2@sha256:" + "a" * 64,
+        timeout_minutes=timeout,
+    )
+
+
+TAR = b"an oci tarball's bytes"
+
+
+def _result_json(**changes):
+    document = {
+        "schemaVersion": 1,
+        "tarSha256": hashlib.sha256(TAR).hexdigest(),
+        "tarBytes": len(TAR),
+        "manifestDigest": "sha256:" + "d" * 64,
+        "buildkitVersion": "v0.35.2",
+    }
+    document.update(changes)
+    return json.dumps(document).encode()
+
+
+def _body(data: bytes):
+    return StreamingBody(io.BytesIO(data), len(data))
+
+
+def _build(status, phases=None, complete=True, stream="stream-1"):
+    build = {
+        "id": BUILD_ID,
+        "buildComplete": complete,
+        "buildStatus": status,
+        "logs": {"groupName": GROUP, **({"streamName": stream} if stream else {})},
+        "startTime": datetime.datetime(2026, 12, 18, 10, 0, 0),
+        "endTime": datetime.datetime(2026, 12, 18, 10, 9, 30),
+    }
+    if phases is not None:
+        build["phases"] = phases
+    return {"builds": [build]}
+
+
+def expect_upload_and_start(c: Clients, minutes):
+    c.codebuild.add_response(
+        "start_build",
+        {"build": {"id": BUILD_ID}},
+        {
+            "projectName": NAME,
+            "timeoutInMinutesOverride": minutes,
+            "environmentVariablesOverride": ANY,
+        },
+    )
+
+
+def expect_logs(c: Clients, lines, token="t1"):
+    c.logs.add_response(
+        "get_log_events",
+        {
+            "events": [{"timestamp": 1, "message": m + "\n"} for m in lines],
+            "nextForwardToken": token,
+        },
+        {"logGroupName": GROUP, "logStreamName": "stream-1", "startFromHead": True},
+    )
+    c.logs.add_response(
+        "get_log_events",
+        {"events": [], "nextForwardToken": token},
+        {
+            "logGroupName": GROUP,
+            "logStreamName": "stream-1",
+            "startFromHead": True,
+            "nextToken": token,
+        },
+    )
+
+
+def expect_quiet_logs(c: Clients, token="t1"):
+    c.logs.add_response(
+        "get_log_events",
+        {"events": [], "nextForwardToken": token},
+        {
+            "logGroupName": GROUP,
+            "logStreamName": "stream-1",
+            "startFromHead": True,
+            "nextToken": token,
+        },
+    )
+
+
+def expect_cleanup(c: Clients):
+    c.s3.add_response(
+        "delete_objects",
+        {},
+        {
+            "Bucket": BUCKET,
+            "Delete": {"Objects": ANY, "Quiet": True},
+            "ExpectedBucketOwner": ACCOUNT,
+        },
+    )
+
+
+def expect_download(c: Clients, result=None, tar=TAR):
+    c.s3.add_response(
+        "get_object",
+        {"Body": _body(result or _result_json())},
+        {"Bucket": BUCKET, "Key": ANY, "ExpectedBucketOwner": ACCOUNT},
+    )
+    c.download_bytes = tar
+
+
+def _ready(builder):
+    builder._ready = True  # the setup calls are covered above
+    return builder
+
+
+def test_a_build_streams_its_log_downloads_and_checks_the_image(tmp_path):
+    output = tmp_path / "image.oci.tar"
+    logged: list[str] = []
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response(
+            "batch_get_builds",
+            _build("IN_PROGRESS", complete=False),
+            {"ids": [BUILD_ID]},
+        )
+        expect_logs(c, ["#1 building", "#2 RUN make"])
+        c.codebuild.add_response("batch_get_builds", _build("SUCCEEDED"), None)
+        expect_quiet_logs(c)
+        expect_quiet_logs(c)
+        expect_download(c)
+        expect_cleanup(c)
+        result = builder.build(_request(tmp_path), output, logged.append)
+
+    assert output.read_bytes() == TAR
+    assert result.build_id == BUILD_ID
+    assert result.manifest_digest == "sha256:" + "d" * 64
+    assert result.details["buildSeconds"] == 570
+    assert "  [codebuild] #2 RUN make" in logged
+    assert any(f"CodeBuild build {BUILD_ID} started" in line for line in logged)
+    assert c.sleeps == [rab.POLL_SECONDS]
+
+
+@pytest.mark.parametrize(("asked", "sent"), [(600, 600), (1, 5), (5000, 2160)])
+def test_the_build_timeout_is_the_images_within_codebuilds_limits(
+    tmp_path, asked, sent
+):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, sent)
+        c.codebuild.add_response(
+            "batch_get_builds", _build("FAILED", stream=None), None
+        )
+        expect_cleanup(c)
+        with pytest.raises(BuildError):
+            builder.build(
+                _request(tmp_path, asked), tmp_path / "o.tar", lambda _l: None
+            )
+
+
+def test_a_failed_build_names_its_id_phase_and_last_log_lines(tmp_path):
+    phases = [
+        {"phaseType": "SUBMITTED", "phaseStatus": "SUCCEEDED"},
+        {
+            "phaseType": "BUILD",
+            "phaseStatus": "FAILED",
+            "contexts": [
+                {"statusCode": "COMMAND_EXECUTION_ERROR", "message": "exit 139"}
+            ],
+        },
+    ]
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response("batch_get_builds", _build("FAILED", phases), None)
+        expect_logs(c, ["converting the model", "Segmentation fault"])
+        expect_quiet_logs(c)
+        expect_cleanup(c)
+        with pytest.raises(BuildError) as raised:
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+    message = str(raised.value)
+    assert f"CodeBuild build {BUILD_ID} of image f/decider ended FAILED" in message
+    assert "in phase BUILD (exit 139)" in message
+    assert "Segmentation fault" in message
+    assert f"group {GROUP}, stream stream-1" in message
+
+
+def test_a_downloaded_image_with_other_bytes_is_refused(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response(
+            "batch_get_builds", _build("SUCCEEDED", stream=None), None
+        )
+        expect_download(c, tar=b"x" * len(TAR))
+        expect_cleanup(c)
+        with pytest.raises(
+            BuildError, match=f"build {BUILD_ID}: the downloaded image hashes"
+        ):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+
+
+def test_a_succeeded_build_without_a_result_names_the_build(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response(
+            "batch_get_builds", _build("SUCCEEDED", stream=None), None
+        )
+        c.s3.add_client_error("get_object", "NoSuchKey", http_status_code=404)
+        expect_cleanup(c)
+        with pytest.raises(
+            BuildError, match=f"build {BUILD_ID} succeeded but its result"
+        ):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+
+
+def test_a_build_that_outlives_the_wait_is_stopped_and_named(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT, poll_seconds=7000))
+        expect_upload_and_start(c, 30)
+        for _ in range(2):
+            c.codebuild.add_response(
+                "batch_get_builds",
+                _build("IN_PROGRESS", complete=False, stream=None),
+                None,
+            )
+        c.codebuild.add_response(
+            "stop_build", {"build": {"id": BUILD_ID}}, {"id": BUILD_ID}
+        )
+        expect_cleanup(c)
+        logged: list[str] = []
+        with pytest.raises(
+            BuildError, match=f"build {BUILD_ID} of f/decider did not finish"
+        ):
+            builder.build(_request(tmp_path, 30), tmp_path / "o.tar", logged.append)
+    assert any(f"stopped CodeBuild build {BUILD_ID}" in line for line in logged)
+
+
+def test_an_interrupted_wait_stops_the_build_and_removes_the_staged_objects(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response(
+            "batch_get_builds", _build("IN_PROGRESS", complete=False, stream=None), None
+        )
+        c.codebuild.add_response("stop_build", {"build": {"id": BUILD_ID}}, None)
+        expect_cleanup(c)
+
+        def interrupt(_seconds):
+            raise KeyboardInterrupt
+
+        builder._sleep = interrupt
+        with pytest.raises(KeyboardInterrupt):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+
+
+def test_a_denied_start_names_the_permissions(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        c.codebuild.add_client_error("start_build", "AccessDeniedException")
+        expect_cleanup(c)
+        with pytest.raises(BuildError, match="codebuild:StartBuild"):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+
+
+def test_a_staged_object_is_named_by_the_image_and_a_fresh_token(tmp_path):
+    seen = {}
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        c.codebuild.add_client_error("start_build", "AccessDeniedException")
+        c.s3.add_response("delete_objects", {}, None)
+
+        def record(params, **_):
+            if "Delete" in params:
+                seen["keys"] = [o["Key"] for o in params["Delete"]["Objects"]]
+
+        c.clients["s3"].meta.events.register(
+            "provide-client-params.s3.DeleteObjects", record
+        )
+        with pytest.raises(BuildError):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+    (input_key, tar_key, result_key) = seen["keys"]
+    assert input_key.startswith(f"{rab.STAGING_PREFIX}/f-decider-")
+    assert input_key.endswith("/input/build-input.tar.gz")
+    assert tar_key.endswith("/output/image.oci.tar")
+    assert result_key.endswith("/output/result.json")
+
+
+def test_a_log_stream_not_yet_created_is_waited_for_quietly(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response("batch_get_builds", _build("FAILED"), None)
+        c.logs.add_client_error("get_log_events", "ResourceNotFoundException")
+        c.logs.add_client_error("get_log_events", "ResourceNotFoundException")
+        expect_cleanup(c)
+        with pytest.raises(BuildError, match="no log lines were read"):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+
+
+# --------------------------------------------------------------------------- #
+# Teardown
+# --------------------------------------------------------------------------- #
+
+
+def test_delete_removes_only_what_it_tagged():
+    with Clients() as c:
+        c.codebuild.add_response(
+            "batch_get_projects",
+            {"projects": [{"name": NAME, "tags": _tags_list(TAGS, "key", "value")}]},
+            {"names": [NAME]},
+        )
+        c.codebuild.add_response("delete_project", {}, {"name": NAME})
+        c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+        c.iam.add_response(
+            "list_role_policies",
+            {"PolicyNames": ["logs", "staging-x"], "IsTruncated": False},
+            {"RoleName": ROLE},
+        )
+        c.iam.add_response(
+            "delete_role_policy", {}, {"RoleName": ROLE, "PolicyName": "logs"}
+        )
+        c.iam.add_response(
+            "delete_role_policy", {}, {"RoleName": ROLE, "PolicyName": "staging-x"}
+        )
+        c.iam.add_response("delete_role", {}, {"RoleName": ROLE})
+        c.logs.add_response(
+            "list_tags_for_resource", {"tags": TAGS}, {"resourceArn": GROUP_ARN}
+        )
+        c.logs.add_response("delete_log_group", {}, {"logGroupName": GROUP})
+        removed = c.builder().delete(lambda _l: None)
+    assert removed == [
+        f"CodeBuild project {NAME}",
+        f"IAM role {ROLE}",
+        f"log group {GROUP}",
+    ]
+
+
+def test_delete_refuses_a_foreign_role_and_deletes_nothing_after_it():
+    with Clients() as c:
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.iam.add_response("get_role", _role(tags={"owner": "someone"}), None)
+        with pytest.raises(BuildError, match="left alone"):
+            c.builder().delete(lambda _l: None)
+
+
+def test_delete_with_nothing_there_removes_nothing():
+    with Clients() as c:
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+        c.logs.add_client_error("list_tags_for_resource", "ResourceNotFoundException")
+        assert c.builder().delete(lambda _l: None) == []
+
+
+def test_delete_can_sweep_staged_objects_left_by_an_interrupted_publish():
+    with Clients() as c:
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+        c.logs.add_client_error("list_tags_for_resource", "ResourceNotFoundException")
+        c.s3.add_response(
+            "list_objects_v2",
+            {
+                "Contents": [{"Key": f"{rab.STAGING_PREFIX}/k/input/x"}],
+                "IsTruncated": False,
+            },
+            {"Bucket": BUCKET, "Prefix": f"{rab.STAGING_PREFIX}/"},
+        )
+        c.s3.add_response(
+            "delete_objects",
+            {},
+            {
+                "Bucket": BUCKET,
+                "Delete": {
+                    "Objects": [{"Key": f"{rab.STAGING_PREFIX}/k/input/x"}],
+                    "Quiet": True,
+                },
+            },
+        )
+        removed = c.builder().delete(lambda _l: None, sweep_bucket=True)
+    assert removed == [f"1 staged objects in s3://{BUCKET}"]
+
+
+def test_the_delete_command_reports_a_refusal(monkeypatch, capsys):
+    class Refusing:
+        name = NAME
+
+        def __init__(self, *a, **k):
+            pass
+
+        def delete(self, **_k):
+            raise BuildError("the IAM role x already exists and was not created by it")
+
+    monkeypatch.setattr(rab, "CodeBuildArm64Builder", Refusing)
+    assert rab.main(["delete", "--region", REGION]) == 1
+    assert "not created by it" in capsys.readouterr().err
+
+
+def test_the_delete_command_says_when_there_is_nothing(monkeypatch, capsys):
+    class Empty:
+        name = NAME
+
+        def __init__(self, *a, **k):
+            self.kwargs = k
+
+        def delete(self, **_k):
+            return []
+
+    monkeypatch.setattr(rab, "CodeBuildArm64Builder", Empty)
+    assert rab.main(["delete", "--region", REGION, "--bucket", BUCKET]) == 0
+    assert "nothing to remove" in capsys.readouterr().out

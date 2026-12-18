@@ -15,8 +15,14 @@ the template inventory), and runs, in order:
 6. ``images.json`` and ``index.json``, and a prune of every blob no image uses.
 
 Steps 3 to 5 run ``jobs`` at a time. Nothing in the build runs arm64 code, except
-the ``RUN`` steps of a ``dockerfile``-recipe image (``dockerfile_build.py``), which
-need an arm64 host or QEMU, checked when the first such image misses the cache.
+the ``RUN`` steps of a ``dockerfile``-recipe image (``dockerfile_build.py``). Where
+those run is decided per image when it misses the cache (``remote.py``): natively on
+an arm64 host, under QEMU only for an image declared ``qemuSafe``, and otherwise in
+the remote arm64 builder the caller supplies (``BuildOptions.remote_builder``). A
+remote build runs the same ``docker buildx build`` command line with its paths moved,
+and its OCI tarball is imported into the layout like a local one, after its bytes
+and its manifest digest are checked against what the remote build reported. Where an
+image was built is not part of its cache key or of ``images.json``.
 
 Cache keys
     An image's key is a hash of its recipe version, its Dockerfile text (which
@@ -39,10 +45,10 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from pathlib import Path, PurePath
+from typing import Callable, Iterable, Mapping, Sequence
 
-from . import dockerfile_build, java_build, python_build, recipes
+from . import dockerfile_build, java_build, python_build, recipes, remote
 from .requirements import RequirementSet, first_party_packages, read_requirements
 from .settings import ImageRef, MirrorSettings, inspect_digest_with_docker, load_lock
 from .store import PLATFORM, Store, bytecode_findings, task_files
@@ -85,6 +91,19 @@ class BuildOptions:
     verify_hub_revisions: Callable[[dockerfile_build.Descriptor], None] = (
         dockerfile_build.verify_hub_revisions
     )
+    #: ``auto``, ``always`` or ``never``: whether a dockerfile-recipe image may be
+    #: built by ``remote_builder`` (see ``remote.py``).
+    remote_arm64_builder: str = remote.DEFAULT_MODE
+    #: Builds an image on a native arm64 machine; ``None`` when none is configured.
+    remote_builder: "remote.RemoteBuilder | None" = None
+    #: Why there is no remote builder, for the refusal when one is needed.
+    remote_unavailable: str = (
+        "no remote arm64 builder is configured here (idp-cli publish configures one "
+        "in the publishing account; python -m idp_sdk._core.images build takes "
+        "--remote-bucket)"
+    )
+    #: Lines of a remote build's log as they arrive; ``None`` sends them to ``log``.
+    progress: Callable[[str], None] | None = None
 
 
 @dataclass
@@ -159,12 +178,12 @@ def ensure_builder(runner: Runner, builder: str, buildkit: ImageRef) -> str:
 
 def buildx_command(
     builder: str,
-    context: Path,
-    output: Path,
+    context: PurePath,
+    output: PurePath,
     build_args: dict[str, str],
-    contexts: dict[str, Path],
+    contexts: Mapping[str, PurePath],
     no_cache: bool,
-    dockerfile: Path | None = None,
+    dockerfile: PurePath | None = None,
     labels: dict[str, str] | None = None,
 ) -> list[str]:
     command = [
@@ -213,37 +232,50 @@ class _KeyedLocks:
             return self._locks.setdefault(key, threading.Lock())
 
 
-class _Arm64Check:
-    """Whether this host can run arm64 build steps, asked once, when first needed.
+class _Arm64Placement:
+    """Where each dockerfile-recipe image's arm64 build steps run (``remote.place``).
 
     Only a dockerfile-recipe image that misses the cache runs arm64 code, so a host
-    without QEMU can still rebuild a layout whose dockerfile images are cached. The
-    answer (or the refusal) is computed on the first such miss and reused.
+    that cannot run arm64 steps still rebuilds a layout whose dockerfile images are
+    cached, without a remote build. What the host can do is asked once, on the
+    first such miss, and reused; the placement is then decided per image, because
+    it depends on whether that image is declared safe under QEMU.
     """
 
-    def __init__(self, check: Callable[[], str], log: Callable[[str], None]):
-        self._check = check
-        self._log = log
+    def __init__(self, options: BuildOptions):
+        self._options = options
         self._lock = threading.Lock()
-        self._answer: str | None = None
-        self._error: BuildError | None = None
+        self._asked = False
+        self._host: str | None = None
+        self._problem: str | None = None
+        self._warned = False
 
-    def __call__(self, key: str) -> str:
+    def __call__(self, key: str, qemu_safe: bool) -> str:
+        options = self._options
         with self._lock:
-            if self._answer is None and self._error is None:
+            if not self._asked:
+                self._asked = True
                 try:
-                    self._answer = self._check()
+                    self._host = options.arm64_execution()
                 except BuildError as error:
-                    self._error = error
-                if self._answer and self._answer != "native":
-                    self._log(
-                        "  WARNING: dockerfile-recipe images run their arm64 build "
-                        "steps under QEMU emulation on this host, which takes much "
-                        "longer than on an arm64 host"
-                    )
-            if self._error is not None:
-                raise BuildError(f"image {key}: {self._error}")
-            return str(self._answer)
+                    self._problem = str(error)
+            placement = remote.place(
+                key,
+                qemu_safe,
+                options.remote_arm64_builder,
+                self._host,
+                self._problem,
+                options.remote_builder is not None,
+                options.remote_unavailable,
+            )
+            if placement == "emulated" and not self._warned:
+                self._warned = True
+                options.log(
+                    "  WARNING: dockerfile-recipe images declared qemuSafe run their "
+                    "arm64 build steps under QEMU emulation on this host, which takes "
+                    "much longer than on an arm64 host"
+                )
+            return placement
 
 
 def _validate(specs: Sequence[ImageSpec], source_dir: Path) -> None:
@@ -308,7 +340,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
             records, path, [], [], time.monotonic() - started, store.size(), pruned
         )
 
-    arm64 = _Arm64Check(options.arm64_execution, log)
+    arm64 = _Arm64Placement(options)
     buildkit_version = ensure_builder(runner, options.builder, images["buildkit"])
     compiler = python_build.find_compiler(runner) if python_specs else None
 
@@ -432,7 +464,7 @@ def _build_image(
     wheels: dict[str, python_build.Wheel],
     locks: _KeyedLocks,
     jobs: int,
-    arm64: "_Arm64Check | None" = None,
+    arm64: "_Arm64Placement | None" = None,
 ) -> tuple[dict, bool]:
     contexts: dict[str, Path] = {}
     build_args: dict[str, str] = {}
@@ -549,44 +581,68 @@ def _build_image(
         hit = store.complete(manifest_digest)
     if not hit:
         output = scratch / f"{spec.key.replace('/', '__')}.oci.tar"
+        remote_result: remote.RemoteBuildResult | None = None
+        began = time.monotonic()
         if descriptor is not None:
             assert build_context is not None
             assert arm64 is not None
-            mode = arm64(spec.key)
+            mode = arm64(spec.key, descriptor.qemu_safe)
             options.verify_hub_revisions(descriptor)
             context = build_context
-            command = buildx_command(
-                options.builder,
-                build_context,
-                output,
-                build_args,
-                contexts,
-                options.no_cache,
-                dockerfile=dockerfile_path,
-                labels=labels,
-            )
-            timeout = descriptor.timeout_minutes * 60
             options.log(f"  build {spec.key} ({spec.recipe}, arm64 steps {mode})")
+            if mode == "remote":
+                remote_result = _build_remotely(
+                    spec,
+                    descriptor,
+                    build_context,
+                    contexts,
+                    build_args,
+                    labels,
+                    images,
+                    output,
+                    options,
+                )
+            else:
+                runner.run(
+                    buildx_command(
+                        options.builder,
+                        build_context,
+                        output,
+                        build_args,
+                        contexts,
+                        options.no_cache,
+                        dockerfile=dockerfile_path,
+                        labels=labels,
+                    ),
+                    f"building image {spec.key} (docker buildx build)",
+                    timeout=descriptor.timeout_minutes * 60,
+                )
+            where = (
+                f"CodeBuild build {remote_result.build_id}" if remote_result else mode
+            )
+            options.log(
+                f"  built {spec.key} in {time.monotonic() - began:.0f} s "
+                f"(arm64 steps {where})"
+            )
         else:
             context = fresh_dir(scratch / spec.key.replace("/", "__"))
             (context / "Dockerfile").write_text(text, encoding="utf-8")
-            command = buildx_command(
-                options.builder, context, output, build_args, contexts, options.no_cache
-            )
-            timeout = 3600
             options.log(f"  build {spec.key} ({spec.recipe})")
-        began = time.monotonic()
-        runner.run(
-            command,
-            f"building image {spec.key} (docker buildx build)",
-            timeout=timeout,
-        )
-        if descriptor is not None:
-            options.log(
-                f"  built {spec.key} in {time.monotonic() - began:.0f} s "
-                f"(arm64 steps {mode})"
+            runner.run(
+                buildx_command(
+                    options.builder,
+                    context,
+                    output,
+                    build_args,
+                    contexts,
+                    options.no_cache,
+                ),
+                f"building image {spec.key} (docker buildx build)",
+                timeout=3600,
             )
         manifest = store.import_oci_tar(output)
+        if remote_result is not None:
+            remote.verify_import(manifest.digest, remote_result)
         output.unlink()
         if descriptor is None:
             shutil.rmtree(context)
@@ -614,6 +670,47 @@ def _build_image(
         "users": sorted(set(spec.users)),
     }
     return record, hit
+
+
+def _build_remotely(
+    spec: ImageSpec,
+    descriptor: dockerfile_build.Descriptor,
+    build_context: Path,
+    contexts: dict[str, Path],
+    build_args: dict[str, str],
+    labels: dict[str, str],
+    images: dict[str, ImageRef],
+    output: Path,
+    options: BuildOptions,
+) -> remote.RemoteBuildResult:
+    """Build one dockerfile-recipe image with ``options.remote_builder``.
+
+    The command is :func:`buildx_command`'s, the one a local build runs, with only
+    its paths moved to where the remote build unpacks its input, so the remote
+    BuildKit is asked for exactly what a native local build would be.
+    """
+    command = buildx_command(
+        remote.REMOTE_BUILDER,
+        remote.REMOTE_CONTEXT,
+        remote.REMOTE_OUTPUT,
+        build_args,
+        {name: remote.remote_context(name) for name in contexts},
+        options.no_cache,
+        dockerfile=remote.REMOTE_CONTEXT / descriptor.dockerfile,
+        labels=labels,
+    )
+    request = remote.RemoteBuildRequest(
+        key=spec.key,
+        context=build_context,
+        contexts=dict(contexts),
+        command=tuple(command),
+        buildkit_image=images["buildkit"].pinned,
+        timeout_minutes=descriptor.timeout_minutes,
+    )
+    assert options.remote_builder is not None
+    return options.remote_builder.build(
+        request, output, options.progress or options.log
+    )
 
 
 # --------------------------------------------------------------------------- #

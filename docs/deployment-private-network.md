@@ -195,6 +195,8 @@ Creates `<bucket-basename>-<region>` if needed, builds Lambda layers and templat
 
 > `publish.py` is deprecated — use `idp-cli publish`.
 
+> **Publishing from an x86_64 host builds two optional images in AWS CodeBuild.** The Strands Decider image (and, without QEMU, the Test Set Generator's container) runs arm64 build steps, so an x86_64 publish builds it in a CodeBuild arm64 build in the publishing account, outside any VPC, which needs CodeBuild access in that account and outbound internet access to the image's upstream sources. This happens at publish time only; the deployed stack is unchanged. Where that is not possible, publish with `IDP_SKIP_DOCKERFILE_IMAGES=1` to leave those images out, or from an arm64 host. See [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+
 ### Enterprise artifact bucket hardening (optional)
 
 Pre-create a compliant bucket (KMS, tags, bucket policy, access logging, block public access) and pass it via `--bucket-basename`. When deploying, pass `ArtifactsBucketKmsKeyArn=<key-arn>` so CodeBuild (`DockerBuildRole`) and `ConfigurationCopyFunction` get `kms:Decrypt`.

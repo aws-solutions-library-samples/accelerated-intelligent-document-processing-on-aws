@@ -32,7 +32,10 @@ and driven through its typed `Generator` API by `idp_common.synthesis.engine`
   `agent-source/runtime/handler.py`) — the arm64 container that actually runs
   generation, built at publish time by the image build's `dockerfile` recipe from
   `agent-source/image.json`. Installs `seed-data` + `idp_common[synthesis]`. Its
-  `RUN` steps execute arm64 code, so the publish needs an arm64 host or QEMU.
+  `RUN` steps execute arm64 code. `image.json` declares it `qemuSafe` (it built under
+  QEMU in December 2026), so the publish builds it natively on an arm64 host, under
+  QEMU where that is registered, and otherwise in the remote arm64 builder (an AWS
+  CodeBuild arm64 build in the publishing account; `docs/deployment.md`).
 
 ### Dependency isolation (important)
 

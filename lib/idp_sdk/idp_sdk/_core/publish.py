@@ -315,6 +315,9 @@ class IDPPublisher:
         self.mirror_flags = {}
         self.mirror_settings = None
         self.image_build_report = None
+        # --remote-arm64-builder (auto, always or never); None reads
+        # IDP_REMOTE_ARM64_BUILDER, then auto. See idp_sdk/_core/images/remote.py.
+        self.remote_arm64_builder = None
 
     def clean_checksums(self):
         """Delete all .checksum files and Lambda layer caches for full rebuild"""
@@ -662,6 +665,13 @@ STDERR:
             "                     Optional mirrors; each defaults from its environment "
             "variable (docs/dependency-mirroring.md)"
         )
+        self.console.print(
+            "  [yellow][--remote-arm64-builder auto|always|never][/yellow]: Optional. "
+            "Where an image whose build steps need native arm64 (the dockerfile-recipe "
+            "images) is built when this host cannot run them: auto (default; AWS "
+            "CodeBuild in this account), always, or never (refuse). Default: "
+            "IDP_REMOTE_ARM64_BUILDER, then auto"
+        )
 
     def check_parameters(self, args):
         """Check and validate input parameters"""
@@ -740,6 +750,23 @@ STDERR:
                 i += 1  # increment arg counter to avoid parsing "on/off" as an arg of its own
             elif arg == "--clean-build":
                 self.clean_checksums()
+            elif arg == "--remote-arm64-builder":
+                if i + 1 >= len(remaining_args):
+                    self.console.print(
+                        "[red]Error: --remote-arm64-builder requires auto, always or "
+                        "never[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                value = remaining_args[i + 1].strip().lower()
+                if value not in ("auto", "always", "never"):
+                    self.console.print(
+                        "[red]Error: --remote-arm64-builder must be auto, always or "
+                        "never[/red]"
+                    )
+                    sys.exit(1)
+                self.remote_arm64_builder = value
+                i += 1
             elif arg in MIRROR_FLAGS:
                 if i + 1 >= len(remaining_args):
                     self.console.print(f"[red]Error: {arg} requires a value[/red]")
@@ -800,36 +827,30 @@ STDERR:
     #: Set to 1 (or true/yes) to leave the dockerfile-recipe images out of the build.
     SKIP_DOCKERFILE_IMAGES_VARIABLE = "IDP_SKIP_DOCKERFILE_IMAGES"
 
-    def _buildable_image_specs(self, specs, arm64_execution=None, environ=None):
-        """``specs`` without the dockerfile-recipe images when they are not to be built.
+    def _buildable_image_specs(self, specs, environ=None):
+        """``specs`` without the dockerfile-recipe images when they are left out.
 
         Those images (the decision-model decider and the Test Set Generator's
-        AgentCore container) run their Dockerfiles' arm64 steps, which need an
-        arm64 host or QEMU, and under QEMU the decider takes hours. They are left
-        out when ``IDP_SKIP_DOCKERFILE_IMAGES`` is set, or when this host can run no
-        arm64 steps. The rest of the publish still builds; the warning names the
-        images left out, and ``self.images_left_out`` records their keys, because
-        the extensions that use them cannot be deployed from this publish.
+        AgentCore container) run their Dockerfiles' arm64 steps. The engine decides
+        where those run (``idp_sdk/_core/images/remote.py``): natively on an arm64
+        host, under QEMU for an image declared safe there, or otherwise in the remote
+        arm64 builder in this account; when none of those is allowed it refuses,
+        and the publish fails. They are left out only on request, when
+        ``IDP_SKIP_DOCKERFILE_IMAGES`` is set; the warning names them, and
+        ``self.images_left_out`` records their keys, because the extensions that use
+        them cannot be deployed from this publish.
         """
-        from .images import BuildError, dockerfile_build, recipes
+        from .images import recipes
 
         environ = os.environ if environ is None else environ
-        check = arm64_execution or dockerfile_build.arm64_execution
         self.images_left_out = []
         left_out = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
         if not left_out:
             return specs
-        reason = None
         skip = environ.get(self.SKIP_DOCKERFILE_IMAGES_VARIABLE, "").strip().lower()
-        if skip in ("1", "true", "yes", "y", "on"):
-            reason = f"{self.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set"
-        else:
-            try:
-                check()
-            except BuildError as error:
-                reason = str(error)
-        if reason is None:
+        if skip not in ("1", "true", "yes", "y", "on"):
             return specs
+        reason = f"{self.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set"
         self.images_left_out = [s.key for s in left_out]
         self.console.print(
             "[yellow]Warning: not building "
@@ -838,6 +859,27 @@ STDERR:
             "this publish[/yellow]"
         )
         return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
+
+    def _remote_arm64_builder(self, mode):
+        """The CodeBuild remote arm64 builder for this account, Region and bucket.
+
+        Constructing it calls no AWS API: its project, role and log group are
+        created (or found and reused) only when an image first needs it. ``None``
+        when the mode forbids it or the publish has no bucket.
+        """
+        if mode == "never" or not getattr(self, "bucket", None):
+            return None
+        from .remote_arm64_builder import CodeBuildArm64Builder
+
+        return CodeBuildArm64Builder(
+            self.region,
+            self.bucket,
+            expected_bucket_owner=getattr(self, "expected_bucket_owner", None),
+        )
+
+    def _print_remote_progress(self, line):
+        """A remote build's progress and log lines, always shown: it can take an hour."""
+        self.console.print(line, markup=False, highlight=False)
 
     def build_container_images(self):
         """Build every digest-form image the templates name into the local layout.
@@ -852,11 +894,13 @@ STDERR:
             BuildOptions,
             SettingsError,
             build_images,
+            remote,
             specs_from_inventory,
         )
 
         try:
             specs = self._buildable_image_specs(specs_from_inventory(Path.cwd()))
+            mode = remote.resolve_mode(self.remote_arm64_builder)
             self.console.print(
                 f"[bold cyan]Building {len(specs)} container images (arm64, into "
                 f"{IMAGE_LAYOUT_DIR})[/bold cyan]"
@@ -874,6 +918,14 @@ STDERR:
                     # Keep a left-out image's blobs: the next full publish reuses it.
                     prune=not getattr(self, "images_left_out", []),
                     log=self.log_verbose,
+                    remote_arm64_builder=mode,
+                    remote_builder=self._remote_arm64_builder(mode),
+                    remote_unavailable=(
+                        "it is forbidden by --remote-arm64-builder never"
+                        if mode == "never"
+                        else "no artifacts bucket is set up for this publish"
+                    ),
+                    progress=self._print_remote_progress,
                 ),
             )
         except (BuildError, SettingsError, ValueError) as e:

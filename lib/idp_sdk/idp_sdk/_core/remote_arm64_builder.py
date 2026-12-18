@@ -1,0 +1,788 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The remote arm64 builder: one image build in AWS CodeBuild, in the publisher's account.
+
+``idp-cli publish`` builds a ``dockerfile``-recipe image here when the publishing
+host cannot run its arm64 build steps natively (and the image is not declared safe
+under QEMU), or when ``--remote-arm64-builder always`` is given; see
+``idp_sdk/_core/images/remote.py`` for that decision and for the build's input and
+result contract. Everything here is created in the account and Region the publish
+runs in. Nothing is created in, or needed by, a deployed stack.
+
+What it creates, once per account and Region, named from :attr:`name`
+(``IDP_REMOTE_ARM64_BUILDER_NAME``, default ``idp-publish-arm64``):
+
+* a CloudWatch Logs group ``/aws/codebuild/<name>`` with a retention of
+  :data:`LOG_RETENTION_DAYS` days;
+* an IAM role ``<name>-<region>`` that only CodeBuild can assume, and only for this
+  project in this account (``aws:SourceAccount``, ``aws:SourceArn``). Its inline
+  policies grant writing that log group and, per artifacts bucket it has been used
+  with, reading ``<staging prefix>/*/input/*`` and writing
+  ``<staging prefix>/*/output/*`` of that bucket. Nothing else: no ECR, no KMS, no
+  other prefix;
+* a CodeBuild project ``<name>``: ``ARM_CONTAINER``, the pinned Amazon Linux arm64
+  standard image, privileged (Docker runs BuildKit), no source and no artifacts of
+  its own; the buildspec comes from ``remote.BUILDSPEC``.
+
+Each carries the tag ``idp:remote-arm64-builder=<name>``. They are **kept and
+reused**, not torn down after each build: they cost nothing while idle, the role
+needs seconds to become assumable after it is created (so creating it per build
+adds a wait and a retry to every build), and keeping the log group keeps the logs of
+a failed build for :data:`LOG_RETENTION_DAYS` days, which is where its cause is. A
+second publish updates them in place. If a project, role or log group of that name
+exists without the tag, the builder refuses and changes nothing, so it never touches
+a resource it did not create. :meth:`CodeBuildArm64Builder.delete` (``python -m
+idp_sdk._core.remote_arm64_builder delete``) removes the three, again only when
+tagged.
+
+Per build: the input tarball is uploaded to
+``s3://<bucket>/idp-remote-arm64-builds/<token>/input/``, the build is started with
+the input's URI and SHA-256 and a timeout from the image's ``timeoutMinutes``
+(within CodeBuild's limit of :data:`MAX_BUILD_MINUTES`), its log is streamed to the
+caller as it arrives, and on success ``result.json`` and the OCI tarball are
+downloaded from ``.../output/`` and checked. The staged objects are deleted whether
+the build succeeded or not, and a build still running when the wait is interrupted
+is stopped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Callable, Mapping
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+
+from idp_sdk._core.images import remote
+from idp_sdk._core.images.tools import BuildError
+
+DEFAULT_NAME = "idp-publish-arm64"
+NAME_VARIABLE = "IDP_REMOTE_ARM64_BUILDER_NAME"
+COMPUTE_VARIABLE = "IDP_REMOTE_ARM64_COMPUTE_TYPE"
+#: 8 vCPUs and 16 GiB on arm64: the decider's former in-account build used it.
+DEFAULT_COMPUTE_TYPE = "BUILD_GENERAL1_LARGE"
+#: The curated CodeBuild image, pinned by its version.
+BUILD_IMAGE = "aws/codebuild/amazonlinux-aarch64-standard:3.0"
+#: CodeBuild's longest build timeout.
+MAX_BUILD_MINUTES = 2160
+MIN_BUILD_MINUTES = 5
+QUEUED_TIMEOUT_MINUTES = 60
+LOG_RETENTION_DAYS = 14
+STAGING_PREFIX = "idp-remote-arm64-builds"
+TAG_KEY = "idp:remote-arm64-builder"
+POLL_SECONDS = 10
+#: IAM is eventually consistent: a new role is not assumable for some seconds.
+ROLE_PROPAGATION_ATTEMPTS = 12
+ROLE_PROPAGATION_SECONDS = 5
+LOG_TAIL_LINES = 25
+
+_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+
+#: What the publishing identity needs, for the refusal when a call is denied.
+PUBLISHER_PERMISSIONS = (
+    "codebuild:BatchGetProjects, codebuild:CreateProject, codebuild:UpdateProject, "
+    "codebuild:StartBuild, codebuild:BatchGetBuilds, codebuild:StopBuild; "
+    "iam:GetRole, iam:CreateRole, iam:TagRole, iam:UpdateAssumeRolePolicy, "
+    "iam:PutRolePolicy, iam:PassRole (to codebuild.amazonaws.com); "
+    "logs:CreateLogGroup, logs:TagResource, logs:ListTagsForResource, "
+    "logs:PutRetentionPolicy, logs:GetLogEvents; and s3:PutObject, s3:GetObject and "
+    "s3:DeleteObject on the artifacts bucket's idp-remote-arm64-builds/ prefix"
+)
+
+
+def _error_code(error: Exception) -> str:
+    if isinstance(error, ClientError):
+        return str(error.response.get("Error", {}).get("Code", ""))
+    return ""
+
+
+class CodeBuildArm64Builder:
+    """A :class:`remote.RemoteBuilder` backed by AWS CodeBuild ``ARM_CONTAINER``."""
+
+    def __init__(
+        self,
+        region: str,
+        bucket: str,
+        *,
+        expected_bucket_owner: str | None = None,
+        session: boto3.session.Session | None = None,
+        clients: Mapping[str, object] | None = None,
+        name: str | None = None,
+        compute_type: str | None = None,
+        environ: Mapping[str, str] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+        poll_seconds: float = POLL_SECONDS,
+    ):
+        environ = os.environ if environ is None else environ
+        self.region = region
+        self.bucket = bucket
+        self.expected_bucket_owner = expected_bucket_owner
+        self.name = (name or environ.get(NAME_VARIABLE) or DEFAULT_NAME).strip()
+        if not _NAME.match(self.name):
+            raise BuildError(
+                f"remote arm64 builder name {self.name!r} must start with a letter "
+                "and hold at most 40 letters, digits, '-' or '_'"
+            )
+        self.compute_type = (
+            compute_type or environ.get(COMPUTE_VARIABLE) or DEFAULT_COMPUTE_TYPE
+        ).strip()
+        self._session = session
+        self._clients = dict(clients or {})
+        self._sleep = sleep
+        self._clock = clock
+        self._poll = poll_seconds
+        self._lock = threading.Lock()
+        self._ready = False
+        self._identity: tuple[str, str] | None = None
+
+    # ------------------------------------------------------------------ names
+
+    @property
+    def role_name(self) -> str:
+        # IAM names are global to the account, so the Region is part of it.
+        return f"{self.name}-{self.region}"
+
+    @property
+    def log_group(self) -> str:
+        return f"/aws/codebuild/{self.name}"
+
+    def _client(self, service: str):
+        if service not in self._clients:
+            session = self._session or boto3.session.Session(region_name=self.region)
+            self._clients[service] = session.client(service, region_name=self.region)
+        return self._clients[service]
+
+    def _account(self) -> tuple[str, str]:
+        """``(account id, partition)`` of the publishing identity."""
+        if self._identity is None:
+            arn = self._client("sts").get_caller_identity()["Arn"]
+            parts = arn.split(":")
+            self._identity = (parts[4], parts[1])
+        return self._identity
+
+    def _arn(self, service: str, resource: str, region: str | None = None) -> str:
+        account, partition = self._account()
+        where = self.region if region is None else region
+        return f"arn:{partition}:{service}:{where}:{account}:{resource}"
+
+    @property
+    def project_arn(self) -> str:
+        return self._arn("codebuild", f"project/{self.name}")
+
+    def _tags(self) -> dict[str, str]:
+        return {TAG_KEY: self.name, "idp:created-by": "idp-publish"}
+
+    def _owned(self, tags: Mapping[str, str], what: str) -> bool:
+        """Whether a resource found by name is this builder's; refuse if it is not."""
+        if tags.get(TAG_KEY) == self.name:
+            return True
+        raise BuildError(
+            f"{what} already exists and was not created by the remote arm64 builder "
+            f"(it has no {TAG_KEY}={self.name} tag), so it is left alone. Choose "
+            f"another name with {NAME_VARIABLE}, or remove it"
+        )
+
+    def _denied(self, error: Exception, doing: str) -> BuildError:
+        code = _error_code(error)
+        detail = str(error)
+        if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
+            return BuildError(
+                f"the remote arm64 builder could not {doing}: {detail}. Building in "
+                f"CodeBuild needs, in the publishing account: {PUBLISHER_PERMISSIONS}. "
+                "Grant them, publish from an arm64 Linux host, or leave the "
+                "dockerfile-recipe images out with IDP_SKIP_DOCKERFILE_IMAGES=1"
+            )
+        return BuildError(f"the remote arm64 builder could not {doing}: {detail}")
+
+    # ------------------------------------------------------------ policies
+
+    def trust_policy(self) -> dict:
+        account, _ = self._account()
+        return {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Principal": {"Service": "codebuild.amazonaws.com"},
+                    "Action": "sts:AssumeRole",
+                    "Condition": {
+                        "StringEquals": {"aws:SourceAccount": account},
+                        "ArnLike": {"aws:SourceArn": self.project_arn},
+                    },
+                }
+            ],
+        }
+
+    def logs_policy(self) -> dict:
+        group = self._arn("logs", f"log-group:{self.log_group}")
+        return {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Sid": "WriteOwnLogGroup",
+                    "Effect": "Allow",
+                    "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                    "Resource": [group, f"{group}:*"],
+                }
+            ],
+        }
+
+    def staging_policy_name(self) -> str:
+        return "staging-" + hashlib.sha256(self.bucket.encode()).hexdigest()[:16]
+
+    def staging_policy(self) -> dict:
+        _, partition = self._account()
+        objects = f"arn:{partition}:s3:::{self.bucket}/{STAGING_PREFIX}"
+        return {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Sid": "ReadBuildInput",
+                    "Effect": "Allow",
+                    "Action": "s3:GetObject",
+                    "Resource": f"{objects}/*/input/*",
+                },
+                {
+                    "Sid": "WriteBuildOutput",
+                    "Effect": "Allow",
+                    "Action": "s3:PutObject",
+                    "Resource": f"{objects}/*/output/*",
+                },
+            ],
+        }
+
+    def project_definition(self, role_arn: str) -> dict:
+        return {
+            "name": self.name,
+            "description": (
+                "Builds one arm64 container image for idp-cli publish (remote arm64 "
+                "builder). Created and reused by the publisher; safe to delete."
+            ),
+            "source": {"type": "NO_SOURCE", "buildspec": remote.BUILDSPEC},
+            "artifacts": {"type": "NO_ARTIFACTS"},
+            "environment": {
+                "type": "ARM_CONTAINER",
+                "image": BUILD_IMAGE,
+                "computeType": self.compute_type,
+                "privilegedMode": True,
+                "imagePullCredentialsType": "CODEBUILD",
+            },
+            "serviceRole": role_arn,
+            "timeoutInMinutes": MAX_BUILD_MINUTES,
+            "queuedTimeoutInMinutes": QUEUED_TIMEOUT_MINUTES,
+            "logsConfig": {
+                "cloudWatchLogs": {"status": "ENABLED", "groupName": self.log_group},
+                "s3Logs": {"status": "DISABLED"},
+            },
+        }
+
+    # ------------------------------------------------------------- ensure
+
+    def ensure(self, log: Callable[[str], None] = print) -> None:
+        """Create or update the log group, role and project; once per builder."""
+        with self._lock:
+            if self._ready:
+                return
+            self._ensure_log_group(log)
+            role_arn = self._ensure_role(log)
+            self._ensure_project(role_arn, log)
+            self._ready = True
+
+    def _ensure_log_group(self, log: Callable[[str], None]) -> None:
+        logs = self._client("logs")
+        try:
+            logs.create_log_group(logGroupName=self.log_group, tags=self._tags())
+            log(f"  remote arm64 builder: created log group {self.log_group}")
+        except ClientError as error:
+            if _error_code(error) != "ResourceAlreadyExistsException":
+                raise self._denied(error, f"create log group {self.log_group}")
+            try:
+                tags = logs.list_tags_for_resource(
+                    resourceArn=self._arn("logs", f"log-group:{self.log_group}")
+                ).get("tags", {})
+            except ClientError as inner:
+                raise self._denied(inner, f"read the tags of {self.log_group}")
+            self._owned(tags, f"the log group {self.log_group}")
+        try:
+            logs.put_retention_policy(
+                logGroupName=self.log_group, retentionInDays=LOG_RETENTION_DAYS
+            )
+        except ClientError as error:
+            raise self._denied(error, f"set the retention of {self.log_group}")
+
+    def _existing_role(self) -> dict | None:
+        """The role of this name if it exists and is ours; refuses if not ours."""
+        try:
+            role = self._client("iam").get_role(RoleName=self.role_name)["Role"]
+        except ClientError as error:
+            if _error_code(error) == "NoSuchEntity":
+                return None
+            raise self._denied(error, f"read the IAM role {self.role_name}")
+        tags = {t["Key"]: t["Value"] for t in role.get("Tags", [])}
+        self._owned(tags, f"the IAM role {self.role_name}")
+        return role
+
+    def _ensure_role(self, log: Callable[[str], None]) -> str:
+        iam = self._client("iam")
+        trust = json.dumps(self.trust_policy())
+        role = self._existing_role()
+        if role is None:
+            try:
+                role = iam.create_role(
+                    RoleName=self.role_name,
+                    AssumeRolePolicyDocument=trust,
+                    Description=(
+                        "Service role of the idp-cli publish remote arm64 builder "
+                        "(CodeBuild project "
+                        f"{self.name}): its own log group and staging prefix only"
+                    ),
+                    MaxSessionDuration=3600,
+                    Tags=[{"Key": k, "Value": v} for k, v in self._tags().items()],
+                )["Role"]
+                log(f"  remote arm64 builder: created IAM role {self.role_name}")
+            except ClientError as error:
+                if _error_code(error) != "EntityAlreadyExists":
+                    raise self._denied(error, f"create the IAM role {self.role_name}")
+                # Another publish created it in between; use it if it is ours.
+                role = self._existing_role()
+                if role is None:
+                    raise self._denied(error, f"create the IAM role {self.role_name}")
+        try:
+            iam.update_assume_role_policy(RoleName=self.role_name, PolicyDocument=trust)
+            iam.put_role_policy(
+                RoleName=self.role_name,
+                PolicyName="logs",
+                PolicyDocument=json.dumps(self.logs_policy()),
+            )
+            iam.put_role_policy(
+                RoleName=self.role_name,
+                PolicyName=self.staging_policy_name(),
+                PolicyDocument=json.dumps(self.staging_policy()),
+            )
+        except ClientError as error:
+            raise self._denied(error, f"set the policies of {self.role_name}")
+        return role["Arn"]
+
+    def _project_is_ours(self) -> bool:
+        """Whether the project exists (and is ours); refuses if it is not ours."""
+        try:
+            found = (
+                self._client("codebuild")
+                .batch_get_projects(names=[self.name])
+                .get("projects", [])
+            )
+        except ClientError as error:
+            raise self._denied(error, f"read the CodeBuild project {self.name}")
+        if not found:
+            return False
+        tags = {t["key"]: t["value"] for t in found[0].get("tags", [])}
+        return self._owned(tags, f"the CodeBuild project {self.name}")
+
+    def _ensure_project(self, role_arn: str, log: Callable[[str], None]) -> None:
+        codebuild = self._client("codebuild")
+        definition = self.project_definition(role_arn)
+
+        def update() -> None:
+            try:
+                codebuild.update_project(**definition)
+            except ClientError as error:
+                raise self._denied(error, f"update the CodeBuild project {self.name}")
+
+        if self._project_is_ours():
+            update()
+            return
+        tags = [{"key": k, "value": v} for k, v in self._tags().items()]
+        for attempt in range(ROLE_PROPAGATION_ATTEMPTS):
+            try:
+                codebuild.create_project(**definition, tags=tags)
+                log(f"  remote arm64 builder: created CodeBuild project {self.name}")
+                return
+            except ClientError as error:
+                if (
+                    _error_code(error) == "ResourceAlreadyExistsException"
+                    and self._project_is_ours()
+                ):
+                    update()  # another publish created it in between
+                    return
+                propagating = (
+                    _error_code(error) == "InvalidInputException"
+                    and "role" in str(error).lower()
+                )
+                if not propagating or attempt == ROLE_PROPAGATION_ATTEMPTS - 1:
+                    raise self._denied(
+                        error, f"create the CodeBuild project {self.name}"
+                    )
+                self._sleep(ROLE_PROPAGATION_SECONDS)
+
+    # -------------------------------------------------------------- build
+
+    def build(
+        self,
+        request: remote.RemoteBuildRequest,
+        output: Path,
+        log: Callable[[str], None],
+    ) -> remote.RemoteBuildResult:
+        self.ensure(log)
+        token = re.sub(r"[^A-Za-z0-9-]+", "-", request.key).strip("-")[:60]
+        token = f"{token}-{uuid.uuid4().hex[:12]}"
+        base = f"{STAGING_PREFIX}/{token}"
+        input_key = f"{base}/input/build-input.tar.gz"
+        output_prefix = f"{base}/output"
+        staged = [
+            input_key,
+            f"{output_prefix}/image.oci.tar",
+            f"{output_prefix}/result.json",
+        ]
+        build_id: str | None = None
+        finished = False
+        began = self._clock()
+        try:
+            with tempfile.TemporaryDirectory(dir=Path(output).parent) as scratch:
+                staged_input = Path(scratch) / "build-input.tar.gz"
+                input_sha = remote.stage_input(request, staged_input)
+                size = staged_input.stat().st_size
+                log(
+                    f"  remote arm64 builder: uploading {size / 1e6:.1f} MB of build "
+                    f"input to s3://{self.bucket}/{input_key}"
+                )
+                self._upload(staged_input, input_key)
+            minutes = max(
+                MIN_BUILD_MINUTES, min(MAX_BUILD_MINUTES, request.timeout_minutes)
+            )
+            build_id = self._start(input_key, input_sha, output_prefix, minutes)
+            log(
+                f"  remote arm64 builder: CodeBuild build {build_id} started "
+                f"({self.compute_type}, timeout {minutes} min)"
+            )
+            build = self._wait(build_id, request.key, minutes, log)
+            finished = True
+            result = self._collect(build, output_prefix, output, log)
+            return remote.RemoteBuildResult(
+                build_id=result.build_id,
+                manifest_digest=result.manifest_digest,
+                tar_sha256=result.tar_sha256,
+                tar_bytes=result.tar_bytes,
+                buildkit_version=result.buildkit_version,
+                seconds=self._clock() - began,
+                details={
+                    "computeType": self.compute_type,
+                    "buildSeconds": _build_seconds(build),
+                    "logGroup": self.log_group,
+                },
+            )
+        finally:
+            if build_id and not finished:
+                try:
+                    self._client("codebuild").stop_build(id=build_id)
+                    log(f"  remote arm64 builder: stopped CodeBuild build {build_id}")
+                except (ClientError, BotoCoreError):
+                    pass
+            self._delete_staged(staged)
+
+    def _s3_extra(self) -> dict:
+        if self.expected_bucket_owner:
+            return {"ExpectedBucketOwner": self.expected_bucket_owner}
+        return {}
+
+    def _upload(self, path: Path, key: str) -> None:
+        try:
+            self._client("s3").upload_file(
+                str(path), self.bucket, key, ExtraArgs=self._s3_extra() or None
+            )
+        except (ClientError, BotoCoreError) as error:
+            raise self._denied(error, f"upload the build input to {key}")
+
+    def _start(self, input_key: str, input_sha: str, output_prefix: str, minutes: int):
+        environment = [
+            ("IDP_INPUT_URI", f"s3://{self.bucket}/{input_key}"),
+            ("IDP_INPUT_SHA256", input_sha),
+            ("IDP_OUTPUT_URI", f"s3://{self.bucket}/{output_prefix}"),
+        ]
+        try:
+            started = self._client("codebuild").start_build(
+                projectName=self.name,
+                timeoutInMinutesOverride=minutes,
+                environmentVariablesOverride=[
+                    {"name": n, "value": v, "type": "PLAINTEXT"} for n, v in environment
+                ],
+            )
+        except ClientError as error:
+            raise self._denied(error, f"start a build of {self.name}")
+        return started["build"]["id"]
+
+    def _wait(
+        self,
+        build_id: str,
+        key: str,
+        minutes: int,
+        log: Callable[[str], None],
+    ) -> dict:
+        codebuild = self._client("codebuild")
+        deadline = self._clock() + (minutes + QUEUED_TIMEOUT_MINUTES + 15) * 60
+        tail: collections.deque[str] = collections.deque(maxlen=LOG_TAIL_LINES)
+        cursor: dict = {}
+        while True:
+            try:
+                builds = codebuild.batch_get_builds(ids=[build_id]).get("builds", [])
+            except ClientError as error:
+                raise self._denied(error, f"read CodeBuild build {build_id}")
+            if not builds:
+                raise BuildError(f"CodeBuild build {build_id} of {key} is not found")
+            build = builds[0]
+            self._tail_logs(build, cursor, tail, log)
+            if build.get("buildComplete"):
+                break
+            if self._clock() > deadline:
+                raise BuildError(
+                    f"CodeBuild build {build_id} of {key} did not finish within "
+                    f"{minutes + QUEUED_TIMEOUT_MINUTES + 15} minutes; it was stopped"
+                )
+            self._sleep(self._poll)
+        self._tail_logs(build, cursor, tail, log)
+        status = build.get("buildStatus")
+        if status != "SUCCEEDED":
+            raise BuildError(_failure(build, key, status, tail, self.log_group))
+        return build
+
+    def _tail_logs(
+        self,
+        build: dict,
+        cursor: dict,
+        tail: collections.deque,
+        log: Callable[[str], None],
+    ) -> None:
+        """Print the build's new log lines; quiet until the stream exists."""
+        stream = (build.get("logs") or {}).get("streamName")
+        group = (build.get("logs") or {}).get("groupName") or self.log_group
+        if not stream:
+            return
+        logs = self._client("logs")
+        while True:
+            arguments = {
+                "logGroupName": group,
+                "logStreamName": stream,
+                "startFromHead": True,
+            }
+            if cursor.get("token"):
+                arguments["nextToken"] = cursor["token"]
+            try:
+                page = logs.get_log_events(**arguments)
+            except ClientError as error:
+                if _error_code(error) == "ResourceNotFoundException":
+                    return
+                if not cursor.get("warned"):
+                    cursor["warned"] = True
+                    log(f"  remote arm64 builder: cannot read the build log: {error}")
+                return
+            for event in page.get("events", []):
+                for line in str(event.get("message", "")).rstrip("\n").splitlines():
+                    tail.append(line)
+                    log(f"  [codebuild] {line}")
+            token = page.get("nextForwardToken")
+            if not token or token == cursor.get("token"):
+                cursor["token"] = token or cursor.get("token")
+                return
+            cursor["token"] = token
+
+    def _collect(
+        self,
+        build: dict,
+        output_prefix: str,
+        output: Path,
+        log: Callable[[str], None],
+    ) -> remote.RemoteBuildResult:
+        s3 = self._client("s3")
+        build_id = build["id"]
+        try:
+            raw = s3.get_object(
+                Bucket=self.bucket,
+                Key=f"{output_prefix}/result.json",
+                **self._s3_extra(),
+            )["Body"].read()
+        except ClientError as error:
+            raise BuildError(
+                f"CodeBuild build {build_id} succeeded but its result.json cannot be "
+                f"read: {error}"
+            ) from None
+        result = remote.read_result(raw, build_id)
+        log(
+            f"  remote arm64 builder: downloading {result.tar_bytes / 1e6:.1f} MB "
+            f"image {result.manifest_digest} from build {build_id}"
+        )
+        try:
+            s3.download_file(
+                self.bucket,
+                f"{output_prefix}/image.oci.tar",
+                str(output),
+                ExtraArgs=self._s3_extra() or None,
+            )
+        except (ClientError, BotoCoreError) as error:
+            raise BuildError(
+                f"CodeBuild build {build_id} succeeded but its image cannot be "
+                f"downloaded: {error}"
+            ) from None
+        remote.verify_download(output, result)
+        return result
+
+    def _delete_staged(self, keys: list[str]) -> None:
+        try:
+            self._client("s3").delete_objects(
+                Bucket=self.bucket,
+                Delete={"Objects": [{"Key": k} for k in keys], "Quiet": True},
+                **self._s3_extra(),
+            )
+        except (ClientError, BotoCoreError):
+            pass  # never hides the build's own outcome; `delete --bucket` sweeps
+
+    # ------------------------------------------------------------- delete
+
+    def delete(
+        self, log: Callable[[str], None] = print, sweep_bucket: bool = False
+    ) -> list[str]:
+        """Remove this builder's project, role and log group, where tagged as ours.
+
+        With ``sweep_bucket``, also delete every object left under the staging
+        prefix of :attr:`bucket` (an interrupted publish can leave some).
+        """
+        removed: list[str] = []
+        codebuild, iam, logs = (
+            self._client("codebuild"),
+            self._client("iam"),
+            self._client("logs"),
+        )
+        projects = codebuild.batch_get_projects(names=[self.name]).get("projects", [])
+        if projects:
+            tags = {t["key"]: t["value"] for t in projects[0].get("tags", [])}
+            self._owned(tags, f"the CodeBuild project {self.name}")
+            codebuild.delete_project(name=self.name)
+            removed.append(f"CodeBuild project {self.name}")
+        try:
+            role = iam.get_role(RoleName=self.role_name)["Role"]
+        except ClientError as error:
+            if _error_code(error) != "NoSuchEntity":
+                raise
+            role = None
+        if role is not None:
+            tags = {t["Key"]: t["Value"] for t in role.get("Tags", [])}
+            self._owned(tags, f"the IAM role {self.role_name}")
+            names = iam.list_role_policies(RoleName=self.role_name)["PolicyNames"]
+            for policy in names:
+                iam.delete_role_policy(RoleName=self.role_name, PolicyName=policy)
+            iam.delete_role(RoleName=self.role_name)
+            removed.append(f"IAM role {self.role_name}")
+        try:
+            tags = logs.list_tags_for_resource(
+                resourceArn=self._arn("logs", f"log-group:{self.log_group}")
+            ).get("tags", {})
+            found = True
+        except ClientError as error:
+            if _error_code(error) != "ResourceNotFoundException":
+                raise
+            found = False
+        if found:
+            self._owned(tags, f"the log group {self.log_group}")
+            logs.delete_log_group(logGroupName=self.log_group)
+            removed.append(f"log group {self.log_group}")
+        if sweep_bucket:
+            s3 = self._client("s3")
+            keys: list[str] = []
+            for page in s3.get_paginator("list_objects_v2").paginate(
+                Bucket=self.bucket, Prefix=f"{STAGING_PREFIX}/", **self._s3_extra()
+            ):
+                keys += [o["Key"] for o in page.get("Contents", [])]
+            for start in range(0, len(keys), 1000):
+                self._delete_staged(keys[start : start + 1000])
+            if keys:
+                removed.append(f"{len(keys)} staged objects in s3://{self.bucket}")
+        for line in removed:
+            log(f"removed {line}")
+        return removed
+
+
+def _build_seconds(build: dict) -> float | None:
+    start, end = build.get("startTime"), build.get("endTime")
+    if start is None or end is None:
+        return None
+    try:
+        return (end - start).total_seconds()
+    except (TypeError, AttributeError):
+        return None
+
+
+def _failure(build: dict, key: str, status: object, tail, group: str) -> str:
+    phase = next(
+        (
+            p
+            for p in reversed(build.get("phases") or [])
+            if p.get("phaseStatus") not in (None, "SUCCEEDED")
+        ),
+        None,
+    )
+    where = ""
+    if phase:
+        reasons = "; ".join(
+            str(c.get("message") or c.get("statusCode") or "")
+            for c in phase.get("contexts") or []
+        ).strip("; ")
+        where = f" in phase {phase.get('phaseType')}" + (
+            f" ({reasons})" if reasons else ""
+        )
+    stream = (build.get("logs") or {}).get("streamName") or "?"
+    lines = "\n    ".join(tail) if tail else "(no log lines were read)"
+    return (
+        f"CodeBuild build {build.get('id')} of image {key} ended {status}{where}. "
+        f"Its log is in CloudWatch Logs group {group}, stream {stream}; the last "
+        f"lines:\n    {lines}"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# python -m idp_sdk._core.remote_arm64_builder
+# --------------------------------------------------------------------------- #
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m idp_sdk._core.remote_arm64_builder"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    delete = sub.add_parser(
+        "delete",
+        help="remove the remote arm64 builder's CodeBuild project, IAM role and log "
+        "group in one Region (only resources it tagged as its own)",
+    )
+    delete.add_argument("--region", required=True)
+    delete.add_argument(
+        "--name", default=None, help=f"default: {NAME_VARIABLE} or {DEFAULT_NAME}"
+    )
+    delete.add_argument(
+        "--bucket",
+        default=None,
+        help=f"also delete objects left under s3://<bucket>/{STAGING_PREFIX}/",
+    )
+    args = parser.parse_args(argv)
+    try:
+        builder = CodeBuildArm64Builder(args.region, args.bucket or "", name=args.name)
+        removed = builder.delete(sweep_bucket=bool(args.bucket))
+    except (BuildError, ClientError, BotoCoreError) as error:
+        print(f"remote arm64 builder: {error}", file=sys.stderr)
+        return 1
+    if not removed:
+        print(f"nothing to remove: no {builder.name} builder in {args.region}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

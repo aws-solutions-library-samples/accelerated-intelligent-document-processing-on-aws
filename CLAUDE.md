@@ -46,6 +46,15 @@ The build process:
   the strict `make setup-build-tools` install the buildx plugin for the user when it is
   missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
   starts it
+- The two `dockerfile`-recipe images (the Strands Decider, which does not build under
+  QEMU, and the Test Set Generator's container) run arm64 commands while they build.
+  On an x86_64 host the publish builds each one it cannot build locally in an **AWS
+  CodeBuild arm64 build in the publishing account** (the remote arm64 builder,
+  `lib/idp_sdk/idp_sdk/_core/images/remote.py` and `_core/remote_arm64_builder.py`),
+  which needs CodeBuild, IAM and CloudWatch Logs permissions there;
+  `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
+  leaves them out (the release script and the CI publish set it). Nothing is built in
+  a deployed stack. See `docs/deployment.md`
 - Builds CloudFormation templates and assets using SAM
 - All pattern functions are built within the unified pattern directory
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`

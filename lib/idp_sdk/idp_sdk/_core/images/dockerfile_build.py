@@ -29,6 +29,7 @@ What is built is declared in ``image.json``, in the directory that
       "baseImage": {"arg": "BASE", "lock": "lambda-python"},
       "buildArgs": {"MODEL": "o/m", "MODEL_REVISION": "<sha>"},
       "huggingFaceModels": [{"model": "o/m", "revision": "<sha>"}],
+      "qemuSafe": false,
       "timeoutMinutes": 300
     }
 
@@ -52,6 +53,19 @@ What is built is declared in ``image.json``, in the directory that
     Model revisions the Dockerfile downloads. Each must be a commit of that model on
     the Hugging Face Hub (a branch name resolves to its current commit, which
     differs from the name), checked against the Hub's API before the build.
+``qemuSafe``
+    ``true`` when the Dockerfile's ``RUN`` steps are known to complete under QEMU
+    user-mode emulation. The default is ``false``: an image not declared safe is
+    built only where its steps run natively, on an arm64 host or in the remote
+    arm64 builder (``remote.py``), never under emulation, because a build that
+    crashes under QEMU (the decider's model conversion does) fails hours in.
+``timeoutMinutes``
+    The longest the build may take, locally or in the remote builder.
+
+Where the ``RUN`` steps execute is chosen per image by :func:`remote.place`: an
+arm64 host runs them natively; an x86_64 host with QEMU registered runs a
+``qemuSafe`` image emulated; anything else goes to the remote arm64 builder, unless
+``--remote-arm64-builder never`` forbids it, in which case the build refuses.
 
 **Not reproducible.** ``apt-get``, ``dnf`` and an unhashed ``pip install`` resolve
 against what their servers serve on the day, so two builds from the same inputs can
@@ -115,6 +129,7 @@ class Descriptor:
     build_args: tuple[tuple[str, str], ...]
     hub_models: tuple[tuple[str, str], ...] = field(default=())
     timeout_minutes: int = DEFAULT_TIMEOUT_MINUTES
+    qemu_safe: bool = False
 
 
 def _require(condition: bool, where: str, message: str) -> None:
@@ -165,6 +180,7 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
         "baseImage",
         "buildArgs",
         "huggingFaceModels",
+        "qemuSafe",
         "timeoutMinutes",
     }
     unknown = sorted(set(document) - known)
@@ -303,6 +319,8 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
         where,
         "timeoutMinutes must be a positive integer",
     )
+    qemu_safe = document.get("qemuSafe", False)
+    _require(isinstance(qemu_safe, bool), where, "qemuSafe must be true or false")
     return Descriptor(
         source=source,
         sha256=hashlib.sha256(raw).hexdigest(),
@@ -317,6 +335,7 @@ def read_descriptor(source_dir: Path, source: str) -> Descriptor:
         build_args=tuple(build_args),
         hub_models=tuple(models),
         timeout_minutes=timeout,
+        qemu_safe=qemu_safe,
     )
 
 
