@@ -2947,6 +2947,8 @@ Resources:
   DOCUMENTKB:
     DependsOn:
       - ImageBootstrapPreflight
+      # Every function in it pulls an image the bootstrap copies.
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Condition: ShouldCreateDocumentKnowledgeBase
     Properties:
@@ -2958,6 +2960,12 @@ Resources:
         pCustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         pChunkingStrategy: "Fixed-size chunking"
         pMaxTokens: 8192
+        # The repository the nested stack's function images are pulled from,
+        # filled by ImageBootstrap.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         pVectorStoreType: !Ref KnowledgeBaseVectorStore
         pEmbedModel: !Ref KnowledgeBaseEmbeddingModel
         LogLevel: !Ref LogLevel
@@ -3986,6 +3994,8 @@ Resources:
   PATTERNSTACK:
     DependsOn:
       - ImageBootstrapPreflight
+      # Every function in it pulls an image the bootstrap copies.
+      - ImageBootstrap
       - CopyConfigurationFiles
     Type: AWS::CloudFormation::Stack
     Properties:
@@ -4047,15 +4057,14 @@ Resources:
           - !Ref EvaluationBaselineBucket
           - !Ref EvaluationBaselineBucketName
         SaveReportingFunctionName: !Ref SaveReportingDataFunctionV2
-        ImageVersion: "<UNIFIED_IMAGE_VERSION>"
-        LambdaArchitecture: !Ref LambdaArchitecture
-        ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
-        ArtifactPrefix: "<ARTIFACT_PREFIX_TOKEN>"
-        ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
-        SourceZipfile: "<UNIFIED_SOURCE_ZIPFILE_TOKEN>"
+        # The repository the nested stack's function images are pulled from,
+        # filled by ImageBootstrap.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         CustomClassificationModelARN: !Ref Pattern2CustomClassificationModelARN
         CustomExtractionModelARN: !Ref Pattern2CustomExtractionModelARN
-        EnableECRImageScanning: !Ref EnableECRImageScanning
         PreviousIDPPattern: !GetAtt PreviousIDPPatternValue.IDPPattern
 
         # Private REST API VPC config (req #2) - puts processing Lambdas in VPC
@@ -4072,7 +4081,7 @@ Resources:
             - !Ref LambdaVpcSecurityGroup
             - ""
 
-        # VPC config for CodeBuild (Docker image builds)
+        # VPC config for the stack's custom-resource functions
         VpcId: !If [DeployInVPC, !Ref VpcId, ""]
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
 
@@ -4302,7 +4311,7 @@ Resources:
         # this one, which sets the Region's API Gateway logging role first.
         WorkflowsApiFunctionArn: !If
           - IsWorkflowsEnabled
-          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflows-api"
+          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-workflows-api-img"
           - ""
 
   ##########################################################################
@@ -17270,6 +17279,8 @@ Resources:
   MULTIDOCDISCOVERYSTACK:
     DependsOn:
       - ImageBootstrapPreflight
+      # Every function in it pulls an image the bootstrap copies.
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./nested/multi-doc-discovery/.aws-sam/packaged.yaml
@@ -17286,10 +17297,12 @@ Resources:
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         LogLevel: !Ref LogLevel
         LogRetentionDays: !Ref LogRetentionDays
-        BuildHash: <MULTI_DOC_DISCOVERY_BUILD_HASH_TOKEN>
-        ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
-        ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
-        SourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<MULTI_DOC_DISCOVERY_SOURCE_ZIPFILE_TOKEN>"
+        # The repository the nested stack's function images are pulled from,
+        # filled by ImageBootstrap.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         # GraphQL API removed: discovery status updates write straight to the
         # DiscoveryTrackingTable; the UI polls listDiscoveryJobs. The old
         # ApiUrl/ApiArn params are no longer passed (the nested
@@ -17300,9 +17313,6 @@ Resources:
         BedrockHubRoleSessionName: !Ref BedrockHubRoleSessionName
         BedrockGuardrailId: !Ref BedrockGuardrailId
         BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
-        VpcId: !If [DeployInVPC, !Ref VpcId, ""]
-        PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
-        LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
   # Where the workflows stack's engine build keeps its jars, one per source hash.
   # Declared here rather than in the nested stack so that, like every bucket of
@@ -17362,8 +17372,8 @@ Resources:
                 aws:SecureTransport: "false"
 
   # --- Nested stack for workflows (EnableWorkflows=true only) ---
-  # The DMN decision engine, built from source by the nested stack's own
-  # CodeBuild project. See docs/workflows-design.md.
+  # The DMN decision engine, a container image built when the release is
+  # published. See docs/workflows-design.md.
   WORKFLOWSSTACK:
     Type: AWS::CloudFormation::Stack
     Condition: IsWorkflowsEnabled
@@ -17371,6 +17381,8 @@ Resources:
     # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
     DependsOn:
       - ImageBootstrapPreflight
+      # Every function in it pulls an image the bootstrap copies.
+      - ImageBootstrap
     Properties:
       TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
       Parameters:
@@ -17379,17 +17391,14 @@ Resources:
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         LogLevel: !Ref LogLevel
         LogRetentionDays: !Ref LogRetentionDays
-        # The engine's jar bucket (declared above), and where the stack's alarms
-        # notify, as this stack's own alarms do.
-        EngineArtifactBucketName: !Ref EngineArtifactBucket
-        EngineArtifactBucketArn: !GetAtt EngineArtifactBucket.Arn
+        # The repository the nested stack's function images are pulled from,
+        # filled by ImageBootstrap.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
+        # Where the stack's alarms notify, as this stack's own alarms do.
         AlertsTopicArn: !Ref AlertsTopic
-        ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
-        ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
-        DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
-        DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
-        LambdaArchitecture: !Ref LambdaArchitecture
-        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
         EnableXRayTracing: !Ref EnableXRayTracing
         # Where extensions' service-role registrations live. Empty with the
         # feature platform off, leaving only Admin-registered principals.
