@@ -288,9 +288,11 @@ Docker.app before you publish. To see the whole toolchain, run:
 make check-build-tools
 ```
 
-The container-packaged Lambda functions themselves are built and pushed in
-CodeBuild during stack deployment, so publishing needs no ECR permissions of your
-own.
+The publish builds the container-packaged Lambda functions' images on your Mac,
+for arm64. Two optional images, whose build steps need native arm64, are built in
+an AWS CodeBuild build in your account instead, which needs the permissions listed
+in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+(or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`).
 
 **Troubleshooting Build Issues:**
 If the build fails, use the `--verbose` flag to see detailed error messages:

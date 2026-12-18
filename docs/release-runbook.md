@@ -212,18 +212,19 @@ Enabling versioning on the release buckets is recommended. It lets you recover a
 earlier copy of an overwritten key if you ever need to.
 
 **With `RELEASE_DOCKERFILE_IMAGES=include` from an x86_64 host**, the identity also
-needs what the remote arm64 builder calls: `codebuild:` project, build and log
-actions on its own project, `iam:` actions on its own role, or only `iam:PassRole`
-of a role created for it in advance (`IDP_REMOTE_ARM64_ROLE_ARN`, which the
-publisher role below sets up) (including
-`iam:PassRole` to CodeBuild), `logs:` actions on its own log group,
-`s3:DeleteObject` on the bucket's `idp-remote-arm64-builds/` prefix and
-`s3:GetEncryptionConfiguration` on the bucket. The full list is in
+needs what the remote arm64 builder calls: `codebuild:` project and build
+actions on its own project, `logs:` actions on its own log group,
+`s3:DeleteObject` on the bucket's `idp-remote-arm64-builds/` prefix, and
+`iam:PassRole` of its service role to CodeBuild. With that role created in advance
+and named in `IDP_REMOTE_ARM64_ROLE_ARN` (the publisher role below sets this up),
+that is all; without it the publish creates the role and also needs `iam:` actions
+on it and `s3:GetEncryptionConfiguration` on the bucket. The full list is in
 [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
 
 **A ready-made role.** `iam-roles/publisher/IDP-Publisher-Role.yaml` is a
-least-privilege role holding exactly what a publish calls, the remote builder's
-part included, scoped to your bucket basename. A test derives the calls from the
+least-privilege role holding what a publish calls, the remote builder's part
+included, with no IAM write, scoped to one bucket basename in every Region (deploy
+it once per basename). A test derives the calls from the
 publisher's code, so the role and the code cannot drift; see
 [its README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md).
 

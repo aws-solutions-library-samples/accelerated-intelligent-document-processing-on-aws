@@ -632,7 +632,8 @@ Resources:
               #     terraform_deploy_role_template), creates them.
               # Projects are named per account and Region (an older template gave
               # some generated names without the stack name), so the resource is
-              # the account's projects in this Region. Remove this statement once
+              # the account's projects, in every Region, like the role's other
+              # statements (it has no Region condition). Remove this statement once
               # releases from before 0.7 are no longer deployed or upgraded from.
               - Sid: LegacyCodeBuildProjectLifecycle
                 Effect: Allow
@@ -645,7 +646,7 @@ Resources:
                   - codebuild:CreateWebhook
                   - codebuild:UpdateWebhook
                   - codebuild:DeleteWebhook
-                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/*'
+                Resource: !Sub 'arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/*'
               # UPGRADE-ONLY. No current template declares an AWS::AppSync::*
               # resource, so a first-time deployment of 0.6.0 or later never
               # exercises this statement. It exists because an IN-PLACE update

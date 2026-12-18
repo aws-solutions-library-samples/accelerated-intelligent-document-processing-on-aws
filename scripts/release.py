@@ -658,6 +658,15 @@ def main() -> int:
     )
     a = p.parse_args()
     DRY_RUN = a.dry_run
+    # Checked before any phase, so a mistyped value cannot stop the release after
+    # main has been merged and tagged (aws-release.sh refuses it too, later).
+    images = os.environ.get("RELEASE_DOCKERFILE_IMAGES") or "skip"
+    if images not in ("skip", "include"):
+        print(
+            f"RELEASE_DOCKERFILE_IMAGES is {images!r}; it must be skip or include",
+            file=sys.stderr,
+        )
+        return 2
     CONFIRMED = a.confirm.strip()
     try:
         version = read_version()

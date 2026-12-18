@@ -103,7 +103,9 @@ reachable only inside your network is not reachable from it. A mirror in a priva
 Amazon ECR registry (a repository holding copies, or a pull-through cache rule such
 as one for `public.ecr.aws`) works there: the build signs in to each private ECR
 registry an image reference names, and its role is granted pull, and pull-through
-import, on exactly those repositories for that build. Sign in to the same registry
+import, on those repositories: per build when the publish manages the role, or on
+the repositories named in `RemoteArm64BuilderMirrorRepositoryArns` when
+`iam-roles/publisher` created it. Sign in to the same registry
 on the publishing host too (`aws ecr get-login-password | docker login ...`), for the
 local builds. A mirror that needs other credentials is pulled anonymously and does
 not work there. Copying the pinned BuildKit image into your own ECR repository with

@@ -35,11 +35,11 @@ template, not by the publish, with fixed policies:
 | Builder role statement | Actions | Resource |
 |---|---|---|
 | `WriteOwnLogGroup` | `logs:CreateLogStream`, `PutLogEvents` | `/aws/codebuild/<name>` |
-| `ReadBuildInput`, `WriteBuildOutput` | `s3:GetObject` on inputs, `s3:PutObject` on outputs | `<basename>-<Region>/idp-remote-arm64-builds/*/input/*` and `.../output/*` |
-| `UseTheBucketKeyThroughS3` (only with `ArtifactsBucketKmsKeyArn`) | `kms:Decrypt`, `GenerateDataKey`, through S3 in the Region only | the key |
+| `ReadBuildInput`, `WriteBuildOutput` | `s3:GetObject` on inputs, `s3:PutObject` on outputs | `<basename>-*/idp-remote-arm64-builds/*/input/*` and `.../output/*` |
+| `UseTheBucketKeyThroughS3` (only with `ArtifactsBucketKmsKeyArn`) | `kms:Decrypt`, `GenerateDataKey`, through S3 only | the key |
 | `SignInToTheRegistry`, `PullFromYourMirrors` (only with `RemoteArm64BuilderMirrorRepositoryArns`) | `ecr:GetAuthorizationToken` (it takes no resource); `ecr:BatchGetImage`, `GetDownloadUrlForLayer`, `BatchCheckLayerAvailability`, `BatchImportUpstreamImage`, `CreateRepository` (the last two for a pull-through cache's first pull) | the mirror repositories |
 
-Only the builder's own CodeBuild project in this account may assume it
+Only the builder's own CodeBuild project in this account, in any Region, may assume it
 (`aws:SourceAccount`, `aws:SourceArn`). Tell the publish to use it with
 `IDP_REMOTE_ARM64_ROLE_ARN` (the `RemoteBuilderRoleArn` output): the publish then
 makes no IAM call, and `delete` leaves the role to this stack. Without the
@@ -68,7 +68,9 @@ Parameters, all optional except `TrustedPrincipalArn`:
 
 - `ArtifactsBucketBasename`: the `--bucket-basename` you publish with. Empty means
   `idp-cli`'s default, `idp-accelerator-artifacts-<account>`. The role covers that
-  basename in every Region, because the publisher appends the Region.
+  basename in every Region, because the publisher appends the Region. One stack
+  covers one basename; to publish to two, deploy the template twice, each with its
+  own `RemoteArm64BuilderName` (and `IDP_REMOTE_ARM64_BUILDER_NAME` to match).
 - `ArtifactsBucketKmsKeyArn`: the bucket's customer managed default key, if it has one.
   The key's own policy must also let this role use it (a key policy that delegates to
   IAM, as the default one does, is enough).
@@ -87,8 +89,7 @@ outlast an hour. Assuming it from another role's session (an EC2 instance
 profile, a CI runner's role) is role chaining, which AWS caps at one hour
 whatever the role allows, so use `duration_seconds = 3600` there; a profile with
 `credential_source` or `source_profile` renews the credentials as they expire,
-so a longer publish still completes (the measured publishes below ran this
-way).
+so a longer publish still completes.
 
 Then publish with its credentials, telling the publish to use the builder role
 this template created (without it, the publish would try to create its own and

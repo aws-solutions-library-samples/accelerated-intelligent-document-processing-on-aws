@@ -556,6 +556,11 @@ def stage_tree(source_dir: Path, relative: str, cache: Path) -> tuple[Path, str]
     resolved_root = root.resolve()
     for name in files:
         target = root / name
+        if target.is_symlink() and target.is_dir():
+            raise BuildError(
+                f"{relative}/{name} is a link to a directory, which a build context "
+                "does not follow; copy the files instead"
+            )
         if target.is_symlink() and resolved_root not in target.resolve().parents:
             raise BuildError(
                 f"{relative}/{name} is a link to {os.readlink(target)}, outside "

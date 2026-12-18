@@ -343,12 +343,142 @@ def test_the_templates_builder_role_grants_what_the_builder_would_grant_itself()
 def test_the_templates_builder_role_is_named_and_trusted_as_the_builder_expects():
     template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
     role = template["Resources"]["RemoteBuilderRole"]["Properties"]
-    # CodeBuildArm64Builder.role_name is "<name>-<region>".
-    assert role["RoleName"] == "${RemoteArm64BuilderName}-${AWS::Region}"
+    # No fixed name: CloudFormation generates one, so the role can never be the
+    # "<name>-<region>" role the builder creates and manages when it is not told
+    # to use this one, and the builder cannot mistake it for its own.
+    assert "RoleName" not in role
+    tags = {tag["Key"]: tag["Value"] for tag in role["Tags"]}
+    from idp_sdk._core.remote_arm64_builder import TAG_KEY
+
+    assert TAG_KEY not in tags
     (statement,) = role["AssumeRolePolicyDocument"]["Statement"]
     assert statement["Condition"]["StringEquals"] == {
         "aws:SourceAccount": "AWS::AccountId"
     }
-    assert statement["Condition"]["ArnLike"]["aws:SourceArn"].endswith(
+    assert statement["Condition"]["ArnLike"]["aws:SourceArn"] == (
+        "arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}"
         ":project/${RemoteArm64BuilderName}"
     )
+
+
+ACCOUNT = "111122223333"
+BASENAME = "b"
+REGION = "us-east-1"
+
+
+def _builder():
+    from idp_sdk._core.remote_arm64_builder import CodeBuildArm64Builder
+
+    class Identity:
+        def get_caller_identity(self):
+            return {"Account": ACCOUNT, "Arn": f"arn:aws:sts::{ACCOUNT}:x/y"}
+
+    return CodeBuildArm64Builder(
+        REGION, f"{BASENAME}-{REGION}", clients={"sts": Identity()}, environ={}
+    )
+
+
+def _resolve(value, name: str) -> list[str]:
+    """A template Resource or condition value with the stack's parameters filled in
+    (the default bucket basename's account, ``name`` for the builder name)."""
+    if isinstance(value, list) and len(value) == 2 and isinstance(value[1], dict):
+        text, variables = value
+        variables = {k: BASENAME for k in variables}
+    elif isinstance(value, list):
+        return [item for entry in value for item in _resolve(entry, name)]
+    else:
+        text, variables = value, {}
+    replacements = {
+        "AWS::Partition": "aws",
+        "AWS::AccountId": ACCOUNT,
+        "AWS::URLSuffix": "amazonaws.com",
+        "RemoteArm64BuilderName": name,
+        **variables,
+    }
+    for key, replacement in replacements.items():
+        text = text.replace("${" + key + "}", replacement)
+    assert "${" not in text, text
+    return [text]
+
+
+def _by_sid(document) -> dict[str, dict]:
+    found: dict[str, dict] = {}
+
+    def walk(value):
+        if isinstance(value, dict):
+            if "Sid" in value and "Effect" in value:
+                found[value["Sid"]] = value
+                return
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(document)
+    return found
+
+
+def _widened(resource: str) -> str:
+    """What the template grants for one of the builder's own resources: the same
+    resource in every Region, and every Region's bucket of the basename."""
+    resource = resource.replace(f":{REGION}:", ":*:")
+    return resource.replace(f":::{BASENAME}-{REGION}/", f":::{BASENAME}-*/")
+
+
+def test_the_templates_builder_role_grants_the_builders_own_resources():
+    """Resources, not only actions: each statement of the template's builder role
+    names exactly the resources the builder would grant itself, widened only to
+    every Region and every Region's bucket of the basename."""
+    builder = _builder()
+    key = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/k"
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    role = template["Resources"]["RemoteBuilderRole"]["Properties"]
+    granted = _by_sid(role["Policies"])
+    expected = _by_sid([builder.logs_policy()["Statement"]]) | _by_sid(
+        [builder.staging_policy(key)["Statement"]]
+    )
+    for sid, statement in expected.items():
+        resources = statement["Resource"]
+        resources = [resources] if isinstance(resources, str) else resources
+        if sid == "UseTheBucketKeyThroughS3":
+            assert granted[sid]["Resource"] == "ArtifactsBucketKmsKeyArn"
+            (via,) = _resolve(
+                granted[sid]["Condition"]["StringLike"]["kms:ViaService"], builder.name
+            )
+            assert via == "s3.*.amazonaws.com"
+            assert statement["Condition"]["StringEquals"]["kms:ViaService"] == (
+                f"s3.{REGION}.amazonaws.com"
+            )
+            continue
+        assert _resolve(granted[sid]["Resource"], builder.name) == [
+            _widened(resource) for resource in resources
+        ], sid
+    # The mirrors are the stack's parameter: the builder grants per build what the
+    # build's image references name, which the template cannot know.
+    assert granted["PullFromYourMirrors"]["Resource"] == (
+        "RemoteArm64BuilderMirrorRepositoryArns"
+    )
+
+
+def test_the_publisher_policy_names_the_builders_own_resources():
+    from idp_sdk._core.remote_arm64_builder import DEFAULT_NAME, STAGING_PREFIX
+
+    builder = _builder()
+    template = yaml.load(TEMPLATE.read_text(), Loader=_Loader)  # noqa: S506 - SafeLoader subclass
+    assert template["Parameters"]["RemoteArm64BuilderName"]["Default"] == DEFAULT_NAME
+    granted = _by_sid(
+        template["Resources"]["PublisherPolicy"]["Properties"]["PolicyDocument"]
+    )
+    assert _resolve(granted["RemoteBuilderProject"]["Resource"], builder.name) == [
+        _widened(builder.project_arn)
+    ]
+    group = builder._arn("logs", f"log-group:{builder.log_group}")
+    assert _resolve(granted["RemoteBuilderLogGroup"]["Resource"], builder.name) == [
+        _widened(group),
+        _widened(f"{group}:*"),
+    ]
+    assert _resolve(
+        granted["RemoteBuilderStagedObjects"]["Resource"], builder.name
+    ) == [f"arn:aws:s3:::{BASENAME}-*/{STAGING_PREFIX}/*"]
+    assert granted["RemoteBuilderRolePass"]["Resource"] == "RemoteBuilderRole.Arn"

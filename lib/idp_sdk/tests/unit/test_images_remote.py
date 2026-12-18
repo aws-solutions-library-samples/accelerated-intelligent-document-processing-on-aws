@@ -1036,6 +1036,28 @@ def test_run_sh_blocks_the_metadata_endpoints_or_refuses(tmp_path):
         assert "refusing to build" in line and "exit 1" in line
     # Before the builder exists, so no build container predates the rules.
     assert script.index("iptables -I") < script.index("docker buildx create")
+    # IPv6 metadata: best effort, because without an IPv6 chain there is no route.
+    (line,) = [x for x in script.splitlines() if "fd00:ec2::254/128" in x]
+    assert line.startswith("ip6tables -I DOCKER-USER") and "exit 1" not in line
+    assert script.index("ip6tables -I") < script.index("docker buildx create")
+
+
+def test_a_context_link_to_a_directory_or_out_of_it_is_refused(tmp_path, monkeypatch):
+    from idp_sdk._core.images import dockerfile_build
+
+    root = tmp_path / "src" / "ctx"
+    (root / "real").mkdir(parents=True)
+    (root / "real" / "a.txt").write_text("a\n")
+    (root / "dir-link").symlink_to("real")
+    (tmp_path / "outside.txt").write_text("secret\n")
+    (root / "out-link").symlink_to(tmp_path / "outside.txt")
+    for name, match in (
+        ("dir-link", "is a link to a directory"),
+        ("out-link", "is a link to .*outside ctx"),
+    ):
+        monkeypatch.setattr(dockerfile_build, "_source_files", lambda _r, n=name: [n])
+        with pytest.raises(BuildError, match=match):
+            dockerfile_build.stage_tree(tmp_path / "src", "ctx", tmp_path / "cache")
 
 
 def test_run_sh_signs_in_only_to_the_private_registries_it_pulls_from(tmp_path):

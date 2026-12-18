@@ -301,6 +301,11 @@ def run_script(request: RemoteBuildRequest) -> str:
             f"{address}; refusing to build" + '" >&2; exit 1; }'
             for address in BLOCKED_ADDRESSES
         ),
+        # The IPv6 metadata address: Docker's bridge carries IPv6 only where the
+        # daemon enables it, and then ip6tables has the chain; without it there is no
+        # IPv6 route from a build container to block, so this one is best effort.
+        "ip6tables -I DOCKER-USER -d fd00:ec2::254/128 -j REJECT 2>/dev/null || "
+        "echo 'no IPv6 DOCKER-USER chain: build containers have no IPv6 route'",
         "iptables -S DOCKER-USER",
         *(
             "for attempt in 1 2 3 4 5 6; do "

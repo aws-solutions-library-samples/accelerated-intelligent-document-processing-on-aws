@@ -333,6 +333,10 @@ def test_a_denied_create_names_the_permissions_and_the_alternatives():
         "iam:CreateRole",
         "codebuild:StartBuild",
         "IDP_SKIP_DOCKERFILE_IMAGES=1",
+        # The remedy that needs no IAM write at all.
+        rab.ROLE_VARIABLE,
+        "iam-roles/publisher",
+        rab.BOUNDARY_VARIABLE,
     ):
         assert text in message
 
@@ -786,8 +790,10 @@ def test_delete_refuses_a_foreign_role_and_deletes_nothing_after_it():
     with Clients() as c:
         c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
         c.iam.add_response("get_role", _role(tags={"owner": "someone"}), None)
-        with pytest.raises(BuildError, match="left alone"):
+        with pytest.raises(BuildError, match="left alone") as raised:
             c.builder().delete(lambda _l: None)
+    # A role the publisher-role template created is the likely foreign one.
+    assert rab.ROLE_VARIABLE in str(raised.value)
 
 
 def test_delete_with_nothing_there_removes_nothing():
@@ -1381,11 +1387,31 @@ def test_a_build_with_only_public_images_grants_no_ecr():
 MANAGED = f"arn:aws:iam::{ACCOUNT}:role/{ROLE}"
 
 
+class _RecordedKms:
+    def __init__(self, calls: list[str]):
+        self.calls = calls
+
+    def __getattr__(self, name):
+        def record(**_):
+            self.calls.append(f"kms.{name}")
+            return {}
+
+        return record
+
+
 def _record_iam(c: Clients) -> list[str]:
+    """Every call a managed role makes unnecessary: IAM, and the bucket-key lookup
+    (s3:GetEncryptionConfiguration, kms:DescribeKey) that only sizes a policy the
+    builder would write itself."""
     calls: list[str] = []
     c.clients["iam"].meta.events.register(
         "before-call.iam.*", lambda model, **_: calls.append(model.name)
     )
+    c.clients["s3"].meta.events.register(
+        "before-call.s3.GetBucketEncryption",
+        lambda model, **_: calls.append(model.name),
+    )
+    c.clients["kms"] = _RecordedKms(calls)
     return calls
 
 

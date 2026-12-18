@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,23 @@ def test_a_bad_switch_value_publishes_nothing(tmp_path):
     assert result.returncode == 2
     assert "must be skip or include" in result.stderr
     assert seen == []
+
+
+def test_release_py_refuses_a_bad_switch_before_any_phase():
+    """Before the git phase merges and tags, not when the publish phase reaches
+    aws-release.sh."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RELEASE_")}
+    env["RELEASE_DOCKERFILE_IMAGES"] = "Include"
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/release.py"), "--dry-run"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 2
+    assert "must be skip or include" in result.stderr
+    assert "Release v" not in result.stdout
 
 
 def test_make_release_passes_the_switch():

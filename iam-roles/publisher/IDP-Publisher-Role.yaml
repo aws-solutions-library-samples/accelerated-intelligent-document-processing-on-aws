@@ -68,7 +68,7 @@ Parameters:
     Description: >-
       IDP_REMOTE_ARM64_BUILDER_NAME, if you set it. The builder's project is named
       this and its log group /aws/codebuild/<name>; the role this template creates
-      is <name>-<Region>.
+      has a generated name (the RemoteBuilderRoleArn output).
     AllowedPattern: '^[A-Za-z][A-Za-z0-9_-]{0,39}$'
   RemoteArm64BuilderMirrorRepositoryArns:
     Type: CommaDelimitedList
@@ -232,7 +232,9 @@ Resources:
                 - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
             - !Ref AWS::NoValue
 
-  # The remote arm64 builder's CodeBuild service role, with fixed permissions:
+  # The remote arm64 builder's CodeBuild service role, with fixed permissions, for
+  # the builder's project in every Region of this account and the artifacts
+  # buckets of every Region (<basename>-<Region>), as the publisher role is:
   # its own log group, reading the staged inputs and writing the outputs of its
   # builds, and, when given, the bucket's key through S3 and pull from your ECR
   # mirrors. Only the builder's own project in this account may assume it. The
@@ -241,12 +243,13 @@ Resources:
     Type: AWS::IAM::Role
     Condition: HasRemoteBuilder
     Properties:
-      RoleName: !Sub '${RemoteArm64BuilderName}-${AWS::Region}'
       Description: Service role of the idp-cli publish remote arm64 builder (iam-roles/publisher).
       PermissionsBoundary: !If [HasRemoteBuilderBoundary, !Ref RemoteArm64BuilderBoundaryArn, !Ref AWS::NoValue]
       MaxSessionDuration: 3600
+      # Not the builder's own ownership tag (idp:remote-arm64-builder): a publish
+      # that is not told to use this role must not adopt, edit or delete it.
       Tags:
-        - Key: idp:remote-arm64-builder
+        - Key: idp:remote-arm64-builder-role
           Value: !Ref RemoteArm64BuilderName
         - Key: idp:created-by
           Value: iam-roles/publisher
@@ -261,7 +264,7 @@ Resources:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
               ArnLike:
-                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/${RemoteArm64BuilderName}'
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/${RemoteArm64BuilderName}'
       Policies:
         - PolicyName: build
           PolicyDocument:
@@ -273,19 +276,19 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}'
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}:*'
+                  - !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}'
+                  - !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}:*'
               - Sid: ReadBuildInput
                 Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub
-                  - 'arn:${AWS::Partition}:s3:::${Basename}-${AWS::Region}/idp-remote-arm64-builds/*/input/*'
+                  - 'arn:${AWS::Partition}:s3:::${Basename}-*/idp-remote-arm64-builds/*/input/*'
                   - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
               - Sid: WriteBuildOutput
                 Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub
-                  - 'arn:${AWS::Partition}:s3:::${Basename}-${AWS::Region}/idp-remote-arm64-builds/*/output/*'
+                  - 'arn:${AWS::Partition}:s3:::${Basename}-*/idp-remote-arm64-builds/*/output/*'
                   - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
               - !If
                 - HasRemoteBuilderAndBucketKey
@@ -296,8 +299,8 @@ Resources:
                     - kms:GenerateDataKey
                   Resource: !Ref ArtifactsBucketKmsKeyArn
                   Condition:
-                    StringEquals:
-                      kms:ViaService: !Sub 's3.${AWS::Region}.${AWS::URLSuffix}'
+                    StringLike:
+                      kms:ViaService: !Sub 's3.*.${AWS::URLSuffix}'
                 - !Ref AWS::NoValue
               - !If
                 - HasRemoteBuilderAndMirrors

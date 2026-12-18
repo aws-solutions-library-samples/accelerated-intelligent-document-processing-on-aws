@@ -246,8 +246,10 @@ class CodeBuildArm64Builder:
             return True
         raise BuildError(
             f"{what} already exists and was not created by the remote arm64 builder "
-            f"(it has no {TAG_KEY}={self.name} tag), so it is left alone. Choose "
-            f"another name with {NAME_VARIABLE}, or remove it"
+            f"(it has no {TAG_KEY}={self.name} tag), so it is left alone. If it "
+            "is a role created for the builder (iam-roles/publisher creates one), "
+            f"set {ROLE_VARIABLE} to its ARN; otherwise choose another name with "
+            f"{NAME_VARIABLE}, or remove it"
         )
 
     def _denied(self, error: Exception, doing: str) -> BuildError:
@@ -257,9 +259,12 @@ class CodeBuildArm64Builder:
             return BuildError(
                 f"the remote arm64 builder could not {doing}: {detail}. Building in "
                 f"CodeBuild needs, in the publishing account: {PUBLISHER_PERMISSIONS}. "
-                "Grant them (where your account requires a permissions boundary "
-                f"on new roles, set {BOUNDARY_VARIABLE}), publish from an arm64 "
-                "Linux host, or leave the dockerfile-recipe images out with "
+                "Grant them; or, to publish with no IAM write permission, create the "
+                "builder's role in advance (iam-roles/publisher does) and set "
+                f"{ROLE_VARIABLE} to its ARN, after which the publish needs only "
+                "iam:PassRole of it; or, where your account requires a permissions "
+                f"boundary on new roles, set {BOUNDARY_VARIABLE}; or publish from an "
+                "arm64 Linux host, or leave the dockerfile-recipe images out with "
                 "IDP_SKIP_DOCKERFILE_IMAGES=1"
             )
         return BuildError(f"the remote arm64 builder could not {doing}: {detail}")
