@@ -639,6 +639,174 @@ Resources:
       FeatureDisplayName: !Ref FeatureDisplayName
       DeciderEndpoint: !Ref DeciderFunctionAlias
 
+  # BEGIN feature-upgrade-neutraliser (written by python3 scripts/feature_upgrade_neutraliser.py --write)
+  ###########################################################################
+  # Upgrade neutraliser: on an upgrade from a release whose functions were zip
+  # files, CloudFormation sends each renamed or removed custom resource a
+  # Delete that runs the previous release's code (for RegisterFeatureResource,
+  # an unregister). This resource runs after every other one, and attaches a
+  # shim to each previous-release function behind a custom resource so that
+  # those Deletes are answered without acting; a rollback removes it again.
+  # The same function as the main stack's UpgradeNeutraliser
+  # (src/lambda/upgrade_neutraliser). It finds this stack's functions by their
+  # aws:cloudformation:stack-id tag, because CloudFormation shortens a long
+  # stack name in the names it generates, and may act only on those.
+  ###########################################################################
+  UpgradeNeutraliserFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/UpgradeNeutraliserFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+
+  UpgradeNeutraliserRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      cfn_nag:
+        rules_to_suppress:
+          - id: W11
+            reason: "tag:GetResources supports no resource-level permissions; the function actions are scoped by this stack's stack-id tag"
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub 'lambda.${AWS::URLSuffix}' }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: upgrade-neutraliser
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UpgradeNeutraliserFunctionLogGroup}'
+                  - !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
+              # The custom-resource contract reads this stack's status; the walk
+              # lists its resources.
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
+              # Finding this stack's functions, the previous release's among them:
+              # GetResources supports no resource-level permissions.
+              - Effect: Allow
+                Action: tag:GetResources
+                Resource: '*'
+              # Shimming, probing and restoring: only this stack's functions whose
+              # logical id is a target (the previous release's custom-resource
+              # functions), by the tags CloudFormation put on them.
+              - Effect: Allow
+                Action:
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:UpdateFunctionConfiguration
+                  - lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
+                    'aws:ResourceTag/aws:cloudformation:logical-id':
+                      - DeciderImageBuildFunction
+                      - UiDeployerFunction
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+              - Effect: Allow
+                Action: lambda:GetCodeSigningConfig
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*'
+              # The shim layer, published and deleted at run time. No previous
+              # release's extension function carries a layer of its own, so
+              # attaching the shim reads only the shim's version.
+              - Effect: Allow
+                Action:
+                  - lambda:PublishLayerVersion
+                  - lambda:ListLayerVersions
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim'
+              - Effect: Allow
+                Action:
+                  - lambda:GetLayerVersion
+                  - lambda:DeleteLayerVersion
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim:*'
+
+  UpgradeNeutraliserFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ImageBootstrap
+    Metadata:
+      IdpImage: {source: src/lambda/upgrade_neutraliser, recipe: python}
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Changes this stack's functions only; no VPC resource to reach"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
+    Properties:
+      Description: !Sub "Stops the previous release's custom-resource Deletes during an upgrade of ${AWS::StackName}"
+      PackageType: Image
+      Code:
+        ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:upgrade-neutraliser>"
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 900
+      Role: !GetAtt UpgradeNeutraliserRole.Arn
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref UpgradeNeutraliserFunctionLogGroup
+
+  UpgradeNeutraliser:
+    Type: Custom::IdpUpgradeNeutraliser
+    DependsOn:
+      - DeciderFunction
+      - DeciderFunctionAlias
+      - DeciderFunctionLogGroup
+      - DeciderFunctionRole
+      - DeciderFunctionVersion
+      - ECRRepository
+      - ImageBootstrap
+      - ImageBootstrapFunction
+      - ImageBootstrapLogGroup
+      - ImageBootstrapRole
+      - RegisterFeatureResourceG2
+      - UiDeployerFunction
+      - UiDeployerFunctionLogGroup
+      - UiDeployerRole
+    Properties:
+      ServiceToken: !GetAtt UpgradeNeutraliserFunction.Arn
+      # Changes every release, so the resource runs on every update.
+      ReleaseVersion: '<FEATURE_VERSION_TOKEN>'
+      FindFunctionsBy: stack-id-tag
+      # The functions behind a custom resource in a supported release of this
+      # template or in this one. Only a zip function is shimmed.
+      Targets:
+        - DeciderImageBuildFunction
+        - UiDeployerFunction
+      # No previous Delete of an extension is wanted.
+      PassDeleteLogicalIds: []
+      # Orders this resource after the conditional ones too, which DependsOn
+      # cannot name (a false condition makes the template invalid).
+      OrderAfter:
+        - !If [HasAlarmEmail, !Ref DeciderAlarmTopic, !Ref AWS::NoValue]
+        - !If [HasAlarmEmail, !Ref DeciderAlarmTopicSubscription, !Ref AWS::NoValue]
+        - !If [HasAlarmEmail, !Ref DeciderFunctionErrorsAlarm, !Ref AWS::NoValue]
+        - !If [HasAlarmEmail, !Ref DeciderFunctionThrottlesAlarm, !Ref AWS::NoValue]
+  # END feature-upgrade-neutraliser
+
 Outputs:
   DeciderEndpoint:
     Description: >
