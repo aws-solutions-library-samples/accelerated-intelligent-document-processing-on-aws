@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 
 import copy
+import gzip
 import json
 import logging
 import math
@@ -632,32 +633,222 @@ def handle_cache_update_request(event, context):
             }
 
             table = dynamodb.Table(os.environ["TRACKING_TABLE"])  # type: ignore[attr-defined]
-            # The attempt counter is cleared in the same write that records the
-            # result, because the sweeper reads it as *consecutive* failures when
-            # sizing its backoff. ``ADD`` only ever increments it, so left in
-            # place it becomes a lifetime total: a run that failed a few times,
-            # succeeded, and later needs recomputing — a release adding a key to
-            # these metrics, or a cache invalidation — would be deferred by up to
-            # a day on the strength of failures that are over. Clearing it here
-            # is what makes the counter mean what the throttle reads.
-            table.update_item(
-                Key={"PK": f"testrun#{test_run_id}", "SK": "metadata"},
-                UpdateExpression=(
-                    f"SET testRunResult = :metrics "
-                    f"REMOVE {trs.CACHE_UPDATE_ATTEMPTS_ATTR}"
-                ),
-                ExpressionAttributeValues={
-                    ":metrics": float_to_decimal(metrics_to_cache)
-                },
-            )
+            storage = _write_cached_metrics(table, test_run_id, metrics_to_cache)
 
-            logger.info(f"Successfully cached metrics for test run: {test_run_id}")
+            logger.info(
+                f"Successfully cached metrics for test run: {test_run_id} "
+                f"(storage: {storage})"
+            )
 
         except Exception as e:
             logger.error(
                 f"Failed to process cache update for {record.get('body', 'unknown')}: {e}"
             )
             # Don't raise - let other messages in batch continue processing
+
+
+# The parts of a cached ``testRunResult`` whose size grows with the number of
+# fields in the schema or of documents in the run. The other keys are a fixed
+# handful of numbers: the figures the run list, the comparison and the results
+# page headline read. A run over a schema with thousands of fields (ExtractBench
+# Pro has one class per document) produces a ``fieldMetrics`` and
+# ``confidenceMetrics`` that, uncompressed, exceed DynamoDB's 400 KB item limit
+# on their own, and the run then had no cached figures at all (#2663).
+_CACHE_DETAIL_KEYS = (
+    "weightedOverallScores",
+    "confidenceMetrics",
+    "fieldMetrics",
+    "splitClassificationMetrics",
+    "gradedPacketMetrics",
+    "classificationErrors",
+    "costBreakdown",
+)
+# Binary attribute beside ``testRunResult`` holding the detail keys as gzip JSON,
+# written only when the inline form does not fit. Named apart from
+# ``testRunResult`` so the run list's projection and the sweeper's, which read
+# only whether a cache exists, never fetch it.
+_CACHE_DETAIL_ATTR = "testRunResultDetail"
+# Key in ``testRunResult`` listing the detail keys that were dropped because even
+# the compressed form did not fit. Absent when nothing was dropped.
+_CACHE_OMITTED_KEY = "omittedDetail"
+
+
+def _item_too_large(error):
+    """Whether a DynamoDB write was refused because the item exceeds 400 KB.
+
+    That refusal is deterministic: retrying the same write fails the same way,
+    so it is told apart from every other ``ClientError``.
+    """
+    if not isinstance(error, ClientError):
+        return False
+    details = error.response.get("Error", {})
+    return details.get(
+        "Code"
+    ) == "ValidationException" and "maximum allowed size" in str(
+        details.get("Message", "")
+    )
+
+
+def _detail_default(key):
+    """The value a detail key reads as when it holds no data."""
+    return None if key == "confidenceMetrics" else {}
+
+
+# Ceiling on the uncompressed size of the detail a compressed write stores.
+# The item limit bounds only the compressed bytes, and per-field metric JSON
+# compresses several times over, so without this the detail alone could grow a
+# ``get_test_results`` response by several megabytes. It bounds that term only:
+# the same response also carries the run's captured configuration, and
+# ``compare_test_runs`` returns one response per run compared, so this keeps the
+# detail's share of one response to 1 MB, a sixth of the 6 MB synchronous Lambda
+# limit, and does not bound the whole response. That is more than the inline
+# form could hold: the item's 400 KB also carries the captured configuration and
+# the Files list. A detail over this size is treated as not fitting and goes to
+# the next omission step.
+_CACHE_DETAIL_MAX_BYTES = 1_000_000
+
+# What the compressed form drops, cumulatively and in this order, when even it
+# does not fit: the two maps with one entry per field first, since they are
+# what grows with the schema, and everything else last.
+_CACHE_OMISSION_STEPS = (
+    (),
+    ("fieldMetrics",),
+    ("fieldMetrics", "confidenceMetrics"),
+    _CACHE_DETAIL_KEYS,
+)
+
+
+def _write_cached_metrics(table, test_run_id, metrics_to_cache):
+    """Store ``metrics_to_cache`` on the run's metadata item in the first form
+    that fits, and return the name of that form.
+
+    1. ``inline``: everything in ``testRunResult``, as before.
+    2. ``compressed``: the detail keys (``_CACHE_DETAIL_KEYS``) as one gzip
+       Binary attribute and the headline figures inline. Lossless; the read
+       path merges them back.
+    3. ``compressed-omitting-<keys>``: the same, with detail keys dropped in
+       ``_CACHE_OMISSION_STEPS`` order and listed under ``omittedDetail``, down
+       to the headline figures alone.
+
+    A later form is tried only when DynamoDB refuses the earlier one for size,
+    which is deterministic, or when the detail is over
+    ``_CACHE_DETAIL_MAX_BYTES`` uncompressed; any other refusal is raised at
+    once. Compressed detail is serialised as JSON, so its numbers round-trip
+    through float rather than the exact ``Decimal`` the inline form stores; the
+    headline figures are always inline and keep their exact values. Every form
+    yields every key of ``metrics_to_cache`` on read (a dropped key as its empty
+    value), which keeps the staleness check in ``get_test_results`` from
+    re-queuing the run. Each write also removes what an earlier write left in
+    the other attribute, so a stale detail blob never overrides fresh figures.
+
+    The attempt counter is cleared in the same write that records the result,
+    because the sweeper reads it as *consecutive* failures when sizing its
+    backoff. ``ADD`` only ever increments it, so left in place it becomes a
+    lifetime total: a run that failed a few times, succeeded, and later needs
+    recomputing — a release adding a key to these metrics, or a cache
+    invalidation — would be deferred by up to a day on the strength of failures
+    that are over. Clearing it here is what makes the counter mean what the
+    throttle reads.
+    """
+    key = {"PK": f"testrun#{test_run_id}", "SK": "metadata"}
+    attempts = trs.CACHE_UPDATE_ATTEMPTS_ATTR
+
+    try:
+        table.update_item(
+            Key=key,
+            UpdateExpression=(
+                f"SET testRunResult = :metrics REMOVE {attempts}, {_CACHE_DETAIL_ATTR}"
+            ),
+            ExpressionAttributeValues={":metrics": float_to_decimal(metrics_to_cache)},
+        )
+        return "inline"
+    except ClientError as e:
+        if not _item_too_large(e):
+            raise
+        logger.warning(
+            f"Cached metrics for test run {test_run_id} exceed the DynamoDB item "
+            "size limit inline; storing the per-field detail compressed"
+        )
+
+    headline = {
+        k: v for k, v in metrics_to_cache.items() if k not in _CACHE_DETAIL_KEYS
+    }
+    for omitted in _CACHE_OMISSION_STEPS:
+        cached = dict(headline)
+        if omitted:
+            cached[_CACHE_OMITTED_KEY] = list(omitted)
+        detail = {
+            k: metrics_to_cache.get(k) for k in _CACHE_DETAIL_KEYS if k not in omitted
+        }
+        encoded = json.dumps(detail, cls=DecimalEncoder, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        if len(encoded) > _CACHE_DETAIL_MAX_BYTES:
+            logger.warning(
+                f"Cached metrics detail for test run {test_run_id} is "
+                f"{len(encoded)} bytes uncompressed omitting {list(omitted)}, over "
+                f"the {_CACHE_DETAIL_MAX_BYTES}-byte response budget"
+            )
+            continue
+        blob = gzip.compress(encoded)
+        try:
+            table.update_item(
+                Key=key,
+                UpdateExpression=(
+                    f"SET testRunResult = :metrics, {_CACHE_DETAIL_ATTR} = :detail "
+                    f"REMOVE {attempts}"
+                ),
+                ExpressionAttributeValues={
+                    ":metrics": float_to_decimal(cached),
+                    ":detail": blob,
+                },
+            )
+        except ClientError as e:
+            if not _item_too_large(e):
+                raise
+            logger.warning(
+                f"Cached metrics for test run {test_run_id} exceed the DynamoDB "
+                f"item size limit compressed ({len(blob)} bytes) omitting "
+                f"{list(omitted)}"
+            )
+            continue
+        if omitted:
+            logger.warning(
+                f"Test run {test_run_id}: cached without {list(omitted)}, which "
+                "do not fit the DynamoDB item even compressed; headline figures "
+                "are kept"
+            )
+            return "compressed-omitting-" + "+".join(omitted)
+        return "compressed"
+
+    # The rest of the metadata item (the captured configuration, the Files
+    # list) is what fills it. Retrying cannot help, so this is said distinctly
+    # rather than in the generic failure line, and nothing more is attempted.
+    logger.error(
+        f"Test run {test_run_id}: metadata item exceeds the DynamoDB item size "
+        "limit even with only headline metrics cached; not retryable"
+    )
+    raise ValueError(f"Cached metrics for test run {test_run_id} do not fit")
+
+
+def _with_cached_detail(metadata, cached_metrics):
+    """``cached_metrics`` with the compressed detail keys merged back in.
+
+    A key listed under ``omittedDetail`` reads as its empty value. An unreadable
+    blob is logged and every detail key reads as empty, so a corrupt attribute
+    degrades the run's detail panels rather than its headline figures.
+    """
+    blob = metadata.get(_CACHE_DETAIL_ATTR)
+    if blob is None:
+        return cached_metrics
+    empty = {k: _detail_default(k) for k in _CACHE_DETAIL_KEYS}
+    raw = blob if isinstance(blob, bytes) else bytes(blob)
+    try:
+        detail = json.loads(gzip.decompress(raw).decode("utf-8"), parse_float=Decimal)
+    except Exception as e:
+        logger.error(f"Failed to decompress cached test run metrics detail: {e}")
+        detail = {}
+    return {**empty, **cached_metrics, **detail}
 
 
 def _average_weighted_overall_score(doc_weighted_scores):
@@ -1300,6 +1491,7 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
     # Check if cached results exist and are complete
     cached_metrics = metadata.get("testRunResult")
     if cached_metrics is not None:
+        cached_metrics = _with_cached_detail(metadata, cached_metrics)
         logger.info(f"Retrieved cached metrics for test run: {test_run_id}")
 
         # Check if cached data is missing keys added by a later release (or was
