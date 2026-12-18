@@ -12,7 +12,7 @@ import logging
 import os
 
 import boto3
-from log_sanitizer import sanitize_event_for_logging
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 from idp_common.cfn import custom_resource
 

@@ -22,7 +22,7 @@ import os
 import boto3
 from botocore.exceptions import ClientError
 from idp_common.cfn import custom_resource
-from log_sanitizer import sanitize_event_for_logging
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))

@@ -35,6 +35,10 @@ import pytest
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing
 
+# Imported for real before _load_handler puts a fake boto3 in sys.modules: the
+# handler imports it, and the library behind it needs the real boto3.
+import idp_common.utils.log_sanitizer  # noqa: E402,F401
+
 pytestmark = pytest.mark.unit
 
 # The handler's own directory: index.py imports its vendored siblings
@@ -449,3 +453,16 @@ def test_a_cleanup_delete_clears_the_trigger_only_when_the_resource_is_gone(
     assert s3.calls == ([(_BUCKET, {})] if action is cr.DeleteAction.DESTROY else []), (
         cleanup
     )
+
+
+def test_a_restore_that_fails_still_lets_the_rollback_finish(monkeypatch):
+    """A rollback must complete: a hard error while putting the previous
+    configuration back is logged and answered with success."""
+    s3 = _FakeS3(fail_codes=["AccessDenied"] * 10, current=_DESIRED)
+    mod, sent = _load_handler(
+        s3, monkeypatch, "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    )
+    pid = cr.physical_id_with("p", companion={"previous": _OLD})
+    mod.handler(_event("Delete", physical_id=pid), _Context())
+    assert sent["status"] == "SUCCESS"
+    assert s3.calls and s3.calls[0] == (_BUCKET, _OLD)

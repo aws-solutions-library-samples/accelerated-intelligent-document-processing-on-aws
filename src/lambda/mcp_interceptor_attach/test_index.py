@@ -249,3 +249,49 @@ def test_a_rollback_with_an_empty_previous_list_detaches(attach):
     pid = cr.physical_id_with("gw-1|interceptor", companion={"previous": []})
     attach.module.handler(event("Delete", physical_id=pid), None)
     assert "interceptorConfigurations" not in attach.gw.state
+
+
+def test_the_control_client_is_made_in_the_property_region(monkeypatch):
+    spec = importlib.util.spec_from_file_location("mcp_attach_index_region", ATTACH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    made = []
+    monkeypatch.setattr(
+        module.boto3, "client", lambda service, region_name=None, **k: made.append((service, region_name))
+    )
+    module._control({"Region": "eu-central-1"})
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    module._control({})
+    assert made == [
+        ("bedrock-agentcore-control", "eu-central-1"),
+        ("bedrock-agentcore-control", "us-west-2"),
+    ]
+
+
+@pytest.mark.parametrize("physical_id", ["unrelated-id", "N/A|interceptor"])
+def test_a_delete_with_no_gateway_in_its_id_detaches_nothing(attach, physical_id):
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    attach.module.handler(event("Delete", physical_id=physical_id), None)
+    assert attach.sent[0][0] == "SUCCESS"
+    assert attach.gw.updates == []
+
+
+def test_a_rollback_with_no_recorded_list_restores_nothing(attach):
+    attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    attach.gw.state["interceptorConfigurations"] = mcp_gateway.desired_interceptors(ARN)
+    attach.module.handler(event("Delete", physical_id="gw-1|interceptor"), None)
+    assert "nothing restored" in attach.sent[0][2]
+    assert attach.gw.updates == []
+
+
+def test_a_restore_that_fails_still_lets_the_rollback_finish(attach, monkeypatch):
+    attach.harness.status = "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+
+    def broken(*_a, **_k):
+        raise RuntimeError("gateway gone")
+
+    monkeypatch.setattr(attach.module.mcp_gateway, "wait_until_ready", broken)
+    pid = cr.physical_id_with("gw-1|interceptor", companion={"previous": [OLD_ARN]})
+    attach.module.handler(event("Delete", physical_id=pid), None)
+    status, _pid, reason = attach.sent[0]
+    assert status == "SUCCESS" and "could not restore" in reason

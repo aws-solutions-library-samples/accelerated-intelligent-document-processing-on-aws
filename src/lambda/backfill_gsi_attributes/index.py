@@ -40,7 +40,7 @@ import time
 
 import boto3
 from botocore.exceptions import ClientError
-from log_sanitizer import sanitize_event_for_logging
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from review_statuses import normalize_hitl_status
 
 from idp_common.cfn import custom_resource
