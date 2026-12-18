@@ -15,15 +15,24 @@ Delete  -> DeleteAgentRuntime.
 
 The runtime ARN is returned as the ``AgentRuntimeArn`` output and the agent
 runtime id is the PhysicalResourceId.
+
+Under the custom-resource contract (``idp_common.cfn.custom_resource``): Create is
+adopt-or-create, because the runtime's name is fixed per host stack and the resource
+this one replaces may have made it. Delete removes the runtime on a stack delete; on
+a rollback only a runtime this resource's own Create made, by its recorded id and
+never by name, so the runtime the rolled-back resource still uses survives. A Delete
+when a later update removed the resource removes the runtime its physical id names;
+one when it renamed the resource removes nothing, because the successor adopted the
+runtime (the contract's default cleanup).
 """
 
-import json
 import logging
 import time
-import urllib.request
 
 import boto3
 from botocore.exceptions import ClientError
+
+from idp_common.cfn import custom_resource
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -83,6 +92,7 @@ def _create_or_update(props):
     )
 
     runtime_id = _find_runtime_id(client, name)
+    adopted = bool(runtime_id)
     if runtime_id:
         logger.info("Updating existing runtime %s (%s)", name, runtime_id)
         client.update_agent_runtime(agentRuntimeId=runtime_id, **kwargs)
@@ -91,8 +101,18 @@ def _create_or_update(props):
         resp = _create_with_slr_retry(client, name, kwargs)
         runtime_id = resp["agentRuntimeId"]
 
-    rt = _wait_ready(client, runtime_id)
-    return runtime_id, rt["agentRuntimeArn"]
+    try:
+        rt = _wait_ready(client, runtime_id)
+    except Exception as error:
+        # Say what was made, so the rollback Delete can remove it (by id) rather
+        # than leaving a runtime nothing owns.
+        raise custom_resource.CreateFailed(
+            f"{type(error).__name__}: {error}",
+            physical_id=runtime_id,
+            companion={} if adopted else {"made": True},
+            adopted=adopted,
+        ) from error
+    return runtime_id, rt["agentRuntimeArn"], adopted
 
 
 def _create_with_slr_retry(client, name, kwargs):
@@ -132,6 +152,10 @@ def _delete(props, runtime_id):
     if not target:
         logger.info("No runtime to delete for %s", name)
         return
+    _delete_runtime_id(client, target)
+
+
+def _delete_runtime_id(client, target):
     try:
         client.delete_agent_runtime(agentRuntimeId=target)
         logger.info("Deleted runtime %s", target)
@@ -141,47 +165,46 @@ def _delete(props, runtime_id):
         raise
 
 
-def handler(event, context):
-    request_type = event["RequestType"]
-    props = event.get("ResourceProperties", {})
-    physical_id = event.get("PhysicalResourceId", "synthesis-agentcore-runtime")
-
-    try:
-        if request_type == "Delete":
-            _delete(props, physical_id)
-            _send(event, context, "SUCCESS", physical_id)
-            return
-
-        runtime_id, runtime_arn = _create_or_update(props)
-        _send(
-            event,
-            context,
-            "SUCCESS",
-            runtime_id,
-            data={"AgentRuntimeArn": runtime_arn, "AgentRuntimeId": runtime_id},
-        )
-    except Exception as e:
-        logger.exception("AgentCore Runtime custom resource failed")
-        _send(event, context, "FAILED", physical_id, reason=str(e))
-
-
-def _send(event, context, status, physical_resource_id, data=None, reason=""):
-    body = json.dumps(
-        {
-            "Status": status,
-            "Reason": reason or f"See CloudWatch Log Stream: {context.log_stream_name}",
-            "PhysicalResourceId": physical_resource_id,
-            "StackId": event["StackId"],
-            "RequestId": event["RequestId"],
-            "LogicalResourceId": event["LogicalResourceId"],
-            "Data": data or {},
-        }
-    ).encode("utf-8")
-
-    req = urllib.request.Request(
-        event["ResponseURL"],
-        data=body,
-        headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
-        method="PUT",
+def create_runtime(request):
+    runtime_id, runtime_arn, adopted = _create_or_update(request.properties)
+    return custom_resource.Created(
+        physical_id=runtime_id,
+        data={"AgentRuntimeArn": runtime_arn, "AgentRuntimeId": runtime_id},
+        adopted=adopted,
+        companion={} if adopted else {"made": True},
     )
-    urllib.request.urlopen(req)  # noqa: S310  # nosec B310 - CloudFormation-supplied custom-resource callback URL (https), not user input
+
+
+def update_runtime(request):
+    runtime_id, runtime_arn, _adopted = _create_or_update(request.properties)
+    data = {"AgentRuntimeArn": runtime_arn, "AgentRuntimeId": runtime_id}
+    if runtime_id == request.physical_id:
+        return custom_resource.Updated(data=data)
+    # A runtime other than the one the id names (it was deleted outside the
+    # stack and recreated): a replacement.
+    return custom_resource.Updated(data=data, physical_id=runtime_id)
+
+
+def delete_runtime(request):
+    _delete(request.properties, request.physical_id)
+    return "runtime deleted"
+
+
+def delete_created_runtime(request):
+    """Only a runtime this resource's own Create made, by its id."""
+    if not request.companion.get("made"):
+        return "this resource made no runtime; nothing deleted"
+    _delete_runtime_id(_control_client(), request.physical_id)
+    return f"deleted runtime {request.physical_id}"
+
+
+def handler(event, context):
+    logger.info("AgentCore Runtime custom resource: %s", event.get("RequestType"))
+    return custom_resource.run(
+        event,
+        context,
+        create=create_runtime,
+        update=update_runtime,
+        destroy=delete_runtime,
+        remove_created=delete_created_runtime,
+    )

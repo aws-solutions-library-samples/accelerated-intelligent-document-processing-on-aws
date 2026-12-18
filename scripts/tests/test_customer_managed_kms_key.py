@@ -314,28 +314,32 @@ def test_the_check_is_granted_only_what_it_calls(template):
     """The bootstrap role's one statement conditioned on a supplied key is the
     check's metadata read of that key. Its other permissions are the bootstrap's,
     asserted in test_image_bootstrap_template.py, and include
-    cloudformation:DescribeStacks on the stack, which the check also uses."""
+    cloudformation:DescribeStacks on the stack, which the check also uses, and
+    cloudformation:ListStackResources on it, which tells a key added to a stack holding
+    its own from a check renamed by an upgrade of a stack created with the key."""
     policies = template["Resources"][CHECK_ROLE]["Properties"]["Policies"]
     guarded: list[tuple[Any, Any]] = []
     describes_stack = False
+    lists_resources = False
     for policy in policies:
         for s in policy["PolicyDocument"]["Statement"]:
             inner = s.get("!If") or s.get("Fn::If") if isinstance(s, dict) else None
             if inner is not None and inner[0] == dk.USE_SUPPLIED:
                 assert inner[2] in ({"!Ref": "AWS::NoValue"}, {"Ref": "AWS::NoValue"})
                 guarded.append((inner[1]["Action"], inner[1]["Resource"]))
-            elif (
-                isinstance(s, dict)
-                and s.get("Action") == "cloudformation:DescribeStacks"
+            elif isinstance(s, dict) and s.get("Resource") in (
+                {"!Ref": "AWS::StackId"},
+                {"Ref": "AWS::StackId"},
             ):
-                describes_stack = s.get("Resource") in (
-                    {"!Ref": "AWS::StackId"},
-                    {"Ref": "AWS::StackId"},
-                )
+                actions = s.get("Action")
+                actions = [actions] if isinstance(actions, str) else list(actions or [])
+                describes_stack |= "cloudformation:DescribeStacks" in actions
+                lists_resources |= "cloudformation:ListStackResources" in actions
     assert guarded == [("kms:DescribeKey", {"!Ref": dk.PARAMETER})], guarded
     assert describes_stack, (
         "the check reads the stack status to tell create from update"
     )
+    assert lists_resources, "the check reads whether the stack holds its own key"
 
 
 @pytest.mark.parametrize(

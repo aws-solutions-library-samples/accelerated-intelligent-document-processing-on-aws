@@ -5659,6 +5659,14 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref BDAOCRProjectFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
+              Resource: !Ref AWS::StackId
         - AWSLambdaBasicExecutionRole
         - !If
           - DeployInVPC
@@ -5770,6 +5778,14 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref TextractInsightsOCRProjectFunctionLogGroup
       Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cloudformation:DescribeStacks
+                # Tells a rename from a removal in an update's cleanup.
+                - cloudformation:ListStackResources
+              Resource: !Ref AWS::StackId
         - AWSLambdaBasicExecutionRole
         - !If
           - DeployInVPC

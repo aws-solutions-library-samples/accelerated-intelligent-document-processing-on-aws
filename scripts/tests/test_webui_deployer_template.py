@@ -323,10 +323,15 @@ def test_the_function_url_and_cloudfront_follow_the_hosting(resources):
 
 
 def test_the_handler_follows_the_custom_resource_contract():
+    """The shared contract (idp_common.cfn.custom_resource) reads the stack status and
+    decides each Delete; test_custom_resource_contract.py checks every handler against
+    it, and this pins the deployer's own choices: nothing to destroy (WebUIBucket is
+    retained), and a rollback Delete undoes this resource's Create."""
     source = (REPO / "src/lambda/webui_deployer/index.py").read_text()
-    assert "describe_stacks" in source
+    assert "from idp_common.cfn import custom_resource" in source
     assert "describe_stack_resources" not in source
-    assert 'startswith("UPDATE_ROLLBACK")' in source
+    assert "destroy=None," in source
+    assert "remove_created=undo_create," in source
 
 
 # --- API Gateway hosting -------------------------------------------------------------

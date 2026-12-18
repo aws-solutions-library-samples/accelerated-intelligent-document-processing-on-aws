@@ -274,6 +274,13 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The custom-resource contract reads this stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  # Tells a rename from a removal in an update's cleanup.
+                  - cloudformation:ListStackResources
+                Resource: !Ref AWS::StackId
               # GetObject only - the FeatureBucket (the host's artifacts bucket
               # for OSS) is GetObject-only by contract; we never list it. Scoped
               # to this extension's version-free base; the ui-deployer reads

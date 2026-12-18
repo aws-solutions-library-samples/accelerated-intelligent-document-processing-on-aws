@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
 pytestmark = pytest.mark.unit
 
 HERE = Path(__file__).resolve().parents[1]
@@ -70,11 +73,23 @@ def test_lowercase(index, properties, expected):
 def test_the_response_is_success_with_a_stable_physical_id(
     index, monkeypatch, physical_id, expected
 ):
-    sent = []
-    monkeypatch.setattr(index.cfnresponse, "send", lambda *a, **k: sent.append((a, k)))
-    index.handler(_event({"InputString": "Stack"}, physical_id), None)
+    event = _event({"InputString": "Stack"}, physical_id)
+    event["ResponseURL"] = "https://example.invalid/r"
+    event["RequestId"] = "r"
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, event)
 
-    ((args, kwargs),) = sent
-    assert args[2] == index.cfnresponse.SUCCESS
-    assert args[3] == {"OutputString": "stack"}
-    assert kwargs["physicalResourceId"] == expected
+    assert response.status == cr.SUCCESS
+    assert response.data == {"OutputString": "stack"}
+    assert response.physical_id == expected
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+def test_a_delete_removes_nothing_and_reads_no_status(index, monkeypatch, row):
+    status, stack_id, _kind = row
+    harness = testing.Harness(monkeypatch, status)
+    response = harness.invoke(
+        index.handler, testing.event("Delete", physical_id="p", stack_id=stack_id)
+    )
+    assert response.status == cr.SUCCESS and response.physical_id == "p"
+    assert harness.status_reads == 0

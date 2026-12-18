@@ -146,9 +146,25 @@ def _send_calls(tree: ast.AST) -> list[ast.Call]:
 
 
 def test_the_derivation_finds_the_inline_custom_resource_functions():
-    """Non-vacuity: an empty list would make every test below collect nothing."""
-    names = {lid for _t, lid, _c in INLINE}
-    assert {"TestSetBucketAutoDeleteFunction", "ConfigurationCopyFunction"} <= names
+    """The derivation is closed: every function whose inline code imports
+    ``cfnresponse`` is found. The packaged handlers no longer import it: they answer
+    through ``idp_common.cfn.custom_resource``, whose Update keeps the incoming id
+    (``lib/idp_common_pkg/tests/unit/cfn/test_custom_resource.py``), and
+    ``test_custom_resource_contract.py`` holds every one of them to it. So this list
+    holds only inline code, and it is empty once the last inline handler is moved into
+    a source directory."""
+    expected = set()
+    for template in _templates():
+        for lid, res in (load_template(template).get("Resources") or {}).items():
+            if isinstance(res, dict):
+                code = _inline_code(res.get("Properties") or {})
+                if isinstance(code, str) and "cfnresponse" in code:
+                    expected.add((template, lid))
+    assert {(t, lid) for t, lid, _c in INLINE} == expected
+    assert not any(
+        lid in {"TestSetBucketAutoDeleteFunction", "ConfigurationCopyFunction"}
+        for _t, lid, _c in INLINE
+    ), "a packaged handler imports cfnresponse again instead of the contract"
 
 
 @pytest.mark.parametrize(

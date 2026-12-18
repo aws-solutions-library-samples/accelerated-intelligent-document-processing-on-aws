@@ -37,8 +37,11 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
     Keeps ``CustomerManagedKmsKeyArn`` (the ``KeyArn`` property) a creation-time
     choice, and checks a supplied key before anything uses it. An Update that
     changes the value, in either direction, is refused unless the stack is rolling
-    back; a Create with a key while the stack is being updated (an existing stack
-    being given a key on upgrade) is refused; a Create with a key on a new stack
+    back; a Create with a key while the stack is being updated is refused when the
+    stack holds its own key (``OwnKeyLogicalId``, read with ``ListStackResources``:
+    an existing stack being given a key on upgrade), and otherwise checked like a new
+    stack's (the resource added or renamed by an upgrade of a stack created with that
+    key); a Create with a key on a new stack
     checks that the key is an enabled, symmetric, encrypt/decrypt customer managed
     key in this account and Region. The empty default makes no call. ``KeyArn`` is
     echoed as the ``KeyArn`` attribute, which every reference to a supplied key
@@ -50,7 +53,11 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
 Delete is a no-op in every mode and every stack status. On a stack delete the
 repository's ``EmptyOnDelete`` removes the images; during a rollback, or when an
 update replaces or renames the resource, the images must stay. The stack status is
-still read and logged, so the two cases are told apart in the log.
+still read and logged, so the two cases are told apart in the log (not under the
+Terraform bridge, whose stack id names no stack). This is the most conservative row
+of the custom-resource contract in ``idp_common/cfn/custom_resource.py``, which this
+inline code cannot import: it carries its own status read instead, and
+``tests/unit/test_image_bootstrap_handler.py::TestContract`` checks every Delete row.
 
 Rollback. CloudFormation sends Update with the previous properties while the stack
 is in ``UPDATE_ROLLBACK_IN_PROGRESS``, and the Deletes of resources the failed update
@@ -524,6 +531,38 @@ def key_problem(
     return None
 
 
+def has_own_key(props: Dict[str, Any], stack: Stack) -> bool:
+    """Whether the stack holds the key it creates when no key is supplied.
+
+    A Create with a key during an update is either a key being added to a stack
+    that already encrypts with its own (refused), or this resource being added or
+    renamed by an upgrade of a stack created with that key (checked like a new
+    stack's). The stack's own key resource, ``OwnKeyLogicalId``, exists only in the
+    first case. Without that property the answer is yes, which refuses as before.
+    """
+    own = str(props.get("OwnKeyLogicalId") or "")
+    if not own:
+        return True
+    cfn = client("cloudformation", stack.region)
+    params = {"StackName": stack.stack_id}
+    while True:
+        try:
+            page = cfn.list_stack_resources(**params)
+        except (ClientError, BotoCoreError) as error:
+            raise BootstrapError(
+                f"Could not list this stack's resources to check "
+                f"CustomerManagedKmsKeyArn: {error}"
+            ) from None
+        for resource in page.get("StackResourceSummaries") or []:
+            if resource.get("LogicalResourceId") == own and resource.get(
+                "ResourceStatus"
+            ) not in ("DELETE_COMPLETE", "DELETE_IN_PROGRESS"):
+                return True
+        if not page.get("NextToken"):
+            return False
+        params["NextToken"] = page["NextToken"]
+
+
 def kms_key_check(event: Dict[str, Any], stack: Stack, context: Any) -> Result:
     props = event.get("ResourceProperties") or {}
     new = str(props.get("KeyArn") or "")
@@ -561,7 +600,7 @@ def kms_key_check(event: Dict[str, Any], stack: Stack, context: Any) -> Result:
                 "Could not read this stack's status to check "
                 f"CustomerManagedKmsKeyArn: {error}"
             ) from None
-        if status and status.startswith("UPDATE"):
+        if status and status.startswith("UPDATE") and has_own_key(props, stack):
             raise BootstrapError(KEY_ADDED_ON_UPGRADE_REFUSED.format(new=new))
     try:
         meta = client("kms", stack.region).describe_key(KeyId=new)["KeyMetadata"]
@@ -789,7 +828,9 @@ def handle(event: Dict[str, Any], context: Any) -> Optional[Result]:
     if request == "Delete":
         # First, whatever the properties say: a Delete that failed would wedge the
         # stack operation.
-        why = classify_delete(stack.status(required=False))
+        # The bridge's stack id names no stack: classified without a call.
+        terraform = stack.stack_id.endswith(TERRAFORM_STACK_ID_SUFFIX)
+        why = classify_delete(None if terraform else stack.status(required=False))
         LOG.info("Delete of %s: %s; nothing to do", event.get("LogicalResourceId"), why)
         return Result(SUCCESS, stable_physical_id(event), f"nothing deleted: {why}")
     if mode not in MODES:

@@ -82,6 +82,8 @@ def handler(monkeypatch):
     responses: list = []
 
     class _Response:
+        status = 200
+
         def __enter__(self):
             return self
 
@@ -101,6 +103,12 @@ def handler(monkeypatch):
 
     monkeypatch.setattr(module.urllib.request, "urlopen", _urlopen)
     monkeypatch.setattr(module.boto3, "client", lambda name, **_kw: _Sts())
+    # The contract reads the stack status on a Delete: a Delete here is a stack delete.
+    from idp_common.cfn import custom_resource
+
+    monkeypatch.setattr(
+        custom_resource, "stack_status", lambda _event: "DELETE_IN_PROGRESS"
+    )
     module.responses = responses
     yield module
     sys.modules.pop("handler", None)

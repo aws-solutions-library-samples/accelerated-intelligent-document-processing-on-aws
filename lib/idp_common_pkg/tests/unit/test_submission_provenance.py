@@ -366,9 +366,17 @@ class TestBackfillRetypesLegacyTestDocuments:
             "TotalSegments": "2",
             **properties,
         }
-        event = {"RequestType": request_type, "ResourceProperties": props}
-        if old_properties is not None:
-            event["OldResourceProperties"] = {**props, **old_properties}
+        from idp_common.cfn import custom_resource as cr
+        from idp_common.cfn import testing
+
+        event = testing.event(
+            request_type,
+            props,
+            physical_id=None if request_type == "Create" else "test-stack-Backfill",
+            old_properties=None
+            if old_properties is None
+            else {**props, **old_properties},
+        )
 
         started = []
         responses = []
@@ -393,11 +401,17 @@ class TestBackfillRetypesLegacyTestDocuments:
         with (
             patch.object(module.boto3, "resource", lambda *a, **k: FakeResource()),
             patch.object(module.boto3, "client", fake_client),
+            # The contract answers CloudFormation; the stack status is not needed.
+            patch.object(cr, "stack_status", lambda e: "UPDATE_IN_PROGRESS"),
             patch.object(
-                module,
-                "_send_cfn_response",
-                lambda e, c, status, data=None, reason=None: responses.append(
-                    {"Status": status, "Data": data or {}, "Reason": reason}
+                cr,
+                "send",
+                lambda e, response, c=None: responses.append(
+                    {
+                        "Status": response.status,
+                        "Data": response.data,
+                        "Reason": response.reason,
+                    }
                 ),
             ),
         ):

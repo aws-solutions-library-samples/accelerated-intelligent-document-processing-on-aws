@@ -1,14 +1,35 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
+"""AgentCoreGatewayManagerFunction: the stack's AgentCore Gateway (AgentCoreGateway).
+
+The gateway's name is fixed per stack (``<StackName>-analytics-gateway``). Under the
+custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* Create is adopt-or-create: a gateway of that name that already exists is adopted
+  and its Lambda target repointed, so a resource replacing another keeps the gateway
+  (and its URL, which MCP clients are configured with). A region where AgentCore is
+  unavailable answers with ``N/A`` values, and that Create makes nothing.
+* ``destroy`` deletes the gateway with its targets and observability resources on a
+  stack delete, a failed first create or a Terraform destroy; ``update_cleanup`` is
+  the contract's default, destroy unless renamed: switching MCP off removes it, and a
+  rename leaves it to the successor that adopted it.
+* ``remove_created`` is the same callback, and the contract runs it only for a
+  rollback Delete of a Create that made the gateway: an adopted gateway is kept,
+  because the resource the rollback returns to still serves it (the old code destroyed it there).
+
+A failed deletion is logged and answered with success, so it never blocks a delete.
+"""
 
 import json
-import boto3
-import cfnresponse
-import time
 import logging
 import os
+import time
+
+import boto3
 from bedrock_agentcore_starter_toolkit.operations.gateway.client import GatewayClient
-from log_sanitizer import sanitize_event_for_logging
+
+from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -251,48 +272,66 @@ IDP_TOOLS_SCHEMA = [
 ]
 
 
+def _gateway_name(props):
+    return f"{props.get('StackName', 'UNKNOWN')}-analytics-gateway"
+
+
+def _unavailable(error):
+    """Whether ``error`` says the bedrock-agentcore service is not available here."""
+    text = str(error).lower()
+    return 'bedrock-agentcore' in text and ('access' in text or 'unauthorized' in text)
+
+
+def _deploy(request):
+    """Create or adopt the gateway; ``(response data, adopted)``."""
+    props = request.properties
+    gateway_name = _gateway_name(props)
+    try:
+        gateway_config = create_or_update_gateway(props, gateway_name)
+    except Exception as e:
+        if not _unavailable(e):
+            raise
+        logger.warning("bedrock-agentcore service appears unavailable - continuing without MCP gateway")
+        return {
+            'GatewayUrl': 'N/A - Service not available',
+            'GatewayId': 'N/A',
+            'GatewayArn': 'N/A'
+        }, True
+    return {
+        'GatewayUrl': gateway_config.get('gateway_url'),
+        'GatewayId': gateway_config.get('gateway_id'),
+        'GatewayArn': gateway_config.get('gateway_arn')
+    }, bool(gateway_config.get('adopted'))
+
+
+def create(request):
+    data, adopted = _deploy(request)
+    return custom_resource.Created(
+        physical_id=_gateway_name(request.properties), data=data, adopted=adopted
+    )
+
+
+def update(request):
+    data, _adopted = _deploy(request)
+    return custom_resource.Updated(data=data)
+
+
+def remove_gateway(request):
+    props = request.properties
+    try:
+        delete_gateway(props, _gateway_name(props))
+    except Exception as e:
+        logger.error(f"Delete failed: {e}", exc_info=True)
+        return f"gateway deletion incomplete: {e}"
+    return "gateway deleted"
+
+
 def handler(event, context):
     """CloudFormation custom resource handler for AgentCore Gateway"""
     logger.info(f"Received event: {json.dumps(sanitize_event_for_logging(event))}")
-
-    props = event.get('ResourceProperties', {})
-    gateway_name = f"{props.get('StackName', 'UNKNOWN')}-analytics-gateway"
-
-    try:
-        request_type = event['RequestType']
-
-        if request_type == 'Delete':
-            try:
-                delete_gateway(props, gateway_name)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=gateway_name)
-            except Exception as e:
-                logger.error(f"Delete failed: {e}", exc_info=True)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=gateway_name, reason=str(e))
-            return
-
-        # Create or Update
-        gateway_config = create_or_update_gateway(props, gateway_name)
-
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, {
-            'GatewayUrl': gateway_config.get('gateway_url'),
-            'GatewayId': gateway_config.get('gateway_id'),
-            'GatewayArn': gateway_config.get('gateway_arn')
-        }, physicalResourceId=gateway_name)
-
-    except Exception as e:
-        logger.error(f"Error: {str(e)}", exc_info=True)
-        # Check if this is a bedrock-agentcore access issue
-        if 'bedrock-agentcore' in str(e).lower() and ('access' in str(e).lower() or 'unauthorized' in str(e).lower()):
-            logger.warning("bedrock-agentcore service appears unavailable - continuing without MCP gateway")
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {
-                'GatewayUrl': 'N/A - Service not available',
-                'GatewayId': 'N/A',
-                'GatewayArn': 'N/A'
-            }, physicalResourceId=gateway_name)
-        else:
-            cfnresponse.send(event, context, cfnresponse.FAILED, {},
-                             physicalResourceId=gateway_name,
-                             reason=str(e))
+    return custom_resource.run(
+        event, context, create=create, update=update, destroy=remove_gateway
+    )
 
 
 def create_or_update_gateway(props, gateway_name):
@@ -333,7 +372,8 @@ def create_or_update_gateway(props, gateway_name):
                         return {
                             'gateway_url': gateway_details.get('gatewayUrl'),
                             'gateway_id': gateway_details.get('gatewayId'),
-                            'gateway_arn': gateway_details.get('gatewayArn')
+                            'gateway_arn': gateway_details.get('gatewayArn'),
+                            'adopted': True,
                         }
                     else:
                         # Gateway exists but gatewayUrl not available yet (e.g. still initializing).
@@ -345,7 +385,8 @@ def create_or_update_gateway(props, gateway_name):
                         return {
                             'gateway_url': 'N/A - Gateway initializing',
                             'gateway_id': gateway_id,
-                            'gateway_arn': existing_gateway.get('gatewayArn', 'N/A')
+                            'gateway_arn': existing_gateway.get('gatewayArn', 'N/A'),
+                            'adopted': True,
                         }
                 except Exception as e:
                     # get_gateway failed transiently. The gateway is known to exist so we must
@@ -357,7 +398,8 @@ def create_or_update_gateway(props, gateway_name):
                     return {
                         'gateway_url': 'N/A - Error retrieving details',
                         'gateway_id': gateway_id,
-                        'gateway_arn': existing_gateway.get('gatewayArn', 'N/A')
+                        'gateway_arn': existing_gateway.get('gatewayArn', 'N/A'),
+                        'adopted': True,
                     }
 
     except Exception as e:

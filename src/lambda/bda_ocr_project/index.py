@@ -17,6 +17,15 @@ unit-tested source; the inlined config/sanitizer helpers must stay behaviorally
 identical to it — a drift guard
 (``tests/test_index.py::test_inlined_helpers_match_library``) asserts they
 produce the same output. If you change one, change the other.
+
+Under the custom-resource contract (``idp_common.cfn.custom_resource``): Create is
+adopt-or-create (a project with the fixed per-stack name that already exists, for
+example the one the resource this replaces made, is adopted and its routing
+repaired); Delete removes the project named in the physical id on a stack delete,
+and on a rollback only when this resource's own Create made it, so an adopted project
+the rolled-back resource still uses survives; a Delete when an update removed or
+replaced the resource removes the project it names (the contract's default), because
+the project name follows the stack name and a replacement names a different one.
 """
 
 import logging
@@ -25,7 +34,6 @@ import re
 import time
 
 import boto3
-import cfnresponse
 from botocore.config import Config
 from botocore.exceptions import (
     ClientError,
@@ -34,7 +42,9 @@ from botocore.exceptions import (
     NoRegionError,
     UnknownServiceError,
 )
-from log_sanitizer import sanitize_event_for_logging
+
+from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -125,11 +135,16 @@ def _ensure_project_routing_override(client, project_arn):
 
 def find_or_create_ocr_project(client, project_name):
     """Find or create the stack-scoped OCR project; wait for COMPLETED."""
+    return find_or_create_ocr_project_adopting(client, project_name)[0]
+
+
+def find_or_create_ocr_project_adopting(client, project_name):
+    """``(project ARN, whether an existing project was adopted)``."""
     existing_arn = _find_project_arn_by_name(client, project_name)
     if existing_arn:
         _ensure_project_routing_override(client, existing_arn)
         logger.info("Reusing BDA OCR project %s", existing_arn)
-        return existing_arn
+        return existing_arn, True
 
     logger.info("Creating BDA OCR project %s", project_name)
     try:
@@ -147,7 +162,7 @@ def find_or_create_ocr_project(client, project_name):
         existing_arn = _find_project_arn_by_name(client, project_name)
         if existing_arn:
             _ensure_project_routing_override(client, existing_arn)
-            return existing_arn
+            return existing_arn, True
         raise
     except ClientError as e:
         # Scoped deliberately to the CREATE call: this region/partition will not
@@ -173,7 +188,7 @@ def find_or_create_ocr_project(client, project_name):
             project_arn,
             status,
         )
-    return project_arn
+    return project_arn, False
 
 
 def delete_ocr_project_by_name(client, project_name):
@@ -315,77 +330,45 @@ def _is_unsupported_capability_error(exc):
     )
 
 
-def _delete_project_name(event):
+def _delete_project_name(request):
     """Resolve the project name to delete from the resource's physical id.
 
-    On Delete (including the delete half of a rename-triggered replacement),
-    the physical id identifies the resource that is actually going away — which
-    may carry the *old* name. Prefer it over recomputing from StackName so a
-    rename deletes the old project, not the new one. Falls back to StackName if
-    the physical id isn't in the expected form (e.g. a legacy resource).
+    On a Delete (including the one after a rename-triggered replacement), the
+    physical id identifies the resource that is actually going away, which may carry
+    the *old* name. Prefer it over recomputing from StackName so a rename deletes the
+    old project, not the new one. Falls back to StackName if the physical id isn't in
+    the expected form (e.g. a legacy resource).
     """
-    physical_id = event.get("PhysicalResourceId") or ""
-    if physical_id.startswith(_PHYSICAL_ID_PREFIX):
-        return physical_id[len(_PHYSICAL_ID_PREFIX) :]
-    props = event.get("ResourceProperties", {}) or {}
-    stack_name = props.get("StackName") or os.environ.get("STACK_NAME", "")
+    if request.physical_id.startswith(_PHYSICAL_ID_PREFIX):
+        return request.physical_id[len(_PHYSICAL_ID_PREFIX) :]
+    stack_name = request.properties.get("StackName") or os.environ.get("STACK_NAME", "")
     return sanitize_ocr_project_name(stack_name)
 
 
-def handler(event, context):
-    logger.info("Event received: %s", sanitize_event_for_logging(event))
-    request_type = event.get("RequestType")
-    props = event.get("ResourceProperties", {}) or {}
-    stack_name = props.get("StackName") or os.environ.get("STACK_NAME", "")
-    project_name = sanitize_ocr_project_name(stack_name)
-    # Stable physical id keyed on the project name: a name change (stack rename)
-    # is treated by CloudFormation as a replace, and the old resource's Delete
-    # carries this (old-name) physical id.
-    physical_id = f"{_PHYSICAL_ID_PREFIX}{project_name}"
+def _project_name(request):
+    stack_name = request.properties.get("StackName") or os.environ.get("STACK_NAME", "")
+    return sanitize_ocr_project_name(stack_name)
 
-    client = boto3.client("bedrock-data-automation", config=CLIENT_CONFIG)
 
+def _client():
+    return boto3.client("bedrock-data-automation", config=CLIENT_CONFIG)
+
+
+def _ensure(request):
+    """``(ProjectArn, adopted)``, degrading to an empty ARN where BDA cannot host it."""
     try:
-        if request_type == "Delete":
-            # Delete the project identified by the physical id (the resource
-            # going away), which may differ from StackName on a rename.
-            delete_ocr_project_by_name(client, _delete_project_name(event))
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"ProjectArn": ""},
-                physicalResourceId=physical_id,
-            )
-            return
-
-        # Create / Update: find-or-create and return the ARN.
-        arn = find_or_create_ocr_project(client, project_name)
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {"ProjectArn": arn},
-            physicalResourceId=physical_id,
-        )
+        return find_or_create_ocr_project_adopting(_client(), _project_name(request))
     except _BDA_UNAVAILABLE_ERRORS:
         # Bedrock Data Automation is unavailable in this region/partition (e.g.
         # some GovCloud regions). Degrade gracefully so Textract-only stacks
         # still deploy; the OCR service errors only if the 'bda' backend is
-        # actually selected here. This applies to Delete too — a project that
-        # could never be created also never needs deleting.
+        # actually selected here.
         logger.warning(
             "Bedrock Data Automation unavailable in this region; "
             "returning empty ProjectArn",
             exc_info=True,
         )
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {"ProjectArn": ""},
-            physicalResourceId=physical_id,
-        )
+        return "", False
     except UnsupportedProjectShape as e:
         # BDA is reachable but will not create this project shape here. Same
         # graceful degradation as "BDA unavailable". Logged at ERROR, not
@@ -403,25 +386,55 @@ def handler(event, context):
             e,
             exc_info=True,
         )
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {"ProjectArn": ""},
-            physicalResourceId=physical_id,
-        )
+        return "", False
     except Exception as e:
         logger.error("Error managing BDA OCR project: %s", e, exc_info=True)
         # A real create/update failure: fail the stack op with a clear reason.
-        # (Delete's own failures are swallowed inside delete_ocr_project_by_name
-        # so teardown is never blocked, and never reach here.)
-        reason = failure_reason(e)
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.FAILED,
-            {"Error": reason},
-            physicalResourceId=physical_id,
-            reason=reason,
-        )
-        raise
+        raise custom_resource.CustomResourceError(failure_reason(e)) from e
+
+
+def create_project(request):
+    """Adopt the fixed-name project when it exists, else create it."""
+    arn, adopted = _ensure(request)
+    return custom_resource.Created(
+        physical_id=f"{_PHYSICAL_ID_PREFIX}{_project_name(request)}",
+        data={"ProjectArn": arn},
+        adopted=adopted,
+    )
+
+
+def update_project(request):
+    """Find or create again; a changed project name is a replacement, which
+    CloudFormation follows with a Delete of the old name's physical id."""
+    arn, adopted = _ensure(request)
+    wanted = f"{_PHYSICAL_ID_PREFIX}{_project_name(request)}"
+    if request.physical_id == wanted:
+        return custom_resource.Updated(data={"ProjectArn": arn})
+    return custom_resource.Updated(
+        data={"ProjectArn": arn},
+        physical_id=custom_resource.physical_id_with(wanted, adopted=adopted),
+    )
+
+
+def delete_project(request):
+    """Delete the project the physical id names; never fails (best effort, and a
+    project that could never be created never needs deleting)."""
+    name = _delete_project_name(request)
+    try:
+        client = _client()
+    except _BDA_UNAVAILABLE_ERRORS:
+        logger.warning("Bedrock Data Automation unavailable; nothing to delete")
+        return "Bedrock Data Automation unavailable; nothing deleted"
+    arn = delete_ocr_project_by_name(client, name)
+    return f"deleted {arn}" if arn else f"no project {name} deleted"
+
+
+def handler(event, context):
+    logger.info("Event received: %s", sanitize_event_for_logging(event))
+    return custom_resource.run(
+        event,
+        context,
+        create=create_project,
+        update=update_project,
+        destroy=delete_project,
+    )
