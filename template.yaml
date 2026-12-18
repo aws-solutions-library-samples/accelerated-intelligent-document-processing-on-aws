@@ -15820,11 +15820,6 @@ Resources:
         LogGroup: !Ref GetDomainLambdaLogGroup
       Policies:
         - Statement:
-            # The pool's existing domain prefix (GetDomain's adopt-on-create).
-            - Effect: Allow
-              Action: cognito-idp:DescribeUserPool
-              Resource: !GetAtt UserPool.Arn
-        - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
             - Effect: Deny
@@ -15848,6 +15843,25 @@ Resources:
       # A pool that already has a domain keeps its prefix, so a replaced or renamed
       # GetDomain does not change the hosted-UI and token URLs.
       UserPoolId: !Ref UserPool
+    DependsOn:
+      - GetDomainUserPoolReadPolicy
+
+  # The pool's existing domain prefix (GetDomain's adopt-on-create). A policy of its
+  # own rather than a statement in GetDomainLambda's, because GetDomainLambda also
+  # serves GetLowercase and stays in a headless stack, which has no UserPool; this
+  # policy is removed with GetDomain there.
+  GetDomainUserPoolReadPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: GetDomainUserPoolRead
+      Roles:
+        - !Ref GetDomainLambdaRole
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: cognito-idp:DescribeUserPool
+            Resource: !GetAtt UserPool.Arn
 
   UserPoolDomain:
     Type: "AWS::Cognito::UserPoolDomain"
