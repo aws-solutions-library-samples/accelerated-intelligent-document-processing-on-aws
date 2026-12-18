@@ -187,8 +187,8 @@ _SEED_ROLE_DEFAULTS = {
 _JOB_MODEL_ROLES = ("data", "doc")
 
 #: The ``seed-data`` release the data generator's image pins
-#: (``feature-platform/idp-data-generator/Dockerfile``), and the model ids that
-#: release's registry gives the keys SEED's roles default to. Read from that
+#: (``feature-platform/idp-data-generator/agent-source/Dockerfile``), and the model
+#: ids that release's registry gives the keys SEED's roles default to. Read from that
 #: release's ``seed_data/model_registry.py``. ``_regional_registry_ids`` must
 #: translate each of them, and ``tests/unit/synthesis/test_engine.py`` fails when
 #: the Dockerfile pins another release, so a bump has to re-read the registry.

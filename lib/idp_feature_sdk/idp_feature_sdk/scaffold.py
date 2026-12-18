@@ -17,6 +17,7 @@ they document the substitution itself):
 | `my-feature`     | <feature_id>         | feature.yaml, template.yaml, package.json (`name`), handler.py, README.md |
 | `My Feature`     | <display_name>       | feature.yaml, template.yaml, App.tsx, README.md |
 | `0.1.0`          | <version> (def 0.1.0)| feature.yaml, package.json (`version`), README.md |
+| `Metadata.IdpImage.source` prefix | the project's path (see `_retarget_image_sources`) | template.yaml |
 
 `entry.tsx` is NOT in this table: featureId / displayName / version are
 read from `feature.yaml` at build time by `vite.config.ts` and injected
@@ -117,6 +118,42 @@ def _substitute_in_file(
     path.write_text(text, encoding="utf-8")
 
 
+def _checkout_root(template_dir: Path) -> Path:
+    """The repository root the template was found in (above ``feature-platform/``)."""
+    for parent in template_dir.parents:
+        if parent.name == "feature-platform":
+            above = parent.parent
+            return above.parent if above.name == "subscription-features" else above
+    return template_dir.parent
+
+
+def _retarget_image_sources(
+    template_yaml: Path, template_dir: Path, project_dir: Path
+) -> None:
+    """Point the copied functions' ``Metadata.IdpImage.source`` at the new project.
+
+    The scaffold's functions are container images, and an image source is named
+    relative to the repository root (``feature-platform/feature-template/feature-api``),
+    so a copy that kept it would build the scaffold's code instead of the project's.
+    A project inside the checkout gets its own repository-relative path. One outside
+    it gets a path relative to the project directory, which no build in this
+    repository reads: the accelerator's publish builds only the images of the
+    checkout's own templates.
+    """
+    if not template_yaml.is_file():
+        return
+    root = _checkout_root(template_dir)
+    old = template_dir.relative_to(root).as_posix() + "/"
+    try:
+        new = project_dir.relative_to(root.resolve()).as_posix() + "/"
+    except ValueError:
+        new = ""
+    text = template_yaml.read_text(encoding="utf-8")
+    template_yaml.write_text(
+        text.replace(f"source: {old}", f"source: {new}"), encoding="utf-8"
+    )
+
+
 def _iter_text_files(project_dir: Path) -> Iterable[Path]:
     for relative in _TEXT_FILES_RELATIVE:
         path = project_dir / relative
@@ -152,6 +189,7 @@ def scaffold_feature(options: ScaffoldOptions) -> Path:
         return {n for n in names if n in ("node_modules", "dist", "__pycache__")}
 
     shutil.copytree(template_dir, project_dir, ignore=_ignore)
+    _retarget_image_sources(project_dir / "template.yaml", template_dir, project_dir)
 
     for path in _iter_text_files(project_dir):
         _substitute_in_file(

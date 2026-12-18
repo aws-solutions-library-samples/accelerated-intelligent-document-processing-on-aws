@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "about": "The decision-model decider's Lambda image, built at publish time by the dockerfile recipe (lib/idp_sdk/idp_sdk/_core/images/dockerfile_build.py) from the upstream strands-decider repository's deploy/lambda/Dockerfile. The source commit, the model and its Hub commit, and whether the vision tower is included are pinned here; changing any of them changes the image, its digest and the template the release publishes. The Dockerfile's RUN steps compile llama.cpp and convert and quantize the model, so the build needs an arm64 host or QEMU. The Dockerfile's own BASE argument is set to the pinned AWS Lambda python3.12 arm64 base, so this image shares its base layers with every other Python image.",
+  "dockerfile": "deploy/lambda/Dockerfile",
+  "context": {
+    "git": {
+      "repository": "https://github.com/strands-labs/strands-decider",
+      "revision": "79bf6e7184c166990eec79034667cc0bfd445e12"
+    }
+  },
+  "baseImage": {"arg": "BASE", "lock": "lambda-python"},
+  "buildArgs": {
+    "MODEL": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+    "MODEL_REVISION": "4d27d8d7edcfd6616806c8684e20e2673684e283",
+    "VISION": "true"
+  },
+  "huggingFaceModels": [
+    {
+      "model": "StrandsAgents/strands-decider-2B-qwen3.5-v1-2610",
+      "revision": "4d27d8d7edcfd6616806c8684e20e2673684e283"
+    }
+  ],
+  "timeoutMinutes": 600
+}

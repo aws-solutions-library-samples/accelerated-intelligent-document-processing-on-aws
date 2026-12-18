@@ -62,13 +62,66 @@ Conditions:
 
 Globals:
   Function:
-    Runtime: python3.12
     Timeout: 60
     MemorySize: 256
     Tracing: Active
     Architectures: [arm64]
 
 Resources:
+
+  ###########################################################################
+  # Image repository: this extension's function images. Every function is a
+  # container image built at publish time and pinned by digest
+  # (ImageUri ${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:<key>>). The images
+  # are copied here at deploy time by the feature's own image bootstrap, which
+  # the feature-platform image work adds together with each function's
+  # DependsOn on it; until then nothing fills this repository.
+  ###########################################################################
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      EmptyOnDelete: true
+      # The bootstrap tags each image with its key and digest, which never moves.
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: KMS
+        KmsKey: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+      # The bootstrap tags every image it writes and deletes old generations
+      # itself, so this collects only strays pushed without a tag.
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Expire untagged images after one day",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      # Lambda grants itself a pull permission only when a function is created,
+      # not when an update points it at a new image, so the permission is durable.
+      RepositoryPolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: LambdaPullForThisAccountsFunctions
+            Effect: Allow
+            Principal:
+              Service: !Sub 'lambda.${AWS::URLSuffix}'
+            Action:
+              - ecr:BatchGetImage
+              - ecr:GetDownloadUrlForLayer
+            Condition:
+              StringLike:
+                aws:sourceArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
 
   ###########################################################################
   # Redaction audit table - OWNED by this feature. One row per redacted
@@ -149,17 +202,17 @@ Resources:
   ###########################################################################
   PiiAnonymizerHookFunction:
     Type: AWS::Serverless::Function
-    # makefile build, not the default PythonPipBuilder: that builder requests the
-    # single `manylinux2014_aarch64` platform tag, which Pillow >= 12.3.0 no
-    # longer publishes. hook/Makefile names `manylinux_2_28_aarch64` instead -
-    # correct for AL2023 - so the hook can carry the patched Pillow. See
-    # hook/Makefile for the full rationale.
+    # An arm64 image built at publish time: the build resolves wheels for the
+    # Lambda runtime's own platform tags (manylinux_2_34 and older), so the
+    # patched Pillow, which publishes no manylinux2014 aarch64 wheel, installs.
     Metadata:
-      BuildMethod: makefile
+      IdpImage: {source: feature-platform/pii-anonymizer/hook, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: hook/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:hook>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       # 870, not 900: the host's PipelineHooksDispatcher fronts this hook
       # synchronously and is capped at the Lambda max (900s) - the hook must
       # finish (or time out) with margin for the dispatcher to return the
@@ -461,11 +514,13 @@ Resources:
   PiiTokenizerFunction:
     Type: AWS::Serverless::Function
     Metadata:
-      BuildMethod: makefile
+      IdpImage: {source: feature-platform/pii-anonymizer/tokenizer, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: tokenizer/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:tokenizer>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       # 870, not 900: the dispatcher invoking it is capped at 900s and must be
       # able to return this function's failure cleanly.
       Timeout: 870
@@ -599,10 +654,14 @@ Resources:
 
   FeatureApiFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/pii-anonymizer/feature-api, recipe: python}
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      CodeUri: feature-api/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:feature-api>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -760,9 +819,13 @@ Resources:
 
   UiDeployerFunction:
     Type: AWS::Serverless::Function
+    Metadata:
+      IdpImage: {source: feature-platform/pii-anonymizer/ui-deployer, recipe: python}
     Properties:
-      CodeUri: ui-deployer/
-      Handler: handler.lambda_handler
+      PackageType: Image
+      ImageUri: !Sub "${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:ui-deployer>"
+      ImageConfig:
+        Command: ["handler.lambda_handler"]
       Role: !GetAtt UiDeployerRole.Arn
       Environment:
         Variables:

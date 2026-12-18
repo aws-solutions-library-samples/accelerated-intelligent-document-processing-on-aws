@@ -6,6 +6,12 @@
 Shared by the feature API (GET /variants), the ingest state machine (sharding),
 and the UI (which fetches it rather than hardcoding a copy).
 
+Two copies ship, because each function's image carries only its own directory:
+``ingest/variants.py`` is the source, and ``feature-api/variants.py`` is a
+byte-identical copy that ``tests/test_variants.py`` holds equal to it. The feature
+API and the ingest planner must agree on these numbers, or the cost estimate an
+admin approves stops matching the bytes that land. Edit the source and copy it.
+
 Why a static table instead of measuring at request time: producing these numbers
 requires walking the HuggingFace tree API over 1,346 files across ~14 paginated
 requests (several seconds). The admin needs them BEFORE committing to an ingest,

@@ -564,8 +564,8 @@ solution-profile-check: ## Validate solution-profile/ against its contract and c
 # Discovered from `git ls-files` rather than listed. The previous
 # `patterns/*/buildspec.yml` glob read ONE of the four buildspec files in the tree,
 # and of the three it skipped, two (`buildspec-bda.yml`, `buildspec-pipeline.yml`)
-# carried the #1310 defect while `feature-platform/idp-data-generator/buildspec.yml`
-# has no loop at all. Note the glob DID read the file #1310 was filed against, so
+# carried the #1310 defect while the data generator's former in-account buildspec
+# had no loop at all. Note the glob DID read the file #1310 was filed against, so
 # widening discovery is not the diagnosis for #1310 -- the absence of a rule was.
 # What it buys is that the next buildspec is covered without being listed.
 #
@@ -1226,8 +1226,6 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# CI; the other modules in it run unconditionally.
 	cd feature-platform/confbench-testset && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/idp-data-generator/docker_build_lambda && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd feature-platform/decision-model-decider/image-build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
