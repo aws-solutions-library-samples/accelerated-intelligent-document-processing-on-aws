@@ -893,8 +893,9 @@ Parameters:
     AllowedPattern: "^(|arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+)$"
     ConstraintDescription: Must be empty or a valid KMS key ARN
 
-  # Fixed when the stack is created: Custom::CustomerManagedKmsKeyCheck refuses
-  # any later change, in either direction. See docs/customer-managed-kms-key.md.
+  # Fixed when the stack is created: CustomerManagedKmsKeyCheck (the bootstrap's
+  # kms-key-check mode) refuses any later change, in either direction. See
+  # docs/customer-managed-kms-key.md.
   CustomerManagedKmsKeyArn:
     Type: String
     Default: ""
