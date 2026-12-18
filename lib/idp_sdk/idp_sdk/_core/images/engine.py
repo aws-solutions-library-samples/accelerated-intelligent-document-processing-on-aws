@@ -22,7 +22,9 @@ the remote arm64 builder the caller supplies (``BuildOptions.remote_builder``). 
 remote build runs the same ``docker buildx build`` command line with its paths moved,
 and its OCI tarball is imported into the layout like a local one, after its bytes
 and its manifest digest are checked against what the remote build reported. Where an
-image was built is not part of its cache key or of ``images.json``.
+image was built is not part of its cache key or of ``images.json``; the key's
+BuildKit version is the local builder's, while a remote build uses the pinned
+BuildKit image (after overrides and mirrors) that the local builder is created from.
 
 Cache keys
     An image's key is a hash of its recipe version, its Dockerfile text (which

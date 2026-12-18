@@ -13,6 +13,7 @@ import datetime
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 
 import boto3
@@ -796,8 +797,185 @@ def test_delete_can_sweep_staged_objects_left_by_an_interrupted_publish():
                 },
             },
         )
+        c.s3.add_response(
+            "list_multipart_uploads",
+            {
+                "Uploads": [
+                    {
+                        "Key": f"{rab.STAGING_PREFIX}/k/output/image.oci.tar",
+                        "UploadId": "u1",
+                    }
+                ],
+                "IsTruncated": False,
+            },
+            {"Bucket": BUCKET, "Prefix": f"{rab.STAGING_PREFIX}/"},
+        )
+        c.s3.add_response(
+            "abort_multipart_upload",
+            {},
+            {
+                "Bucket": BUCKET,
+                "Key": f"{rab.STAGING_PREFIX}/k/output/image.oci.tar",
+                "UploadId": "u1",
+            },
+        )
         removed = c.builder().delete(lambda _l: None, sweep_bucket=True)
-    assert removed == [f"1 staged objects in s3://{BUCKET}"]
+    assert removed == [
+        f"1 staged objects in s3://{BUCKET}",
+        f"1 unfinished staged uploads in s3://{BUCKET}",
+    ]
+
+
+def _sweep_prelude(c):
+    c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+    c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+    c.logs.add_client_error("list_tags_for_resource", "ResourceNotFoundException")
+    c.s3.add_response(
+        "list_objects_v2",
+        {
+            "Contents": [{"Key": f"{rab.STAGING_PREFIX}/k/input/x"}],
+            "IsTruncated": False,
+        },
+        None,
+    )
+
+
+def test_a_sweep_that_s3_refuses_is_an_error_not_a_report():
+    with Clients() as c:
+        _sweep_prelude(c)
+        c.s3.add_client_error("delete_objects", "AccessDenied", http_status_code=403)
+        with pytest.raises(BuildError, match="could not delete staged objects"):
+            c.builder().delete(lambda _l: None, sweep_bucket=True)
+
+
+def test_a_sweep_with_a_key_s3_did_not_delete_names_it():
+    with Clients() as c:
+        _sweep_prelude(c)
+        c.s3.add_response(
+            "delete_objects",
+            {
+                "Errors": [
+                    {"Key": "idp-remote-arm64-builds/k/input/x", "Code": "AccessDenied"}
+                ]
+            },
+            None,
+        )
+        with pytest.raises(
+            BuildError, match="1 staged object.*k/input/x: AccessDenied"
+        ):
+            c.builder().delete(lambda _l: None, sweep_bucket=True)
+
+
+# --------------------------------------------------------------------------- #
+# Permissions boundary, policy size, staging token, stop failures
+# --------------------------------------------------------------------------- #
+
+BOUNDARY = f"arn:aws:iam::{ACCOUNT}:policy/required-boundary"
+
+
+def test_a_new_role_gets_the_permissions_boundary_asked_for():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_client_error("get_role", "NoSuchEntity", http_status_code=404)
+        role = _role()
+        role["Role"]["PermissionsBoundary"] = {
+            "PermissionsBoundaryType": "Policy",
+            "PermissionsBoundaryArn": BOUNDARY,
+        }
+        c.iam.add_response(
+            "create_role",
+            role,
+            {
+                "RoleName": ROLE,
+                "AssumeRolePolicyDocument": ANY,
+                "Description": ANY,
+                "MaxSessionDuration": 3600,
+                "Tags": _tags_list(TAGS),
+                "PermissionsBoundary": BOUNDARY,
+            },
+        )
+        expect_role_policies(c)
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.codebuild.add_response("create_project", {"project": {"name": NAME}}, None)
+        c.builder(environ={rab.BOUNDARY_VARIABLE: BOUNDARY}).ensure(lambda _l: None)
+
+
+def test_an_existing_role_is_given_the_boundary_when_it_lacks_it():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+        c.iam.add_response(
+            "put_role_permissions_boundary",
+            {},
+            {"RoleName": ROLE, "PermissionsBoundary": BOUNDARY},
+        )
+        expect_role_policies(c)
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.codebuild.add_response("create_project", {"project": {"name": NAME}}, None)
+        c.builder(permissions_boundary=BOUNDARY).ensure(lambda _l: None)
+
+
+@pytest.mark.parametrize("value", ["not-an-arn", "arn:aws:iam::1:role/x"])
+def test_a_boundary_that_is_not_a_policy_arn_is_refused(value):
+    with pytest.raises(BuildError, match="IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY"):
+        rab.CodeBuildArm64Builder(
+            REGION, BUCKET, environ={rab.BOUNDARY_VARIABLE: value}
+        )
+
+
+def test_a_role_at_the_inline_policy_size_limit_names_the_delete_command():
+    with Clients() as c:
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+        c.iam.add_response("update_assume_role_policy", {}, None)
+        c.iam.add_response("put_role_policy", {}, None)
+        c.iam.add_client_error("put_role_policy", "LimitExceeded", http_status_code=409)
+        with pytest.raises(BuildError, match="size limit.*remote_arm64_builder delete"):
+            c.builder().ensure(lambda _l: None)
+
+
+def test_the_staging_token_is_unguessable(tmp_path):
+    seen = {}
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        c.codebuild.add_client_error("start_build", "AccessDeniedException")
+        c.s3.add_response("delete_objects", {}, None)
+
+        def record(params, **_):
+            if "Delete" in params:
+                seen["key"] = params["Delete"]["Objects"][0]["Key"]
+
+        c.clients["s3"].meta.events.register(
+            "provide-client-params.s3.DeleteObjects", record
+        )
+        with pytest.raises(BuildError):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+    token = seen["key"].split("/")[1]
+    assert re.fullmatch(r"f-decider-[0-9a-f]{32}", token), token
+
+
+def test_a_build_that_cannot_be_stopped_says_it_may_still_be_running(tmp_path):
+    with Clients() as c:
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT, poll_seconds=7000))
+        expect_upload_and_start(c, 30)
+        for _ in range(2):
+            c.codebuild.add_response(
+                "batch_get_builds",
+                _build("IN_PROGRESS", complete=False, stream=None),
+                None,
+            )
+        c.codebuild.add_client_error("stop_build", "AccessDeniedException")
+        expect_cleanup(c)
+        logged: list[str] = []
+        with pytest.raises(BuildError, match="did not finish.*stopping it"):
+            builder.build(_request(tmp_path, 30), tmp_path / "o.tar", logged.append)
+    assert any(
+        f"could not stop CodeBuild build {BUILD_ID}, which may still be running" in line
+        for line in logged
+    )
 
 
 def test_the_delete_command_reports_a_refusal(monkeypatch, capsys):

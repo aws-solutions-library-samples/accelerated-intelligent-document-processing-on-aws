@@ -204,6 +204,21 @@ def test_run_sh_is_valid_bash_and_carries_the_command_quoted(tmp_path):
     assert '[ "$(uname -m)" = aarch64 ]' in script
 
 
+def test_run_sh_never_runs_a_command_spelled_in_the_image_key(tmp_path):
+    """The key is printed, so it must be quoted as data, not interpolated."""
+    marker = tmp_path / "ran"
+    request = _request(tmp_path, key=f"f/x$(touch {marker})`touch {marker}`")
+    line = next(
+        x
+        for x in remote.run_script(request).splitlines()
+        if "remote arm64 build of" in x
+    )
+    out = subprocess.run(["bash", "-c", line], text=True, capture_output=True)
+    assert out.returncode == 0, out.stderr
+    assert f"$(touch {marker})" in out.stdout
+    assert not marker.exists()
+
+
 def test_run_sh_reads_the_buildkit_version_from_either_inspect_format(tmp_path):
     """Run the version-reading line against both formats docker buildx prints."""
     script = remote.run_script(_request(tmp_path))

@@ -88,16 +88,30 @@ ROLE_PROPAGATION_SECONDS = 5
 LOG_TAIL_LINES = 25
 
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+_POLICY_ARN = re.compile(r"^arn:aws[a-z-]*:iam::\d{12}:policy/[\w+=,.@/-]+$")
+#: An IAM managed policy ARN attached to the role as its permissions boundary,
+#: for accounts whose policy requires one on every role created.
+BOUNDARY_VARIABLE = "IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY"
+#: Random hex digits in each build's staging key. The role cannot list the bucket,
+#: so another build's output key can only be guessed, which these make infeasible.
+TOKEN_HEX_DIGITS = 32
 
 #: What the publishing identity needs, for the refusal when a call is denied.
 PUBLISHER_PERMISSIONS = (
     "codebuild:BatchGetProjects, codebuild:CreateProject, codebuild:UpdateProject, "
     "codebuild:StartBuild, codebuild:BatchGetBuilds, codebuild:StopBuild; "
     "iam:GetRole, iam:CreateRole, iam:TagRole, iam:UpdateAssumeRolePolicy, "
-    "iam:PutRolePolicy, iam:PassRole (to codebuild.amazonaws.com); "
+    "iam:PutRolePolicy, iam:PutRolePermissionsBoundary (only with "
+    f"{BOUNDARY_VARIABLE}), iam:PassRole (to codebuild.amazonaws.com); "
     "logs:CreateLogGroup, logs:TagResource, logs:ListTagsForResource, "
     "logs:PutRetentionPolicy, logs:GetLogEvents; and s3:PutObject, s3:GetObject and "
     "s3:DeleteObject on the artifacts bucket's idp-remote-arm64-builds/ prefix"
+)
+#: What ``delete`` needs besides the read calls above.
+DELETE_PERMISSIONS = (
+    "codebuild:DeleteProject; iam:ListRolePolicies, iam:DeleteRolePolicy, "
+    "iam:DeleteRole; logs:DeleteLogGroup; and, with --bucket, s3:ListBucket, "
+    "s3:ListBucketMultipartUploads and s3:AbortMultipartUpload"
 )
 
 
@@ -120,6 +134,7 @@ class CodeBuildArm64Builder:
         clients: Mapping[str, object] | None = None,
         name: str | None = None,
         compute_type: str | None = None,
+        permissions_boundary: str | None = None,
         environ: Mapping[str, str] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
@@ -138,6 +153,17 @@ class CodeBuildArm64Builder:
         self.compute_type = (
             compute_type or environ.get(COMPUTE_VARIABLE) or DEFAULT_COMPUTE_TYPE
         ).strip()
+        boundary = (
+            permissions_boundary
+            if permissions_boundary is not None
+            else environ.get(BOUNDARY_VARIABLE, "")
+        ).strip()
+        if boundary and not _POLICY_ARN.match(boundary):
+            raise BuildError(
+                f"{BOUNDARY_VARIABLE} {boundary!r} is not an IAM managed policy ARN "
+                "(arn:<partition>:iam::<account>:policy/<name>)"
+            )
+        self.permissions_boundary = boundary or None
         self._session = session
         self._clients = dict(clients or {})
         self._sleep = sleep
@@ -339,6 +365,11 @@ class CodeBuildArm64Builder:
         trust = json.dumps(self.trust_policy())
         role = self._existing_role()
         if role is None:
+            boundary = (
+                {"PermissionsBoundary": self.permissions_boundary}
+                if self.permissions_boundary
+                else {}
+            )
             try:
                 role = iam.create_role(
                     RoleName=self.role_name,
@@ -350,6 +381,7 @@ class CodeBuildArm64Builder:
                     ),
                     MaxSessionDuration=3600,
                     Tags=[{"Key": k, "Value": v} for k, v in self._tags().items()],
+                    **boundary,
                 )["Role"]
                 log(f"  remote arm64 builder: created IAM role {self.role_name}")
             except ClientError as error:
@@ -359,6 +391,17 @@ class CodeBuildArm64Builder:
                 role = self._existing_role()
                 if role is None:
                     raise self._denied(error, f"create the IAM role {self.role_name}")
+        current = (role.get("PermissionsBoundary") or {}).get("PermissionsBoundaryArn")
+        if self.permissions_boundary and current != self.permissions_boundary:
+            try:
+                iam.put_role_permissions_boundary(
+                    RoleName=self.role_name,
+                    PermissionsBoundary=self.permissions_boundary,
+                )
+            except ClientError as error:
+                raise self._denied(
+                    error, f"set the permissions boundary of {self.role_name}"
+                )
         try:
             iam.update_assume_role_policy(RoleName=self.role_name, PolicyDocument=trust)
             iam.put_role_policy(
@@ -372,6 +415,15 @@ class CodeBuildArm64Builder:
                 PolicyDocument=json.dumps(self.staging_policy()),
             )
         except ClientError as error:
+            if _error_code(error) == "LimitExceeded":
+                # One inline policy per artifacts bucket; IAM caps their total size.
+                raise BuildError(
+                    f"the IAM role {self.role_name} has reached IAM's inline-policy "
+                    "size limit (it keeps one staging policy per artifacts bucket it "
+                    "was used with). Remove the builder with `python -m "
+                    "idp_sdk._core.remote_arm64_builder delete --region "
+                    f"{self.region}` and publish again: {error}"
+                ) from None
             raise self._denied(error, f"set the policies of {self.role_name}")
         return role["Arn"]
 
@@ -436,7 +488,7 @@ class CodeBuildArm64Builder:
     ) -> remote.RemoteBuildResult:
         self.ensure(log)
         token = re.sub(r"[^A-Za-z0-9-]+", "-", request.key).strip("-")[:60]
-        token = f"{token}-{uuid.uuid4().hex[:12]}"
+        token = f"{token}-{uuid.uuid4().hex[:TOKEN_HEX_DIGITS]}"
         base = f"{STAGING_PREFIX}/{token}"
         input_key = f"{base}/input/build-input.tar.gz"
         output_prefix = f"{base}/output"
@@ -487,8 +539,14 @@ class CodeBuildArm64Builder:
                 try:
                     self._client("codebuild").stop_build(id=build_id)
                     log(f"  remote arm64 builder: stopped CodeBuild build {build_id}")
-                except (ClientError, BotoCoreError):
-                    pass
+                except (ClientError, BotoCoreError) as error:
+                    # Said, not raised: the build's own outcome is the error to keep.
+                    log(
+                        f"  remote arm64 builder: could not stop CodeBuild build "
+                        f"{build_id}, which may still be running and billing; stop "
+                        f"it in the CodeBuild console or with `aws codebuild "
+                        f"stop-build --id {build_id}`: {error}"
+                    )
             self._delete_staged(staged)
 
     def _s3_extra(self) -> dict:
@@ -547,7 +605,7 @@ class CodeBuildArm64Builder:
             if self._clock() > deadline:
                 raise BuildError(
                     f"CodeBuild build {build_id} of {key} did not finish within "
-                    f"{minutes + QUEUED_TIMEOUT_MINUTES + 15} minutes; it was stopped"
+                    f"{minutes + QUEUED_TIMEOUT_MINUTES + 15} minutes; stopping it"
                 )
             self._sleep(self._poll)
         self._tail_logs(build, cursor, tail, log)
@@ -636,15 +694,47 @@ class CodeBuildArm64Builder:
         remote.verify_download(output, result)
         return result
 
-    def _delete_staged(self, keys: list[str]) -> None:
+    def _delete_staged(self, keys: list[str], strict: bool = False) -> None:
+        """Delete staged objects. After a build, a failure is ignored so that it
+        never hides the build's own outcome (``delete --bucket`` sweeps later);
+        with ``strict``, any key S3 did not delete is an error naming it."""
         try:
-            self._client("s3").delete_objects(
+            answer = self._client("s3").delete_objects(
                 Bucket=self.bucket,
                 Delete={"Objects": [{"Key": k} for k in keys], "Quiet": True},
                 **self._s3_extra(),
             )
-        except (ClientError, BotoCoreError):
-            pass  # never hides the build's own outcome; `delete --bucket` sweeps
+        except (ClientError, BotoCoreError) as error:
+            if strict:
+                raise BuildError(
+                    f"could not delete staged objects in s3://{self.bucket}: {error}"
+                ) from None
+            return
+        failed = answer.get("Errors") or []
+        if strict and failed:
+            first = failed[0]
+            raise BuildError(
+                f"could not delete {len(failed)} staged object(s) in "
+                f"s3://{self.bucket}, first {first.get('Key')}: {first.get('Code')} "
+                f"{first.get('Message', '')}".rstrip()
+            )
+
+    def _abort_staged_uploads(self) -> int:
+        """Abort multipart uploads left under the staging prefix; how many."""
+        s3 = self._client("s3")
+        aborted = 0
+        for page in s3.get_paginator("list_multipart_uploads").paginate(
+            Bucket=self.bucket, Prefix=f"{STAGING_PREFIX}/", **self._s3_extra()
+        ):
+            for upload in page.get("Uploads", []):
+                s3.abort_multipart_upload(
+                    Bucket=self.bucket,
+                    Key=upload["Key"],
+                    UploadId=upload["UploadId"],
+                    **self._s3_extra(),
+                )
+                aborted += 1
+        return aborted
 
     # ------------------------------------------------------------- delete
 
@@ -654,7 +744,9 @@ class CodeBuildArm64Builder:
         """Remove this builder's project, role and log group, where tagged as ours.
 
         With ``sweep_bucket``, also delete every object left under the staging
-        prefix of :attr:`bucket` (an interrupted publish can leave some).
+        prefix of :attr:`bucket` (an interrupted publish can leave some) and abort
+        any unfinished multipart upload there; an object S3 does not delete is an
+        error, not a line in the report. Needs :data:`DELETE_PERMISSIONS`.
         """
         removed: list[str] = []
         codebuild, iam, logs = (
@@ -703,9 +795,14 @@ class CodeBuildArm64Builder:
             ):
                 keys += [o["Key"] for o in page.get("Contents", [])]
             for start in range(0, len(keys), 1000):
-                self._delete_staged(keys[start : start + 1000])
+                self._delete_staged(keys[start : start + 1000], strict=True)
             if keys:
                 removed.append(f"{len(keys)} staged objects in s3://{self.bucket}")
+            aborted = self._abort_staged_uploads()
+            if aborted:
+                removed.append(
+                    f"{aborted} unfinished staged uploads in s3://{self.bucket}"
+                )
         for line in removed:
             log(f"removed {line}")
         return removed
