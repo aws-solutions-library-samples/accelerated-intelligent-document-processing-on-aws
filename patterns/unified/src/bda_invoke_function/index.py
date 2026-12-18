@@ -11,7 +11,11 @@ from typing import Dict, Any
 from botocore.exceptions import ClientError
 from idp_common import metrics, utils
 from idp_common.models import Document
-from idp_common.blueprints.runtime import BlueprintRuntime
+from idp_common.blueprints.runtime import (
+    BlueprintRuntime,
+    service_name_for_project_arn,
+    timed_out_job_reason,
+)
 from idp_common.utils.s3util import S3Util
 
 logger = logging.getLogger()
@@ -136,7 +140,71 @@ def track_task_token(object_key: str, task_token: str) -> None:
         logger.error(f"Error recording tasktoken record: {e}")
         raise
 
+class BlueprintJobTimedOut(Exception):
+    """The wait for a Blueprint-mode job's result ended; the message says why.
+
+    Raised from the ``callback_timed_out`` branch, so Step Functions records the
+    class name as the step's error and the message as its cause, which is what
+    Reports > Processing Flow shows for the failed step.
+    """
+
+
+def record_job(object_key: str, job_arn: str) -> None:
+    """Add the started job's ARN to the document's task-token row.
+
+    Best effort: the job is already running, and only the timed-out branch reads
+    this. A failure here is logged and does not fail the step.
+    """
+    try:
+        get_tracking_table().update_item(
+            Key={'PK': f"tasktoken#{object_key}", 'SK': 'none'},
+            UpdateExpression="SET JobArn = :j",
+            ExpressionAttributeValues={':j': job_arn},
+        )
+    except Exception as e:  # noqa: BLE001 - the job is running; do not fail the step
+        logger.error(f"Could not record the job ARN for {object_key}: {e}")
+
+
+def recorded_job_arn(object_key: str) -> str | None:
+    """The job ARN :func:`record_job` stored for the document, or None."""
+    item = get_tracking_table().get_item(
+        Key={'PK': f"tasktoken#{object_key}", 'SK': 'none'}, ConsistentRead=True
+    ).get('Item') or {}
+    return item.get('JobArn')
+
+
+def describe_timed_out_job(event: Dict[str, Any]) -> None:
+    """Raise :class:`BlueprintJobTimedOut` naming the job's state when the wait ended.
+
+    ``InvokeDataAutomationStep`` catches ``States.Timeout`` and invokes this
+    function again with ``callback_timed_out`` set. Without it the step's error is
+    ``States.Timeout`` with an empty cause, and a job that failed is reported only
+    after the task no longer exists, so its reason is lost.
+    """
+    document = Document.load_document(event["document"], event['working_bucket'], logger)
+    object_key = document.input_key
+    project_arn = event.get('BDAProjectArn')
+    service = service_name_for_project_arn(project_arn)
+    timeout_seconds = event.get('callback_timeout_seconds')
+    job_arn = None
+    status = None
+    try:
+        job_arn = recorded_job_arn(object_key)
+        if job_arn:
+            status = BlueprintRuntime(
+                output_s3_uri="", dataAutomationProjectArn=project_arn
+            ).get_invocation_status(job_arn)
+    except Exception as e:  # noqa: BLE001 - report what is known rather than a lookup error
+        logger.error(f"Could not read the timed-out job's status for {object_key}: {e}")
+    reason = timed_out_job_reason(service, job_arn, status, timeout_seconds)
+    logger.error(f"Blueprint job wait ended for {object_key}: {reason}")
+    metrics.put_metric('BDAJobsTimedOut', 1)
+    raise BlueprintJobTimedOut(reason)
+
+
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
+    if event.get('callback_timed_out'):
+        describe_timed_out_job(event)
     try:
         logger.info(f"Received event: {json.dumps(event)}")
 
@@ -155,6 +223,8 @@ def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         bda_response = invoke_data_automation(data_project_arn=data_project_arn, 
                                               input_s3_uri=input_s3_uri, 
                                               output_s3_uri=output_s3_uri)
+        if bda_response and bda_response.get("invocationArn"):
+            record_job(object_key, bda_response["invocationArn"])
 
         response = {
             "metadata": {

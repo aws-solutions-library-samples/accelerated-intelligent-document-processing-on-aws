@@ -144,3 +144,14 @@ your machine, and reports the version it needs if that one is older.
   Data Automation.
 - Deleting a profile deletes its linked Textract Insights project, as it does a
   BDA project, when this deployment created it and no other profile links it.
+- A long document can fail in Blueprint mode on Textract Insights while the same
+  document succeeds on Bedrock Data Automation and in Pipeline mode. Measured on a
+  33-page invoice from the RealKIE-FCC-Verified test set: with the splitter on, as
+  IDP creates its projects, each job ran for about 2 hours and then failed
+  with `InternalServerError`; on a project with the splitter off, Textract
+  Insights refused it at once with `DocumentTooLargeException`. A document that
+  fails this way shows the job and the service's error as the failed step in
+  **Reports › Processing Flow**, or that the job was still running when
+  `BDACallbackTimeoutSeconds` ended the wait. Process such a document in Pipeline
+  mode, where Textract Insights can still be the OCR backend, or on Bedrock Data
+  Automation.
