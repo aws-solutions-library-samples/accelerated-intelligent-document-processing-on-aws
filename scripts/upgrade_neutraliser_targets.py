@@ -466,6 +466,22 @@ def released_changelog_versions(root: Path = REPO_ROOT) -> list[str]:
     return sorted(found, key=version_key)
 
 
+def nested_stacks(tree: Tree) -> list[str]:
+    """The root template's nested-stack logical ids (the first level of the tree)."""
+    return sorted(p for p in tree.stack_templates if p and "/" not in p)
+
+
+def nested_stack_arn(logical_id: str) -> str:
+    """The ARN pattern of a root's nested stack: CloudFormation names it
+    ``<root>-<logical id>-<suffix>``, and a stack it nests in turn starts the same way.
+    Naming each logical id keeps another root stack whose name merely starts with
+    this one's out of the role's reach."""
+    return (
+        '!Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}'
+        f':stack/${{AWS::StackName}}-{logical_id}-*/*"'
+    )
+
+
 def release_record(tree: Tree) -> dict[str, Any]:
     """What the snapshot keeps of one release: its custom resources and their backers."""
     backers = sorted({b for bs in tree.custom_resources.values() for b in bs})
@@ -478,6 +494,7 @@ def release_record(tree: Tree) -> dict[str, Any]:
             for cr in sorted(tree.custom_resources)
         },
         "backingFunctions": {b: tree.functions[b].as_json() for b in backers},
+        "nestedStacks": nested_stacks(tree),
         "rootBuckets": dict(sorted(tree.root_buckets.items())),
     }
 
@@ -541,6 +558,8 @@ class Classification:
     functions: dict[str, dict[str, Any]]
     #: root buckets an older release declared that this one removes, to empty
     legacy_cleanup: list[str]
+    #: the root template's nested-stack logical ids, in any supported release or now
+    nested_stacks: list[str]
     #: zip functions this release still declares; never targets
     current_zip: list[str]
 
@@ -552,6 +571,7 @@ def classify(
     releases: dict[str, list[str]] = {}
     functions: dict[str, dict[str, Any]] = {}
     old_buckets: dict[str, str] = {}
+    nested: set[str] = set(nested_stacks(current))
     for version in sorted(snapshot["releases"], key=version_key):
         record = snapshot["releases"][version]
         for cr, body in record["customResources"].items():
@@ -559,6 +579,7 @@ def classify(
             releases.setdefault(cr, []).append(version)
         functions.update(record["backingFunctions"])
         old_buckets.update(record.get("rootBuckets") or {})
+        nested.update(record.get("nestedStacks") or [])
     current_zip = sorted(i for i, f in current.functions.items() if f.package == "Zip")
     classes: dict[str, str] = {}
     targets: set[str] = set()
@@ -593,6 +614,7 @@ def classify(
         targets=sorted(targets),
         functions=functions,
         legacy_cleanup=legacy,
+        nested_stacks=sorted(nested),
         current_zip=current_zip,
     )
 
@@ -628,6 +650,8 @@ BLOCKS = {
     "targets": 8,
     "pass-delete-logical-ids": 8,
     "legacy-cleanup": 8,
+    "nested-stack-arns-cfn": 16,
+    "nested-stack-arns-tag": 20,
     "order-after": 8,
 }
 _BLOCK = re.compile(
@@ -697,6 +721,14 @@ def render_blocks(result: Classification, current: Tree) -> dict[str, str]:
             pass_delete_logical_ids(), BLOCKS["pass-delete-logical-ids"]
         ),
         "legacy-cleanup": items(result.legacy_cleanup, BLOCKS["legacy-cleanup"]),
+        "nested-stack-arns-cfn": items(
+            (nested_stack_arn(n) for n in result.nested_stacks),
+            BLOCKS["nested-stack-arns-cfn"],
+        ),
+        "nested-stack-arns-tag": items(
+            (nested_stack_arn(n) for n in result.nested_stacks),
+            BLOCKS["nested-stack-arns-tag"],
+        ),
         "order-after": "".join(
             f"{' ' * BLOCKS['order-after']}- !If [{c}, !Ref {lid}, !Ref AWS::NoValue]\n"
             for c, lid in order

@@ -154,6 +154,7 @@ class FunctionState:
     handler: str
     runtime: str
     layers: List[str]
+    code_sha256: str = ""
 
     @property
     def shimmed(self) -> bool:
@@ -220,6 +221,7 @@ def tree_functions(
                     handler=str(config.get("Handler") or ""),
                     runtime=str(config.get("Runtime") or ""),
                     layers=[layer["Arn"] for layer in config.get("Layers") or []],
+                    code_sha256=str(config.get("CodeSha256") or ""),
                 )
             )
     return sorted(out, key=lambda f: (f.identity, f.name))
@@ -463,23 +465,29 @@ def restore_shims(
     for function in shimmed_functions(cfn, lam, stack_name):
         original = decode(function.handler.split(".", 1)[1])
         layers = [arn for arn in function.layers if marker not in arn]
-        lam.update_function_configuration(
-            FunctionName=function.name, Handler=original, Layers=layers
-        )
-        deadline = time.monotonic() + wait_seconds
-        while True:
-            config = lam.get_function_configuration(FunctionName=function.name)
-            if config.get("LastUpdateStatus") in ("Successful", "Failed"):
-                break
-            if time.monotonic() > deadline:
-                break
-            time.sleep(2)
-        restored.append(
-            {
-                "name": function.name,
-                "identity": function.identity,
-                "handler": original,
-                "status": config.get("LastUpdateStatus"),
-            }
-        )
+        record: Dict[str, Any] = {
+            "name": function.name,
+            "identity": function.identity,
+            "handler": original,
+        }
+        restored.append(record)
+        try:
+            lam.update_function_configuration(
+                FunctionName=function.name, Handler=original, Layers=layers
+            )
+            deadline = time.monotonic() + wait_seconds
+            while True:
+                config = lam.get_function_configuration(FunctionName=function.name)
+                if config.get("LastUpdateStatus") in ("Successful", "Failed"):
+                    break
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(2)
+        except (ClientError, BotoCoreError) as error:
+            # One function that cannot be restored does not stop the others.
+            record["status"] = f"error: {error}"
+            continue
+        record["status"] = config.get("LastUpdateStatus")
+        if function.code_sha256 and config.get("CodeSha256") != function.code_sha256:
+            record["status"] = "code changed"
     return restored

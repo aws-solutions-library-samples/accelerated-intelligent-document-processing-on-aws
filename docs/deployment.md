@@ -403,8 +403,9 @@ for many of them would delete what the renamed resource has just taken over. The
 template's `UpgradeNeutraliser` resource prevents that: it runs after every other
 resource has been updated and before any cleanup, and attaches a small shim to each
 previous-release function behind a custom resource, so that those Deletes are answered
-without acting. The few old Deletes that are no-ops or that cleanup needs (they empty the
-old image repository and the old engine bucket) still run. If the update fails and rolls
+without acting. The few old Deletes that are no-ops or that cleanup needs (one empties the
+old image repository) still run, and the neutraliser itself empties the old workflows
+engine bucket so that cleanup can delete it. If the update fails and rolls
 back, the rollback removes the shim again, leaving every function's handler, layers and
 code exactly as they were.
 

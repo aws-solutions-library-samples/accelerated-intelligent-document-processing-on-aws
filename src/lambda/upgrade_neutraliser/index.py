@@ -98,6 +98,13 @@ WORKERS = int(os.environ.get("NEUTRALISER_WORKERS", "8"))
 #: How long one function update may take to settle.
 UPDATE_WAIT_SECONDS = 300
 UNDO_ATTEMPTS = 3
+#: Seconds kept back from the invocation's deadline. The work stops starting new
+#: function updates when only this much is left and fails the request itself, so the
+#: contract's own deadline answer (which a rollback reads as "made nothing") is never
+#: what answers a Create that has shimmed functions.
+RESERVE_SECONDS = 120
+#: The deadline when the invocation's own cannot be read (tests, a direct call).
+DEFAULT_BUDGET_SECONDS = 780
 RETRYABLE = frozenset(
     {
         "TooManyRequestsException",
@@ -342,7 +349,7 @@ def shim_zip(pass_ids: Iterable[str]) -> bytes:
         for name, data in (
             (f"python/{shim.MODULE}.py", source),
             (
-                f"python/{shim.PASS_FILE}",
+                f"python/{shim.FORWARD_LIST_FILE}",
                 json.dumps(sorted(set(pass_ids))).encode(),
             ),
         ):
@@ -379,8 +386,15 @@ def delete_layer_versions(
     return versions
 
 
-def wait_settled(lam: Any, name: str) -> Dict[str, Any]:
-    deadline = time.monotonic() + UPDATE_WAIT_SECONDS
+def work_deadline(context: Any) -> float:
+    """The ``time.monotonic()`` by which the work must have stopped."""
+    remaining = getattr(context, "get_remaining_time_in_millis", None)
+    seconds = remaining() / 1000.0 if callable(remaining) else DEFAULT_BUDGET_SECONDS
+    return time.monotonic() + max(0.0, seconds - RESERVE_SECONDS)
+
+
+def wait_settled(lam: Any, name: str, until: float = float("inf")) -> Dict[str, Any]:
+    deadline = min(time.monotonic() + UPDATE_WAIT_SECONDS, until)
     while True:
         config = call(lam.get_function_configuration, FunctionName=name)
         if config.get("LastUpdateStatus") in ("Successful", "Failed"):
@@ -394,7 +408,9 @@ def code_fingerprint(config: Dict[str, Any]) -> Tuple[Any, Any]:
     return config.get("CodeSha256"), config.get("CodeSize")
 
 
-def shim_one(lam: Any, target: Candidate, layer_arn: str) -> Dict[str, Any]:
+def shim_one(
+    lam: Any, target: Candidate, layer_arn: str, until: float = float("inf")
+) -> Dict[str, Any]:
     config = target.config
     handler = str(config["Handler"])
     layers = [layer["Arn"] for layer in config.get("Layers") or []]
@@ -406,6 +422,9 @@ def shim_one(lam: Any, target: Candidate, layer_arn: str) -> Dict[str, Any]:
         "codeSha256": config.get("CodeSha256"),
     }
     started = time.monotonic()
+    if started > until:
+        record["error"] = "not started: the invocation's time ran short"
+        return record
     try:
         call(
             lam.update_function_configuration,
@@ -413,7 +432,7 @@ def shim_one(lam: Any, target: Candidate, layer_arn: str) -> Dict[str, Any]:
             Handler=f"{shim.MODULE}.{shim.encode(handler)}",
             Layers=layers + [layer_arn],
         )
-        after = wait_settled(lam, target.name)
+        after = wait_settled(lam, target.name, until)
         record["updateSeconds"] = round(time.monotonic() - started, 1)
         if after.get("LastUpdateStatus") != "Successful":
             record["error"] = (
@@ -553,8 +572,11 @@ def neutralise(request: custom_resource.Request) -> Report:
         )
         report.layer = layer_arn
         try:
+            until = work_deadline(request.context)
             with ThreadPoolExecutor(WORKERS) as pool:
-                records = list(pool.map(lambda t: shim_one(lam, t, layer_arn), targets))
+                records = list(
+                    pool.map(lambda t: shim_one(lam, t, layer_arn, until), targets)
+                )
         finally:
             delete_layer_versions(lam, request.stack_id, only=version)
         report.shimmed = [r for r in records if "error" not in r]
@@ -633,7 +655,15 @@ def create(request: custom_resource.Request) -> custom_resource.Created:
 
 
 def update(request: custom_resource.Request) -> custom_resource.Updated:
-    status = None if custom_resource.is_terraform(request.event) else request.status
+    terraform = custom_resource.is_terraform(request.event)
+    status = None if terraform else request.status
+    if status is None and not terraform:
+        # Forward or rollback cannot be told apart, and shimming during a rollback
+        # would leave the restored stack's Deletes skipped: do nothing, as the
+        # contract does for a status it cannot read.
+        return custom_resource.Updated(
+            reason="the stack's status cannot be read; nothing done"
+        )
     if custom_resource.in_rollback(status):
         # The update after this one failed and CloudFormation is sending the previous
         # properties back: undo whatever the forward Update shimmed.

@@ -98,7 +98,7 @@ def _cfn():
         "cloudformation",
         region_name="us-east-1",
         aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
-        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # nosec B106 - AWS's documented example key
     )
 
 
@@ -362,7 +362,7 @@ def test_a_template_in_s3_is_read_with_s3():
         "s3",
         region_name="us-east-1",
         aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
-        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # nosec B106 - AWS's documented example key
     )
     import io
 
@@ -409,3 +409,53 @@ def test_an_unexpected_list_imports_error_is_raised():
         )
         with pytest.raises(Exception, match="denied"):
             upgrade.importers(cfn, ["e"])
+
+
+def test_restore_shims_carries_on_past_a_function_it_cannot_restore(lam):
+    from botocore.exceptions import ClientError
+
+    for name in ("idp-UpdateConfigurationFunction-A", "idp-QueueSender-C"):
+        lam.functions[name]["Handler"] = "idp_upgrade_shim." + upgrade_shim.encode(
+            "index.handler"
+        )
+    original = lam.update_function_configuration
+
+    def update(**kwargs):
+        if kwargs["FunctionName"] == "idp-QueueSender-C":
+            raise ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "no"}},
+                "UpdateFunctionConfiguration",
+            )
+        return original(**kwargs)
+
+    lam.update_function_configuration = update
+    cfn = _cfn()
+    with Stubber(cfn) as stub:
+        _stub_stack(stub)
+        _stub_stack(stub)
+        _stub_walk(stub)
+        restored = upgrade.restore_shims(cfn, lam, STACK)
+    by_name = {r["name"]: r["status"] for r in restored}
+    assert by_name["idp-UpdateConfigurationFunction-A"] == "Successful"
+    assert by_name["idp-QueueSender-C"].startswith("error:")
+
+
+def test_restore_shims_reports_a_code_change(lam):
+    name = "idp-UpdateConfigurationFunction-A"
+    lam.functions[name]["Handler"] = "idp_upgrade_shim." + upgrade_shim.encode(
+        "index.handler"
+    )
+    lam.functions[name]["CodeSha256"] = "before"
+    original = lam.get_function_configuration
+
+    def get(FunctionName):  # noqa: N803 - boto3's names
+        return dict(original(FunctionName), CodeSha256="after")
+
+    lam.get_function_configuration = get
+    cfn = _cfn()
+    with Stubber(cfn) as stub:
+        _stub_stack(stub)
+        _stub_stack(stub)
+        _stub_walk(stub)
+        restored = upgrade.restore_shims(cfn, lam, STACK)
+    assert restored[0]["status"] == "code changed"

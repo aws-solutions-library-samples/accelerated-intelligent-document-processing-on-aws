@@ -462,6 +462,14 @@
      "type": "Custom::W2DatasetDeployer"
     }
    },
+   "nestedStacks": [
+    "ALBHOSTINGSTACK",
+    "APPSYNCSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -909,6 +917,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -1371,6 +1386,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -1863,6 +1885,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -2355,6 +2384,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -2847,6 +2883,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -3345,6 +3388,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -3843,6 +3893,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -4386,6 +4443,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -4944,6 +5008,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -5517,6 +5588,14 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK",
+    "WORKFLOWSSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -6091,6 +6170,14 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK",
+    "WORKFLOWSSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -6554,6 +6641,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -7016,6 +7110,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -7478,6 +7579,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -7940,6 +8048,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -8402,6 +8517,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -8879,6 +9001,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -9356,6 +9485,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",
@@ -9833,6 +9969,13 @@
      "type": "Custom::WebUIClientOAuthUrls"
     }
    },
+   "nestedStacks": [
+    "APIRESOLVERSTACK",
+    "DOCUMENTKB",
+    "FeaturePlatformStack",
+    "MULTIDOCDISCOVERYSTACK",
+    "PATTERNSTACK"
+   ],
    "rootBuckets": {
     "ConfigurationBucket": "Retain",
     "DiscoveryBucket": "RetainExceptOnCreate",

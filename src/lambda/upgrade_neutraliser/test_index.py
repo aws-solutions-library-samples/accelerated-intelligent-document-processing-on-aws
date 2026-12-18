@@ -420,7 +420,7 @@ def test_shim_one_makes_exactly_these_calls():
         "lambda",
         region_name="us-east-1",
         aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
-        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # nosec B106 - AWS's documented example key
     )
     layer = "arn:aws:lambda:us-east-1:123456789012:layer:s-idp-upgrade-shim:4"  # arn-partition-ok: a test fixture
     base = "arn:aws:lambda:us-east-1:123456789012:layer:base:3"  # arn-partition-ok: a test fixture
@@ -476,7 +476,7 @@ def test_restore_one_makes_exactly_these_calls():
         "lambda",
         region_name="us-east-1",
         aws_access_key_id="AKIAIOSFODNN7EXAMPLE",
-        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        aws_secret_access_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",  # nosec B106 - AWS's documented example key
     )
     base = "arn:aws:lambda:us-east-1:123456789012:layer:base:3"  # arn-partition-ok: a test fixture
     shim_layer = "arn:aws:lambda:us-east-1:123456789012:layer:s-idp-upgrade-shim:4"  # arn-partition-ok: a test fixture
@@ -568,3 +568,41 @@ def test_a_rollback_update_undoes_what_the_forward_properties_named(world, monke
     response = harness.invoke(index.handler, event)
     assert response.status == cr.SUCCESS
     assert world.lam.functions == world.before
+
+
+def test_a_create_whose_time_runs_short_fails_itself_so_the_rollback_undoes(
+    world, monkeypatch
+):
+    """The contract's own deadline answer reads as "made nothing", so the neutraliser
+    stops starting updates before it and fails the Create itself."""
+    monkeypatch.setattr(
+        index, "work_deadline", lambda _context: index.time.monotonic() - 1
+    )
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    response = harness.invoke(index.handler, _event(world))
+    assert response.status == cr.FAILED
+    assert "time ran short" in response.reason
+    _base, companion = cr.split_physical_id(response.physical_id)
+    assert not companion.get("failed")
+    assert _calls(world, "UpdateFunctionConfiguration") == []
+
+
+def test_the_work_deadline_keeps_the_reserve():
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return 900_000
+
+    now = index.time.monotonic()
+    deadline = index.work_deadline(Context())
+    assert abs((deadline - now) - (900 - index.RESERVE_SECONDS)) < 1
+
+
+def test_an_update_whose_status_cannot_be_read_does_nothing(world, monkeypatch):
+    harness = testing.Harness(monkeypatch, None)
+    response = harness.invoke(
+        index.handler,
+        _event(world, "Update", physical_id="p", old_properties=world.properties()),
+    )
+    assert response.status == cr.SUCCESS
+    assert "cannot be read" in response.reason
+    assert world.lam.calls == []

@@ -44,6 +44,7 @@ that answers the previous release's Deletes, and
 import importlib
 import json
 import os
+import time
 import urllib.request
 
 #: The prefix of an encoded handler attribute.
@@ -51,10 +52,12 @@ PREFIX = "h_"
 #: The handler module name the neutraliser sets: ``idp_upgrade_shim.<encoded>``.
 MODULE = "idp_upgrade_shim"
 #: The file, beside this module in the layer, that lists the pass-through ids.
-PASS_FILE = "idp_upgrade_shim_pass.json"
+FORWARD_LIST_FILE = "idp_upgrade_shim_pass.json"
 #: The probe the neutraliser sends; answered without calling the original handler.
 PROBE_KEY = "idpUpgradeShimProbe"
 PROBE_ANSWER = {"idpUpgradeShim": "ok"}
+#: How many times a Delete's answer is sent before the error is raised.
+RESPONSE_ATTEMPTS = 3
 
 _ESCAPES = {"_": "__", ".": "_d", "/": "_s", "-": "_m"}
 _UNESCAPES = {"_": "_", "d": ".", "s": "/", "m": "-"}
@@ -84,7 +87,7 @@ def decode(name: str) -> str:
 
 
 def _load_pass_list():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), PASS_FILE)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), FORWARD_LIST_FILE)
     try:
         with open(path, encoding="utf-8") as handle:
             return frozenset(str(item) for item in json.load(handle))
@@ -112,10 +115,18 @@ def _respond(event):
             "Data": {},
         }
     ).encode()
-    request = urllib.request.Request(url, data=body, method="PUT")  # nosec B310 - https checked above
-    request.add_header("Content-Type", "")
-    with urllib.request.urlopen(request, timeout=30):  # nosec B310 - https checked above
-        pass
+    for attempt in range(RESPONSE_ATTEMPTS):
+        request = urllib.request.Request(url, data=body, method="PUT")  # nosec B310 - https checked above
+        request.add_header("Content-Type", "")
+        try:
+            with urllib.request.urlopen(request, timeout=30):  # nosec B310 - https checked above
+                return
+        except (OSError, ValueError):
+            # An unanswered Delete holds the stack for an hour; retry a transient
+            # failure, and raise the last one so the runtime logs it.
+            if attempt == RESPONSE_ATTEMPTS - 1:
+                raise
+            time.sleep(2**attempt)
 
 
 _resolved = {}

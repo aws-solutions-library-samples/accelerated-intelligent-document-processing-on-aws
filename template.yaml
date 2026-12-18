@@ -18933,15 +18933,25 @@ Resources:
       Policies:
         - Statement:
             # The custom-resource contract reads this stack's status, and the walk
-            # lists the resources of this stack and of every stack it nests (their
-            # names start with this stack's name and a hyphen).
+            # lists the resources of this stack and of every stack it nests, named
+            # <stack>-<nested logical id>-<suffix>, one entry per nested stack of
+            # any supported release.
             - Effect: Allow
               Action:
                 - cloudformation:DescribeStacks
                 - cloudformation:ListStackResources
               Resource:
                 - !Ref AWS::StackId
-                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-*/*"
+                # BEGIN upgrade-neutraliser nested-stack-arns-cfn
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-ALBHOSTINGSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APIRESOLVERSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APPSYNCSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DOCUMENTKB-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-FeaturePlatformStack-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-MULTIDOCDISCOVERYSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-PATTERNSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-WORKFLOWSSTACK-*/*"
+                # END upgrade-neutraliser nested-stack-arns-cfn
             # Finding the previous release's functions: a replaced function is no
             # longer in ListStackResources, so the functions are listed (an action
             # with no resource scoping) and identified by the tags CloudFormation
@@ -18970,7 +18980,16 @@ Resources:
                 StringLike:
                   "aws:ResourceTag/aws:cloudformation:stack-id":
                     - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
-                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-*/*"
+                    # BEGIN upgrade-neutraliser nested-stack-arns-tag
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-ALBHOSTINGSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APIRESOLVERSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APPSYNCSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DOCUMENTKB-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-FeaturePlatformStack-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-MULTIDOCDISCOVERYSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-PATTERNSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-WORKFLOWSSTACK-*/*"
+                    # END upgrade-neutraliser nested-stack-arns-tag
                 StringEquals:
                   "aws:ResourceTag/aws:cloudformation:logical-id":
                     # BEGIN upgrade-neutraliser function-logical-ids
