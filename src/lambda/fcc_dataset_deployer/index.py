@@ -10,9 +10,10 @@ from datetime import datetime
 from typing import Any, Dict
 
 import boto3
-from idp_common.cfn import custom_resource
 from botocore.config import Config
 from botocore.exceptions import ClientError
+
+from idp_common.cfn import custom_resource
 
 # Set HuggingFace cache to /tmp (Lambda's writable directory)
 os.environ["HF_HOME"] = "/tmp/huggingface"  # nosec B108 - isolated Lambda environment

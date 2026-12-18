@@ -39,6 +39,8 @@ from typing import Any, Dict
 import boto3
 from crhelper import CfnResource  # type: ignore[import-untyped]
 
+from idp_common.cfn import custom_resource
+
 LOGGER = logging.getLogger(__name__)
 
 HELPER = CfnResource(json_logging=True, log_level=getenv("LOG_LEVEL", "INFO"))
@@ -175,11 +177,9 @@ def poll_build(event, _context):
     )
 
 
-@HELPER.delete
-def delete(_event, _context):
-    """Nothing to clean up: the images go with the ECR repository."""
-
-
 def handler(event, context):
-    """Lambda entry point."""
+    """Lambda entry point: Create and Update through crhelper; a Delete is answered by
+    the custom-resource contract and removes nothing in any row (the images go with the ECR repository)."""
+    if custom_resource.answer_delete(event, context, remove_created=None):
+        return
     HELPER(event, context)

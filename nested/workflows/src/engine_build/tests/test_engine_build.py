@@ -103,12 +103,48 @@ def test_a_build_hash_that_is_not_a_content_hash_is_refused(build, value):
 
 
 def test_delete_removes_only_its_own_jar(build):
+    from idp_common.cfn import custom_resource as cr
+
     build.delete(
-        {**EVENT, "PhysicalResourceId": "dmn-engine/0123456789abcdef.jar"}, None
+        cr.Request({**EVENT, "PhysicalResourceId": "dmn-engine/0123456789abcdef.jar"})
     )
     build.S3.delete_object.assert_called_once_with(
         Bucket="b", Key="dmn-engine/0123456789abcdef.jar"
     )
     build.S3.delete_object.reset_mock()
-    build.delete({**EVENT, "PhysicalResourceId": "something-else"}, None)
+    build.delete(cr.Request({**EVENT, "PhysicalResourceId": "something-else"}))
     build.S3.delete_object.assert_not_called()
+
+
+def _rows():
+    from idp_common.cfn import testing
+
+    return testing.DELETE_ROWS
+
+
+@pytest.mark.parametrize(
+    "row", _rows(), ids=lambda row: row[2].value + "-" + str(row[0])
+)
+def test_the_jar_is_deleted_only_where_the_contract_says(build, monkeypatch, row):
+    """A real deletion, and an update that replaced the resource (a new key), delete
+    the jar; a rollback Delete keeps it, because the restored release may name it."""
+    from idp_common.cfn import custom_resource as cr
+    from idp_common.cfn import testing
+
+    status, stack_id, kind = row
+    harness = testing.Harness(monkeypatch, status)
+    request = testing.event(
+        "Delete",
+        {"BucketName": "b"},
+        physical_id="dmn-engine/0123456789abcdef.jar",
+        stack_id=stack_id,
+        resource_type="Custom::DmnEngineBuild",
+    )
+
+    response = harness.invoke(build.handler, request)
+
+    assert response.status == cr.SUCCESS
+    if testing.expected_action(kind, False) is cr.DeleteAction.DESTROY:
+        build.S3.delete_object.assert_called_once()
+    else:
+        build.S3.delete_object.assert_not_called()

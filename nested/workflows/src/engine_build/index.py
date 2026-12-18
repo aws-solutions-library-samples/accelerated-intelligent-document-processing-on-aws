@@ -26,6 +26,8 @@ import boto3
 from botocore.exceptions import ClientError
 from crhelper import CfnResource  # type: ignore[import-untyped]
 
+from idp_common.cfn import custom_resource
+
 LOGGER = logging.getLogger(__name__)
 HELPER = CfnResource(json_logging=True, log_level=getenv("LOG_LEVEL", "INFO"))
 
@@ -108,11 +110,16 @@ def poll_build(event, _context):
     return key
 
 
-@HELPER.delete
-def delete(event, _context):
-    """Delete this resource's jar, so the bucket can be deleted with the stack."""
-    key = event.get("PhysicalResourceId", "")
-    bucket = event.get("ResourceProperties", {}).get("BucketName", "")
+def delete(request):
+    """Delete this resource's jar, so the bucket can be deleted with the stack.
+
+    Called by the custom-resource contract on a real deletion, and when an update
+    replaced the resource (a new ``BuildHash`` is a new key, so the old jar goes). A
+    rollback Delete removes nothing (``remove_created=None``): the jar may be one the
+    restored release's resource also names, since the key is a function of the hash.
+    """
+    key = request.physical_id
+    bucket = request.properties.get("BucketName", "")
     if not bucket or not key.startswith("dmn-engine/"):
         return
     try:
@@ -123,5 +130,9 @@ def delete(event, _context):
 
 
 def handler(event, context):
-    """Lambda entry point."""
+    """Lambda entry point: a Delete under the custom-resource contract, the rest crhelper."""
+    if custom_resource.answer_delete(
+        event, context, destroy=delete, remove_created=None
+    ):
+        return
     HELPER(event, context)

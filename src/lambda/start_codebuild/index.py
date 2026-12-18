@@ -1,10 +1,10 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 """CodeBuild starter and ECR cleanup Lambda for deploy-time CodeBuild jobs."""
-import logging
-from os import getenv
 import json
+import logging
 from datetime import datetime, timedelta, timezone
+from os import getenv
 from typing import List, Optional
 
 import boto3
@@ -13,6 +13,7 @@ from botocore.exceptions import ClientError
 from crhelper import CfnResource  # type: ignore[import-untyped]
 from log_sanitizer import sanitize_event_for_logging
 
+from idp_common.cfn import custom_resource
 
 LOGGER = logging.getLogger(__name__)
 LOG_LEVEL = getenv("LOG_LEVEL", "INFO")
@@ -112,11 +113,11 @@ VERIFY_FAILURE_SUFFIX = "ECR image verification failed"
 # resource on every stack that already has it.
 CODEBUILD_RUN_TYPES = ("Custom::CodeBuildRun", "Custom::DockerBuild")
 
-# A nested stack reports this status for the whole of a rollback, whether the
-# rollback started in the stack itself, was initiated by its parent, or was
-# resumed with continue-update-rollback. During it, CloudFormation sends this
-# resource an Update carrying the PREVIOUS version's properties (#1824).
-ROLLBACK_STACK_STATUS = "UPDATE_ROLLBACK_IN_PROGRESS"
+# A nested stack reports an UPDATE_ROLLBACK* status for the whole of a rollback,
+# whether the rollback started in the stack itself, was initiated by its parent, or
+# was resumed with continue-update-rollback. During it, CloudFormation sends this
+# resource an Update carrying the PREVIOUS version's properties (#1824). The test is
+# the prefix (custom_resource.in_rollback), never one status.
 
 # The last segment of the stack id the Terraform bridge sends
 # (terraform/bridge/index.py). A CloudFormation stack id ends in a UUID.
@@ -252,7 +253,7 @@ def _rollback_can_reuse_images(event) -> bool:
         )
         return False
 
-    if stack_status != ROLLBACK_STACK_STATUS:
+    if not custom_resource.in_rollback(stack_status):
         return False
 
     try:
@@ -651,9 +652,16 @@ def poll_create_or_update(event, _):
     raise RuntimeError(f"Invalid resource type: {resource_type}")
 
 
-@HELPER.delete
-def delete_resource(event, _):
-    """Delete Resource"""
+def destroy(request):
+    """Empty the repository of a ``Custom::ECRRepositoryCleanup``; nothing for a build.
+
+    Called by the custom-resource contract only on a real deletion (a stack delete, a
+    failed first create, or Terraform's destroy). A rollback Delete removes nothing,
+    because this resource's Create made nothing (``remove_created=None``), and a
+    Delete when an update removed or renamed the resource keeps the images, because
+    the repository and the functions that run from it remain (``update_cleanup``).
+    """
+    event = request.event
     resource_type = event["ResourceType"]
 
     if resource_type in CODEBUILD_RUN_TYPES:
@@ -723,6 +731,14 @@ def _delete_all_ecr_images(repository_name: str) -> None:
 
 
 def handler(event, context):
-    """Lambda Handler"""
+    """Lambda Handler: a Delete under the custom-resource contract, the rest crhelper."""
     LOGGER.info("Received event: %s", json.dumps(sanitize_event_for_logging(event)))
+    if custom_resource.answer_delete(
+        event,
+        context,
+        destroy=destroy,
+        remove_created=None,
+        update_cleanup=custom_resource.DeleteAction.KEEP,
+    ):
+        return
     HELPER(event, context)

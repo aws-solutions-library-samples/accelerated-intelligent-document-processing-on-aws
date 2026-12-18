@@ -42,7 +42,10 @@ def create_counter(request):
             ConditionExpression="attribute_not_exists(counter_id)",
         )
     except ClientError as error:
-        if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+        if (
+            error.response.get("Error", {}).get("Code")
+            != "ConditionalCheckFailedException"
+        ):
             raise
         logger.info("Counter already exists; adopted with its current count")
         return custom_resource.Created(adopted=True)

@@ -16,9 +16,10 @@ from pathlib import Path
 
 import boto3
 import pytest
+from moto import mock_aws
+
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing
-from moto import mock_aws
 
 pytestmark = pytest.mark.unit
 
@@ -37,7 +38,9 @@ def table(monkeypatch):
         created = ddb.create_table(
             TableName=TABLE,
             KeySchema=[{"AttributeName": "counter_id", "KeyType": "HASH"}],
-            AttributeDefinitions=[{"AttributeName": "counter_id", "AttributeType": "S"}],
+            AttributeDefinitions=[
+                {"AttributeName": "counter_id", "AttributeType": "S"}
+            ],
             BillingMode="PAY_PER_REQUEST",
         )
         sys.path.insert(0, str(_HERE))
@@ -107,7 +110,9 @@ def test_delete_follows_the_table(monkeypatch, table, row, adopted):
     assert _count(ddb) == (None if removed else 2), (kind, adopted, action)
 
 
-def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_live_counter(monkeypatch, table):
+def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_live_counter(
+    monkeypatch, table
+):
     """The audit's DESTRUCTIVE finding: a Delete in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS
     used to delete the counter the queue processor and the tracker depend on."""
     module, ddb = table
@@ -120,9 +125,11 @@ def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_live_counter(monkeyp
 def test_a_create_that_cannot_write_answers_failed(monkeypatch, table):
     module, _ddb = table
     harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
-    monkeypatch.setattr(module, "concurrency_table", boto3.resource(
-        "dynamodb", region_name="us-east-1"
-    ).Table("missing-table"))
+    monkeypatch.setattr(
+        module,
+        "concurrency_table",
+        boto3.resource("dynamodb", region_name="us-east-1").Table("missing-table"),
+    )
     response = harness.invoke(module.handler, testing.event("Create"))
     assert response.status == cr.FAILED
     assert "ResourceNotFound" in response.reason or "missing" in response.reason

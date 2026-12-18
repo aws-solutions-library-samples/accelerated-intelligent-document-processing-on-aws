@@ -22,6 +22,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# Imported before the fixture patches sys.modules, so the handler and this suite
+# share one module object (patch.dict would otherwise drop it on exit).
+import idp_common.cfn.custom_resource  # noqa: F401  # isort: skip
+
 _FEATURE_DIR = Path(__file__).resolve().parents[2]
 _INDEX_PATH = _FEATURE_DIR / "image-build" / "index.py"
 _TEMPLATE = _FEATURE_DIR / "template.yaml"
@@ -515,3 +519,27 @@ def test_the_function_name_default_is_the_priced_name(template):
     assert re.fullmatch(
         template["Parameters"]["DeciderFunctionName"]["AllowedPattern"], name
     )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "DELETE_IN_PROGRESS",
+        "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS",
+        "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS",
+    ],
+)
+def test_a_delete_is_answered_by_the_contract_and_removes_nothing(
+    index, monkeypatch, status
+):
+    """No crhelper Delete handler: the contract answers, reading no stack status."""
+    from idp_common.cfn import custom_resource as cr
+    from idp_common.cfn import testing
+
+    module = index
+    harness = testing.Harness(monkeypatch, status)
+    called = []
+    monkeypatch.setattr(module, "HELPER", lambda event, context: called.append(event))
+    response = harness.invoke(module.handler, testing.event("Delete", physical_id="p"))
+    assert response.status == cr.SUCCESS and response.physical_id == "p"
+    assert called == [] and harness.status_reads == 0

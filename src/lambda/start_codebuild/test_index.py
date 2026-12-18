@@ -1047,7 +1047,7 @@ def test_a_rollback_whose_image_check_errors_rebuilds(index, clients):
 
 
 @pytest.mark.parametrize(
-    "status", ["UPDATE_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"]
+    "status", ["UPDATE_IN_PROGRESS", "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"]
 )
 def test_an_update_that_is_not_a_rollback_always_builds(index, clients, status):
     _stack_status(clients, status)
@@ -1230,3 +1230,86 @@ def test_the_id_rule_matches_the_vendored_cfnresponse_default(index):
         {"LogicalResourceId": "R"},
     ):
         assert index.physical_id(event) == module.stable_physical_id(event)
+
+
+# --- the Delete under the custom-resource contract ------------------------------
+#
+# The Delete of CodeBuildTrigger's resources under the custom-resource contract.
+#
+# ``Custom::ECRRepositoryCleanup`` empties the repository only on a real deletion. In
+# an update's cleanup it used to empty the repository a renamed successor's images had
+# just filled, and in a rollback the one the restored release runs from. The build
+# resources remove nothing in any row. Create and Update stay with crhelper.
+
+from idp_common.cfn import custom_resource as cr  # noqa: E402
+from idp_common.cfn import testing  # noqa: E402
+
+
+def _delete(resource_type, stack_id, logical_id="EcrRepositoryCleanup"):
+    return testing.event(
+        "Delete",
+        {"RepositoryName": "idp-repo"},
+        physical_id="stack-EcrRepositoryCleanup",
+        logical_id=logical_id,
+        stack_id=stack_id,
+        resource_type=resource_type,
+    )
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+def test_the_repository_is_emptied_only_on_a_real_deletion(
+    index,
+    clients,
+    monkeypatch,
+    row,
+):
+    status, stack_id, kind = row
+    harness = testing.Harness(monkeypatch, status)
+    clients.ecr.get_paginator.return_value.paginate.return_value = [
+        {"imageIds": [{"imageDigest": "sha256:" + "a" * 64}]}
+    ]
+
+    response = harness.invoke(
+        index.handler, _delete("Custom::ECRRepositoryCleanup", stack_id)
+    )
+
+    assert response.status == cr.SUCCESS
+    expected = testing.expected_action(kind, False, cr.DeleteAction.KEEP)
+    if expected is cr.DeleteAction.DESTROY:
+        clients.ecr.batch_delete_image.assert_called_once()
+    else:
+        # A rollback or an update's cleanup: the images belong to the stack that stays.
+        clients.ecr.batch_delete_image.assert_not_called()
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize(
+    "resource_type", ["Custom::CodeBuildRun", "Custom::DockerBuild"]
+)
+def test_a_build_resource_removes_nothing(
+    index,
+    clients,
+    monkeypatch,
+    row,
+    resource_type,
+):
+    status, stack_id, _kind = row
+    harness = testing.Harness(monkeypatch, status)
+
+    response = harness.invoke(
+        index.handler, _delete(resource_type, stack_id, "DockerBuildRun")
+    )
+
+    assert response.status == cr.SUCCESS
+    clients.ecr.batch_delete_image.assert_not_called()
+    clients.codebuild.start_build.assert_not_called()
+
+
+def test_create_and_update_still_go_to_crhelper(index, clients, monkeypatch):
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    calls = []
+    monkeypatch.setattr(
+        index, "HELPER", lambda event, context: calls.append(event["RequestType"])
+    )
+    index.handler(testing.event("Create", {"RepositoryName": "r"}), None)
+    assert calls == ["Create"] and harness.responses == []

@@ -1704,7 +1704,9 @@ class TestContract:
         [copy_props(), {"Mode": "verify"}, preflight_props(), key_props(KEY)],
         ids=["copy", "verify", "preflight", "kms-key-check"],
     )
-    def test_every_delete_is_answered_without_acting(self, world, status, stack_id, props):
+    def test_every_delete_is_answered_without_acting(
+        self, world, status, stack_id, props
+    ):
         world.cfn.status = status
         body = event("Delete", props, physical="pid-1")
         body["StackId"] = stack_id

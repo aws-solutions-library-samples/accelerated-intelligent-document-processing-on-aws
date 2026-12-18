@@ -124,7 +124,10 @@ def _parameter_sources(child: str) -> Dict[str, Tuple[str, str]]:
     for parent in templates():
         parent_dir = Path(parent).parent
         for body in _resources(parent).values():
-            if not isinstance(body, dict) or body.get("Type") != "AWS::CloudFormation::Stack":
+            if (
+                not isinstance(body, dict)
+                or body.get("Type") != "AWS::CloudFormation::Stack"
+            ):
                 continue
             props = body.get("Properties") or {}
             nested = gate_premises.source_template_for(props.get("TemplateURL"))
@@ -154,7 +157,11 @@ def custom_resources() -> Tuple[Tuple[str, str, str, str], ...]:
             if target:
                 found.append((template, lid, template, target))
                 continue
-            ref = token.get("Ref", token.get("Fn::Ref")) if isinstance(token, dict) else None
+            ref = (
+                token.get("Ref", token.get("Fn::Ref"))
+                if isinstance(token, dict)
+                else None
+            )
             if ref:
                 source = _parameter_sources(template).get(str(ref))
                 if source:
@@ -241,7 +248,9 @@ def handler_sources(directory: Path) -> List[Path]:
 def _docstring_ids(tree: ast.AST) -> Set[int]:
     ids = set()
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
             body = node.body
             if (
                 body
@@ -267,7 +276,9 @@ def code_constants(tree: ast.AST) -> List[Tuple[int, str]]:
 
 def imports_contract(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(a.name == CONTRACT_MODULE for a in node.names):
+        if isinstance(node, ast.Import) and any(
+            a.name == CONTRACT_MODULE for a in node.names
+        ):
             return True
         if isinstance(node, ast.ImportFrom):
             if node.module == CONTRACT_MODULE:
@@ -295,7 +306,10 @@ def is_destructive(name: str) -> bool:
 def _is_entry_call(call: ast.Call) -> bool:
     return _call_name(call) in ENTRY_CALLS and (
         not isinstance(call.func, ast.Attribute)
-        or (isinstance(call.func.value, ast.Name) and call.func.value.id in ("custom_resource", "cr"))
+        or (
+            isinstance(call.func.value, ast.Name)
+            and call.func.value.id in ("custom_resource", "cr")
+        )
     )
 
 
@@ -311,21 +325,33 @@ def _functions(tree: ast.Module) -> Dict[str, ast.AST]:
     return found
 
 
-def entry_routing(tree: ast.Module, entry: str) -> Tuple[Optional[ast.stmt], List[ast.stmt], List[str]]:
+def entry_routing(
+    tree: ast.Module, entry: str
+) -> Tuple[Optional[ast.stmt], List[ast.stmt], List[str]]:
     """``(the statement that hands the request to the contract, the statements before
     it, the names of the callbacks it passes)`` for the entry function."""
     function = _functions(tree).get(entry)
-    assert isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)), f"no {entry}()"
+    assert isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)), (
+        f"no {entry}()"
+    )
     before: List[ast.stmt] = []
     for statement in function.body:
-        calls = [n for n in ast.walk(statement) if isinstance(n, ast.Call) and _is_entry_call(n)]
+        calls = [
+            n
+            for n in ast.walk(statement)
+            if isinstance(n, ast.Call) and _is_entry_call(n)
+        ]
         if calls:
             names = []
             for call in calls:
                 for keyword in call.keywords:
-                    if keyword.arg in CALLBACK_KEYWORDS and isinstance(keyword.value, ast.Name):
+                    if keyword.arg in CALLBACK_KEYWORDS and isinstance(
+                        keyword.value, ast.Name
+                    ):
                         names.append(keyword.value.id)
-                    elif keyword.arg in CALLBACK_KEYWORDS and isinstance(keyword.value, ast.Attribute):
+                    elif keyword.arg in CALLBACK_KEYWORDS and isinstance(
+                        keyword.value, ast.Attribute
+                    ):
                         names.append(keyword.value.attr)
             return statement, before, names
         before.append(statement)
@@ -368,7 +394,9 @@ def unguarded_destructive_calls(source: str, entry: str) -> List[Tuple[int, str]
     ]
     # Module-level statements run on every cold start, whatever the request.
     module_level = [
-        n for n in tree.body if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        n
+        for n in tree.body
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
     ]
     found += [
         (line, name)
@@ -382,18 +410,28 @@ def self_dispatch_sites(source: str) -> List[str]:
     """Where code decides on a Delete itself: a ``"Delete"`` constant, or a
     ``crhelper`` ``@<helper>.delete`` decorator."""
     tree = ast.parse(source)
-    sites = [f"line {line}: 'Delete'" for line, value in code_constants(tree) if value == "Delete"]
+    sites = [
+        f"line {line}: 'Delete'"
+        for line, value in code_constants(tree)
+        if value == "Delete"
+    ]
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for decorator in node.decorator_list:
-                target = decorator.func if isinstance(decorator, ast.Call) else decorator
+                target = (
+                    decorator.func if isinstance(decorator, ast.Call) else decorator
+                )
                 if isinstance(target, ast.Attribute) and target.attr == "delete":
                     sites.append(f"line {node.lineno}: @{ast.unparse(target)}")
     return sites
 
 
 def forbidden_status_sites(source: str) -> List[int]:
-    return [line for line, value in code_constants(ast.parse(source)) if value == FORBIDDEN_STATUS]
+    return [
+        line
+        for line, value in code_constants(ast.parse(source))
+        if value == FORBIDDEN_STATUS
+    ]
 
 
 def forbidden_call_sites(source: str) -> List[int]:
@@ -415,8 +453,14 @@ def _inline_code(template: str, lid: str) -> str:
 def every_handler_source() -> List[Tuple[str, str]]:
     """``(name, source)`` of all handler code in the tree, the contract included."""
     found = [
-        (str(CONTRACT_SOURCE.relative_to(REPO)), CONTRACT_SOURCE.read_text(encoding="utf-8")),
-        (str(BOOTSTRAP_SOURCE.relative_to(REPO)), BOOTSTRAP_SOURCE.read_text(encoding="utf-8")),
+        (
+            str(CONTRACT_SOURCE.relative_to(REPO)),
+            CONTRACT_SOURCE.read_text(encoding="utf-8"),
+        ),
+        (
+            str(BOOTSTRAP_SOURCE.relative_to(REPO)),
+            BOOTSTRAP_SOURCE.read_text(encoding="utf-8"),
+        ),
     ]
     for template, lid, kind in backing_functions():
         if kind == "inline":
@@ -424,7 +468,9 @@ def every_handler_source() -> List[Tuple[str, str]]:
         elif kind == "packaged":
             directory, _entry, _fn = handler_paths(template, lid)
             for path in handler_sources(directory):
-                found.append((str(path.relative_to(REPO)), path.read_text(encoding="utf-8")))
+                found.append(
+                    (str(path.relative_to(REPO)), path.read_text(encoding="utf-8"))
+                )
     return sorted(set(found))
 
 
@@ -491,20 +537,32 @@ def test_an_inline_handler_is_only_one_still_awaiting_conversion():
 def test_the_handler_imports_the_contract_and_routes_through_it(template, lid):
     _directory, entry_file, entry = handler_paths(template, lid)
     tree = ast.parse(entry_file.read_text(encoding="utf-8"))
-    assert imports_contract(tree), f"{entry_file.relative_to(REPO)} does not import {CONTRACT_MODULE}"
+    assert imports_contract(tree), (
+        f"{entry_file.relative_to(REPO)} does not import {CONTRACT_MODULE}"
+    )
     routing, _before, callbacks = entry_routing(tree, entry)
     assert routing is not None, (
         f"{entry_file.relative_to(REPO)}:{entry}() never hands the request to "
         "custom_resource.run or custom_resource.answer_delete"
     )
-    assert callbacks, f"{entry_file.relative_to(REPO)}:{entry}() passes no named callback"
+    # run() needs at least its create callback; answer_delete may pass none (a Delete
+    # that removes nothing in any row).
+    delete_only = any(
+        isinstance(n, ast.Call) and _call_name(n) == "answer_delete"
+        for n in ast.walk(routing)
+    )
+    assert callbacks or delete_only, (
+        f"{entry_file.relative_to(REPO)}:{entry}() passes no named callback"
+    )
 
 
 @pytest.mark.parametrize("template,lid", PACKAGED, ids=PACKAGED_IDS)
 def test_nothing_in_the_handler_decides_on_a_delete_itself(template, lid):
     directory, _entry, _fn = handler_paths(template, lid)
     sites = {
-        str(path.relative_to(REPO)): self_dispatch_sites(path.read_text(encoding="utf-8"))
+        str(path.relative_to(REPO)): self_dispatch_sites(
+            path.read_text(encoding="utf-8")
+        )
         for path in handler_sources(directory)
     }
     sites = {k: v for k, v in sites.items() if v}
@@ -552,24 +610,24 @@ def test_the_sources_include_every_kind():
 # --- each rule can fail ---------------------------------------------------------------
 
 
-_GUARDED = '''
+_GUARDED = """
 from idp_common.cfn import custom_resource
 def wipe(request):
     s3.delete_object(Bucket="b", Key="k")
 def handler(event, context):
     return custom_resource.run(event, context, create=make, destroy=wipe)
-'''
+"""
 
-_BEFORE = '''
+_BEFORE = """
 from idp_common.cfn import custom_resource
 def tidy():
     ssm.delete_parameter(Name="n")
 def handler(event, context):
     tidy()
     return custom_resource.run(event, context, create=make)
-'''
+"""
 
-_MIXED = '''
+_MIXED = """
 from idp_common.cfn import custom_resource
 def revoke_everything():
     pass
@@ -577,19 +635,19 @@ def handler(event, context):
     if custom_resource.is_custom_resource_event(event):
         return custom_resource.run(event, context, create=make)
     return revoke_everything()
-'''
+"""
 
-_SELF = '''
+_SELF = """
 def handler(event, context):
     if event["RequestType"] == "Delete":
         table.delete_item(Key={})
-'''
+"""
 
-_CRHELPER = '''
+_CRHELPER = """
 @helper.delete
 def gone(event, context):
     pass
-'''
+"""
 
 
 def test_the_destructive_rule_passes_a_guarded_callback_and_a_non_cfn_branch():
@@ -616,7 +674,9 @@ def test_the_self_dispatch_rule_finds_a_delete_branch_and_a_crhelper_decorator()
 
 def test_the_status_rule_ignores_docstrings_and_finds_code():
     assert forbidden_status_sites('"""UPDATE_ROLLBACK_IN_PROGRESS"""\n') == []
-    assert forbidden_status_sites('if s == "UPDATE_ROLLBACK_IN_PROGRESS":\n    pass\n') == [1]
+    assert forbidden_status_sites(
+        'if s == "UPDATE_ROLLBACK_IN_PROGRESS":\n    pass\n'
+    ) == [1]
 
 
 def test_the_describe_stack_resources_rule_finds_the_call():
