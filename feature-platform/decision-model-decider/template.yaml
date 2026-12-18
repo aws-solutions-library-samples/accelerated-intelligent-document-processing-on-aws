@@ -164,10 +164,9 @@ Resources:
   # deployer's. Both are built at publish time and pinned by digest; the
   # decider's from the pinned upstream source and model commits in
   # image/image.json. They are copied here at deploy time by the feature's own
-  # image bootstrap, which the feature-platform image work adds together with
-  # each function's DependsOn on it; until then nothing fills this repository.
-  # The logical id is kept from the in-account build, so an update keeps the
-  # repository and DeciderFunction is updated in place.
+  # image bootstrap (ImageBootstrap, below), which every resource that pulls
+  # an image waits for. The logical id is kept from the in-account build, so
+  # an update keeps the repository and DeciderFunction is updated in place.
   ###########################################################################
   ECRRepository:
     Type: AWS::ECR::Repository
@@ -219,6 +218,127 @@ Resources:
                 aws:sourceArn: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
 
   ###########################################################################
+  # Image bootstrap: copies this extension's images from the release's
+  # published image layout into ECRRepository, before anything that pulls one is
+  # created (each function, and each resource that names an image, DependsOn
+  # ImageBootstrap). It is the main stack's bootstrap, the same source the
+  # publisher inlines there (lib/idp_sdk/idp_sdk/_core/oci_ecr.py and
+  # image_bootstrap_handler.py), in copy mode and limited to this template's
+  # images (Stacks). ImageBootstrapFunction is the one function here that is
+  # inline code rather than an image: it fills the repository its own image
+  # would have to come from. The copy keeps two generations (the current one
+  # and the one a rollback returns to), and its Delete does nothing; the
+  # repository's EmptyOnDelete removes the images when the stack is deleted.
+  ###########################################################################
+  ImageBootstrapLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/ImageBootstrapFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+
+  ImageBootstrapRole:
+    Type: AWS::IAM::Role
+    Properties:
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub 'lambda.${AWS::URLSuffix}' }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: image-bootstrap
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt ImageBootstrapLogGroup.Arn
+              # Lambda delivers an invocation's last log lines after the stack delete
+              # has removed this group; denying the create keeps it deleted (#1754).
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ImageBootstrapLogGroup}'
+                  - !GetAtt ImageBootstrapLogGroup.Arn
+              # This stack's status: a rollback and a stack delete are told apart by it.
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
+              # The published image layout of this and earlier releases (an update
+              # reads the previous generation's manifest to keep its images).
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:ListImages
+                  - ecr:DescribeImages
+                  - ecr:BatchDeleteImage
+                Resource: !GetAtt ECRRepository.Arn
+              # A copy that needs more than one invocation continues in another
+              # invocation of the same function. Scoped by the tag CloudFormation
+              # puts on this stack's own functions rather than by name: a generated
+              # function name truncates a long stack name, and naming the function
+              # here would make the role depend on it.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
+                    'aws:ResourceTag/aws:cloudformation:logical-id': ImageBootstrapFunction
+
+  ImageBootstrapFunction:
+    Type: AWS::Lambda::Function
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Copies from S3 to ECR; no VPC resource to reach"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
+    Properties:
+      Description: !Sub "Copies this extension's images into the image repository of ${AWS::StackName}"
+      Runtime: python3.12
+      Handler: index.handler
+      Architectures: [arm64]
+      MemorySize: 2048
+      Timeout: 900
+      Role: !GetAtt ImageBootstrapRole.Arn
+      Code:
+        ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
+      Environment:
+        Variables:
+          LOG_LEVEL: INFO
+      LoggingConfig:
+        LogGroup: !Ref ImageBootstrapLogGroup
+
+  ImageBootstrap:
+    Type: Custom::IdpImageBootstrap
+    Properties:
+      ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+      # A copy chain of several invocations is answered by its last one.
+      ServiceTimeout: 3600
+      Mode: copy
+      RepositoryUri: !GetAtt ECRRepository.RepositoryUri
+      UrlSuffix: !Ref AWS::URLSuffix
+      # The release's images.json (pinned by its own hash) and the bucket holding
+      # the layout, both written by the publisher; images.json lists every image
+      # of the release, and this stack copies only its own.
+      SourceBucket: '<ARTIFACT_BUCKET_TOKEN>'
+      ManifestKey: '<IMAGES_MANIFEST_KEY_TOKEN>'
+      ManifestSha256: '<IMAGES_MANIFEST_SHA256_TOKEN>'
+      Stacks:
+        - feature-platform/decision-model-decider/template.yaml
+      ReleaseVersion: '<FEATURE_VERSION_TOKEN>'
+
+  ###########################################################################
   # The decision model function, its published version and the `live` alias
   # the configuration points at.
   ###########################################################################
@@ -258,6 +378,7 @@ Resources:
 
   DeciderFunction:
     Type: AWS::Lambda::Function
+    DependsOn: ImageBootstrap
     # Built at publish from the upstream repository's deploy/lambda/Dockerfile,
     # at the source and model commits image/image.json pins (the dockerfile
     # recipe, which runs that Dockerfile's arm64 build steps).
@@ -447,11 +568,31 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The host's install-time functions, resolved when they are called
+              # rather than imported (idp_common.cfn.host_functions): the fixed names
+              # <MainStackName>-fp-*, or on an older host the generated names its
+              # exports hold, which also start with the host stack's name. An import
+              # would lock the exports and block the host's upgrade. The wildcard
+              # spans the one release in which a host can have either; the next
+              # release narrows it to the fixed names.
               - Effect: Allow
                 Action: lambda:InvokeFunction
-                Resource:
-                  - { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
-                  - { 'Fn::ImportValue': !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn' }
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-*'
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
+              # An older host's export, read when the fixed-name function does not
+              # exist. ListExports takes no import lock and supports no
+              # resource-level permissions.
+              - Effect: Allow
+                Action: cloudformation:ListExports
+                Resource: '*'
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:
             Version: '2012-10-17'
@@ -466,6 +607,7 @@ Resources:
 
   UiDeployerFunction:
     Type: AWS::Serverless::Function
+    DependsOn: ImageBootstrap
     Metadata:
       IdpImage: {source: feature-platform/decision-model-decider/ui-deployer, recipe: python}
     Properties:
@@ -483,8 +625,6 @@ Resources:
           WEBUI_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
           FEATURE_BUCKET: !Ref FeatureBucket
           FEATURE_ARTIFACT_PREFIX: '<FEATURE_ARTIFACT_PREFIX_TOKEN>'
-          REGISTER_FEATURE_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-RegisterFeatureFunctionArn' }
-          APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN: { 'Fn::ImportValue': !Sub '${MainStackName}-ApplyFeatureConfigPresetFunctionArn' }
           DECIDER_ENDPOINT: !Ref DeciderFunctionAlias
           LOG_LEVEL: !Ref LogLevel
       LoggingConfig:

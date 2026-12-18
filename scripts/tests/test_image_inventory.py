@@ -85,6 +85,36 @@ IMAGE_BOOTSTRAP_EXEMPT: dict[str, str] = {
         "preflight and the CustomerManagedKmsKeyArn check, which cannot be an image "
         "because ImageRepository is encrypted with the key it answers for"
     ),
+    "feature-platform/confbench-testset/template.yaml#ImageBootstrapFunction": (
+        "the ConfBench extension stack's image bootstrap: it copies that stack's six "
+        "function images into its own ImageRepository before any of them is created"
+    ),
+    "feature-platform/decision-model-decider/template.yaml#ImageBootstrapFunction": (
+        "the decider extension stack's image bootstrap: it copies the decider's "
+        "multi-gigabyte model image and the UI deployer's into the stack's "
+        "ECRRepository before DeciderFunction is updated to the new digest"
+    ),
+    "feature-platform/feature-template/template.yaml#ImageBootstrapFunction": (
+        "the extension scaffold's image bootstrap, so that an extension started from "
+        "the scaffold copies its own images into its own repository"
+    ),
+    "feature-platform/idp-data-generator/template.yaml#ImageBootstrapFunction": (
+        "the data generator extension stack's image bootstrap: it copies the "
+        "AgentCore Runtime container as well as the function images, before "
+        "GeneratorAgentRuntimeG2 names the container by digest"
+    ),
+    "feature-platform/pii-anonymizer/template.yaml#ImageBootstrapFunction": (
+        "the PII anonymizer extension stack's image bootstrap: it copies the hook's, "
+        "tokenizer's, API's and UI deployer's images into the stack's ImageRepository"
+    ),
+    "feature-platform/sample-feature/template.yaml#ImageBootstrapFunction": (
+        "the sample extension stack's image bootstrap: it copies the feature API's "
+        "and UI deployer's images into the stack's ImageRepository"
+    ),
+    "feature-platform/sample-health-insurance-review/template.yaml#ImageBootstrapFunction": (
+        "the health insurance review extension stack's image bootstrap: it copies the "
+        "hook's, API's and UI deployer's images into the stack's ImageRepository"
+    ),
 }
 
 #: Templates that declare Lambda functions but that the publisher neither packages nor

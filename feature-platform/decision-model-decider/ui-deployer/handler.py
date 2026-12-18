@@ -22,9 +22,12 @@ On Delete:
 The host's resolver Lambdas parse the resolver event shape
 {info:{fieldName}, arguments, identity}, so each field is dispatched by invoking
 the function that owns it:
-  registerFeature / unregisterFeature        -> REGISTER_FEATURE_FUNCTION_ARN
+  registerFeature / unregisterFeature        -> <MainStackName>-fp-register-feature
   applyFeatureConfigPreset / removeFeatureConfigPreset
-                                             -> APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN
+                                             -> <MainStackName>-fp-apply-feature-config-preset
+
+On a host older than the fixed names, each is the ARN of the host's export of
+the same function, read with ListExports (``idp_common.cfn.host_functions``).
 
 Under the custom-resource contract (``idp_common.cfn.custom_resource``): Create always
 copies the bundle and registers the feature again (with its preset, which carries
@@ -49,7 +52,7 @@ from typing import Any, Dict
 import boto3
 import yaml
 
-from idp_common.cfn import custom_resource
+from idp_common.cfn import custom_resource, host_functions
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -57,15 +60,18 @@ logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 _FEATURE_ID = os.environ["FEATURE_ID"]
 _FEATURE_DISPLAY_NAME = os.environ["FEATURE_DISPLAY_NAME"]
 _FEATURE_VERSION = os.environ["FEATURE_VERSION"]
+_MAIN_STACK_NAME = os.environ["MAIN_STACK_NAME"]
 _WEBUI_BUCKET = os.environ["WEBUI_BUCKET"]
 _FEATURE_BUCKET = os.environ["FEATURE_BUCKET"]
 # Version-free base prefix of this extension's artifacts in FEATURE_BUCKET; the
 # versioned artifacts live under "<base>/<FEATURE_VERSION>/...".
 _FEATURE_ARTIFACT_PREFIX = os.environ["FEATURE_ARTIFACT_PREFIX"].rstrip("/")
-_REGISTER_FEATURE_FUNCTION_ARN = os.environ["REGISTER_FEATURE_FUNCTION_ARN"]
-_APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN = os.environ[
-    "APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN"
-]
+# The host's install-time functions, resolved when they are called rather than
+# imported: the fixed name <MainStackName>-fp-<function>, or on an older host its
+# export, read with ListExports (idp_common.cfn.host_functions). An import would
+# lock the export and block the host's own upgrade.
+_REGISTER_FEATURE_FUNCTION = "register-feature"
+_APPLY_FEATURE_CONFIG_PRESET_FUNCTION = "apply-feature-config-preset"
 # The decision model function's `live` alias ARN (template.yaml).
 _DECIDER_ENDPOINT = os.environ.get("DECIDER_ENDPOINT", "")
 # Matches feature.yaml -> configPreset.path; the publisher uploads the preset
@@ -98,6 +104,11 @@ for _var, _val in (
 
 _s3 = boto3.client("s3")
 _lambda = boto3.client("lambda")
+
+
+def _host() -> host_functions.HostFunctions:
+    """The host's functions, through this module's Lambda client."""
+    return host_functions.HostFunctions(_MAIN_STACK_NAME, lambda_client=_lambda)
 
 
 def _artifact_prefix() -> str:
@@ -140,7 +151,7 @@ def _delete_bundle() -> None:
 
 
 def _invoke_resolver(
-    function_arn: str, field_name: str, arguments: Dict[str, Any]
+    function: str, field_name: str, arguments: Dict[str, Any]
 ) -> Dict[str, Any]:
     """Synchronously invoke a host resolver Lambda for one field.
 
@@ -151,11 +162,7 @@ def _invoke_resolver(
         "arguments": arguments,
         "identity": {"username": "feature-install", "groups": ["Admin"]},
     }
-    resp = _lambda.invoke(
-        FunctionName=function_arn,
-        InvocationType="RequestResponse",
-        Payload=json.dumps(payload).encode("utf-8"),
-    )
+    resp = _host().invoke(function, payload)
     body = resp["Payload"].read().decode("utf-8")
     if resp.get("FunctionError"):
         raise RuntimeError(f"{field_name} resolver failed: {body}")
@@ -166,7 +173,7 @@ def _register(ui_bundle_path: str, stack_id: str) -> None:
     caller = boto3.client("sts").get_caller_identity()
     region = os.environ.get("AWS_REGION", "us-east-1")
     _invoke_resolver(
-        _REGISTER_FEATURE_FUNCTION_ARN,
+        _REGISTER_FEATURE_FUNCTION,
         "registerFeature",
         {
             "input": {
@@ -186,7 +193,7 @@ def _register(ui_bundle_path: str, stack_id: str) -> None:
 
 def _unregister() -> None:
     _invoke_resolver(
-        _REGISTER_FEATURE_FUNCTION_ARN,
+        _REGISTER_FEATURE_FUNCTION,
         "unregisterFeature",
         {"featureId": _FEATURE_ID, "featureVersion": _FEATURE_VERSION},
     )
@@ -227,7 +234,7 @@ def _apply_config_preset() -> None:
     fill_endpoint(preset, _DECIDER_ENDPOINT)
     logger.info("Filled decision model endpoint %s into the preset", _DECIDER_ENDPOINT)
     result = _invoke_resolver(
-        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN,
+        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION,
         "applyFeatureConfigPreset",
         {
             "input": {
@@ -246,7 +253,7 @@ def _apply_config_preset() -> None:
 
 def _remove_config_preset() -> None:
     _invoke_resolver(
-        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION_ARN,
+        _APPLY_FEATURE_CONFIG_PRESET_FUNCTION,
         "removeFeatureConfigPreset",
         {"featureId": _FEATURE_ID, "featureVersion": _FEATURE_VERSION},
     )
