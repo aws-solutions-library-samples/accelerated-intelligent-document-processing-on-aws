@@ -1,5 +1,5 @@
-# idp_common with the extras of the IDPCommonBaseLayer this function attached
-# before it became a container image.
+# idp_common, with the extras this function needs (the image installs it from
+# this checkout; never by name).
 # Used for: idp_common.chat_models: the modelId of a turn is checked against the
 #   chat models the configuration offers before the processor is invoked.
 ../../../../../lib/idp_common_pkg[dmn,docs_service,image]

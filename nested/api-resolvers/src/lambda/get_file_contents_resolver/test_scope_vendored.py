@@ -18,8 +18,9 @@ canonical ``config_scope`` existed, the document-list resolvers admitted a docum
 whose profile was absent while the configuration resolver denied one. These tests are
 the guard.
 
-The **layer split** is asserted too, not just the bytes: attaching the base layer to
-this function while the copies remain leaves two importable modules with the same
+The **split** is asserted too, not just the bytes: giving this function idp_common
+(a layer, or a lib/idp_common_pkg line in its image's requirements.txt) while the
+copies remain leaves two importable modules with the same
 name and resolution depending on ``sys.path`` order, which is a silent behaviour
 change rather than an import error.
 """

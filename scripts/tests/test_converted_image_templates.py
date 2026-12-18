@@ -34,6 +34,7 @@ checks skip, and only the image checks: it must still be arm64.
 
 from __future__ import annotations
 
+import ast
 import sys
 from pathlib import Path
 
@@ -50,6 +51,9 @@ pytestmark = pytest.mark.unit
 #: Properties a container-image function must not carry, on the function or in Globals.
 ZIP_ONLY_PROPERTIES = ("Layers", "Runtime", "Handler", "CodeUri", "InlineCode")
 ARM64 = ["arm64"]
+#: The python recipe's CMD when the template gives no ImageConfig.Command
+#: (``DEFAULT_PYTHON_COMMAND`` in ``lib/idp_sdk/idp_sdk/_core/images/recipes.py``).
+DEFAULT_PYTHON_HANDLER = "index.handler"
 
 
 def _converted_templates() -> list[str]:
@@ -182,6 +186,60 @@ def wiring_problems(template: str, root: dict) -> list[str]:
     return problems
 
 
+def _module_level_names(path: Path) -> set[str]:
+    """Names a Python module binds at module level (functions, classes, assignments)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+        elif isinstance(node, ast.ImportFrom):
+            names.update(a.asname or a.name for a in node.names)
+    return names
+
+
+def handler_problems(
+    template: str, document: dict, root: Path = gate_premises.REPO_ROOT
+) -> list[str]:
+    """Each Python image function whose effective handler its source does not define.
+
+    A zip function names its handler in ``Handler``. An image has none: the handler is
+    ``ImageConfig.Command`` when the template gives one, otherwise the recipe's
+    default ``index.handler``. So dropping ``ImageConfig`` from a function whose
+    module defines only ``lambda_handler`` deploys cleanly and fails every
+    invocation; this reads the module and refuses that.
+    """
+    problems: list[str] = []
+    bootstraps = _bootstraps(template)
+    for logical_id, body in _functions(document).items():
+        if logical_id in bootstraps:
+            continue
+        metadata = (body.get("Metadata") or {}).get("IdpImage") or {}
+        if metadata.get("recipe") != "python":
+            continue
+        command = ((body.get("Properties") or {}).get("ImageConfig") or {}).get(
+            "Command"
+        ) or [DEFAULT_PYTHON_HANDLER]
+        handler = str(command[0])
+        module, _, attribute = handler.rpartition(".")
+        if not module or not attribute:
+            problems.append(f"{logical_id}: handler {handler!r} is not <module>.<name>")
+            continue
+        path = root / str(metadata.get("source", "")) / f"{module.replace('.', '/')}.py"
+        if not path.is_file():
+            problems.append(f"{logical_id}: handler {handler!r} names no file {path}")
+        elif attribute not in _module_level_names(path):
+            problems.append(
+                f"{logical_id}: handler {handler!r} is not defined at module level in "
+                f"{path.relative_to(root)}"
+            )
+    return problems
+
+
 # --------------------------------------------------------------------------- #
 # The gate
 # --------------------------------------------------------------------------- #
@@ -199,6 +257,42 @@ def test_some_template_is_converted() -> None:
 def test_a_converted_template_is_arm64_only_and_layer_free(template: str) -> None:
     problems = function_problems(template, image_inventory.load_template(template))
     assert not problems, f"{template}: {problems}"
+
+
+@pytest.mark.parametrize("template", _converted_templates())
+def test_each_image_handler_is_defined_by_its_source(template: str) -> None:
+    problems = handler_problems(template, image_inventory.load_template(template))
+    assert not problems, f"{template}: {problems}"
+
+
+def test_the_default_handler_is_the_recipe_default() -> None:
+    sys.path.insert(0, str(gate_premises.REPO_ROOT / "lib" / "idp_sdk"))
+    from idp_sdk._core.images import recipes  # noqa: PLC0415
+
+    assert recipes.DEFAULT_PYTHON_COMMAND == (DEFAULT_PYTHON_HANDLER,)
+
+
+def test_a_handler_the_source_does_not_define_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "index.py").write_text(
+        "def lambda_handler(event, context):\n    return event\n", encoding="utf-8"
+    )
+    body = {
+        "Type": "AWS::Serverless::Function",
+        "Metadata": {"IdpImage": {"source": "src", "recipe": "python"}},
+        "Properties": {
+            "PackageType": "Image",
+            "ImageConfig": {"Command": ["index.lambda_handler"]},
+        },
+    }
+    document = {"Resources": {"F": body}}
+    assert handler_problems("t.yaml", document, tmp_path) == []
+    del body["Properties"]["ImageConfig"]
+    (problem,) = handler_problems("t.yaml", document, tmp_path)
+    assert "'index.handler' is not defined at module level" in problem
+    body["Properties"]["ImageConfig"] = {"Command": ["main.lambda_handler"]}
+    (problem,) = handler_problems("t.yaml", document, tmp_path)
+    assert "names no file" in problem
 
 
 @pytest.mark.parametrize("template", _converted_templates())

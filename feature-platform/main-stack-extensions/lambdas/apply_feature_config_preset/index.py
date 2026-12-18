@@ -90,7 +90,7 @@ import boto3
 # in the log line itself.
 try:
     from idp_common.utils.log_sanitizer import sanitize_event_for_logging
-except ImportError:  # pragma: no cover - exercised only without the layer
+except ImportError:  # pragma: no cover - exercised only without idp_common
 
     def sanitize_event_for_logging(event):
         """Pass through, flagged, when the redactor is unavailable.
