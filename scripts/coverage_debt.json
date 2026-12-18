@@ -790,6 +790,7 @@
         "idp_sdk/_core/terraform_migrate.py": 95.21,
         "idp_sdk/_core/terraform_stack.py": 100.0,
         "idp_sdk/_core/ui_api.py": 60.0,
+        "idp_sdk/_core/upgrade.py": 89.86,
         "idp_sdk/_core/webui_bundle.py": 96.95,
         "idp_sdk/client.py": 100.0,
         "idp_sdk/exceptions.py": 100.0,
@@ -832,7 +833,8 @@
         "idp_sdk/operations/stack.py": 100.0,
         "idp_sdk/operations/tenancy.py": 77.97,
         "idp_sdk/operations/terraform.py": 92.62,
-        "idp_sdk/operations/testing.py": 100.0
+        "idp_sdk/operations/testing.py": 100.0,
+        "idp_sdk/operations/upgrade.py": 40.0
       }
     },
     "main_stack_extensions": {

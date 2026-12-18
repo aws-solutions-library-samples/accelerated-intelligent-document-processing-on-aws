@@ -459,3 +459,28 @@ def test_restore_shims_reports_a_code_change(lam):
         _stub_walk(stub)
         restored = upgrade.restore_shims(cfn, lam, STACK)
     assert restored[0]["status"] == "code changed"
+
+
+def test_the_client_operation_reads_the_template_and_passes_the_stack(
+    monkeypatch, tmp_path
+):
+    from idp_sdk import IDPClient
+
+    template = tmp_path / "t.yaml"
+    template.write_text("Description: x (v0.7.0)\nResources: {}\n", encoding="utf-8")
+    seen = {}
+
+    def fake_check(cfn, lam, name, facts):
+        seen.update(name=name, version=facts.version)
+        return upgrade.UpgradePlan(stack_name=name)
+
+    monkeypatch.setattr(upgrade, "check", fake_check)
+    monkeypatch.setattr(upgrade, "shimmed_functions", lambda cfn, lam, name: [name])
+    monkeypatch.setattr(
+        upgrade, "restore_shims", lambda cfn, lam, name: [{"name": name}]
+    )
+    client = IDPClient(stack_name="idp", region="us-east-1")
+    plan = client.upgrade.check(template_path=str(template))
+    assert plan.ok and seen == {"name": "idp", "version": (0, 7, 0)}
+    assert client.upgrade.shimmed_functions() == ["idp"]
+    assert client.upgrade.restore_shims() == [{"name": "idp"}]
