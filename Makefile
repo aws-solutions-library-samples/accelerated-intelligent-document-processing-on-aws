@@ -1119,7 +1119,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# DockerBuildRun's ECR image verification: the bounded scan wait (#1336) and
+	@# The CodeBuild-run handler's ECR image verification (only the root's UI build
+	@# calls it now): the bounded scan wait (#1336) and
 	@# the presence poll (#1310). `crhelper` is a Lambda-layer dependency and not a
 	@# test dependency here, so the suite stubs it in sys.modules before importing
 	@# index.py -- which also means this needs no region pin, as every boto3 client
