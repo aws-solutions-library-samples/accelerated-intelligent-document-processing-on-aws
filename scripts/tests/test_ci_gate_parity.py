@@ -183,7 +183,10 @@ LIVE_STACK_SECTION_PREFIXES = ("Stack tests",)
 #: 32 since ``stacktest-terraform-no-cloudformation`` joined: it deploys the
 #: Terraform module under credentials denied every ``cloudformation:`` action,
 #: reads CloudTrail and destroys the deployment, so it needs live AWS of its own.
-LIVE_STACK_SECTION_TARGET_COUNT = 32
+#: 33 since ``stacktest-pii-tokenize`` joined: it pushes a document through a
+#: deployed host with the PII Anonymization extension installed and reads the
+#: Output and restricted buckets back, so it cannot run without one.
+LIVE_STACK_SECTION_TARGET_COUNT = 33
 
 #: Name shapes that make a target a check wherever it lives. This is what stops
 #: :data:`GATE_SECTION_PREFIXES` from being a section-scoped hole: a ``check-*`` or

@@ -289,6 +289,13 @@ tokenized line by line where whole lines hold its words in order, so the line-ba
 artifacts lose it too. A line that holds anything besides those words is left alone.
 Each setting adds one detector call per page.
 
+The markdown joins consecutive lines into one paragraph, so an address printed on
+several lines reads there as one run with no comma or line break, and two street
+lines one above the other read as one address. An address found this way that spans
+several Textract lines is tokenized as those lines, each split into street, city,
+state and ZIP as the line-based detection splits them, and never as one token for
+the whole run.
+
 **Handwriting misreads.** OCR misreads handwriting ("Vacentine" for "Valentine"),
 and a detector does not flag the misspelling as a name even when it found the right
 spelling elsewhere. With `match_misread_names: true`, a word Textract typed as

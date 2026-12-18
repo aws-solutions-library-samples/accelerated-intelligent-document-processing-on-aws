@@ -1413,6 +1413,24 @@ ifeq ($(DRY_RUN)$(STACK_NAME)$(ENDPOINT),)
 endif
 	$(RUN_FIRST_PARTY) scripts/sdlc/decision_model_window_check.py $(if $(DRY_RUN),--dry-run,$(if $(ENDPOINT),--endpoint $(ENDPOINT),--stack-name $(STACK_NAME))) $(if $(REGION),--region $(REGION),) $(if $(filter 1 true yes,$(INSTALL)),--install,) $(if $(filter 1 true yes,$(UNINSTALL)),--uninstall,) $(if $(BUCKET_BASENAME),--bucket-basename $(BUCKET_BASENAME),)
 
+# Usage: make stacktest-pii-tokenize STACK_NAME=<host> [REGION=<region>] [INSTALL=1] [UNINSTALL=1] [BUCKET_BASENAME=<basename>]
+# PII Anonymization tokenize-and-restore live check against a DEPLOYED host stack:
+# one generated document with synthetic values goes through a temporary tokenize
+# profile (with detect_on_parsed_text and detect_on_confidence_text on), and the
+# check fails if a value survives in any text artifact in the Output bucket, if an
+# extracted field holds no token or a token of the wrong address component, or if
+# the restored result puts a value in the wrong field. It refuses to run when the
+# installed extension's version is not this checkout's feature.yaml version;
+# INSTALL=1 installs or updates it from the checkout, and UNINSTALL=1 removes an
+# extension this run installed, with the two buckets its template retains. The
+# profile and the document are always removed. Opt-in; in CI it is the weekly
+# variant probe `piitok`. Exit 0 = PASS, 1 = FAIL, 2 = could not run.
+stacktest-pii-tokenize: ## PII tokenize-and-restore live check: synthetic document through a temporary tokenize profile (STACK_NAME=... [INSTALL=1] [UNINSTALL=1])
+ifndef STACK_NAME
+	$(error STACK_NAME is not set. Usage: make stacktest-pii-tokenize STACK_NAME=<host> [INSTALL=1] [UNINSTALL=1])
+endif
+	$(RUN_FIRST_PARTY) scripts/pii_tokenize_live_check.py --stack-name $(STACK_NAME) $(if $(REGION),--region $(REGION),) $(if $(filter 1 true yes,$(INSTALL)),--install,) $(if $(filter 1 true yes,$(UNINSTALL)),--uninstall,) $(if $(BUCKET_BASENAME),--bucket-basename $(BUCKET_BASENAME),)
+
 # Usage: make stacktest-review-routing STACK_NAME=<stack-name> [REGION=<region>] [STATE_FILE=<path>]
 # Review routing and run plan check against a DEPLOYED stack. Creates the review
 # queues approvals, compliance and specialist and the profile
