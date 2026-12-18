@@ -1228,7 +1228,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/idp-data-generator/docker_build_lambda && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/decision-model-decider/image-build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/bedrockkb/src/get_adjusted_stack_name && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/bedrockkb/src/get_seed_urls && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider

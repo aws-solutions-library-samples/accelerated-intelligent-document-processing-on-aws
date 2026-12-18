@@ -16,13 +16,14 @@ pattern would not have.
 The one grant that names the bucket exactly, ``S3VectorsOwnBucketIndexes``
 (ListIndexes, and DeleteIndex on any index, so the stack Delete can empty the
 bucket), takes the name from the ``S3VectorBucketNameLowercase`` custom
-resource. These tests run that resource's inline code from the template, and
+resource. These tests run that resource's handler (src/get_adjusted_stack_name), and
 check its output against ``sanitize_bucket_name`` for every shape of nested
 stack name the parent stack can produce.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import random
 import re
 import string
@@ -103,30 +104,32 @@ def s3vectors_statements(s3vectors_policy_statements) -> dict[str, dict[str, Any
     return by_sid
 
 
+#: The source directory of ``GetAdjustedStackNameFunction``'s image.
+LOWERCASE_SOURCE = TEMPLATE.parent / "src" / "get_adjusted_stack_name"
+
+
+def _lowercase_module():
+    """The handler module the template's image is built from, loaded by path."""
+    spec = importlib.util.spec_from_file_location(
+        "_kb_get_adjusted_stack_name", LOWERCASE_SOURCE / "index.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _run_lowercase_function(template, properties: dict[str, Any]) -> str:
-    """Run ``GetAdjustedStackNameFunction``'s inline code from the template, as
-    CloudFormation would, and return the ``OutputString`` it sends."""
-    code = template["Resources"]["GetAdjustedStackNameFunction"]["Properties"][
-        "InlineCode"
-    ]
+    """Run ``GetAdjustedStackNameFunction``'s handler as CloudFormation would, and
+    return the ``OutputString`` it sends."""
+    module = _lowercase_module()
     sent: list[dict[str, Any]] = []
-    stub = SimpleNamespace(
+    module.cfnresponse = SimpleNamespace(
         SUCCESS="SUCCESS",
+        stable_physical_id=lambda event: "id",
         send=lambda _event, _context, _status, data, *a, **k: sent.append(data),
     )
-    namespace: dict[str, Any] = {}
-    import sys
-
-    previous = sys.modules.get("cfnresponse")
-    sys.modules["cfnresponse"] = stub  # type: ignore[assignment]
-    try:
-        exec(compile(code, "GetAdjustedStackNameFunction", "exec"), namespace)  # noqa: S102
-    finally:
-        if previous is not None:
-            sys.modules["cfnresponse"] = previous
-        else:
-            del sys.modules["cfnresponse"]
-    namespace["handler"]({"ResourceProperties": properties}, None)
+    module.handler({"ResourceProperties": properties}, None)
     ((data,),) = [(d,) for d in sent]
     return data["OutputString"]
 
@@ -354,24 +357,15 @@ def test_the_lowercase_function_still_truncates_the_collection_name_to_32(templa
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("present", [True, False], ids=["bound", "absent"])
-def test_running_the_inline_code_leaves_sys_modules_as_it_found_it(
-    template, monkeypatch, present
-):
-    """The stub this file installs to run the inline code must not outlive the run:
-    whatever imports ``cfnresponse`` next would bind it instead of its own module."""
-    import sys
-
-    before = sys.modules.get("cfnresponse")
-    if not present:
-        monkeypatch.delitem(sys.modules, "cfnresponse", raising=False)
-
-    _run_lowercase_function(template, {"InputString": "Stack"})
-
-    if present:
-        assert sys.modules["cfnresponse"] is before
-    else:
-        assert "cfnresponse" not in sys.modules
+def test_the_handler_run_here_is_the_one_the_function_ships(template):
+    """The tests above run ``src/get_adjusted_stack_name``; they say nothing about
+    the deployed function unless its image is built from that directory."""
+    function = template["Resources"]["GetAdjustedStackNameFunction"]
+    source = function["Metadata"]["IdpImage"]["source"]
+    repo = TEMPLATE.parents[2]
+    assert (repo / source).resolve() == LOWERCASE_SOURCE.resolve()
+    assert function["Properties"]["PackageType"] == "Image"
+    assert "ImageConfig" not in function["Properties"]  # CMD is index.handler
 
 
 @pytest.mark.unit

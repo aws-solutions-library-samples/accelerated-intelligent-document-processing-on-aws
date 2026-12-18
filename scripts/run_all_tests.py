@@ -154,7 +154,8 @@ RUN_ROOTS = [
     # a region and placeholder credentials, which is what makes the handler
     # importable outside Lambda.
     "nested/bedrockkb/src/s3_vectors_manager",
-    "nested/workflows/src/engine_build/tests",
+    "nested/bedrockkb/src/get_adjusted_stack_name/tests",
+    "nested/bedrockkb/src/get_seed_urls/tests",
     "nested/workflows/src/workflows_api/tests",
     "nested/workflows/src/workflow_steps/tests",
     "nested/workflows/src/document_signal/tests",
