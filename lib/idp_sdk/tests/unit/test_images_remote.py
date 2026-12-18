@@ -656,6 +656,66 @@ def test_an_interrupt_on_the_calling_thread_cancels_the_remote_builds(
     assert Blocking.cancelled
 
 
+def test_sigterm_cancels_the_remote_builds_and_the_handler_is_restored(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+):
+    """A CI runner cancels with SIGTERM; it must stop a remote build like Ctrl-C."""
+    import os
+    import signal
+    import threading
+    import time
+
+    _qemu_unsafe(checkout)
+    released = threading.Event()
+    before = signal.getsignal(signal.SIGTERM)
+
+    class Terminated:
+        cancelled = False
+
+        def build(self, request, output, log):
+            sent = time.monotonic()
+            os.kill(os.getpid(), signal.SIGTERM)  # delivered to the main thread
+            assert released.wait(30), "the engine never cancelled this build"
+            Terminated.delay = time.monotonic() - sent
+            raise BuildError("cancelled")
+
+        def cancel(self):
+            Terminated.cancelled = True
+            released.set()
+
+    with pytest.raises(KeyboardInterrupt, match="signal 15"):
+        _build(
+            checkout,
+            tmp_path,
+            "one",
+            arm64_execution=lambda: "emulated",
+            remote_builder=Terminated(),
+        )
+    assert Terminated.cancelled
+    assert Terminated.delay < 5  # at once, not when a wait expired
+    assert signal.getsignal(signal.SIGTERM) is before
+
+
+def test_without_a_remote_builder_sigterm_is_left_alone(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+):
+    import signal
+
+    before = signal.getsignal(signal.SIGTERM)
+    seen = {}
+
+    def check(*_a):
+        seen["handler"] = signal.getsignal(signal.SIGTERM)
+        return "native"
+
+    _build(checkout, tmp_path, "one", arm64_execution=check)
+    assert seen["handler"] is before
+
+
 def remote_spec(key, source):
     from idp_sdk._core.images import ImageSpec
 

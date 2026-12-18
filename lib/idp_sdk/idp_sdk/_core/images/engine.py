@@ -43,6 +43,7 @@ import concurrent.futures
 import json
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -367,6 +368,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
 
     first_party_names = set(first_party_packages(source_dir).values())
     locks = _KeyedLocks()
+    restore_sigterm = _stop_remote_builds_on_sigterm(options)
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
     try:
         # Locks and installs: one per distinct requirement set.
@@ -440,6 +442,7 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
         raise
     finally:
         pool.shutdown(wait=True)
+        restore_sigterm()
 
     records = [r for r, _ in results]
     built = [r["key"] for r, hit in results if not hit]
@@ -451,6 +454,27 @@ def build_images(specs: Sequence[ImageSpec], options: BuildOptions) -> BuildRepo
     return BuildReport(
         records, path, built, cached, time.monotonic() - started, store.size(), pruned
     )
+
+
+def _stop_remote_builds_on_sigterm(options: BuildOptions) -> Callable[[], None]:
+    """While remote builds may run, turn SIGTERM into KeyboardInterrupt.
+
+    A CI runner cancels a job with SIGTERM, whose default ends the process with no
+    cleanup, so a remote build would run on and its staged objects stay. Raised as
+    an interrupt instead, it reaches the cancel below like Ctrl-C does. Only the
+    main thread may install a handler; elsewhere this does nothing. Returns the
+    function that puts the previous handler back.
+    """
+    if options.remote_builder is None or (
+        threading.current_thread() is not threading.main_thread()
+    ):
+        return lambda: None
+
+    def interrupt(signum, _frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    return lambda: signal.signal(signal.SIGTERM, previous)
 
 
 def _common_command(spec: ImageSpec) -> tuple[str, ...] | None:

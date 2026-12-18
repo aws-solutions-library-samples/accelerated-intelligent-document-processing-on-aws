@@ -72,6 +72,14 @@ byte-reproducible, because its package installs resolve against what their serve
 serve on the day; the digest the published template names is the digest of the
 publish that built it.
 
+The image carries the licences of what it contains under `/licenses/`: the
+strands-decider `LICENSE` and `THIRD_PARTY_NOTICES.md`, the model's `LICENSE.md`
+(Apache-2.0), the Qwen3.5-2B-Base `LICENSE` (Apache-2.0), and llama.cpp's `LICENSE`
+(MIT). The upstream Dockerfile does not keep them, so `image/image.json` adds them
+(`addFiles`), each downloaded file pinned by its SHA-256. The vision tower comes
+from the base model as the upstream build script downloads it, at the base model's
+current revision, because the model does not record one.
+
 ## Use it
 
 Open **Configuration**, select the `decision-model-decider` profile, and review it.

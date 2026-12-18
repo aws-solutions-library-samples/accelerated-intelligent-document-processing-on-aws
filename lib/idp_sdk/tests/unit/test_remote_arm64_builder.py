@@ -582,6 +582,27 @@ def test_the_build_timeout_is_the_images_within_codebuilds_limits(
             )
 
 
+def test_a_build_that_completed_unsuccessfully_is_not_stopped(tmp_path):
+    """Seen live: a failed build was 'stopped' after it had already completed."""
+    calls: list[str] = []
+    with Clients() as c:
+        c.clients["codebuild"].meta.events.register(
+            "before-call.codebuild.*",
+            lambda model, **_: calls.append(model.name),
+        )
+        builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
+        expect_upload_and_start(c, 600)
+        c.codebuild.add_response(
+            "batch_get_builds", _build("FAILED", stream=None), None
+        )
+        expect_cleanup(c)
+        logged: list[str] = []
+        with pytest.raises(BuildError, match="ended FAILED"):
+            builder.build(_request(tmp_path), tmp_path / "o.tar", logged.append)
+    assert "StopBuild" not in calls
+    assert not any("stopped CodeBuild" in line for line in logged)
+
+
 def test_a_failed_build_names_its_id_phase_and_last_log_lines(tmp_path):
     phases = [
         {"phaseType": "SUBMITTED", "phaseStatus": "SUCCEEDED"},

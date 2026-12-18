@@ -102,6 +102,10 @@ def remote_builder(mode: str, bucket: str | None, region: str | None):
     )
 
 
+def _print_flushed(line: str) -> None:
+    print(line, flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m idp_sdk._core.images")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -190,6 +194,9 @@ def main(argv: list[str] | None = None) -> int:
                 no_cache=args.no_cache,
                 remote_arm64_builder=mode,
                 remote_builder=remote_builder(mode, args.remote_bucket, args.region),
+                # Flushed per line, so a redirected run streams a remote build's log
+                # as it arrives instead of holding it in a block buffer.
+                log=_print_flushed,
             ),
         )
     except (BuildError, SettingsError, ValueError) as error:

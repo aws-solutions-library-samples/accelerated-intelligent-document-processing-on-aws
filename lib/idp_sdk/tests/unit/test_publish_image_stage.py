@@ -483,6 +483,31 @@ def test_the_image_stage_hands_the_engine_its_mode_and_the_codebuild_builder(
     assert "[brackets]" in publisher.console.file.getvalue()  # type: ignore[attr-defined]
 
 
+def test_a_remote_build_line_is_flushed_as_it_is_printed():
+    """Redirected to a file or a CI log, the build's log would otherwise sit in a
+    block buffer for the length of the build."""
+
+    class Recording(io.StringIO):
+        flushes = 0
+
+        def flush(self):
+            Recording.flushes += 1
+            super().flush()
+
+    publisher = IDPPublisher()
+    publisher.console = Console(file=Recording(), no_color=True, width=200)
+    publisher._print_remote_progress("  [codebuild k] #5 RUN make")
+    assert Recording.flushes >= 1
+    assert "#5 RUN make" in publisher.console.file.getvalue()  # type: ignore[attr-defined]
+
+
+def test_the_images_cli_flushes_each_line(capsys):
+    from idp_sdk._core.images import __main__ as cli
+
+    cli._print_flushed("  [codebuild k] line")
+    assert capsys.readouterr().out == "  [codebuild k] line\n"
+
+
 def test_a_publish_without_a_bucket_has_no_remote_builder():
     publisher = make_publisher()
     assert publisher._remote_arm64_builder("auto") is None

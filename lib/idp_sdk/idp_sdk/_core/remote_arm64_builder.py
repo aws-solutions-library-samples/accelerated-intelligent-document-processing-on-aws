@@ -633,8 +633,13 @@ class CodeBuildArm64Builder:
                 f"  remote arm64 builder: CodeBuild build {build_id} started "
                 f"({self.compute_type}, timeout {minutes} min)"
             )
-            build = self._wait(build_id, request.key, minutes, log)
-            finished = True
+            build, tail = self._wait(build_id, request.key, minutes, log)
+            finished = True  # completed: nothing left to stop, whatever its status
+            status = build.get("buildStatus")
+            if status != "SUCCEEDED":
+                raise BuildError(
+                    _failure(build, request.key, status, tail, self.log_group)
+                )
             self._raise_if_cancelled(request.key)
             result = self._collect(build, output_prefix, output, log)
             return remote.RemoteBuildResult(
@@ -724,7 +729,8 @@ class CodeBuildArm64Builder:
         key: str,
         minutes: int,
         log: Callable[[str], None],
-    ) -> dict:
+    ) -> tuple[dict, collections.deque]:
+        """The completed build and its last log lines; raises if the wait ends first."""
         codebuild = self._client("codebuild")
         deadline = self._clock() + (minutes + QUEUED_TIMEOUT_MINUTES + 15) * 60
         tail: collections.deque[str] = collections.deque(maxlen=LOG_TAIL_LINES)
@@ -748,10 +754,7 @@ class CodeBuildArm64Builder:
             self._pause(self._poll)
             self._raise_if_cancelled(key)
         self._tail_logs(build, cursor, tail, log, key)
-        status = build.get("buildStatus")
-        if status != "SUCCEEDED":
-            raise BuildError(_failure(build, key, status, tail, self.log_group))
-        return build
+        return build, tail
 
     def _tail_logs(
         self,
@@ -764,11 +767,9 @@ class CodeBuildArm64Builder:
         """Print the build's new log lines; quiet until the stream exists.
 
         Each poll reads the stream from the last timestamp printed, less
-        :data:`LOG_OVERLAP_MS`, and skips events already printed by their id. A
-        forward token of ``get_log_events`` was used before, and it lost lines live:
-        CodeBuild delivers lines of one timestamp in more than one batch, and a token
-        read between them never returned the rest (measured: a stream of 163 lines
-        tailed as 100, while the same reader over the finished stream got all 163).
+        :data:`LOG_OVERLAP_MS`, and skips events already printed by their id, so
+        a line that becomes visible after a later one, or shares its timestamp
+        with lines already read, is still printed, and printed once.
         """
         stream = (build.get("logs") or {}).get("streamName")
         group = (build.get("logs") or {}).get("groupName") or self.log_group

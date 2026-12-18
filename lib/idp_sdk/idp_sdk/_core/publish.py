@@ -880,6 +880,9 @@ STDERR:
     def _print_remote_progress(self, line):
         """A remote build's progress and log lines, always shown: it can take an hour."""
         self.console.print(line, markup=False, highlight=False)
+        # A publish whose output goes to a file or a CI log would otherwise hold
+        # these lines in a block buffer for the length of the build.
+        self.console.file.flush()
 
     def build_container_images(self):
         """Build every digest-form image the templates name into the local layout.
