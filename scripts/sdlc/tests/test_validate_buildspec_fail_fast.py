@@ -335,3 +335,45 @@ def test_every_tracked_buildspec_actually_passes_the_new_check():
         if result.returncode != 0:
             failures.append(f"{path}:\n{result.stdout}")
     assert not failures, "\n".join(failures)
+
+
+# A retry helper's `until` loop above the image `for` loop, with errexit switched
+# off between them: the shape the #1310 fix produced in the (since removed)
+# unified buildspecs, kept as a fixture because it is what proves the gate reads
+# every loop rather than stopping at the first one it meets.
+RETRY_THEN_IMAGE_LOOP = """set -e
+build_with_retry() {
+  until docker buildx build "$@"; do
+    sleep 1
+  done
+}
+set +e
+for func_var in A B; do
+  build_with_retry "$func_var"
+done
+"""
+
+
+def test_the_gate_reads_a_loop_below_a_retry_helpers_loop():
+    cls = _load_validator()
+    found = [m.group(1) for m in cls._LOOP.finditer(RETRY_THEN_IMAGE_LOOP)]
+    assert found == ["until", "for"], found
+
+    validator = cls("<probe>")
+    validator._check_one_command("build", 1, RETRY_THEN_IMAGE_LOOP)
+    assert len(validator.errors) == 1, validator.errors
+    assert "re-disables errexit with 'set +e'" in validator.errors[0]
+    assert "a 'for' loop" in validator.errors[0]
+
+    clean = RETRY_THEN_IMAGE_LOOP.replace("set +e\n", "")
+    validator = cls("<probe>")
+    validator._check_one_command("build", 1, clean)
+    assert validator.errors == []
+
+
+@pytest.mark.parametrize("path", _discovered_buildspecs())
+def test_every_tracked_buildspec_validates_in_process(path: str):
+    """The same verdict as `make validate-buildspec`, read in this process."""
+    cls = _load_validator()
+    validator = cls(str(REPO_ROOT / path))
+    assert validator.validate(), validator.errors
