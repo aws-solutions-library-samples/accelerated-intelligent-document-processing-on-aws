@@ -300,11 +300,11 @@ a change that replaces a custom resource's function also renames the custom
 resource, in the same change:
 
 - **Append `G2` to the logical id** (`MergedDashboard` to `MergedDashboardG2`; the
-  next generation `G3`), and update every `Ref`, `GetAtt`, `DependsOn` and
-  `${...}` that names it. For a resource of the generic type
-  `AWS::CloudFormation::CustomResource` the old id must stay a prefix of the new
-  one, because that is how the handler contract recognises the rename
-  (`lib/idp_common_pkg/idp_common/cfn/README.md`).
+  next generation replaces the suffix, `MergedDashboardG3`), and update every
+  `Ref`, `GetAtt`, `DependsOn` and `${...}` that names it. For a resource of the
+  generic type `AWS::CloudFormation::CustomResource` the new id must extend the old
+  one or differ from it only in that suffix, because that is how the handler
+  contract recognises the rename (`lib/idp_common_pkg/idp_common/cfn/README.md`).
 - **List it in `terraform/translator/renames.yaml`**: under `neutralise`, in every
   template including the feature stacks, because the update sends the old
   resource's Delete to the old function, which runs the previous release's code,

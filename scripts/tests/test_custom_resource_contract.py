@@ -1295,7 +1295,12 @@ def rename_convention_breaks(entries: List[Dict[str, Any]]) -> List[str]:
                 entry_file.read_text(encoding="utf-8"), entry_fn
             )
             destroys = "cloudformation:ListStackResources" in needed
-            if destroys and not new_lid.startswith(old_lid):
+            from idp_common.cfn.custom_resource import generation_base
+
+            follows = new_lid.startswith(old_lid) or (
+                generation_base(new_lid) == generation_base(old_lid)
+            )
+            if destroys and not follows:
                 breaks.append(
                     f"{old} -> {new}: {new_lid} does not extend {old_lid}, and "
                     f"{ftemplate}:{flid} destroys under the default cleanup"
@@ -1331,6 +1336,13 @@ def test_the_rename_convention_rule_fails_a_rename_that_drops_the_prefix():
     bad = [{"from": "DOCUMENTKB/WebIngestionJob", "to": f"DOCUMENTKB/{lid}"}]
     assert rename_convention_breaks(ok) == []
     assert rename_convention_breaks(bad), "a rename dropping the prefix must fail"
+    # The next generation replaces the suffix rather than extending the id.
+    older = [{"from": "DOCUMENTKB/StartWebIngestionJobG1x", "to": f"DOCUMENTKB/{lid}"}]
+    generation = [
+        {"from": "DOCUMENTKB/StartWebIngestionJobG3", "to": f"DOCUMENTKB/{lid}"}
+    ]
+    assert rename_convention_breaks(generation) == []
+    assert rename_convention_breaks(older), "a different base must still fail"
     # A typed custom resource is recognised by its type, so any name passes.
     typed = [{"from": "OldDashboard", "to": "MergedDashboardG2"}]
     assert rename_convention_breaks(typed) == []

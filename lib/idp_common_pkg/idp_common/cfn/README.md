@@ -113,8 +113,9 @@ def handler(event, context):
   (a feature's id, a dashboard's name), never the logical id: the renamed successor
   then holds the same id whatever it is called, and the first rule applies.
   **A rename of a generic-type resource whose handler destroys under the default
-  cleanup must keep the old logical id as a prefix of the new one** (`Resource` to
-  `ResourceG2`), unless the handler names its state in its physical id; otherwise
+  cleanup must keep the old logical id as a prefix of the new one, or change only
+  its generation suffix** (`Resource` to `ResourceG2`, `ResourceG2` to
+  `ResourceG3`), unless the handler names its state in its physical id; otherwise
   the old resource's cleanup Delete reads as a removal and destroys what the new
   one adopted. `test_custom_resource_contract.py` checks every entry of
   `terraform/translator/renames.yaml` against this. A list
@@ -182,9 +183,10 @@ function. Three things make that safe:
 
 - **The new resource adopts.** Its Create finds the state the old resource managed
   and adopts it, so if the update rolls back, its Delete keeps that state for the
-  resource the rollback returns to. When a later release renames it again (`G3`),
-  the same prefix rule lets that release's handler read the cleanup Delete as a
-  rename.
+  resource the rollback returns to. When a later release renames it again
+  (`ResourceG2` to `ResourceG3`), the rule also accepts a successor with the same
+  id once the generation suffix is stripped (`generation_base`), so that release's
+  handler reads the cleanup Delete as a rename.
 - **The old Delete never runs the old code's destroy path.** It is the previous
   release's handler, which this module cannot change, so the upgrade neutraliser
   stops it. `terraform/translator/renames.yaml` lists every renamed resource under
