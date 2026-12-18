@@ -1,10 +1,11 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""TestSetBucketAutoDeleteFunction: empty the test-set bucket on stack delete.
+"""TestSetBucketAutoDeleteFunction: empty the test-set bucket on stack delete only.
 
-Only Delete empties the bucket (every object version), and every request is
-answered SUCCESS, a failed emptying included, so a cleanup problem never blocks a
-stack delete or an update.
+Only a Delete in a destroy row of the custom-resource contract's table empties the
+bucket (every object version). A Delete sent because an update renamed or removed the
+resource, or because an update rolls back, leaves every test set in place. A failed
+emptying is answered with success, so a cleanup problem never blocks a stack delete.
 """
 
 from __future__ import annotations
@@ -14,6 +15,9 @@ import sys
 from pathlib import Path
 
 import pytest
+
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
 
 pytestmark = pytest.mark.unit
 
@@ -25,8 +29,6 @@ _spec = importlib.util.spec_from_file_location(
 assert _spec and _spec.loader
 mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mod)
-
-STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/IDP1/guid"
 
 
 class _Versions:
@@ -58,52 +60,81 @@ class _S3Resource:
 
 @pytest.fixture
 def world(monkeypatch):
-    state = {"emptied": [], "sent": []}
+    state = {"emptied": []}
 
     def resource(name, *args, **kwargs):
         assert name == "s3"
         return _S3Resource(state)
 
-    def send(event, context, status, data, reason=None, physicalResourceId=None):
-        state["sent"].append(
-            {"status": status, "reason": reason, "physical": physicalResourceId}
-        )
-
     monkeypatch.setattr(mod.boto3, "resource", resource)
-    monkeypatch.setattr(mod.cfnresponse, "send", send)
     return state
 
 
-def _event(request):
-    return {
-        "RequestType": request,
-        "StackId": STACK_ID,
-        "LogicalResourceId": "TestSetBucketAutoDelete",
-        "ResourceProperties": {"BucketName": "idp1-testset"},
-    }
+PROPS = {"BucketName": "idp1-testset"}
 
 
-def test_delete_empties_every_version(world):
-    mod.handler(_event("Delete"), None)
-
+def test_delete_on_a_stack_delete_empties_every_version(monkeypatch, world):
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
+    response = harness.invoke(
+        mod.handler,
+        testing.event(
+            "Delete", PROPS, physical_id="test-stack-TestSetBucketAutoDelete"
+        ),
+    )
     assert world["emptied"] == ["idp1-testset"]
-    assert world["sent"][0]["status"] == mod.cfnresponse.SUCCESS
-    assert world["sent"][0]["physical"] == "IDP1-TestSetBucketAutoDelete"
+    assert response.status == cr.SUCCESS
+    assert response.physical_id == "test-stack-TestSetBucketAutoDelete"
 
 
 @pytest.mark.parametrize("request_type", ["Create", "Update"])
-def test_create_and_update_touch_nothing(world, request_type):
-    mod.handler(_event(request_type), None)
-
+def test_create_and_update_touch_nothing(monkeypatch, world, request_type):
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    response = harness.invoke(
+        mod.handler,
+        testing.event(
+            request_type,
+            PROPS,
+            physical_id=None if request_type == "Create" else "p",
+            logical_id="TestSetBucketAutoDelete",
+        ),
+    )
     assert world["emptied"] == []
-    assert world["sent"][0]["status"] == mod.cfnresponse.SUCCESS
+    assert response.status == cr.SUCCESS
+    if request_type == "Create":
+        # Nothing to adopt, and an id that is stable across runs.
+        assert response.physical_id == "test-stack-TestSetBucketAutoDelete"
 
 
-def test_a_failed_emptying_still_succeeds_and_says_so(world):
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_follows_the_table(monkeypatch, world, row, adopted):
+    status, stack_id, kind = row
+    harness = testing.Harness(monkeypatch, status)
+    pid = cr.physical_id_with("test-stack-R", adopted=adopted)
+    response = harness.invoke(
+        mod.handler, testing.event("Delete", PROPS, physical_id=pid, stack_id=stack_id)
+    )
+    assert response.status == cr.SUCCESS
+    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    # remove_created is None: only DESTROY empties the bucket.
+    emptied = action is cr.DeleteAction.DESTROY
+    assert world["emptied"] == (["idp1-testset"] if emptied else []), (kind, action)
+
+
+def test_the_cleanup_delete_of_a_renamed_resource_keeps_every_test_set(
+    monkeypatch, world
+):
+    """The audit's DESTRUCTIVE row: the old code emptied the bucket on this Delete."""
+    harness = testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+    harness.invoke(mod.handler, testing.event("Delete", PROPS, physical_id="old"))
+    assert world["emptied"] == []
+
+
+def test_a_failed_emptying_still_succeeds_and_says_so(monkeypatch, world):
     world["error"] = "AccessDenied"
-
-    mod.handler(_event("Delete"), None)
-
-    (sent,) = world["sent"]
-    assert sent["status"] == mod.cfnresponse.SUCCESS
-    assert "AccessDenied" in sent["reason"]
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
+    response = harness.invoke(
+        mod.handler, testing.event("Delete", PROPS, physical_id="p")
+    )
+    assert response.status == cr.SUCCESS
+    assert "AccessDenied" in response.reason

@@ -25,11 +25,12 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 import boto3
-import cfnresponse
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from log_sanitizer import sanitize_event_for_logging
 from pypdf import PdfReader
+
+from idp_common.cfn import custom_resource
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -92,16 +93,24 @@ class OutOfTime(Exception):
 
 
 def handler(event, context):
-    """Deploy both ExtractBench Pro test sets; never fail the stack."""
+    """The custom-resource entry point (``idp_common.cfn.custom_resource``).
+
+    Create and Update deploy both ExtractBench Pro test sets and never fail the
+    stack. A Delete removes nothing in any stack status: the test sets outlive this
+    resource, and the bucket is the stack's to empty.
+    """
     logger.info(f"Event: {json.dumps(sanitize_event_for_logging(event))}")
+    return custom_resource.run(event, context, create=deploy, remove_created=None)
+
+
+def deploy(request):
+    """Create and Update. Adopt-or-create: rows this deployer already wrote at this
+    version are kept (descriptions refreshed), and a set it did not create is never
+    written into."""
+    context = request.context
     properties: Dict[str, Any] = {}
     try:
-        if event["RequestType"] == "Delete":
-            logger.info("Delete request - keeping dataset in place")
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
-            return
-
-        properties = event["ResourceProperties"]
+        properties = request.properties
         version = properties.get("DatasetVersion", "1.0")
         descriptions = {
             FULL_ID: properties.get("DatasetDescription", ""),
@@ -112,13 +121,9 @@ def handler(event, context):
             logger.info(f"Dataset version {version} already deployed")
             for tid, description in descriptions.items():
                 update_description_only(tid, description)
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"Message": f"Dataset version {version} already exists"},
+            return custom_resource.Created(
+                data={"Message": f"Dataset version {version} already exists"}
             )
-            return
 
         # Claim both ids before the first file lands, so Test Studio neither
         # registers the folders as uploads nor lets a user take the ids.
@@ -133,18 +138,14 @@ def handler(event, context):
                 f"by this deployer; ExtractBench Pro was not deployed"
             )
             logger.warning(message)
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"Status": "ID_IN_USE", "Message": message},
+            return custom_resource.Created(
+                data={"Status": "ID_IN_USE", "Message": message}
             )
-            return
 
         remaining = getattr(context, "get_remaining_time_in_millis", None)
         result = deploy_dataset(version, descriptions, remaining)
         logger.info(f"Dataset deployment completed: {result}")
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, result)
+        return custom_resource.Created(data=result)
 
     except Exception as e:
         logger.error(f"Error deploying dataset: {str(e)}", exc_info=True)
@@ -157,14 +158,11 @@ def handler(event, context):
                 )
             except Exception as record_err:
                 logger.error(f"Failed to create error record for {tid}: {record_err}")
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.SUCCESS,
-            {
+        return custom_resource.Created(
+            data={
                 "Status": "DEPLOYMENT_FAILED",
                 "Message": f"Test set deployment failed (non-blocking): {str(e)[:200]}",
-            },
+            }
         )
 
 

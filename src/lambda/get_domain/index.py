@@ -4,36 +4,50 @@
 
 Moved out of the template's inline code so it is linted, type-checked and
 built into an image like every other handler.
+
+Under the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* ``OutputString`` is adopt-or-create. With a ``UserPoolId`` property (GetDomain),
+  the user pool's existing domain prefix is returned when it has one
+  (``DescribeUserPool``), and the Create is recorded as adopted. A new timestamped
+  prefix is minted only for a pool with no domain yet. Minting one on every Create,
+  as this function did, would replace the Cognito domain whenever the resource is
+  created again under a new logical id, and change the hosted-UI and token URLs
+  that external identity providers, MCP clients and the app clients depend on.
+* A Delete removes nothing in any stack status: this is a pure computation, and
+  the domain belongs to ``UserPoolDomain``.
 """
 
 import time
 
-import cfnresponse
+import boto3
 
-
-def physical_id(event):
-    # The id CloudFormation sent, else one fixed per stack and resource. A new
-    # id on an Update reads as a replacement, and CloudFormation then sends a
-    # Delete for the old one.
-    parts = str(event.get("StackId", "")).split("/")
-    stack = parts[1] if len(parts) > 2 else ""
-    logical = event.get("LogicalResourceId", "")
-    return event.get("PhysicalResourceId") or (
-        f"{stack}-{logical}" if stack else logical
-    )
+from idp_common.cfn import custom_resource
 
 
 def handler(event, context):
-    lowercase = event["ResourceProperties"].get("InputString", "").lower()
-    lowercaseWithTimestamp = f"{lowercase}-{time.time_ns()}"  # make unique
+    return custom_resource.run(event, context, create=compute, remove_created=None)
+
+
+def existing_domain(user_pool_id):
+    """The user pool's current domain prefix, or ``None`` when it has none."""
+    pool = boto3.client("cognito-idp").describe_user_pool(UserPoolId=user_pool_id)
+    return (pool.get("UserPool") or {}).get("Domain") or None
+
+
+def compute(request):
+    """Create and Update: ``Lowercase`` and ``OutputString``."""
+    props = request.properties
+    lowercase = props.get("InputString", "").lower()
+    output = f"{lowercase}-{time.time_ns()}"  # make unique
+    adopted = False
+    user_pool_id = props.get("UserPoolId")
+    if user_pool_id:
+        domain = existing_domain(user_pool_id)
+        if domain:
+            output, adopted = domain, True
     responseData = {
         "Lowercase": lowercase,
-        "OutputString": lowercaseWithTimestamp,  # don't change key - avoid UserPool update errors
+        "OutputString": output,  # don't change key - avoid UserPool update errors
     }
-    cfnresponse.send(
-        event,
-        context,
-        cfnresponse.SUCCESS,
-        responseData,
-        physicalResourceId=physical_id(event),
-    )
+    return custom_resource.Created(data=responseData, adopted=adopted)

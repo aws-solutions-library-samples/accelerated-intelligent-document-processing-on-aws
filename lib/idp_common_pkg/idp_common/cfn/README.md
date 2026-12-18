@@ -1,0 +1,158 @@
+# The custom-resource handler contract (`idp_common.cfn`)
+
+Every custom resource in this solution is served by a handler built on
+`idp_common.cfn.custom_resource`. This page explains why the contract exists, what it
+decides for a handler, and how to write and test a handler with it. The module's
+docstring holds the same table; `tests/unit/cfn/test_custom_resource.py` tests it, and
+`scripts/tests/test_custom_resource_contract.py` checks every handler in the tree
+against it.
+
+Install it with the `cfn` extra, by path, from the handler's `requirements.txt`, for
+example `../../../lib/idp_common_pkg[cfn]` from `src/lambda/<name>/`. The extra adds
+nothing to the base dependencies; the module uses only the standard library and boto3.
+
+## Why a Delete is not always a deletion
+
+CloudFormation sends a custom resource a Delete in four situations, and only the first
+two mean that what the resource manages should go:
+
+1. the stack is deleted (`DELETE_IN_PROGRESS`);
+2. the stack's first create failed and is rolling back (`ROLLBACK_IN_PROGRESS`);
+3. an update that created the resource failed and is rolling back. The rollback
+   Deletes arrive in `UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS`, not in
+   `UPDATE_ROLLBACK_IN_PROGRESS`; that was measured, and a handler keyed on the second
+   status alone treats the rollback Delete as an ordinary cleanup Delete;
+4. an update removed, renamed or replaced the resource
+   (`UPDATE_COMPLETE_CLEANUP_IN_PROGRESS`). When a new resource has taken over the same
+   state (a renamed custom resource adopting a fixed-name gateway, dashboard or table
+   item), the old resource's Delete destroying it breaks the stack that was just
+   upgraded.
+
+So a handler does not decide what its Delete does. `custom_resource.run` reads the
+owning stack's status with `DescribeStacks` on the event's `StackId` (never
+`DescribeStackResources`, which stops at 100 resources), and calls the handler's
+callbacks according to this table:
+
+| Stack status when the Delete arrives | Adopted by its Create | Created by its Create |
+|---|---|---|
+| `DELETE_IN_PROGRESS` | `destroy` | `destroy` |
+| `ROLLBACK_IN_PROGRESS` | `destroy` | `destroy` |
+| any `UPDATE_ROLLBACK*` | nothing: the resource the rollback returns to owns the state | `remove_created` |
+| `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` | `update_cleanup` (`DESTROY` by default) | `update_cleanup` |
+| the Terraform bridge (`StackId` ending `/terraform`) | `destroy` | `destroy` |
+| any other status, or a status that cannot be read | nothing | nothing |
+
+The last row is deliberate. A rollback reverts a role that the update changed in place
+before CloudFormation sends the rollback Delete, so a permission the update added can
+be gone when the Delete arrives. A handler that raised on the denied `DescribeStacks`
+left its stack waiting an hour for a response, so a status that cannot be read is
+answered without acting.
+
+A Delete under the Terraform bridge is a real deletion: `terraform destroy`, or the
+bridge's cleanup after an Update reported a new physical id. It is recognised from the
+stack id alone, without a CloudFormation call, because a service control policy may
+deny every `cloudformation:` action there.
+
+## Writing a handler
+
+```python
+from idp_common.cfn import custom_resource
+
+
+def create(request):
+    if dashboard_exists(request.properties["Name"]):
+        update_dashboard(request.properties)
+        return custom_resource.Created(physical_id=request.properties["Name"], adopted=True)
+    put_dashboard(request.properties)
+    return custom_resource.Created(physical_id=request.properties["Name"])
+
+
+def update(request):
+    put_dashboard(request.properties)
+    return custom_resource.Updated(data={"Name": request.properties["Name"]})
+
+
+def destroy(request):
+    delete_dashboard(request.physical_id)
+    return "dashboard deleted"
+
+
+def handler(event, context):
+    return custom_resource.run(
+        event, context, create=create, update=update, destroy=destroy
+    )
+```
+
+- **Create is adopt-or-create.** When the state the resource manages already exists,
+  adopt it without resetting it and return `Created(adopted=True)`.
+- **The physical id carries what the rollback Delete needs.** A Delete carries the
+  physical id and the resource properties, not the data a Create returned. `run`
+  appends the adoption flag and any `Created(companion={...})` record to the handler's
+  own id as `;idp=<base64url JSON>`, and `request.physical_id` and `request.companion`
+  read them back. The record is limited to `MAX_COMPANION_CHARACTERS`; a larger one is
+  replaced by `{"overflow": true}`, so keep it to what a restore needs (a previous
+  interceptor list, the URLs a Create added).
+- **An Update keeps the physical id it was sent**, because a new id reads as a
+  replacement and is followed by a Delete of the old one. Return
+  `Updated(physical_id=...)` only when you mean that.
+- **`destroy`** removes what the physical id names. **`remove_created`** removes what
+  this resource's own Create made, for a rollback Delete of a resource that did not
+  adopt; it defaults to `destroy`, and `None` means there is nothing to remove.
+  **`update_cleanup`** is `DeleteAction.DESTROY` or `DeleteAction.KEEP`: choose `KEEP`
+  when the state outlives the resource (a bucket's contents, a counter the running
+  workflows use, credentials users issued). A handler with neither `destroy` nor
+  `remove_created` reads no stack status, so it needs no
+  `cloudformation:DescribeStacks` grant.
+- **A Create that is part of an update** (a resource added or renamed by the update)
+  sees `request.upgrade` true. With `create_during_upgrade="update"`, `run` hands such a
+  Create to `update` with no old properties, for a handler whose Create path would
+  reset what an update preserves.
+- **Every request is answered.** An exception becomes `FAILED` with its message, except
+  during an `UPDATE_ROLLBACK*` status and for a Delete outside the destroy rows, which
+  are answered `SUCCESS` with the error in the reason, because a failed rollback leaves
+  the stack in `UPDATE_ROLLBACK_FAILED`. A handler that would overrun its function's
+  timeout is answered `TIMEOUT_MARGIN_SECONDS` before the deadline.
+- **A function that also serves other traffic** routes first:
+  `if custom_resource.is_custom_resource_event(event): return custom_resource.run(...)`.
+- **A handler that dispatches Create and Update itself** (`crhelper`) passes its Delete
+  to `custom_resource.answer_delete(event, context, destroy=...)`, which answers it and
+  returns `True`, and returns `False` for anything else.
+
+The gate in `scripts/tests/test_custom_resource_contract.py` holds every handler to
+this: its entry function hands the request to `run` or `answer_delete`; no code in its
+directory compares anything with `"Delete"` or registers a `crhelper` Delete handler;
+no call whose name is destructive (`delete_*`, `remove_*`, `revoke_*`, `stop_*`, ...,
+and `put_bucket_notification_configuration` and `update_user_pool_client`) runs before
+the request reaches the contract; no code compares a status with
+`UPDATE_ROLLBACK_IN_PROGRESS`; and none calls `DescribeStackResources`.
+
+The one handler that cannot import this module is the image bootstrap, which is inline
+code limited to the standard library and boto3. It carries its own status read, does
+nothing on every Delete (the most conservative row), and
+`lib/idp_sdk/tests/unit/test_image_bootstrap_handler.py::TestContract` tests each row.
+
+## Testing a handler
+
+`idp_common.cfn.testing` gives a handler's suite the stack status it needs without a
+CloudFormation call, and the table's rows to parametrize over:
+
+```python
+import pytest
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False])
+def test_delete_follows_the_table(monkeypatch, row, adopted):
+    status, stack_id, kind = row
+    harness = testing.Harness(monkeypatch, status)
+    pid = cr.physical_id_with("my-dashboard", adopted=adopted)
+    response = harness.invoke(index.handler, testing.event("Delete", physical_id=pid, stack_id=stack_id))
+    action = testing.expected_action(kind, adopted)
+    ...  # assert the dashboard exists, or not, as action says
+```
+
+`DELETE_ROWS` includes both rollback statuses, the Terraform bridge and an unreadable
+status. `expected_action` is written out from the design's table rather than calling
+`delete_action`, so a test comparing the two does not compare the function with itself.

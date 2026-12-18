@@ -361,7 +361,10 @@ def test_running_the_inline_code_leaves_sys_modules_as_it_found_it(
     """The stub this file installs to run the inline code must not outlive the run:
     whatever imports ``cfnresponse`` next would bind it instead of its own module."""
     import sys
+    import types
 
+    if present:
+        monkeypatch.setitem(sys.modules, "cfnresponse", types.ModuleType("cfnresponse"))
     before = sys.modules.get("cfnresponse")
     if not present:
         monkeypatch.delitem(sys.modules, "cfnresponse", raising=False)

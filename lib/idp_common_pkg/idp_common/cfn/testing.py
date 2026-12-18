@@ -15,8 +15,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from idp_common.cfn import custom_resource as cr
 
-STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/0f0e0d0c"
-TERRAFORM_STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/terraform"
+STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/0f0e0d0c"  # arn-partition-ok: a test fixture
+TERRAFORM_STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/terraform"  # arn-partition-ok: a test fixture
 
 #: ``(stack status, stack id, the kind it is classified as)``, one per row of the
 #: contract's table, including both rollback statuses (the one rollback Deletes arrive
@@ -55,7 +55,7 @@ def event(
     """A custom-resource request as CloudFormation sends it."""
     built: Dict[str, Any] = {
         "RequestType": request_type,
-        "ServiceToken": "arn:aws:lambda:us-east-1:123456789012:function:handler",
+        "ServiceToken": "arn:aws:lambda:us-east-1:123456789012:function:handler",  # arn-partition-ok: a test fixture
         "ResponseURL": "https://cloudformation-custom-resource-response.example/r",
         "StackId": stack_id,
         "RequestId": f"request-{request_type.lower()}",
@@ -93,7 +93,9 @@ class Harness:
                 return None
             return self.status
 
-        def _send(_event: Mapping[str, Any], response: cr.Response, _context: Any = None) -> None:
+        def _send(
+            _event: Mapping[str, Any], response: cr.Response, _context: Any = None
+        ) -> None:
             self.responses.append(response)
 
         monkeypatch.setattr(cr, "stack_status", _status)

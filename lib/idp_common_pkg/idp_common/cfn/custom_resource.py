@@ -82,7 +82,6 @@ import logging
 import os
 import threading
 import time
-import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from enum import Enum
@@ -215,6 +214,8 @@ def stack_status(event: Mapping[str, Any]) -> Optional[str]:
             LOG.warning("cannot read the status of %s: %s", stack_id, message)
         except BotoCoreError as error:
             LOG.warning("cannot reach the CloudFormation API: %s", error)
+        except Exception as error:  # noqa: BLE001 - an unreadable status must not raise
+            LOG.warning("cannot read the status of %s: %r", stack_id, error)
     _STATUS_CACHE.clear()
     _STATUS_CACHE[key] = status
     return status
@@ -544,7 +545,11 @@ def _event_physical_id(request: Request) -> str:
 
 def _failure(request: Request, error: BaseException) -> Response:
     """The answer to a callback that raised."""
-    message = f"{type(error).__name__}: {error}"
+    message = (
+        str(error)
+        if isinstance(error, CustomResourceError)
+        else f"{type(error).__name__}: {error}"
+    )
     physical = default_physical_id(request.event)
     if request.request_type == "Delete":
         kind = request.delete_kind or DeleteKind.UNKNOWN
@@ -654,9 +659,9 @@ def send(event: Mapping[str, Any], response: Response, context: Any = None) -> N
             ) as reply:
                 LOG.info("response sent: %s %s", response.status, reply.status)
                 return
-        except (urllib.error.URLError, OSError) as error:
+        except Exception as error:  # noqa: BLE001 - send never raises
             LOG.warning(
-                "sending the response failed (attempt %s): %s", attempt + 1, error
+                "sending the response failed (attempt %s): %r", attempt + 1, error
             )
             if attempt + 1 < RESPONSE_ATTEMPTS:
                 time.sleep(2**attempt)

@@ -3,7 +3,9 @@
 """ConfigurationCopyFunction: copies listed files from the artifacts bucket into a stack bucket (CopyConfigurationFiles, CopySampleFiles).
 
 Moved out of the template's inline code so it is linted, type-checked and
-built into an image like every other handler.
+built into an image like every other handler. A Delete removes nothing in any
+stack status (``idp_common.cfn.custom_resource``): the copied files may be
+needed by other resources, and the bucket is the stack's to empty.
 """
 
 import json
@@ -11,24 +13,13 @@ import logging
 import os
 
 import boto3
-import cfnresponse
 from botocore.config import Config
 from log_sanitizer import sanitize_event_for_logging
 
+from idp_common.cfn import custom_resource
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
-
-
-def physical_id(event):
-    # The id CloudFormation sent, else one fixed per stack and resource. A new
-    # id on an Update reads as a replacement, and CloudFormation then sends a
-    # Delete for the old one.
-    parts = str(event.get("StackId", "")).split("/")
-    stack = parts[1] if len(parts) > 2 else ""
-    logical = event.get("LogicalResourceId", "")
-    return event.get("PhysicalResourceId") or (
-        f"{stack}-{logical}" if stack else logical
-    )
 
 
 def handler(event, context):
@@ -36,14 +27,19 @@ def handler(event, context):
     logger.info(
         json.dumps(sanitize_event_for_logging(event, extra_deny_keys=("responseurl",)))
     )
+    return custom_resource.run(event, context, create=copy_files, remove_created=None)
 
+
+def copy_files(request):
+    """Create and Update: copy each listed file (an overwrite, so idempotent)."""
+    props = request.properties
     try:
-        source_bucket = event["ResourceProperties"]["SourceBucket"]
-        source_prefix = event["ResourceProperties"]["SourcePrefix"]
-        target_bucket = event["ResourceProperties"]["TargetBucket"]
-        target_prefix = event["ResourceProperties"].get("TargetPrefix", "")
+        source_bucket = props["SourceBucket"]
+        source_prefix = props["SourcePrefix"]
+        target_bucket = props["TargetBucket"]
+        target_prefix = props.get("TargetPrefix", "")
 
-        file_list = event["ResourceProperties"].get("FileList", [])
+        file_list = props.get("FileList", [])
 
         # Private-mode S3 client - virtual-host addressing ensures the
         # SigV4 host header matches the VPC interface endpoint DNS.
@@ -56,69 +52,45 @@ def handler(event, context):
                 signature_version="s3v4", s3={"addressing_style": s3_addressing}
             ),
         )
-
-        if event["RequestType"] == "Create" or event["RequestType"] == "Update":
-            # Copy files explicitly from the provided list
-            copied_count = 0
-
-            for relative_file_path in file_list:
-                # Skip empty entries
-                if not relative_file_path.strip():
-                    continue
-
-                # Construct source key
-                source_key = f"{source_prefix}/{relative_file_path}"
-
-                # Construct target key with optional target prefix
-                if target_prefix:
-                    target_key = f"{target_prefix}/{relative_file_path}"
-                else:
-                    target_key = relative_file_path
-
-                logger.info(
-                    f"Copying {source_bucket}/{source_key} to {target_bucket}/{target_key}"
-                )
-
-                try:
-                    copy_source = {"Bucket": source_bucket, "Key": source_key}
-                    s3_client.copy_object(
-                        CopySource=copy_source, Bucket=target_bucket, Key=target_key
-                    )
-                    copied_count += 1
-                except Exception as copy_error:
-                    logger.warning(f"Failed to copy {source_key}: {str(copy_error)}")
-                    # Continue with other files instead of failing the entire operation
-
-            logger.info(f"Successfully copied {copied_count} configuration files")
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {"CopiedFiles": copied_count},
-                reason=f"Successfully copied {copied_count} configuration files",
-                physicalResourceId=physical_id(event),
-            )
-
-        elif event["RequestType"] == "Delete":
-            # For delete, we don't need to clean up the configuration files
-            # as they may be needed by other resources
-            logger.info("Delete request - no action needed for configuration files")
-            cfnresponse.send(
-                event,
-                context,
-                cfnresponse.SUCCESS,
-                {},
-                reason="Delete completed - configuration files retained",
-                physicalResourceId=physical_id(event),
-            )
-
     except Exception as e:
         logger.error(f"Error: {str(e)}")
-        cfnresponse.send(
-            event,
-            context,
-            cfnresponse.FAILED,
-            {},
-            reason=f"Error copying configuration files: {str(e)}",
-            physicalResourceId=physical_id(event),
+        raise custom_resource.CustomResourceError(
+            f"Error copying configuration files: {str(e)}"
+        ) from e
+
+    # Copy files explicitly from the provided list
+    copied_count = 0
+
+    for relative_file_path in file_list:
+        # Skip empty entries
+        if not relative_file_path.strip():
+            continue
+
+        # Construct source key
+        source_key = f"{source_prefix}/{relative_file_path}"
+
+        # Construct target key with optional target prefix
+        if target_prefix:
+            target_key = f"{target_prefix}/{relative_file_path}"
+        else:
+            target_key = relative_file_path
+
+        logger.info(
+            f"Copying {source_bucket}/{source_key} to {target_bucket}/{target_key}"
         )
+
+        try:
+            copy_source = {"Bucket": source_bucket, "Key": source_key}
+            s3_client.copy_object(
+                CopySource=copy_source, Bucket=target_bucket, Key=target_key
+            )
+            copied_count += 1
+        except Exception as copy_error:
+            logger.warning(f"Failed to copy {source_key}: {str(copy_error)}")
+            # Continue with other files instead of failing the entire operation
+
+    logger.info(f"Successfully copied {copied_count} configuration files")
+    return custom_resource.Created(
+        data={"CopiedFiles": copied_count},
+        reason=f"Successfully copied {copied_count} configuration files",
+    )

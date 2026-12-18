@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from idp_common.cfn import testing
+
 pytestmark = pytest.mark.unit
 
 _HERE = Path(__file__).resolve().parent
@@ -62,7 +64,26 @@ def world(monkeypatch):
         )
 
     monkeypatch.setattr(mod.boto3, "client", client)
-    monkeypatch.setattr(mod.cfnresponse, "send", send)
+    state["status"] = None
+    monkeypatch.setattr(
+        mod.custom_resource,
+        "stack_status",
+        lambda event: (
+            None if mod.custom_resource.is_terraform(event) else state["status"]
+        ),
+    )
+    monkeypatch.setattr(
+        mod.custom_resource,
+        "send",
+        lambda event, response, context=None: send(
+            event,
+            context,
+            response.status,
+            response.data,
+            reason=response.reason,
+            physicalResourceId=response.physical_id,
+        ),
+    )
     monkeypatch.delenv("S3_ENDPOINT_URL", raising=False)
     return state
 
@@ -99,7 +120,7 @@ def test_every_listed_file_is_copied_and_blank_entries_skipped(world, request_ty
         ("artifacts", "idp/0.7.0/config_library/b.json", "config-bucket", "b.json"),
     ]
     (sent,) = world["sent"]
-    assert sent["status"] == mod.cfnresponse.SUCCESS
+    assert sent["status"] == mod.custom_resource.SUCCESS
     assert sent["data"] == {"CopiedFiles": 2}
     assert sent["physical"] == "IDP1-CopyConfigurationFiles"
 
@@ -123,7 +144,7 @@ def test_delete_copies_nothing(world):
     mod.handler(_event("Delete", ["a.yaml"]), None)
 
     assert world["s3"].copies == []
-    assert world["sent"][0]["status"] == mod.cfnresponse.SUCCESS
+    assert world["sent"][0]["status"] == mod.custom_resource.SUCCESS
 
 
 def test_a_malformed_request_answers_failed(world):
@@ -132,7 +153,7 @@ def test_a_malformed_request_answers_failed(world):
 
     mod.handler(event, None)
 
-    assert world["sent"][0]["status"] == mod.cfnresponse.FAILED
+    assert world["sent"][0]["status"] == mod.custom_resource.FAILED
 
 
 def test_a_vpc_endpoint_switches_to_virtual_host_addressing(world, monkeypatch):
@@ -154,3 +175,22 @@ def test_the_response_url_is_not_logged(world, caplog):
 
     assert "sig=secret" not in caplog.text
     assert "CopyConfigurationFiles" in caplog.text
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_a_delete_does_nothing_in_any_row(world, row, adopted):
+    """This resource removes nothing on any Delete (the contract's table never
+    reaches a callback), and every Delete is answered SUCCESS."""
+    status, stack_id, _kind = row
+    world["status"] = status
+    event = _event("Delete", ["a.yaml"])
+    event["StackId"] = stack_id
+    event["PhysicalResourceId"] = mod.custom_resource.physical_id_with(
+        "IDP1-Resource", adopted=adopted
+    )
+
+    mod.handler(event, None)
+
+    assert [s["status"] for s in world["sent"]] == [mod.custom_resource.SUCCESS]
+    assert not world["clients"]

@@ -39,7 +39,9 @@ class _Cfn:
             raise self.error
         return {"Stacks": [{"StackStatus": self.status}]}
 
-    def describe_stack_resources(self, **kwargs):  # pragma: no cover - must not be called
+    def describe_stack_resources(
+        self, **kwargs
+    ):  # pragma: no cover - must not be called
         raise AssertionError("DescribeStackResources truncates at 100 resources")
 
 
@@ -52,7 +54,12 @@ def cfn(monkeypatch):
 
 def _denied() -> ClientError:
     return ClientError(
-        {"Error": {"Code": "AccessDenied", "Message": "not authorized to DescribeStacks"}},
+        {
+            "Error": {
+                "Code": "AccessDenied",
+                "Message": "not authorized to DescribeStacks",
+            }
+        },
         "DescribeStacks",
     )
 
@@ -73,7 +80,9 @@ def test_each_row_of_the_table_is_classified(row, cfn):
 @pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
 @pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
 @pytest.mark.parametrize(
-    "cleanup", [cr.DeleteAction.DESTROY, cr.DeleteAction.KEEP], ids=["cleanup-destroys", "cleanup-keeps"]
+    "cleanup",
+    [cr.DeleteAction.DESTROY, cr.DeleteAction.KEEP],
+    ids=["cleanup-destroys", "cleanup-keeps"],
 )
 def test_the_action_matches_the_design_table(row, adopted, cleanup):
     kind = row[2]
@@ -115,7 +124,9 @@ def test_an_unexpected_status_keeps(status):
 
 def test_update_cleanup_cannot_remove_created():
     with pytest.raises(ValueError):
-        cr.delete_action(cr.DeleteKind.UPDATE_CLEANUP, False, cr.DeleteAction.REMOVE_CREATED)
+        cr.delete_action(
+            cr.DeleteKind.UPDATE_CLEANUP, False, cr.DeleteAction.REMOVE_CREATED
+        )
 
 
 def test_the_status_is_read_from_the_owning_stack_once_per_request(cfn):
@@ -142,7 +153,9 @@ def test_an_unreadable_status_is_none_and_a_delete_keeps(cfn, error):
 
 
 def test_the_terraform_bridge_is_classified_without_calling_cloudformation(cfn):
-    event = testing.event("Delete", physical_id="p", stack_id=testing.TERRAFORM_STACK_ID)
+    event = testing.event(
+        "Delete", physical_id="p", stack_id=testing.TERRAFORM_STACK_ID
+    )
     assert cr.classify_delete(event) is cr.DeleteKind.TERRAFORM
     assert cr.stack_status(event) is None
     assert cfn.calls == []
@@ -154,7 +167,9 @@ def test_the_region_comes_from_the_stack_arn(monkeypatch):
     class _C(_Cfn):
         pass
 
-    monkeypatch.setattr(cr, "client", lambda service, region="": seen.append(region) or _C())
+    monkeypatch.setattr(
+        cr, "client", lambda service, region="": seen.append(region) or _C()
+    )
     event = testing.event(
         "Delete",
         physical_id="p",
@@ -175,7 +190,9 @@ def test_the_default_physical_id_is_stable_and_keeps_an_incoming_one():
 
 
 def test_the_companion_record_round_trips():
-    pid = cr.physical_id_with("base|with;odd=chars", adopted=True, companion={"previous": ["a", "b"]})
+    pid = cr.physical_id_with(
+        "base|with;odd=chars", adopted=True, companion={"previous": ["a", "b"]}
+    )
     base, record = cr.split_physical_id(pid)
     assert base == "base|with;odd=chars"
     assert record == {"adopted": True, "previous": ["a", "b"]}
@@ -203,7 +220,11 @@ def _calls():
 
     def create(request):
         seen.append("create")
-        return cr.Created(physical_id="thing", data={"Name": "n"}, adopted=request.properties.get("Exists") == "yes")
+        return cr.Created(
+            physical_id="thing",
+            data={"Name": "n"},
+            adopted=request.properties.get("Exists") == "yes",
+        )
 
     def update(request):
         seen.append("update")
@@ -217,7 +238,9 @@ def _calls():
         seen.append("remove")
         return "removed"
 
-    return seen, dict(create=create, update=update, destroy=destroy, remove_created=remove_created)
+    return seen, dict(
+        create=create, update=update, destroy=destroy, remove_created=remove_created
+    )
 
 
 @pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
@@ -230,11 +253,14 @@ def test_run_calls_only_the_callback_the_table_names(monkeypatch, row, adopted):
     event = testing.event("Delete", physical_id=pid, stack_id=stack_id)
     response = harness.invoke(lambda e, c: cr.run(e, c, **callbacks), event)
     expected = testing.expected_action(kind, adopted)
-    assert seen == {
-        cr.DeleteAction.DESTROY: ["destroy"],
-        cr.DeleteAction.REMOVE_CREATED: ["remove"],
-        cr.DeleteAction.KEEP: [],
-    }[expected]
+    assert (
+        seen
+        == {
+            cr.DeleteAction.DESTROY: ["destroy"],
+            cr.DeleteAction.REMOVE_CREATED: ["remove"],
+            cr.DeleteAction.KEEP: [],
+        }[expected]
+    )
     assert response.status == cr.SUCCESS
     assert response.physical_id == pid
 
@@ -255,13 +281,16 @@ def test_update_cleanup_keep_is_honoured(monkeypatch):
     seen, callbacks = _calls()
     event = testing.event("Delete", physical_id="thing")
     harness.invoke(
-        lambda e, c: cr.run(e, c, update_cleanup=cr.DeleteAction.KEEP, **callbacks), event
+        lambda e, c: cr.run(e, c, update_cleanup=cr.DeleteAction.KEEP, **callbacks),
+        event,
     )
     assert seen == []
 
 
 def test_remove_created_defaults_to_destroy_and_none_means_nothing(monkeypatch):
-    harness = testing.Harness(monkeypatch, "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS")
+    harness = testing.Harness(
+        monkeypatch, "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"
+    )
     seen, callbacks = _calls()
     callbacks.pop("remove_created")
     event = testing.event("Delete", physical_id="thing")
@@ -276,12 +305,14 @@ def test_create_records_adoption_in_the_physical_id(monkeypatch):
     harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
     _seen, callbacks = _calls()
     response = harness.invoke(
-        lambda e, c: cr.run(e, c, **callbacks), testing.event("Create", {"Exists": "yes"})
+        lambda e, c: cr.run(e, c, **callbacks),
+        testing.event("Create", {"Exists": "yes"}),
     )
     assert response.physical_id == testing.adopted_id("thing")
     assert response.data == {"Name": "n", "Adopted": "true"}
     response = harness.invoke(
-        lambda e, c: cr.run(e, c, **callbacks), testing.event("Create", {"Exists": "no"})
+        lambda e, c: cr.run(e, c, **callbacks),
+        testing.event("Create", {"Exists": "no"}),
     )
     assert response.physical_id == "thing"
     assert "Adopted" not in response.data
@@ -302,7 +333,9 @@ def test_update_keeps_the_physical_id_it_was_sent(monkeypatch):
 def test_an_update_may_mean_a_replacement(monkeypatch):
     harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
     response = harness.invoke(
-        lambda e, c: cr.run(e, c, create=lambda r: None, update=lambda r: cr.Updated(physical_id="new")),
+        lambda e, c: cr.run(
+            e, c, create=lambda r: None, update=lambda r: cr.Updated(physical_id="new")
+        ),
         testing.event("Update", physical_id="old"),
     )
     assert response.physical_id == "new"
@@ -313,14 +346,20 @@ def test_update_defaults_to_create_and_keeps_the_id(monkeypatch):
     seen, callbacks = _calls()
     callbacks.pop("update")
     response = harness.invoke(
-        lambda e, c: cr.run(e, c, **callbacks), testing.event("Update", physical_id="kept")
+        lambda e, c: cr.run(e, c, **callbacks),
+        testing.event("Update", physical_id="kept"),
     )
     assert seen == ["create"]
     assert response.physical_id == "kept"
 
 
-@pytest.mark.parametrize("status,routed", [("UPDATE_IN_PROGRESS", "update"), ("CREATE_IN_PROGRESS", "create")])
-def test_a_create_during_an_update_can_be_handled_as_an_update(monkeypatch, status, routed):
+@pytest.mark.parametrize(
+    "status,routed",
+    [("UPDATE_IN_PROGRESS", "update"), ("CREATE_IN_PROGRESS", "create")],
+)
+def test_a_create_during_an_update_can_be_handled_as_an_update(
+    monkeypatch, status, routed
+):
     harness = testing.Harness(monkeypatch, status)
     seen, callbacks = _calls()
     old_seen: List[Any] = []
@@ -351,7 +390,12 @@ def test_request_upgrade_is_a_create_during_update_in_progress(monkeypatch):
 
 def test_create_during_upgrade_is_validated():
     with pytest.raises(ValueError):
-        cr.run(testing.event("Create"), None, create=lambda r: None, create_during_upgrade="x")
+        cr.run(
+            testing.event("Create"),
+            None,
+            create=lambda r: None,
+            create_during_upgrade="x",
+        )
 
 
 # --- always answering ----------------------------------------------------------------
@@ -366,15 +410,20 @@ def test_a_failed_create_or_update_answers_failed(monkeypatch, request_type):
     harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
     response = harness.invoke(
         lambda e, c: cr.run(e, c, create=_boom, update=_boom),
-        testing.event(request_type, physical_id=None if request_type == "Create" else "p"),
+        testing.event(
+            request_type, physical_id=None if request_type == "Create" else "p"
+        ),
     )
     assert response.status == cr.FAILED
     assert "RuntimeError: it broke" in response.reason
-    assert response.physical_id == ("test-stack-Resource" if request_type == "Create" else "p")
+    assert response.physical_id == (
+        "test-stack-Resource" if request_type == "Create" else "p"
+    )
 
 
 @pytest.mark.parametrize(
-    "status", ["UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"]
+    "status",
+    ["UPDATE_ROLLBACK_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS"],
 )
 def test_a_failure_during_a_rollback_is_answered_with_success(monkeypatch, status):
     harness = testing.Harness(monkeypatch, status)
@@ -406,7 +455,8 @@ def test_a_failed_delete_fails_only_in_the_destroy_rows(monkeypatch, row):
 def test_an_unknown_request_type_answers_failed(monkeypatch):
     harness = testing.Harness(monkeypatch, None)
     response = harness.invoke(
-        lambda e, c: cr.run(e, c, create=lambda r: None), testing.event("Frobnicate", physical_id="p")
+        lambda e, c: cr.run(e, c, create=lambda r: None),
+        testing.event("Frobnicate", physical_id="p"),
     )
     assert response.status == cr.FAILED
 
@@ -431,7 +481,9 @@ def test_a_handler_that_overruns_is_answered_before_the_deadline(monkeypatch):
         return cr.Created()
 
     worker = threading.Thread(
-        target=cr.run, args=(testing.event("Create"), _Context(200)), kwargs={"create": slow}
+        target=cr.run,
+        args=(testing.event("Create"), _Context(200)),
+        kwargs={"create": slow},
     )
     worker.start()
     for _ in range(100):
@@ -458,7 +510,9 @@ def test_a_handler_that_finishes_cancels_the_timer(monkeypatch):
 def test_answer_delete_answers_a_delete_and_nothing_else(monkeypatch):
     harness = testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
     seen: List[str] = []
-    assert not cr.answer_delete(testing.event("Create"), None, destroy=lambda r: seen.append("d"))
+    assert not cr.answer_delete(
+        testing.event("Create"), None, destroy=lambda r: seen.append("d")
+    )
     assert not cr.answer_delete({"not": "a cfn event"}, None)
     assert harness.responses == []
     assert cr.answer_delete(
@@ -495,7 +549,9 @@ def test_send_puts_the_response_to_an_https_url(monkeypatch):
     sent = []
 
     def urlopen(request, timeout):
-        sent.append((request.full_url, request.get_method(), json.loads(request.data), timeout))
+        sent.append(
+            (request.full_url, request.get_method(), json.loads(request.data), timeout)
+        )
         return _Reply()
 
     monkeypatch.setattr(cr.urllib.request, "urlopen", urlopen)
@@ -513,7 +569,10 @@ def test_send_refuses_a_url_that_is_not_https(monkeypatch):
     monkeypatch.setattr(
         cr.urllib.request, "urlopen", lambda *a, **k: pytest.fail("must not be called")
     )
-    cr.send(dict(testing.event("Create"), ResponseURL="http://x"), cr.Response(cr.SUCCESS, "p"))
+    cr.send(
+        dict(testing.event("Create"), ResponseURL="http://x"),
+        cr.Response(cr.SUCCESS, "p"),
+    )
     cr.send(dict(testing.event("Create"), ResponseURL=""), cr.Response(cr.SUCCESS, "p"))
 
 

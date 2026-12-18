@@ -19,6 +19,10 @@ from pathlib import Path
 
 import pytest
 
+# Imported before the fake boto3 below replaces the real one in sys.modules.
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
+
 pytestmark = pytest.mark.unit
 
 # The handler's own directory: index.py imports its vendored siblings
@@ -38,36 +42,37 @@ def _repo_root() -> Path:
     raise RuntimeError("Could not locate repo root containing template.yaml")
 
 
-def _load_handler_module(fake_cognito):
-    """Exec the handler's source with fakes injected.
+class _Sent(dict):
+    """The last response the handler sent, read from the contract's harness."""
 
-    Injects a fake ``boto3`` (returning fake_cognito) and a no-op ``cfnresponse``
-    so the module imports cleanly outside Lambda.
-    """
+    def __init__(self, harness):
+        super().__init__()
+        self.harness = harness
+
+    def __getitem__(self, key):
+        response = self.harness.responses[-1]
+        return {
+            "status": response.status,
+            "data": response.data,
+            "physical": response.physical_id,
+            "reason": response.reason,
+        }[key]
+
+
+def _load_handler_module(fake_cognito, monkeypatch, status="CREATE_IN_PROGRESS"):
+    """Exec the handler's source with a fake ``boto3`` (returning fake_cognito),
+    under the contract's test harness with the given stack status."""
 
     code = (_HERE / "index.py").read_text(encoding="utf-8")
     assert isinstance(code, str) and "def handler" in code
 
-    # Fake boto3 + cfnresponse so the handler module runs outside Lambda.
     fake_boto3 = types.ModuleType("boto3")
     fake_boto3.client = lambda name, *a, **k: fake_cognito  # noqa: ARG005
 
-    sent = {}
-    fake_cfnresponse = types.ModuleType("cfnresponse")
-    fake_cfnresponse.SUCCESS = "SUCCESS"
-    fake_cfnresponse.FAILED = "FAILED"
-
-    def _send(event, context, status, data, *a, **k):  # noqa: ARG001
-        sent["status"] = status
-        sent["data"] = data
-
-    fake_cfnresponse.send = _send
-
-    # The handler module binds both names when it runs, so the real modules are
-    # put back straight afterwards rather than leaking the fakes into later tests.
-    saved = {name: sys.modules.get(name) for name in ("boto3", "cfnresponse")}
+    # The handler module binds the name when it runs, so the real module is put
+    # back straight afterwards rather than leaking the fake into later tests.
+    saved = {name: sys.modules.get(name) for name in ("boto3",)}
     sys.modules["boto3"] = fake_boto3
-    sys.modules["cfnresponse"] = fake_cfnresponse
     try:
         spec = importlib.util.spec_from_file_location(
             "webui_oauth_handler", _HERE / "index.py"
@@ -81,7 +86,7 @@ def _load_handler_module(fake_cognito):
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = module
-    return mod, sent
+    return mod, _Sent(testing.Harness(monkeypatch, status))
 
 
 def _real_cognito():
@@ -138,9 +143,9 @@ def _props():
     }
 
 
-def test_create_adds_both_url_forms_and_removes_placeholder():
+def test_create_adds_both_url_forms_and_removes_placeholder(monkeypatch):
     fake = _FakeCognito(callback=[PLACEHOLDER], logout=[PLACEHOLDER])
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch)
     mod.handler({"RequestType": "Create", "ResourceProperties": _props()}, None)
 
     assert sent["status"] == "SUCCESS"
@@ -151,21 +156,21 @@ def test_create_adds_both_url_forms_and_removes_placeholder():
     assert PLACEHOLDER not in cb and PLACEHOLDER not in lo
 
 
-def test_update_is_idempotent_and_reapplies_urls():
+def test_update_is_idempotent_and_reapplies_urls(monkeypatch):
     # Simulate drift: client got reset to just the placeholder.
     fake = _FakeCognito(callback=[PLACEHOLDER], logout=[PLACEHOLDER])
-    mod, _ = _load_handler_module(fake)
+    mod, _ = _load_handler_module(fake, monkeypatch)
     mod.handler({"RequestType": "Update", "ResourceProperties": _props()}, None)
     cb = set(fake.updated_with["CallbackURLs"])
     assert BASE_URL in cb and BASE_URL + "/" in cb and PLACEHOLDER not in cb
 
 
-def test_delete_removes_the_urls():
+def test_delete_removes_the_urls(monkeypatch):
     fake = _FakeCognito(
         callback=[BASE_URL, BASE_URL + "/", "https://keep.example.com"],
         logout=[BASE_URL, BASE_URL + "/"],
     )
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch, "DELETE_IN_PROGRESS")
     mod.handler({"RequestType": "Delete", "ResourceProperties": _props()}, None)
     assert sent["status"] == "SUCCESS"
     cb = set(fake.updated_with["CallbackURLs"])
@@ -174,9 +179,9 @@ def test_delete_removes_the_urls():
     assert "https://keep.example.com" in cb
 
 
-def test_preserves_existing_writable_fields():
+def test_preserves_existing_writable_fields(monkeypatch):
     fake = _FakeCognito(callback=[PLACEHOLDER])
-    mod, _ = _load_handler_module(fake)
+    mod, _ = _load_handler_module(fake, monkeypatch)
     mod.handler({"RequestType": "Create", "ResourceProperties": _props()}, None)
     # Fields present on the client must be carried into the update call.
     assert fake.updated_with["ExplicitAuthFlows"] == ["ALLOW_USER_SRP_AUTH"]
@@ -184,7 +189,7 @@ def test_preserves_existing_writable_fields():
     assert fake.updated_with["AllowedOAuthFlows"] == ["code"]
 
 
-def test_keeps_every_writable_field_and_drops_describe_only_ones():
+def test_keeps_every_writable_field_and_drops_describe_only_ones(monkeypatch):
     """The update is a full replace: a writable field outside any hand-kept list
     (``RefreshTokenRotation``, ``AuthSessionValidity``) must be sent back, and a
     describe-only one (``ClientType``, ``ClientSecret``, the dates) must not, or
@@ -207,7 +212,7 @@ def test_keeps_every_writable_field_and_drops_describe_only_ones():
             "WriteAttributes": None,
         },
     )
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch)
     mod.handler({"RequestType": "Create", "ResourceProperties": _props()}, None)
     assert sent["status"] == "SUCCESS", sent
     update = fake.updated_with
@@ -228,13 +233,13 @@ def test_keeps_every_writable_field_and_drops_describe_only_ones():
     assert update["ClientId"] == "client123"
 
 
-def test_delete_never_blocks_teardown_on_error():
+def test_delete_never_blocks_teardown_on_error(monkeypatch):
     class _Boom(_FakeCognito):
         def describe_user_pool_client(self, UserPoolId, ClientId):  # noqa: N803
             raise RuntimeError("cognito unavailable")
 
     fake = _Boom()
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch, "DELETE_IN_PROGRESS")
     mod.handler({"RequestType": "Delete", "ResourceProperties": _props()}, None)
     # Delete must still report SUCCESS so stack teardown is not blocked.
     assert sent["status"] == "SUCCESS"
@@ -247,11 +252,11 @@ def test_delete_never_blocks_teardown_on_error():
 CUSTOM_DOMAIN = "https://idp.example.com"
 
 
-def test_declared_lists_replace_what_the_client_holds():
+def test_declared_lists_replace_what_the_client_holds(monkeypatch):
     # A URL the declared lists no longer name (a custom domain that was removed)
     # leaves the client, which the merge alone would never do.
     fake = _FakeCognito(callback=[BASE_URL, CUSTOM_DOMAIN], logout=[CUSTOM_DOMAIN])
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch)
     props = {**_props(), "DeclaredOAuthUrls": {"CallbackURLs": [PLACEHOLDER]}}
     mod.handler({"RequestType": "Update", "ResourceProperties": props}, None)
     assert sent["status"] == "SUCCESS"
@@ -259,12 +264,12 @@ def test_declared_lists_replace_what_the_client_holds():
     assert set(fake.updated_with["LogoutURLs"]) == {BASE_URL, BASE_URL + "/"}
 
 
-def test_declared_lists_are_written_in_cloudfront_hosting():
+def test_declared_lists_are_written_in_cloudfront_hosting(monkeypatch):
     # CloudFront hosting passes no base URL, and the resource still writes the
     # declared lists: there it is the only writer of them.
     cloudfront = "https://d111111abcdef8.cloudfront.net"
     fake = _FakeCognito(callback=[cloudfront])
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch)
     props = {
         **_props(),
         "WebUIBaseUrl": "",
@@ -279,21 +284,84 @@ def test_declared_lists_are_written_in_cloudfront_hosting():
     assert set(fake.updated_with["LogoutURLs"]) == {CUSTOM_DOMAIN}
 
 
-def test_without_declared_lists_cloudfront_hosting_writes_nothing():
+def test_without_declared_lists_cloudfront_hosting_writes_nothing(monkeypatch):
     # The CloudFormation stack never passes DeclaredOAuthUrls, and in CloudFront
     # hosting it never creates this resource; with neither input there is
     # nothing to write.
     fake = _FakeCognito(callback=["https://d111111abcdef8.cloudfront.net"])
-    mod, sent = _load_handler_module(fake)
+    mod, sent = _load_handler_module(fake, monkeypatch)
     props = {**_props(), "WebUIBaseUrl": ""}
     mod.handler({"RequestType": "Update", "ResourceProperties": props}, None)
     assert sent["status"] == "SUCCESS"
     assert fake.updated_with is None
 
 
-def test_delete_with_declared_lists_removes_only_the_api_gateway_urls():
+def test_delete_with_declared_lists_removes_only_the_api_gateway_urls(monkeypatch):
     fake = _FakeCognito(callback=[BASE_URL, BASE_URL + "/", CUSTOM_DOMAIN])
-    mod, _ = _load_handler_module(fake)
+    mod, _ = _load_handler_module(fake, monkeypatch, "DELETE_IN_PROGRESS")
     props = {**_props(), "DeclaredOAuthUrls": {"CallbackURLs": [CUSTOM_DOMAIN]}}
     mod.handler({"RequestType": "Delete", "ResourceProperties": props}, None)
     assert set(fake.updated_with["CallbackURLs"]) == {CUSTOM_DOMAIN}
+
+
+# --------------------------------------------------------------------------- #
+# the custom-resource contract: adoption, and the Delete table
+# --------------------------------------------------------------------------- #
+
+BOTH = [BASE_URL, BASE_URL + "/"]
+OTHER = "https://keep.example.com"
+
+
+def _create(monkeypatch, fake):
+    mod, sent = _load_handler_module(fake, monkeypatch)
+    mod.handler(testing.event("Create", _props()), None)
+    return cr.split_physical_id(sent["physical"])[1]
+
+
+def test_create_adopts_when_every_url_is_present(monkeypatch):
+    fake = _FakeCognito(callback=BOTH + [OTHER], logout=BOTH)
+    assert _create(monkeypatch, fake) == {"adopted": True}
+
+
+def test_create_records_the_urls_it_added(monkeypatch):
+    fake = _FakeCognito(callback=[BASE_URL, OTHER], logout=[PLACEHOLDER])
+    assert _create(monkeypatch, fake) == {"added": ["cb/", "lo", "lo/"]}
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_follows_the_table(monkeypatch, row, adopted):
+    status, stack_id, kind = row
+    fake = _FakeCognito(callback=BOTH + [OTHER], logout=BOTH)
+    mod, sent = _load_handler_module(fake, monkeypatch, status)
+    # A created resource added the callback URL without the slash, and both
+    # sign-out URLs; the other two were there already.
+    pid = cr.physical_id_with(
+        "p",
+        adopted=adopted,
+        companion=None if adopted else {"added": ["cb", "lo", "lo/"]},
+    )
+    mod.handler(
+        testing.event("Delete", _props(), physical_id=pid, stack_id=stack_id), None
+    )
+    assert sent["status"] == "SUCCESS"
+    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    if action is cr.DeleteAction.KEEP:
+        assert fake.updated_with is None, (kind, adopted)
+        return
+    cb = set(fake.updated_with["CallbackURLs"])
+    lo = set(fake.updated_with["LogoutURLs"])
+    if action is cr.DeleteAction.DESTROY:
+        assert cb == {OTHER} and lo == set()
+    else:
+        assert cb == {BASE_URL + "/", OTHER} and lo == set(), (cb, lo)
+
+
+def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_urls(monkeypatch):
+    """The audit's DESTRUCTIVE row: the old code stripped the URLs the successor uses."""
+    fake = _FakeCognito(callback=BOTH, logout=BOTH)
+    mod, _sent = _load_handler_module(
+        fake, monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+    )
+    mod.handler(testing.event("Delete", _props(), physical_id="old"), None)
+    assert fake.updated_with is None

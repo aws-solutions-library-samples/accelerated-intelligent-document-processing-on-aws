@@ -19,7 +19,7 @@ import re
 from datetime import datetime
 from typing import Dict, Any, List
 from io import BytesIO
-import cfnresponse
+from idp_common.cfn import custom_resource
 
 # Set HuggingFace cache to /tmp (Lambda's writable directory)
 os.environ['HF_HOME'] = '/tmp/huggingface'  # nosec B108 - isolated Lambda environment
@@ -69,19 +69,30 @@ HARDCODED_IMAGES: Dict[str, List[int]] = {
 
 
 def handler(event, context):
-    """
-    Main Lambda handler for deploying the OCR Benchmark dataset.
+    """The custom-resource entry point (``idp_common.cfn.custom_resource``).
+
+    Create and Update deploy the dataset; a Delete removes nothing in any stack
+    status, because the test set outlives this resource and its bucket is the
+    stack's to empty.
     """
     logger.info(f"Event: {json.dumps(sanitize_event_for_logging(event))}")
+    return custom_resource.run(event, context, create=deploy, remove_created=None)
 
+
+def _done(data):
+    return custom_resource.Created(data=data)
+
+
+def deploy(request):
+    """Create and Update: deploy the dataset unless this version is already there.
+
+    Adopt-or-create by construction: an existing row of this deployer at the same
+    version is kept (only its description is refreshed), and a set this deployer
+    did not create is never written into. A failure is recorded on the test set's
+    row and reported as ``DEPLOYMENT_FAILED``, so it never fails the stack.
+    """
+    event = request.event
     try:
-        request_type = event['RequestType']
-        
-        if request_type == 'Delete':
-            # On stack deletion, we leave the data in place
-            logger.info("Delete request - keeping dataset in place")
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
-            return
         
         # Extract properties
         properties = event['ResourceProperties']
@@ -94,23 +105,21 @@ def handler(event, context):
         if check_existing_version(dataset_version):
             logger.info(f"Dataset version {dataset_version} already deployed, updating description only")
             update_description_only(dataset_description)
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {
+            return _done({
                 'Message': f'Dataset version {dataset_version} already exists, description updated'
             })
-            return
         
         # Claim the id before the first file lands in its folder. With a row in
         # place, Test Studio neither registers the folder as an upload nor lets
         # a user create a set under the id while the dataset is written.
         if not claim_row(dataset_version):
-            _report_id_in_use(event, context)
-            return
+            return _done(_id_in_use())
 
         # Download and deploy the dataset
         result = deploy_dataset(dataset_version, dataset_description)
         
         logger.info(f"Dataset deployment completed: {result}")
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, result)
+        return _done(result)
         
     except Exception as e:
         logger.error(f"Error deploying dataset: {str(e)}", exc_info=True)
@@ -123,7 +132,7 @@ def handler(event, context):
             )
         except Exception as record_err:
             logger.error(f"Failed to create error test set record: {record_err}")
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, {
+        return _done({
             'Status': 'DEPLOYMENT_FAILED',
             'Message': f'Test set deployment failed (non-blocking): {str(e)[:200]}'
         })
@@ -154,8 +163,8 @@ def update_description_only(description: str):
         raise
 
 
-def _report_id_in_use(event, context):
-    """Answer CloudFormation when a set this deployer did not create holds the id.
+def _id_in_use():
+    """The response data when a set this deployer did not create holds the id.
 
     SUCCESS, so a name clash does not fail the stack; the set's row and folder
     are left as they are and the dataset is not deployed.
@@ -165,9 +174,7 @@ def _report_id_in_use(event, context):
         f'created by this deployer; {DATASET_NAME} was not deployed'
     )
     logger.warning(message)
-    cfnresponse.send(
-        event, context, cfnresponse.SUCCESS, {'Status': 'ID_IN_USE', 'Message': message}
-    )
+    return {'Status': 'ID_IN_USE', 'Message': message}
 
 
 def claim_row(version: str) -> bool:

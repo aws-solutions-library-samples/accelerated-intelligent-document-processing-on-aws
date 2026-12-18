@@ -459,6 +459,10 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
               # Bucket-level control plane. The bucket segment is a wildcard on
               # purpose: the handler runs the BucketName it receives (by default
               # ${AWS::StackName}-s3-vectors) through sanitize_bucket_name(), which
@@ -687,6 +691,10 @@ Resources:
         PolicyDocument:
           Version: '2012-10-17'
           Statement:
+          # The contract's Delete reads the owning stack's status (idp_common.cfn).
+          - Effect: Allow
+            Action: cloudformation:DescribeStacks
+            Resource: !Ref AWS::StackId
           - Effect: Allow
             Action:
             - xray:PutTelemetryRecords
@@ -1073,6 +1081,10 @@ Resources:
         - PolicyDocument:
             Version: 2012-10-17
             Statement:
+              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action:
                   # Start, plus the stop/list/get verbs the Delete handler

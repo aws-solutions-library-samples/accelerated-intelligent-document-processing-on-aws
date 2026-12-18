@@ -36,7 +36,7 @@ Two kinds of handler are checked differently, and neither is an exemption from t
 rules above. The image bootstrap (``gate_premises.is_image_bootstrap``) is inline code
 that may import only the standard library and boto3, so it carries its own copy of the
 few lines it needs; its Delete does nothing in every row, which
-``lib/idp_sdk/tests/unit/test_image_bootstrap_contract.py`` tests row by row. And a
+``lib/idp_sdk/tests/unit/test_image_bootstrap_handler.py::TestContract`` tests row by row. And a
 handler whose code is still inline in its template cannot import anything; it may only
 be a function on the template conversion backlog
 (``test_image_inventory.PENDING_IMAGE_CONVERSION``), and it is held to the contract the

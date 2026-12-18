@@ -14,9 +14,23 @@ downgrade to a release without it deletes this resource, which runs this code's
 Delete, before the interceptor function is removed.
 
 Create and Update attach the interceptor and fail the stack operation if they
-cannot. Delete detaches it and always reports success, so a detach that fails
-cannot block a stack deletion or a rollback; the gateway is either about to be
-deleted or is running a handler that does not need it.
+cannot. Under the custom-resource contract (``idp_common.cfn.custom_resource``):
+
+* Create adopts when the gateway already carries exactly this interceptor. Otherwise
+  it records the gateway's previous interceptor list (their function ARNs) in the
+  physical id's companion record before replacing it.
+* ``destroy`` (stack delete, failed first create, Terraform destroy) detaches the
+  interceptor from the gateway the physical id names, and ``update_cleanup`` keeps the
+  contract's default of destroying, which is what a downgrade, or an Update that moved
+  to another gateway, relies on.
+* ``remove_created`` (a rollback Delete of a Create that changed the list) restores the
+  recorded previous list instead of emptying it: the resource the rollback returns to
+  is not re-run, so emptying would leave the restored release with no interceptor
+  (design 7.6). An adopted Create's rollback changes nothing.
+
+A Delete always reports success, so a detach that fails cannot block a stack
+deletion or a rollback; the gateway is either about to be deleted or is running a
+handler that does not need it.
 
 A gateway that the gateway custom resource could not create (it reports an id of
 ``N/A`` in a region where AgentCore is unavailable) has nothing to attach to.
@@ -26,9 +40,9 @@ import logging
 import os
 
 import boto3
-import cfnresponse
 
 from idp_common import mcp_gateway
+from idp_common.cfn import custom_resource
 
 PHYSICAL_SUFFIX = "|interceptor"
 
@@ -43,47 +57,118 @@ def _control(props):
     )
 
 
-def handler(event, context):
-    props = event.get("ResourceProperties") or {}
+def _absent(gateway_id):
+    return not gateway_id or gateway_id.startswith("N/A")
+
+
+def _interceptor_arns(configurations):
+    return [
+        ((c.get("interceptor") or {}).get("lambda") or {}).get("arn") or ""
+        for c in configurations or []
+    ]
+
+
+def _attach(request):
+    props = request.properties
     gateway_id = str(props.get("GatewayId") or "")
-    interceptor_arn = str(props.get("InterceptorArn") or "")
     physical_id = f"{gateway_id}{PHYSICAL_SUFFIX}"
-    request = event.get("RequestType")
+    if _absent(gateway_id):
+        logger.warning("No gateway exists in this region; nothing to attach to")
+        return physical_id, None
+    control = _control(props)
+    gateway = mcp_gateway.wait_until_ready(
+        control, gateway_id, accept=mcp_gateway.UPDATABLE
+    )
+    previous = list(gateway.get("interceptorConfigurations") or [])
+    # ensure_interceptor sets the gateway's whole interceptor list to this one,
+    # so an Update naming a replaced function needs no separate detach.
+    changed = mcp_gateway.ensure_interceptor(
+        control, gateway_id, str(props.get("InterceptorArn") or "")
+    )
+    logger.info(f"Interceptor on {gateway_id}: changed={changed}")
+    return physical_id, (previous if changed else None)
+
+
+def create(request):
+    physical_id, previous = _attach(request)
+    if previous is None:
+        return custom_resource.Created(physical_id=physical_id, adopted=True)
+    return custom_resource.Created(
+        physical_id=physical_id,
+        companion={"previous": _interceptor_arns(previous)},
+    )
+
+
+def update(request):
+    physical_id, _previous = _attach(request)
+    # An Update naming another gateway changes the physical id, and
+    # CloudFormation then sends the old one a Delete, which detaches there.
+    if physical_id != request.physical_id:
+        return custom_resource.Updated(physical_id=physical_id)
+    return custom_resource.Updated()
+
+
+def _target(request):
+    """The gateway this resource was attached to: the one its physical id names.
+
+    The properties can name another gateway (a replacement), and acting there would
+    change the live one."""
+    sent = request.physical_id
+    target = sent[: -len(PHYSICAL_SUFFIX)] if sent.endswith(PHYSICAL_SUFFIX) else ""
+    return "" if _absent(target) else target
+
+
+def detach(request):
+    target = _target(request)
+    if not target:
+        return "no gateway to detach from"
     try:
-        if request == "Delete":
-            # The gateway this resource was attached to is the one its physical id
-            # names, which is what CloudFormation sends a Delete for. The
-            # properties can name another gateway (a replacement), and detaching
-            # there would remove the interceptor from the live one.
-            sent = str(event.get("PhysicalResourceId") or physical_id)
-            target = (
-                sent[: -len(PHYSICAL_SUFFIX)] if sent.endswith(PHYSICAL_SUFFIX) else ""
+        detached = mcp_gateway.detach_interceptor(
+            _control(request.properties),
+            target,
+            str(request.properties.get("InterceptorArn") or ""),
+        )
+    except Exception as exc:  # noqa: BLE001 - never block a delete/rollback
+        logger.error(f"Could not detach the interceptor: {exc}", exc_info=True)
+        return f"could not detach the interceptor: {exc}"
+    logger.info(f"Detach from {target}: changed={detached}")
+    return f"detach from {target}: changed={detached}"
+
+
+def restore_previous(request):
+    target = _target(request)
+    previous = request.companion.get("previous")
+    if not target or not isinstance(previous, list):
+        return "no previous interceptor list recorded; nothing restored"
+    try:
+        control = _control(request.properties)
+        gateway = mcp_gateway.wait_until_ready(
+            control, target, accept=mcp_gateway.UPDATABLE
+        )
+        configurations = [
+            mcp_gateway.desired_interceptors(arn)[0] for arn in previous if arn
+        ]
+        control.update_gateway(
+            **mcp_gateway.full_update_request(
+                gateway,
+                mcp_gateway.gateway_update_fields(control),
+                interceptorConfigurations=configurations or None,
             )
-            try:
-                if target and not target.startswith("N/A"):
-                    detached = mcp_gateway.detach_interceptor(
-                        _control(props), target, interceptor_arn
-                    )
-                    logger.info(f"Detach from {target}: changed={detached}")
-            except Exception as exc:  # noqa: BLE001 - never block a delete/rollback
-                logger.error(f"Could not detach the interceptor: {exc}", exc_info=True)
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, sent)
-            return
-        if not gateway_id or gateway_id.startswith("N/A"):
-            logger.warning("No gateway exists in this region; nothing to attach to")
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physical_id)
-            return
-        # ensure_interceptor sets the gateway's whole interceptor list to this one,
-        # so an Update naming a replaced function needs no separate detach. An
-        # Update naming another gateway changes the physical id, and
-        # CloudFormation then sends the old one a Delete, which detaches there.
-        changed = mcp_gateway.ensure_interceptor(
-            _control(props), gateway_id, interceptor_arn
         )
-        logger.info(f"Interceptor on {gateway_id}: changed={changed}")
-        cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physical_id)
-    except Exception as exc:  # noqa: BLE001 - reported to CloudFormation
-        logger.error(f"Could not attach the interceptor: {exc}", exc_info=True)
-        cfnresponse.send(
-            event, context, cfnresponse.FAILED, {}, physical_id, reason=str(exc)
-        )
+        mcp_gateway.wait_until_ready(control, target)
+    except Exception as exc:  # noqa: BLE001 - never block a rollback
+        logger.error(f"Could not restore the interceptors: {exc}", exc_info=True)
+        return f"could not restore the previous interceptors: {exc}"
+    logger.info(f"Restored the previous interceptors on {target}: {previous}")
+    return f"restored the previous interceptors on {target}"
+
+
+def handler(event, context):
+    return custom_resource.run(
+        event,
+        context,
+        create=create,
+        update=update,
+        destroy=detach,
+        remove_created=restore_previous,
+    )

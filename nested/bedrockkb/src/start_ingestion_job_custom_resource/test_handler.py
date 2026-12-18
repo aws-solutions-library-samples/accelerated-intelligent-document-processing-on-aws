@@ -15,9 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Stub out cfnresponse before importing the handler: the vendored
-# cfnresponse.py beside it would PUT to a real URL.
-sys.modules.setdefault("cfnresponse", MagicMock(SUCCESS="SUCCESS", FAILED="FAILED"))
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -137,47 +136,41 @@ def test_delete_times_out_without_raising(mock_client):
         handler.stop_running_ingestion_jobs("kb-1", "ds-1")
 
 
-def test_lambda_handler_delete_always_sends_success(mock_client):
+def _cfn_event(request_type, properties, physical_id=None, stack_id=testing.STACK_ID):
+    return testing.event(
+        request_type, properties, physical_id=physical_id, stack_id=stack_id
+    )
+
+
+PROPS = {"knowledgeBaseId": "kb-1", "dataSourceId": "ds-1"}
+
+
+def test_lambda_handler_delete_always_sends_success(mock_client, monkeypatch):
     import handler
 
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
     paginator = MagicMock()
     paginator.paginate.return_value = _list_jobs_pages([])
     mock_client.get_paginator.return_value = paginator
 
-    event = {
-        "RequestType": "Delete",
-        "PhysicalResourceId": "kb-1/ds-1",
-        "ResourceProperties": {"knowledgeBaseId": "kb-1", "dataSourceId": "ds-1"},
-    }
-    context = MagicMock(log_stream_name="test-log-stream")
-
-    with patch.object(handler, "cfnresponse") as mock_cfn:
-        mock_cfn.SUCCESS = "SUCCESS"
-        mock_cfn.FAILED = "FAILED"
-        handler.lambda_handler(event, context)
-        mock_cfn.send.assert_called_once()
-        args = mock_cfn.send.call_args.args
-        assert args[2] == "SUCCESS"
+    response = harness.invoke(
+        handler.lambda_handler, _cfn_event("Delete", PROPS, physical_id="kb-1/ds-1")
+    )
+    assert response.status == "SUCCESS"
 
 
-def test_lambda_handler_delete_recovers_ids_from_physical_resource_id(mock_client):
+def test_lambda_handler_delete_recovers_ids_from_physical_resource_id(mock_client, monkeypatch):
     import handler
 
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
     paginator = MagicMock()
     paginator.paginate.return_value = _list_jobs_pages([])
     mock_client.get_paginator.return_value = paginator
 
-    event = {
-        "RequestType": "Delete",
-        "PhysicalResourceId": "kb-from-physid/ds-from-physid",
-        "ResourceProperties": {},
-    }
-    context = MagicMock(log_stream_name="test-log-stream")
-
-    with patch.object(handler, "cfnresponse") as mock_cfn:
-        mock_cfn.SUCCESS = "SUCCESS"
-        mock_cfn.FAILED = "FAILED"
-        handler.lambda_handler(event, context)
+    harness.invoke(
+        handler.lambda_handler,
+        _cfn_event("Delete", {}, physical_id="kb-from-physid/ds-from-physid"),
+    )
 
     # Confirm we attempted to list jobs against the parsed-out ids.
     paginator.paginate.assert_any_call(
@@ -187,18 +180,70 @@ def test_lambda_handler_delete_recovers_ids_from_physical_resource_id(mock_clien
     )
 
 
-def test_lambda_handler_create_starts_job(mock_client):
+def test_lambda_handler_create_starts_job(mock_client, monkeypatch):
     import handler
 
-    event = {
-        "RequestType": "Create",
-        "ResourceProperties": {"knowledgeBaseId": "kb-1", "dataSourceId": "ds-1"},
-    }
-    context = MagicMock(log_stream_name="test-log-stream")
-
-    with patch.object(handler, "cfnresponse") as mock_cfn:
-        mock_cfn.SUCCESS = "SUCCESS"
-        mock_cfn.FAILED = "FAILED"
-        handler.lambda_handler(event, context)
+    harness = testing.Harness(monkeypatch, "CREATE_IN_PROGRESS")
+    mock_client.start_ingestion_job.return_value = {"ingestionJob": {"ingestionJobId": "job-1"}}
+    response = harness.invoke(handler.lambda_handler, _cfn_event("Create", PROPS))
 
     mock_client.start_ingestion_job.assert_called_once()
+    base, record = cr.split_physical_id(response.physical_id)
+    assert base == "kb-1/ds-1"
+    assert record == {"job": "job-1"}
+
+
+# --- the custom-resource contract ------------------------------------------------
+
+
+def test_create_adopts_a_job_that_is_already_running(mock_client, monkeypatch):
+    """A running job (ConflictException) used to fail nothing but was not recorded;
+    now it is adopted, so a rollback does not stop it."""
+    import handler
+
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    mock_client.start_ingestion_job.side_effect = mock_client.exceptions.ConflictException("running")
+    response = harness.invoke(handler.lambda_handler, _cfn_event("Create", PROPS))
+    assert response.status == "SUCCESS"
+    assert cr.split_physical_id(response.physical_id) == ("kb-1/ds-1", {"adopted": True})
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_follows_the_table(mock_client, monkeypatch, row, adopted):
+    import handler
+
+    status, stack_id, kind = row
+    harness = testing.Harness(monkeypatch, status)
+    paginator = MagicMock()
+    paginator.paginate.return_value = _list_jobs_pages(
+        [{"ingestionJobId": "job-other", "status": "IN_PROGRESS"}]
+    )
+    mock_client.get_paginator.return_value = paginator
+    mock_client.get_ingestion_job.return_value = {"ingestionJob": {"status": "STOPPED"}}
+    companion = {} if adopted else {"job": "job-mine"}
+    pid = cr.physical_id_with("kb-1/ds-1", adopted=adopted, companion=companion)
+
+    response = harness.invoke(
+        handler.lambda_handler, _cfn_event("Delete", PROPS, physical_id=pid, stack_id=stack_id)
+    )
+    assert response.status == "SUCCESS"
+    stopped = {c.kwargs["ingestionJobId"] for c in mock_client.stop_ingestion_job.call_args_list}
+    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    expected = {
+        cr.DeleteAction.DESTROY: {"job-other"},
+        cr.DeleteAction.REMOVE_CREATED: {"job-mine"},
+        cr.DeleteAction.KEEP: set(),
+    }[action]
+    assert stopped == expected, (kind, adopted)
+
+
+def test_the_cleanup_delete_does_not_stop_the_successors_job(mock_client, monkeypatch):
+    """The audit's finding: the replaced resource's Delete stopped the job its
+    successor had just started."""
+    import handler
+
+    harness = testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+    harness.invoke(handler.lambda_handler, _cfn_event("Delete", PROPS, physical_id="kb-1/ds-1"))
+    mock_client.stop_ingestion_job.assert_not_called()
+    mock_client.get_paginator.assert_not_called()

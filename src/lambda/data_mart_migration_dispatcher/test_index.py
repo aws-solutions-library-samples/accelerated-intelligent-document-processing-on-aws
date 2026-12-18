@@ -5,8 +5,9 @@
 Create and Update validate ``Days`` and ``ChunkHours``, delete the SSM marker when
 ``ForceFresh`` asks for a clean re-migration, start the state machine with one
 shared anchor time, and answer SUCCESS with the execution. Delete removes the
-marker, so a same-name stack created later starts clean, and never fails. Every
-outcome answers CloudFormation. The AWS clients are real botocore clients behind
+marker only where the custom-resource contract says the stack is really going away
+(so a same-name stack created later starts clean), and never fails. Every outcome
+answers CloudFormation. The AWS clients are real botocore clients behind
 ``Stubber``, so an operation or parameter the service models do not have fails
 here.
 """
@@ -21,6 +22,9 @@ from pathlib import Path
 
 import pytest
 from botocore.stub import ANY, Stubber
+
+from idp_common.cfn import custom_resource as cr
+from idp_common.cfn import testing
 
 pytestmark = pytest.mark.unit
 
@@ -45,25 +49,21 @@ STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/IDP1/guid"
 EXECUTION = f"{STATE_MACHINE.replace(':stateMachine:', ':execution:')}:run-1"
 
 
-class _Response:
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
 @pytest.fixture
 def world(monkeypatch):
     sent = []
+    harness = testing.Harness(monkeypatch, "DELETE_IN_PROGRESS")
 
-    def urlopen(request, timeout=None):
-        sent.append(json.loads(request.data))
-        return _Response()
+    def send(event, response, context=None):
+        sent.append(
+            {
+                "Status": response.status,
+                "Reason": response.reason,
+                "Data": response.data,
+            }
+        )
 
-    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(cr, "send", send)
     started = []
     real_start = mod.sfn_client.start_execution
 
@@ -75,7 +75,13 @@ def world(monkeypatch):
     sfn = Stubber(mod.sfn_client)
     ssm = Stubber(mod.ssm_client)
     with sfn, ssm:
-        yield {"sent": sent, "sfn": sfn, "ssm": ssm, "started": started}
+        yield {
+            "sent": sent,
+            "sfn": sfn,
+            "ssm": ssm,
+            "started": started,
+            "harness": harness,
+        }
         sfn.assert_no_pending_responses()
         ssm.assert_no_pending_responses()
 
@@ -146,6 +152,41 @@ def test_delete_removes_the_marker(world):
     mod.handler(_event("Delete"), None)
 
     assert world["sent"][0]["Status"] == "SUCCESS"
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_delete_removes_the_marker_only_where_the_table_says(
+    world, monkeypatch, row, adopted
+):
+    """A rollback or an update that removed or renamed this resource keeps the
+    marker: removing it there would force a needless full rebuild later."""
+    status, stack_id, kind = row
+    world["harness"].status = status
+    action = testing.expected_action(kind, adopted, cr.DeleteAction.KEEP)
+    deletes = []
+    real_delete = mod.ssm_client.delete_parameter
+
+    def delete_parameter(**kwargs):
+        deletes.append(kwargs["Name"])
+        return real_delete(**kwargs)
+
+    monkeypatch.setattr(mod.ssm_client, "delete_parameter", delete_parameter)
+    if action is cr.DeleteAction.DESTROY:
+        world["ssm"].add_response("delete_parameter", {}, {"Name": MARKER})
+    event = dict(
+        _event("Delete"),
+        StackId=stack_id,
+        PhysicalResourceId=cr.physical_id_with(
+            "IDP1-DataMartMigration", adopted=adopted
+        ),
+    )
+
+    mod.handler(event, None)
+
+    assert world["sent"][0]["Status"] == "SUCCESS"
+    # The handler swallows a marker error, so the calls are counted directly.
+    assert deletes == ([MARKER] if action is cr.DeleteAction.DESTROY else [])
 
 
 @pytest.mark.parametrize("code", ["ParameterNotFound", "AccessDeniedException"])

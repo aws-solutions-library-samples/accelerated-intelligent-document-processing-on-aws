@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from idp_common.cfn import testing
+
 pytestmark = pytest.mark.unit
 
 _HERE = Path(__file__).resolve().parent
@@ -63,7 +65,26 @@ def world(monkeypatch):
         )
 
     monkeypatch.setattr(mod.boto3, "client", client)
-    monkeypatch.setattr(mod.cfnresponse, "send", send)
+    state["status"] = None
+    monkeypatch.setattr(
+        mod.custom_resource,
+        "stack_status",
+        lambda event: (
+            None if mod.custom_resource.is_terraform(event) else state["status"]
+        ),
+    )
+    monkeypatch.setattr(
+        mod.custom_resource,
+        "send",
+        lambda event, response, context=None: send(
+            event,
+            context,
+            response.status,
+            response.data,
+            reason=response.reason,
+            physicalResourceId=response.physical_id,
+        ),
+    )
     return state
 
 
@@ -81,7 +102,7 @@ def test_the_secret_is_answered(world, request_type):
     mod.handler(_event(request_type), None)
 
     (sent,) = world["sent"]
-    assert sent["status"] == mod.cfnresponse.SUCCESS
+    assert sent["status"] == mod.custom_resource.SUCCESS
     assert sent["data"] == {"SecretValue": "client-secret-value"}
     assert sent["physical"] == "IDP1-ResolveOIDCClientSecret"
     assert world["sm"].calls == [PROVIDER_CREDENTIAL_ARN]
@@ -90,7 +111,7 @@ def test_the_secret_is_answered(world, request_type):
 def test_delete_reads_nothing(world):
     mod.handler(_event("Delete"), None)
 
-    assert world["sent"][0]["status"] == mod.cfnresponse.SUCCESS
+    assert world["sent"][0]["status"] == mod.custom_resource.SUCCESS
     assert world["sm"].calls == []
 
 
@@ -100,6 +121,25 @@ def test_a_failed_read_answers_failed_with_the_reason(world):
     mod.handler(_event("Create"), None)
 
     (sent,) = world["sent"]
-    assert sent["status"] == mod.cfnresponse.FAILED
+    assert sent["status"] == mod.custom_resource.FAILED
     assert "AccessDeniedException" in sent["reason"]
     assert sent["data"] == {}
+
+
+@pytest.mark.parametrize("row", testing.DELETE_ROWS, ids=testing.row_id)
+@pytest.mark.parametrize("adopted", [True, False], ids=["adopted", "created"])
+def test_a_delete_does_nothing_in_any_row(world, row, adopted):
+    """This resource removes nothing on any Delete (the contract's table never
+    reaches a callback), and every Delete is answered SUCCESS."""
+    status, stack_id, _kind = row
+    world["status"] = status
+    event = _event("Delete")
+    event["StackId"] = stack_id
+    event["PhysicalResourceId"] = mod.custom_resource.physical_id_with(
+        "IDP1-Resource", adopted=adopted
+    )
+
+    mod.handler(event, None)
+
+    assert [s["status"] for s in world["sent"]] == [mod.custom_resource.SUCCESS]
+    assert not (world["sm"].calls)

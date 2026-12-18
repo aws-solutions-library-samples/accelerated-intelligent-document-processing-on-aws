@@ -721,6 +721,10 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
+              # The contract's Delete reads the owning stack's status (idp_common.cfn).
+              - Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Ref AWS::StackId
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::${FeatureBucket}/<FEATURE_ARTIFACT_PREFIX_TOKEN>/*'

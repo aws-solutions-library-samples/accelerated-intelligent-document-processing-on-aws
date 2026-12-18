@@ -8,10 +8,11 @@ has to bring its own, and the custom-resource Lambdas here used to do that by
 listing ``cfnresponse`` in ``requirements.txt`` by bare name and unpinned, so each
 build installed whatever the public index served under that name.
 
-Each of them now carries a vendored ``cfnresponse.py`` beside its handler. The
-canonical copy, and the tests of what ``send`` puts on the wire, are in
-``nested/bedrockkb/src/s3_vectors_manager`` (``tests/test_cfnresponse.py``). This
-file holds the repository-wide half, over every tracked or untracked-but-not-ignored
+Each of them carried a vendored ``cfnresponse.py`` beside its handler. The
+custom-resource handlers now answer through ``idp_common.cfn.custom_resource``
+instead (``scripts/tests/test_custom_resource_contract.py``); the copies that remain
+are held to the rules below, with ``src/lambda/ipset_updater``'s as the canonical
+one. This file holds the repository-wide half, over every tracked or untracked-but-not-ignored
 file, so a Lambda added anywhere is covered without being listed:
 
 - every directory whose handler code imports ``cfnresponse`` has
@@ -49,7 +50,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 REPO = Path(__file__).resolve().parents[2]
-CANONICAL = REPO / "nested/bedrockkb/src/s3_vectors_manager/cfnresponse.py"
+CANONICAL = REPO / "src/lambda/ipset_updater/cfnresponse.py"
 MODULE = "cfnresponse"
 
 # Any spelling of the project name: pip normalises runs of "-", "_" and "." and
@@ -157,10 +158,9 @@ def _logical_lines(text: str) -> list[str]:
 def test_the_derivation_finds_the_lambdas_it_is_about():
     """Non-vacuity: both trees that carry a copy are seen by the derivation."""
     dirs = {_rel(p.parent) for p in IMPORTERS}
-    assert "nested/bedrockkb/src/s3_vectors_manager" in dirs, sorted(dirs)
-    assert "src/lambda/update_configuration" in dirs, sorted(dirs)
+    assert "src/lambda/ipset_updater" in dirs, sorted(dirs)
     assert CANONICAL in COPIES
-    assert len(COPIES) >= len(dirs) >= 2
+    assert len(COPIES) >= len(dirs) >= 1
 
 
 def test_every_importer_has_the_vendored_module_beside_it():
@@ -216,7 +216,11 @@ def test_every_packaged_importer_is_at_the_root_of_its_code_uri():
         makefile = nearest / "Makefile"
         if makefile.is_file() and not _makefile_copies(makefile.read_text()):
             wrong.append(f"{_rel(makefile)} does not copy {MODULE}.py")
-    assert packaged >= 2, "no importer is packaged by any template; check discovery"
+    # Non-vacuity is of the discovery, not of the importers: the packaged
+    # custom-resource handlers that imported the module answer through
+    # idp_common.cfn.custom_resource now, so none may be left, but the CodeUri
+    # roots this rule is checked against must still be found.
+    assert roots, "no template packages a CodeUri directory; check discovery"
     assert not wrong, wrong
 
 

@@ -1,2 +1,1 @@
-../../../lib/idp_common_pkg[dmn,docs_service,image]
-# cfnresponse is vendored beside index.py.
+../../../lib/idp_common_pkg[cfn,dmn,docs_service,image]

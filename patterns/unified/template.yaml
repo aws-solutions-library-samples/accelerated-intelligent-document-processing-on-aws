@@ -6052,6 +6052,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref BDAOCRProjectFunctionLogGroup
       Policies:
+        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - AWSLambdaBasicExecutionRole
         - !If
           - DeployInVPC
@@ -6158,6 +6163,11 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref TextractInsightsOCRProjectFunctionLogGroup
       Policies:
+        # The contract's Delete reads the owning stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
         - AWSLambdaBasicExecutionRole
         - !If
           - DeployInVPC

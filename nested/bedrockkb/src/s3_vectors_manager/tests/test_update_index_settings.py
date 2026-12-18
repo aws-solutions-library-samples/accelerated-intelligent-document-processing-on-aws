@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 
 import botocore.session
 import handler
+import legacy_send
 import pytest
 from botocore.stub import Stubber
 
@@ -47,7 +48,7 @@ def s3vectors(monkeypatch):
     clients = {"s3vectors": client, "sts": sts}
     monkeypatch.setattr(handler.boto3, "client", lambda name, **_kwargs: clients[name])
     send = MagicMock()
-    monkeypatch.setattr(handler.cfnresponse, "send", send)
+    legacy_send.capture(monkeypatch, send)
     with stubber, sts_stubber:
         yield SimpleNamespace(
             client=client, stubber=stubber, sts=sts_stubber, send=send, calls=calls
