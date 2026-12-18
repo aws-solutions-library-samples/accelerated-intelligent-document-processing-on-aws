@@ -990,6 +990,32 @@
   },
   {
     "source": "security-matrix",
+    "path": "nested/workflows/template.yaml",
+    "resourceType": "AWS::Lambda::Function",
+    "resourceName": "DmnEngineFunction",
+    "issue": "Lambda function container image may not be stored in a secure repository",
+    "fix": "Store the container image 'DEFAULT@<IMAGE_DIGEST:dmn-engine>' in a secure repository like Amazon ECR with vulnerability scanning enabled.",
+    "priority": "HIGH",
+    "check_id": "LAMBDA-015",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "suppressionReason": "Scanner limitation: the ImageUri is !Sub of the workflows stack's ImageRepositoryUri parameter with a digest, DmnEngineFunction's image pinned by sha256. The root stack passes it its own ImageRepository (Amazon ECR, KMS-encrypted with the stack's key, IMMUTABLE tags, scan on push from EnableECRImageScanning, a repository policy limited to this account's Lambda functions) or the customer ECR repository given as ExternalImageRepositoryUri, which the root's image bootstrap verifies holds every digest. The parameter's AllowedPattern admits only an ECR repository URI. The scanner cannot resolve the parameter to see that it is Amazon ECR."
+  },
+  {
+    "source": "security-matrix",
+    "path": "nested/bedrockkb/template.yaml",
+    "resourceType": "AWS::Lambda::Function",
+    "resourceName": "StartIngestionJobFunction",
+    "issue": "Lambda function container image may not be stored in a secure repository",
+    "fix": "Store the container image 'DEFAULT@<IMAGE_DIGEST:kb-start-ingestion-job>' in a secure repository like Amazon ECR with vulnerability scanning enabled.",
+    "priority": "HIGH",
+    "check_id": "LAMBDA-015",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "suppressionReason": "Scanner limitation: the ImageUri is !Sub of the knowledge-base stack's ImageRepositoryUri parameter with a digest, StartIngestionJobFunction's image pinned by sha256. The root stack passes it its own ImageRepository (Amazon ECR, KMS-encrypted with the stack's key, IMMUTABLE tags, scan on push from EnableECRImageScanning, a repository policy limited to this account's Lambda functions) or the customer ECR repository given as ExternalImageRepositoryUri, which the root's image bootstrap verifies holds every digest. The parameter's AllowedPattern admits only an ECR repository URI. The scanner cannot resolve the parameter to see that it is Amazon ECR."
+  },
+  {
+    "source": "security-matrix",
     "path": "scripts/sdlc/cfn/continuum-proxy.yml",
     "resourceType": "AWS::CloudFront::Distribution",
     "resourceName": "Distribution",

@@ -86,7 +86,7 @@ pytestmark = pytest.mark.unit
 #: 120 throughout the period when the set was missing 15 container-built source
 #: trees, because the count was never wrong — the set was. The per-resource closure
 #: assertions at the bottom of this module are what hold the set itself.
-EXPECTED_PACKAGED_DIRS = 164  # the web UI deployer (src/lambda/webui_deployer), which replaced the UI CodeBuild build; the eight handlers moved out of template.yaml's inline code into src/lambda when every function became an image, less the customer-managed KMS key check's directory, whose check is now a mode of the image bootstrap; the ExtractBench Pro dataset deployer; the Textract Insights OCR project custom resource; the value-protection resolver; the PII Anonymization extension's tokenizer; both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build); then 165 to 164 when the feature stacks' images moved to the publish-time build: out went the ConfBench layer's shared/, the decider's image-build handler and the data generator's docker_build_lambda, in came the two dockerfile-recipe sources (decision-model-decider/image and idp-data-generator/agent-source)
+EXPECTED_PACKAGED_DIRS = 166  # the web UI deployer (src/lambda/webui_deployer), which replaced the UI CodeBuild build; the eight handlers moved out of template.yaml's inline code into src/lambda when every function became an image, less the customer-managed KMS key check's directory, whose check is now a mode of the image bootstrap; the ExtractBench Pro dataset deployer; the Textract Insights OCR project custom resource; the value-protection resolver; the PII Anonymization extension's tokenizer; both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build); then 165 to 164 when the feature stacks' images moved to the publish-time build: out went the ConfBench layer's shared/, the decider's image-build handler and the data generator's docker_build_lambda, in came the two dockerfile-recipe sources (decision-model-decider/image and idp-data-generator/agent-source); then the knowledge-base stack's two handlers moved out of its template, its ingestion-job handler (an image's Metadata.IdpImage source, read where its Code path was not) and the DMN engine module, with the engine build handler removed
 
 #: CloudFormation resource types whose code comes from somewhere, and so whose
 #: packaging this gate has an opinion about.
@@ -469,6 +469,23 @@ def _dockerfile_context_dirs(dockerfile_rel: str) -> set[str]:
 
 
 @functools.lru_cache(maxsize=None)
+def _idp_image_sources(template_rel: str) -> dict[str, str]:
+    """``{logical id: source}`` for each function a template builds at publish time.
+
+    ``Metadata.IdpImage.source`` names the directory the image's code layer is built
+    from, relative to the repository root, so attribution for these is exact.
+    """
+    found: dict[str, str] = {}
+    for logical_id, body in (_document(template_rel).get("Resources") or {}).items():
+        if not isinstance(body, dict):
+            continue
+        image = (body.get("Metadata") or {}).get("IdpImage")
+        source = image.get("source") if isinstance(image, dict) else None
+        if isinstance(source, str) and source.strip():
+            found[logical_id] = source.strip().removeprefix("./").rstrip("/")
+    return found
+
+
 def _declared_image_trees(template_rel: str) -> frozenset[str]:
     """The Lambda source trees a template's container build declares it builds.
 
@@ -476,7 +493,7 @@ def _declared_image_trees(template_rel: str) -> frozenset[str]:
     the set ``ci_paths`` reads, so it is the set the directory-granular assertion is
     stated over — every member of it ships inside an image.
     """
-    found: set[str] = set()
+    found: set[str] = set(_idp_image_sources(template_rel).values())
     for root, document in _buildspec_documents(template_rel):
         for command in _commands(document):
             for match in _EXPORT_RE.finditer(command):
@@ -642,6 +659,15 @@ def test_every_resource_whose_code_is_a_local_directory_has_one_packaged(
     """
     unattributed: list[str] = []
     for template_rel, logical_id, properties in _function_resources():
+        source = _idp_image_sources(template_rel).get(logical_id)
+        if properties.get("PackageType") == "Image" and source:
+            # Built at publish time from one named directory: exact attribution.
+            if source not in packaged:
+                unattributed.append(
+                    f"{template_rel} {logical_id} (Image; Metadata.IdpImage source "
+                    f"{source!r} is not in the packaged set)"
+                )
+            continue
         if properties.get("PackageType") == "Image":
             source = _idp_image_source(template_rel, logical_id)
             if source is not None:

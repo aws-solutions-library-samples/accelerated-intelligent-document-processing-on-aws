@@ -218,10 +218,17 @@ def _codebuild_projects() -> list[tuple[str, str, dict]]:
     ]
 
 
-def test_the_codebuild_universe_is_not_empty() -> None:
-    found = {(rel, lid) for rel, lid, _ in _codebuild_projects()}
-    assert ("patterns/unified/template.yaml", "DockerBuildProject") in found
-    assert ("nested/multi-doc-discovery/template.yaml", "DockerBuildProject") in found
+def test_the_main_deployment_builds_nothing_with_codebuild() -> None:
+    """The root stack and its nested stacks declare no CodeBuild project.
+
+    The web UI and every function image are built when the release is published,
+    so nothing builds in the deploying account. The tests below hold any project
+    that is added back to the hardening they describe; this one says that adding
+    one is itself the change to look at.
+    """
+    found = sorted((rel, lid) for rel, lid, _ in _codebuild_projects())
+    assert found == [], found
+    assert _main_deployment_templates(), "no template read; the check is vacuous"
 
 
 @pytest.mark.parametrize(

@@ -96,9 +96,11 @@ def vendored(request, monkeypatch):
     return SimpleNamespace(module=module, sent=sent)
 
 
-def test_the_importers_are_the_three_custom_resource_lambdas():
+def test_the_importers_are_the_five_custom_resource_lambdas():
     """Non-vacuity: the discovery above finds the directories it is about."""
     assert {d.name for d in IMPORTING_DIRS} == {
+        "get_adjusted_stack_name",
+        "get_seed_urls",
         "opensearch_index_custom_resource",
         "s3_vectors_manager",
         "start_ingestion_job_custom_resource",

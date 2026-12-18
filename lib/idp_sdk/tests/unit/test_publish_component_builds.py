@@ -577,7 +577,8 @@ def test_any_component_declaring_an_image_function_gets_an_image_repository(
         ("nested/multi-doc-discovery/template.yaml", True),
         ("feature-platform/sample-feature/template.yaml", True),
         ("feature-platform/seller-entitlement-service/template.yaml", False),
-        ("nested/bedrockkb/template.yaml", False),
+        ("nested/bedrockkb/template.yaml", True),
+        ("nested/workflows/template.yaml", True),
     ],
 )
 def test_image_function_detection_on_the_real_templates(template, expected):

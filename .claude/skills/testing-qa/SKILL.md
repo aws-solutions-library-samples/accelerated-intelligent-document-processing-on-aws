@@ -177,8 +177,8 @@ depend on whether the test suite ran first** — it stops being the scan CI runs
 shipped once ([#1491](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/1491)).
 
 Build the staging root out of **symlinks** to the paths the step reads, under
-`tmp_path`. `staging_checkout` in
-`lib/idp_sdk/tests/unit/test_multi_doc_discovery_source_zip.py` is the worked example.
+`tmp_path`: one `tmp_path/<path>` link per input, then run the step with that root as
+its working directory, so whatever it writes lands under `tmp_path`.
 
 **The control is `scripts/tests/no_build_output.py`, and adopting it in a suite is two
 lines** — walk up to it and bind its `fixture(project_root)` to a name in that suite's

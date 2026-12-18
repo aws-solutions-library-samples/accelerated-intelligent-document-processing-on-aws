@@ -1,2 +1,3 @@
-# Everything this function imports (idp_common, boto3, pydantic, jsonschema) comes
-# from the IDP common base layer.
+# idp_common with the extras of the IDP common base layer this function used
+# before it was a container image (boto3, pydantic and jsonschema come with it).
+../../../../lib/idp_common_pkg[docs_service,image,dmn]

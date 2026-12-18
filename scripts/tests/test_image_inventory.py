@@ -70,38 +70,6 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
             "ActivateFunction",
         }
     ),
-    "nested/bedrockkb/template.yaml": frozenset(
-        {
-            "CreateOSSIndexLambdaFunction",
-            "GetAdjustedStackNameFunction",
-            "GetSeedUrlsFunction",
-            "S3VectorManagerFunction",
-            "StartIngestionJobFunction",
-        }
-    ),
-    "nested/multi-doc-discovery/template.yaml": frozenset(
-        {
-            "DockerBuildRunFunction",
-        }
-    ),
-    "nested/workflows/template.yaml": frozenset(
-        {
-            "DmnEngineFunction",
-            "DocumentSignalFunction",
-            "EngineBuildFunction",
-            "WorkflowStepsFunction",
-            "WorkflowTriggerFunction",
-            "WorkflowsApiFunction",
-        }
-    ),
-    "patterns/unified/template.yaml": frozenset(
-        {
-            "BDAOCRProjectFunction",
-            "CodeBuildTrigger",
-            "PipelineHooksDispatcherFunction",
-            "TextractInsightsOCRProjectFunction",
-        }
-    ),
 }
 
 #: The image bootstrap of each image-owning stack, the one function the rule lets stay
@@ -158,7 +126,7 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
 #: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
 #: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
 #: lowered as functions are converted, so the backlog only grows by a visible edit here.
-PENDING_CEILING = 17
+PENDING_CEILING = 1
 
 
 def _inventory() -> image_inventory.Inventory:

@@ -584,13 +584,18 @@ BUILDSPEC_FILES = $(shell git ls-files | grep -E '(^|/)buildspec[^/]*\.ya?ml$$')
 
 validate-buildspec: ## Validate AWS CodeBuild buildspec files (all of them, discovered)
 	@echo "Validating buildspec files..."
+	@# Every CodeBuild build is gone (images and the web UI are built at publish
+	@# time), so the tree may track no buildspec at all. An empty set is reported
+	@# rather than refused; scripts/sdlc/tests/test_validate_buildspec_fail_fast.py
+	@# still fails if any tracked file is a buildspec by content and this glob
+	@# misses it, which is the discovery failure the refusal guarded against.
 	@if [ -z "$(BUILDSPEC_FILES)" ]; then \
-		echo -e "$(RED)ERROR: buildspec discovery found no files — the gate would pass vacuously$(NC)"; \
-		exit 1; \
+		echo "No buildspec file is tracked; nothing to validate."; \
+	else \
+		$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
+			(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1); \
+		echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"; \
 	fi
-	@$(PYTHON) scripts/sdlc/validate_buildspec.py $(BUILDSPEC_FILES) || \
-		(echo -e "$(RED)ERROR: Buildspec validation failed!$(NC)" && exit 1)
-	@echo -e "$(GREEN)✅ All buildspec files are valid!$(NC)"
 
 # Lines the ARN-partition gate does NOT flag, each with its reason. Entries are
 # `<path>:<line-pattern>`, the same shape scripts/sdlc/retired_services.json uses,
@@ -1119,7 +1124,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/review_queue_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/save_reporting_data && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_run_sweeper && $(PYTEST_HERMETIC) -q -p no:cacheprovider
-	@# DockerBuildRun's ECR image verification: the bounded scan wait (#1336) and
+	@# The CodeBuild-run handler's ECR image verification (only the root's UI build
+	@# calls it now): the bounded scan wait (#1336) and
 	@# the presence poll (#1310). `crhelper` is a Lambda-layer dependency and not a
 	@# test dependency here, so the suite stubs it in sys.modules before importing
 	@# index.py -- which also means this needs no region pin, as every boto3 client
@@ -1235,7 +1241,8 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# CI; the other modules in it run unconditionally.
 	cd feature-platform/confbench-testset && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd feature-platform/idp-data-generator/feature-api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
-	cd nested/workflows/src/engine_build && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/bedrockkb/src/get_adjusted_stack_name && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
+	cd nested/bedrockkb/src/get_seed_urls && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflows_api && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/workflow_steps && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
 	cd nested/workflows/src/document_signal && $(PYTEST_HERMETIC) tests -q -p no:cacheprovider
