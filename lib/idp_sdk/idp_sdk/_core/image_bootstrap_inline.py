@@ -32,7 +32,7 @@ import tokenize
 from pathlib import Path
 from typing import List, Tuple
 
-TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
+PLACEHOLDER = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
 #: Spaces per indentation level in the inline code.
 INDENT = 2
 INLINE_BUDGET_BYTES = 64 * 1024

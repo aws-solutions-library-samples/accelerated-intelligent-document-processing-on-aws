@@ -3895,9 +3895,9 @@ STDERR:
             "<IMAGES_MANIFEST_KEY_TOKEN>": "",
             "<IMAGES_MANIFEST_SHA256_TOKEN>": "",
         }
-        if image_bootstrap_inline.TOKEN in template_content:
+        if image_bootstrap_inline.PLACEHOLDER in template_content:
             code = image_bootstrap_inline.build_inline_code(Path.cwd())
-            replacements[image_bootstrap_inline.TOKEN] = (
+            replacements[image_bootstrap_inline.PLACEHOLDER] = (
                 image_bootstrap_inline.yaml_scalar(code)
             )
         return replacements
