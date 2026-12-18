@@ -124,7 +124,7 @@ def test_delete_follows_the_table(monkeypatch, world, row, adopted):
 def test_the_cleanup_delete_of_a_renamed_resource_keeps_every_test_set(
     monkeypatch, world
 ):
-    """The audit's DESTRUCTIVE row: the old code emptied the bucket on this Delete."""
+    """What the old code did: it emptied the bucket on this Delete."""
     harness = testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
     harness.invoke(mod.handler, testing.event("Delete", PROPS, physical_id="old"))
     assert world["emptied"] == []

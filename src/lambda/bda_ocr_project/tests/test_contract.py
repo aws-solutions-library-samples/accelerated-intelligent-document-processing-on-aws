@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """BDAOCRProject under the custom-resource contract.
 
-Create adopts the fixed-name project that already exists (the audit's finding: the
+Create adopts the fixed-name project that already exists (the old code's failure: the
 old Delete and the new Create name the same project), and Delete removes it only
 where the contract's table says the resource is really going away.
 """

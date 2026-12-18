@@ -11,7 +11,7 @@ the custom-resource contract (``idp_common.cfn.custom_resource``):
 * Delete stops every running job on a stack delete, because the data source cannot
   be deleted while one runs. On a rollback it stops only the job this resource's own
   Create started. A Delete when an update renamed the resource stops nothing (the
-  old Delete stopping the job a successor had just started was the audit's finding);
+  old code stopped the job a successor had just started);
   one when an update removed it, or replaced it with another data source, stops the
   running jobs as a stack delete does, so the data source can be deleted
   (``update_cleanup`` is the contract's default, destroy unless renamed).

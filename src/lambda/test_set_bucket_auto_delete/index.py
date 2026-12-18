@@ -11,7 +11,7 @@ Under the custom-resource contract (``idp_common.cfn.custom_resource``):
   still answered with success, so a cleanup problem never blocks a stack delete.
 * ``remove_created`` is ``None``: a Create makes nothing, so a rollback Delete has
   nothing to remove. ``update_cleanup`` is KEEP: when an update renames or removes this
-  resource the bucket stays, with every test set in it (the audit's DESTRUCTIVE row).
+  resource the bucket stays, with every test set in it (the old code destroyed it there).
 """
 
 import json

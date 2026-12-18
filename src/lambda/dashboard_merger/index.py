@@ -10,7 +10,7 @@ Under the custom-resource contract (``idp_common.cfn.custom_resource``):
 * ``destroy`` deletes the dashboard on a stack delete, a failed first create, or a
   Terraform destroy. ``remove_created`` is the same: a rollback Delete of a Create that
   made the dashboard removes it, and an adopted one is kept, because the resource the
-  rollback returns to still owns it (the audit's DESTRUCTIVE row). ``update_cleanup``
+  rollback returns to still owns it (the old code destroyed it there). ``update_cleanup``
   is the contract's default, destroy unless renamed: a later release that drops the
   dashboard removes it, and a rename leaves it to the successor that adopted it.
 """

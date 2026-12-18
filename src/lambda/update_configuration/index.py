@@ -1356,10 +1356,17 @@ def configure(
         if request_type == "Create":
             try:
                 already_active = any(
-                    v.get("isActive") for v in manager.list_config_versions()
+                    v.get("isActive")
+                    for v in manager.list_config_versions(raise_errors=True)
                 )
             except Exception as e:  # noqa: BLE001 - only a guard on activation
-                logger.warning(f"Could not read the active version: {e}")
+                # Not activating is the safe direction: an existing stack keeps the
+                # version its users chose. A new stack reads a table it has just
+                # created, so a failure there is unlikely, and it is logged.
+                logger.warning(
+                    f"Could not read the active version, so none is activated: {e}"
+                )
+                already_active = True
             if already_active:
                 logger.info("A configuration version is already active; kept as it is")
         if request_type == "Create" and not already_active:

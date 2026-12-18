@@ -360,7 +360,7 @@ def test_delete_follows_the_table(monkeypatch, row, adopted):
 
 
 def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_urls(monkeypatch):
-    """The audit's DESTRUCTIVE row: the old code stripped the URLs the successor uses."""
+    """What the old code did: it stripped the URLs the successor uses."""
     fake = _FakeCognito(callback=BOTH, logout=BOTH)
     mod, _sent = _load_handler_module(
         fake, monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"

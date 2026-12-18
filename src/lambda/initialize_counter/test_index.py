@@ -113,7 +113,7 @@ def test_delete_follows_the_table(monkeypatch, table, row, adopted):
 def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_live_counter(
     monkeypatch, table
 ):
-    """The audit's DESTRUCTIVE finding: a Delete in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS
+    """What the old code did: a Delete in UPDATE_COMPLETE_CLEANUP_IN_PROGRESS
     used to delete the counter the queue processor and the tracker depend on."""
     module, ddb = table
     ddb.put_item(Item={"counter_id": "workflow_counter", "active_count": 4})

@@ -25,8 +25,8 @@ cannot. Under the custom-resource contract (``idp_common.cfn.custom_resource``):
   another gateway, detaches, and a rename leaves the attachment to the successor.
 * ``remove_created`` (a rollback Delete of a Create that changed the list) restores the
   recorded previous list instead of emptying it: the resource the rollback returns to
-  is not re-run, so emptying would leave the restored release with no interceptor
-  . An adopted Create's rollback changes nothing.
+  is not re-run, so emptying would leave the restored release with no
+  interceptor. An adopted Create's rollback changes nothing.
 
 A Delete always reports success, so a detach that fails cannot block a stack
 deletion or a rollback; the gateway is either about to be deleted or is running a

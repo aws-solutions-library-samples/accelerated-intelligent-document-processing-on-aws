@@ -3,7 +3,7 @@
 """Every feature's ``RegisterFeatureResource`` handler under the custom-resource contract.
 
 The seven ui-deployers share one shape, so one suite drives all of them through
-their real ``lambda_handler``. The audit's finding was that a feature's Delete
+their real ``lambda_handler``. In the code before the contract, a feature's Delete
 unregistered the feature (and removed its preset, which for pii-anonymizer switches
 redaction off) after a replacement had just registered it. Here:
 
@@ -40,7 +40,7 @@ FEATURES = (
     "sample-health-insurance-review",
 )
 #: Each feature's teardown on a real deletion, in order: what its Delete did before
-#: the contract (handler_audit's part C), now only in the rows that destroy.
+#: the contract (as the code before it did), now only in the rows that destroy.
 TEARDOWN = {
     "confbench-testset": ["unregisterFeature", "removeFeatureConfigPreset"],
     "decision-model-decider": ["unregisterFeature", "removeFeatureConfigPreset"],

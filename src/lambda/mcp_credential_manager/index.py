@@ -21,7 +21,7 @@ every one, and runs only on a stack delete, a failed first create or a Terraform
 destroy. ``remove_created`` is ``None`` (its Create makes nothing) and
 ``update_cleanup`` is DESTROY_UNLESS_RENAMED: the credentials an Admin issued are not
 recoverable once revoked (their secrets are deleted), so a Delete sent when an update
-renames this resource must not revoke them (the audit's DESTRUCTIVE row), while an
+renames this resource must not revoke them (the old code revoked them there), while an
 update that removes it (switching MCP off) still revokes them, as before. A rename is
 told apart by another resource of the same type in the stack (``ListStackResources``);
 when the list cannot be read, nothing is revoked.

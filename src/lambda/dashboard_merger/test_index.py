@@ -166,7 +166,7 @@ def test_delete_follows_the_table(monkeypatch, world, row, adopted):
 
 
 def test_the_rollback_delete_of_an_adopted_dashboard_keeps_it(monkeypatch, world):
-    """The audit's DESTRUCTIVE row, rollback side: the old Delete removed the
+    """The old code's rollback Delete: the old Delete removed the
     dashboard the resource the rollback returns to still owns."""
     module, cw = world
     cw.put_dashboard(

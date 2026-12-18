@@ -552,7 +552,7 @@ def test_delete_follows_the_table(manager, row, adopted):
 
 
 def test_the_cleanup_delete_of_a_renamed_resource_revokes_nothing(manager):
-    """The audit's DESTRUCTIVE row: the old Delete revoked every credential an Admin
+    """What the old code did: its Delete revoked every credential an Admin
     had issued, and their secrets with them, when an update renamed the resource."""
     manager.harness.status = "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
     manager.module.handler(cfn("Delete"), None)

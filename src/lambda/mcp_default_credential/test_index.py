@@ -107,7 +107,7 @@ def test_delete_follows_the_table(world, r, adopted):
 
 
 def test_the_rollback_delete_of_an_adopted_row_keeps_it(world):
-    """The audit's DESTRUCTIVE row: the old Delete removed the row the new Create
+    """What the old code did: its Delete removed the row the new Create
     had kept, losing the Admin's narrowing of the client."""
     call(world, event("Create"))
     call(
@@ -155,3 +155,32 @@ def test_a_failed_row_removal_still_lets_the_delete_finish(world, monkeypatch):
     response = call(world, event("Delete"), "DELETE_IN_PROGRESS")
     assert (response.status, response.physical_id) == ("SUCCESS", PID)
     assert "table gone" in response.reason
+
+
+def test_the_delete_removes_the_row_its_physical_id_names(world):
+    """Round 2: the row is the one this resource registered, not whatever client its
+    properties name by the time the Delete arrives."""
+    call(world, event("Create"))
+    e = event("Delete")
+    e["ResourceProperties"]["ClientId"] = "another-client"
+    call(world, e, "DELETE_IN_PROGRESS")
+    assert row(world) is None
+
+
+def test_an_update_to_another_client_is_a_replacement(world):
+    call(world, event("Create"))
+    e = event("Update")
+    e["ResourceProperties"]["ClientId"] = "another-client"
+    e["OldResourceProperties"] = props()
+    response = call(world, e, "UPDATE_IN_PROGRESS")
+    assert response.physical_id == "another-client|mcp-default-credential"
+    # The update's cleanup Delete of the old id removes the previous client's row.
+    world.harness.resources = [
+        testing.resource(
+            "Resource",
+            "Custom::Test",
+            physical_id="another-client|mcp-default-credential",
+        )
+    ]
+    call(world, event("Delete"), "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
+    assert row(world) is None

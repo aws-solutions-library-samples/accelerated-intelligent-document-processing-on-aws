@@ -411,7 +411,7 @@ def test_the_rollback_delete_restores_rather_than_empties(monkeypatch):
 
 
 def test_the_cleanup_delete_of_a_renamed_resource_keeps_the_trigger(monkeypatch):
-    """The audit's DESTRUCTIVE row: the old code emptied the successor's trigger."""
+    """What the old code did: it emptied the successor's trigger."""
     s3 = _FakeS3(current=_DESIRED)
     mod, _sent = _load_handler(s3, monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
     mod.handler(_event("Delete", physical_id="old"), _Context())

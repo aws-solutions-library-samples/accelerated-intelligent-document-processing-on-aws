@@ -42,8 +42,8 @@ the same type, or one holding the same base physical id), or a resource list tha
 cannot be read, keeps. ``DESTROY`` and ``KEEP`` are the fixed alternatives.
 
 A Create that fails is recorded in its physical id as ``{"failed": true}`` and treated
-as adopted by an update's rollback, which then removes nothing, because what it made
-is unknown; a ``create`` callback that knows raises :class:`CreateFailed` with the id
+as adopted by either kind of rollback, which then removes nothing, because what it
+made or adopted is unknown; a ``create`` callback that knows raises :class:`CreateFailed` with the id
 and companion a success would have reported.
 
 A nested stack that its parent's update removes reports ``DELETE_IN_PROGRESS``, so its
@@ -150,6 +150,12 @@ class DeleteAction(str, Enum):
     #: An ``update_cleanup`` choice only: destroy unless the update renamed the
     #: resource (:func:`classify_cleanup`), in which case the successor owns the state.
     DESTROY_UNLESS_RENAMED = "destroy-unless-renamed"
+
+
+#: The type every custom resource may declare instead of a ``Custom::`` name of its
+#: own. Two resources of this type need have nothing in common, so sharing it is no
+#: sign of a rename.
+GENERIC_CUSTOM_RESOURCE_TYPE = "AWS::CloudFormation::CustomResource"
 
 
 class Cleanup(str, Enum):
@@ -391,8 +397,16 @@ def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
             continue
         if str(resource.get("ResourceStatus", "")).startswith("DELETE"):
             continue
+        listed_lid = str(resource.get("LogicalResourceId", ""))
         same_type = (
-            bool(resource_type) and resource.get("ResourceType") == resource_type
+            bool(resource_type)
+            and resource_type != GENERIC_CUSTOM_RESOURCE_TYPE
+            and resource.get("ResourceType") == resource_type
+        ) or (
+            # The rename convention: the successor's logical id extends this one's
+            # (``Resource`` to ``ResourceG2``), and it has the same type.
+            listed_lid.startswith(logical_id)
+            and resource.get("ResourceType") == resource_type
         )
         same_state = bool(own_base) and split_physical_id(listed_id)[0] == own_base
         if same_type or same_state:
@@ -639,7 +653,8 @@ def _handle(
         # A Create that failed without saying what it made: an update's rollback
         # removes nothing, since what it made or adopted is unknown.
         adopted = request.adopted or (
-            request.failed_create and kind is DeleteKind.UPDATE_ROLLBACK
+            request.failed_create
+            and kind in (DeleteKind.UPDATE_ROLLBACK, DeleteKind.CREATE_ROLLBACK)
         )
         action = delete_action(kind, adopted, update_cleanup, cleanup)
         callback = {

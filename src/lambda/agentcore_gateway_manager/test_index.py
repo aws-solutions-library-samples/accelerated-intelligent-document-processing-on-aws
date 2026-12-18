@@ -480,7 +480,7 @@ def test_delete_follows_the_table(index, monkeypatch, row, adopted):
 
 @pytest.mark.unit
 def test_the_rollback_delete_of_an_adopted_gateway_keeps_it(index, monkeypatch):
-    """The audit's DESTRUCTIVE row, rollback side: the fixed-name gateway belongs to
+    """The old code's rollback Delete: the fixed-name gateway belongs to
     the resource the rollback returns to."""
     deleted = []
     monkeypatch.setattr(

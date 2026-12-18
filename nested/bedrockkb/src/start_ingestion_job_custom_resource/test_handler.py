@@ -262,7 +262,7 @@ def test_delete_follows_the_table(mock_client, monkeypatch, row, adopted):
 
 
 def test_the_cleanup_delete_does_not_stop_the_successors_job(mock_client, monkeypatch):
-    """The audit's finding: the replaced resource's Delete stopped the job its
+    """What the old code did: the replaced resource's Delete stopped the job its
     successor had just started."""
     import handler
 
@@ -293,6 +293,7 @@ def test_a_cleanup_delete_stops_jobs_only_when_the_data_source_goes(
 
     testing.Harness(monkeypatch, "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
     monkeypatch.setattr(cr, "classify_cleanup", lambda _event: cleanup)
+    # (the classification itself, over this template's resources, is the next test)
     paginator = MagicMock()
     paginator.paginate.return_value = _list_jobs_pages(
         [{"ingestionJobId": "job-other", "status": "IN_PROGRESS"}]
@@ -305,3 +306,67 @@ def test_a_cleanup_delete_stops_jobs_only_when_the_data_source_goes(
         for c in mock_client.stop_ingestion_job.call_args_list
     }
     assert stopped == ({"job-other"} if stops else set())
+
+
+def _template_job_resources():
+    """The two job resources as nested/bedrockkb/template.yaml declares them."""
+    import pathlib
+
+    import yaml
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
+    path = pathlib.Path(__file__).resolve().parents[2] / "template.yaml"
+    resources = yaml.load(path.read_text(), Loader=_Loader)["Resources"]
+    return {
+        name: body["Type"]
+        for name, body in resources.items()
+        if name in ("StartWebIngestionJob", "StartS3IngestionJob")
+    }
+
+
+def test_switching_the_data_source_stops_the_removed_one_s_jobs(
+    mock_client, monkeypatch
+):
+    """Round 2's finding: the two job resources share the generic type, so the one
+    that remains must not read as the removed one's successor. Driven through the
+    real classifier, over the types the template declares."""
+    import handler
+
+    types = _template_job_resources()
+    assert set(types) == {"StartWebIngestionJob", "StartS3IngestionJob"}
+    assert types["StartWebIngestionJob"] == types["StartS3IngestionJob"]
+    testing.Harness(
+        monkeypatch,
+        "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS",
+        [
+            testing.resource(
+                "StartWebIngestionJob",
+                types["StartWebIngestionJob"],
+                "DELETE_IN_PROGRESS",
+                physical_id="kb-1/ds-web",
+            ),
+            testing.resource(
+                "StartS3IngestionJob",
+                types["StartS3IngestionJob"],
+                physical_id="kb-1/ds-s3",
+            ),
+        ],
+    )
+    paginator = MagicMock()
+    paginator.paginate.return_value = _list_jobs_pages(
+        [{"ingestionJobId": "job-web", "status": "IN_PROGRESS"}]
+    )
+    mock_client.get_paginator.return_value = paginator
+    mock_client.get_ingestion_job.return_value = {"ingestionJob": {"status": "STOPPED"}}
+    event = _cfn_event("Delete", PROPS, physical_id="kb-1/ds-web")
+    event["LogicalResourceId"] = "StartWebIngestionJob"
+    event["ResourceType"] = types["StartWebIngestionJob"]
+    handler.lambda_handler(event, None)
+    stopped = {
+        c.kwargs["ingestionJobId"]
+        for c in mock_client.stop_ingestion_job.call_args_list
+    }
+    assert stopped == {"job-web"}

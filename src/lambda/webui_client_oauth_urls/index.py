@@ -16,7 +16,7 @@ adds the API Gateway ``/api`` URLs to them. Under the custom-resource contract
   resource the rollback returns to still needs them.
 * ``update_cleanup`` is DESTROY_UNLESS_RENAMED: a renamed resource's successor serves
   the same base URL, so removing the URLs then would break the web UI's sign-in with a
-  redirect_mismatch (the audit's DESTRUCTIVE row); a resource the update removed (the
+  redirect_mismatch (the old code destroyed it there); a resource the update removed (the
   stack left API Gateway hosting) takes its URLs with it.
 """
 

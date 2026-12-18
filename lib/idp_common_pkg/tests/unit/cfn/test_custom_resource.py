@@ -820,15 +820,13 @@ def test_a_first_create_that_adopted_keeps_the_state_when_it_rolls_back(monkeypa
     "status,expected",
     [
         ("UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS", []),
-        ("ROLLBACK_IN_PROGRESS", ["destroy"]),
+        ("ROLLBACK_IN_PROGRESS", []),
         ("DELETE_IN_PROGRESS", ["destroy"]),
     ],
 )
-def test_a_failed_create_removes_nothing_on_an_update_rollback(
-    monkeypatch, status, expected
-):
-    """What it made or adopted is unknown; an update's rollback keeps, while a real
-    deletion still destroys what the id names."""
+def test_a_failed_create_removes_nothing_on_a_rollback(monkeypatch, status, expected):
+    """What it made or adopted is unknown, so neither rollback removes anything; a
+    real deletion still destroys what the id names."""
     harness = testing.Harness(monkeypatch, status)
     seen, callbacks = _calls()
     pid = cr.physical_id_with("test-stack-Resource", companion={"failed": True})
@@ -858,3 +856,47 @@ def test_create_failed_carries_what_the_create_made(monkeypatch):
         testing.event("Delete", physical_id=response.physical_id),
     )
     assert seen == ["remove"]
+
+
+def _generic_event(logical_id):
+    return testing.event(
+        "Delete",
+        physical_id="kb-1/ds-web",
+        logical_id=logical_id,
+        resource_type=cr.GENERIC_CUSTOM_RESOURCE_TYPE,
+    )
+
+
+@pytest.mark.parametrize(
+    "listed,expected",
+    [
+        # A sibling of the generic type, holding other state: no successor.
+        ([("StartS3IngestionJob", "kb-1/ds-s3")], cr.Cleanup.REMOVED),
+        # The rename convention: the logical id extended, the same type.
+        ([("StartWebIngestionJobG2", "kb-1/ds-web-2")], cr.Cleanup.RENAMED),
+        # The same state under another logical id.
+        ([("Other", "kb-1/ds-web")], cr.Cleanup.RENAMED),
+    ],
+    ids=["generic-sibling", "rename-convention", "same-state"],
+)
+def test_the_generic_type_alone_is_no_sign_of_a_rename(monkeypatch, listed, expected):
+    """Round 2: a web to S3 switch removes StartWebIngestionJob while StartS3IngestionJob,
+    of the same generic type, stays; that is a removal, not a rename."""
+    fake = _ListingCfn(
+        [
+            [
+                testing.resource(
+                    "StartWebIngestionJob",
+                    cr.GENERIC_CUSTOM_RESOURCE_TYPE,
+                    "DELETE_IN_PROGRESS",
+                    physical_id="kb-1/ds-web",
+                )
+            ]
+            + [
+                testing.resource(lid, cr.GENERIC_CUSTOM_RESOURCE_TYPE, physical_id=pid)
+                for lid, pid in listed
+            ]
+        ]
+    )
+    monkeypatch.setattr(cr, "client", lambda service, region="": fake)
+    assert cr.classify_cleanup(_generic_event("StartWebIngestionJob")) is expected

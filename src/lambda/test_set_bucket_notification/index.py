@@ -20,7 +20,7 @@ trigger the bucket had. Under the custom-resource contract
   the configuration is left as it is and the log says so.
 * ``update_cleanup`` is DESTROY_UNLESS_RENAMED: the configuration is a per-bucket
   singleton that a renamed resource's successor has just rewritten, so that Delete
-  must not empty it (the audit's DESTRUCTIVE row); a resource the update removed
+  must not empty it (the old code destroyed it there); a resource the update removed
   clears the trigger it installed.
 """
 

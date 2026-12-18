@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """GeneratorAgentRuntime under the custom-resource contract.
 
-Create adopts the runtime of the fixed name when it exists (the audit's finding: the
+Create adopts the runtime of the fixed name when it exists (the old code's failure: the
 replaced resource's Delete removed the runtime its successor had adopted), and
 Delete removes it only where the contract's table says the resource is really going
 away, and on a rollback only a runtime this Create made.

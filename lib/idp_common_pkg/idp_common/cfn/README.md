@@ -105,7 +105,10 @@ def handler(event, context):
   successor has adopted the state: `classify_cleanup` reads the stack's resources with
   `ListStackResources` and calls the Delete a replacement when the logical id is listed
   with another physical id, a rename when another resource of the same type, or one
-  holding the same base physical id, is in the stack, and a removal otherwise. A list
+  holding the same base physical id, is in the stack, and a removal otherwise.
+  For the generic type, `AWS::CloudFormation::CustomResource`, which says nothing about
+  what a resource is, only the same base physical id or a logical id that extends
+  this one's (the rename convention, `Resource` to `ResourceG2`) counts as a rename. A list
   that cannot be read keeps. Choose `KEEP` when the state outlives the resource even
   on a removal (a bucket's contents, a counter the running workflows use). `DESTROY`
   is not used by any handler, and the gate refuses it, since it destroys what a
@@ -114,9 +117,10 @@ def handler(event, context):
   physical id as `{"failed": true}`, and an update's rollback then removes nothing,
   because what it made or adopted is unknown. A `create` callback that knows raises
   `custom_resource.CreateFailed(message, physical_id=..., companion=...)`, and the
-  rollback's `remove_created` finds what was made. A first create that adopted state
-  keeps it when the stack's creation rolls back, because that state existed before the
-  stack.
+  rollback's `remove_created` finds what was made. Neither kind of rollback removes
+  anything for a failed Create that did not say, and a first create that adopted
+  state keeps it when the stack's creation rolls back, because that state existed
+  before the stack.
 - **The grants.** Every handler is granted `cloudformation:DescribeStacks` on its own
   stack: a failed Create or Update during a rollback is answered by status, and a
   Delete with callbacks is decided by it. A handler with a `destroy` callback under the

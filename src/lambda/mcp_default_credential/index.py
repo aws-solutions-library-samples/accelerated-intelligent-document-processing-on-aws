@@ -17,13 +17,17 @@ contract (``idp_common.cfn.custom_resource``):
 
 * Create is adopt-or-create: a row that already exists (registered by the resource
   this one replaces, and perhaps narrowed by an Admin since) is adopted as it is.
-* ``destroy`` removes the row (only a row of that kind) on a stack delete, a failed
-  first create or a Terraform destroy, and ``update_cleanup`` is the contract's
-  default, destroy unless renamed, so a downgrade to a release without this resource
-  removes it (and a rename leaves it to the successor) and the earlier interceptor resolves the client as it did before.
+* ``destroy`` removes the row (only a row of that kind) for the client its physical
+  id names, on a stack delete, a failed first create or a Terraform destroy.
+  ``update_cleanup`` is the contract's default, destroy unless renamed: a downgrade to
+  a release without this resource removes the row, and the earlier interceptor
+  resolves the client as it did before; a rename leaves it to the successor.
+* An Update that names another client reports a new physical id, so the update's
+  cleanup removes the previous client's row rather than leaving it behind.
 * ``remove_created`` is the same callback: a rollback Delete removes a row this
   resource's Create made, and leaves an adopted one, which the resource the rollback
-  returns to still relies on (the audit's DESTRUCTIVE row).
+  returns to still relies on. (The old code removed that row here, so an upgrade
+  that renamed the resource lost it.)
 
 A failed removal is logged and answered with success, so it never blocks a
 delete or a rollback.
@@ -89,12 +93,23 @@ def create(request):
 
 
 def update(request):
-    register(request)
+    physical_id, _existed = register(request)
+    if physical_id != request.physical_id:
+        # Another client: a replacement, whose cleanup Delete removes the old row.
+        return custom_resource.Updated(physical_id=physical_id)
     return custom_resource.Updated()
 
 
+def _client_id_of(request):
+    """The client the physical id names, else (an id from before) the property."""
+    suffix = "|mcp-default-credential"
+    if request.physical_id.endswith(suffix):
+        return request.physical_id[: -len(suffix)]
+    return _client_id(request.properties)
+
+
 def remove_row(request):
-    client_id = _client_id(request.properties)
+    client_id = _client_id_of(request)
     try:
         removed = mcp_credentials.remove_stack_default(
             _table(request.properties), client_id

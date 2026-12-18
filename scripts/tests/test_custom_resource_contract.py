@@ -80,7 +80,10 @@ DESTRUCTIVE_NAME = re.compile(
 )
 #: Destructive operations whose names do not say so: the first replaces a bucket's whole
 #: notification configuration (an empty one removes every trigger), the second replaces
-#: a user pool client's callback and logout URLs.
+#: a user pool client's callback and logout URLs. The rule's reach stops at names:
+#: an overwrite that resets state (``update_item`` setting a counter to zero,
+#: ``put_parameter(Overwrite=True)``, ``update_gateway`` with fewer interceptors) is
+#: not recognised as destructive, and is left to each handler's own suite.
 DESTRUCTIVE_EXACT = frozenset(
     {"put_bucket_notification_configuration", "update_user_pool_client"}
 )
@@ -388,16 +391,32 @@ def _is_cfn_test(test: ast.AST) -> bool:
 
 
 def _cfn_path(statements: List[ast.stmt], skip: Set[int]) -> List[ast.AST]:
-    """Everything in ``statements`` a custom-resource request can run, recursively:
-    a block stops at an ``if is_custom_resource_event(...)`` whose body hands the
-    request to the contract, because what follows it (its ``else`` and the
-    statements after it) serves other traffic. ``skip`` is the routing call."""
+    """Everything in ``statements`` a custom-resource request can run, recursively.
+
+    ``if is_custom_resource_event(...)`` whose body ends in a ``return`` is the
+    boundary: the request runs its body, and what follows serves other traffic. The
+    negated guard, ``if not is_custom_resource_event(...)`` ending in a ``return``, is
+    the mirror: its body serves other traffic, and the request runs what follows. A
+    guard whose body does not return is no boundary; the request runs both. ``skip``
+    is unused and kept for the call sites."""
     roots: List[ast.AST] = []
-    for statement in statements:
+    for index, statement in enumerate(statements):
         if isinstance(statement, ast.If) and _is_cfn_test(statement.test):
+            returns = bool(statement.body) and isinstance(
+                statement.body[-1], ast.Return
+            )
+            negated = isinstance(statement.test, ast.UnaryOp) and isinstance(
+                statement.test.op, ast.Not
+            )
             roots.append(statement.test)
-            roots += _cfn_path(statement.body, skip)
-            return roots
+            if returns and not negated:
+                return roots + _cfn_path(statement.body, skip)
+            if returns and negated:
+                return roots + _cfn_path(
+                    statement.orelse + statements[index + 1 :], skip
+                )
+            roots += _cfn_path(statement.body + statement.orelse, skip)
+            continue
         children = [
             getattr(statement, name)
             for name in ("body", "orelse", "finalbody", "handlers")
@@ -442,14 +461,14 @@ def _sibling_functions(
             if not path.is_file():
                 continue
             sibling = _functions(ast.parse(path.read_text(encoding="utf-8")))
-            if names is None:
-                for name, fn in sibling.items():
+            # The whole table, so a sibling function's own helpers are followed.
+            for name, fn in sibling.items():
+                found.setdefault(name, fn)
+                if names is None:
                     found[f"{bound}.{name}"] = fn
-                    found.setdefault(name, fn)
-            else:
-                for alias in names:
-                    if alias.name in sibling:
-                        found[alias.asname or alias.name] = sibling[alias.name]
+            for alias in names or []:
+                if alias.name in sibling:
+                    found[alias.asname or alias.name] = sibling[alias.name]
     return found
 
 
@@ -638,25 +657,63 @@ def granted_statements(template: str, lid: str) -> List[Dict[str, Any]]:
     return found
 
 
-def _names_a_stack(resource: Any) -> bool:
-    """A resource expression naming this stack (or a stack named from it)."""
+def _nested_logical_id(parent: str, child: str) -> Optional[str]:
+    """The logical id of the ``AWS::CloudFormation::Stack`` in ``parent`` whose
+    template is ``child``."""
+    for name, body in _resources(parent).items():
+        if (
+            not isinstance(body, dict)
+            or body.get("Type") != "AWS::CloudFormation::Stack"
+        ):
+            continue
+        nested = gate_premises.source_template_for(
+            (body.get("Properties") or {}).get("TemplateURL")
+        )
+        if nested is not None and (Path(parent).parent / nested).as_posix() == child:
+            return name
+    return None
+
+
+def _names_the_stack(resource: Any, function_template: str, served: str) -> bool:
+    """A resource expression naming the stack that holds the served resource: the
+    function's own (``AWS::StackId`` or ``stack/${AWS::StackName}/``) when the resource
+    is in its template, otherwise the nested stack's
+    (``stack/${AWS::StackName}-<NestedLogicalId>-``)."""
+    nested = (
+        None
+        if served == function_template
+        else _nested_logical_id(function_template, served)
+    )
     for leg in _branches(resource):
         for item in leg if isinstance(leg, list) else [leg]:
-            if (
-                isinstance(item, dict)
-                and item.get("Ref", item.get("Fn::Ref")) == "AWS::StackId"
-            ):
-                return True
             text = str(item)
-            if ":stack/${AWS::StackName}" in text:
+            if nested is None:
+                if (
+                    isinstance(item, dict)
+                    and item.get("Ref", item.get("Fn::Ref")) == "AWS::StackId"
+                ):
+                    return True
+                if ":stack/${AWS::StackName}/" in text:
+                    return True
+            elif f":stack/${{AWS::StackName}}-{nested}-" in text:
                 return True
     return False
 
 
-def granted_stack_actions(template: str, lid: str) -> Set[str]:
+def served_templates(template: str, lid: str) -> Set[str]:
+    """The templates holding the custom resources this function serves."""
+    return {t for t, _r, ft, f in custom_resources() if (ft, f) == (template, lid)}
+
+
+def granted_stack_actions(
+    template: str, lid: str, served: Optional[str] = None
+) -> Set[str]:
+    """The CloudFormation actions granted on the stack holding ``served`` (by default
+    the function's own)."""
+    served = served or template
     actions: Set[str] = set()
     for statement in granted_statements(template, lid):
-        if not _names_a_stack(statement.get("Resource")):
+        if not _names_the_stack(statement.get("Resource"), template, served):
             continue
         listed = statement.get("Action")
         actions.update([listed] if isinstance(listed, str) else list(listed or []))
@@ -670,6 +727,15 @@ def needed_stack_actions(source: str, entry: str) -> Set[str]:
     tree = ast.parse(source)
     routing, _before, _callbacks = entry_routing(tree, entry)
     needed = {"cloudformation:DescribeStacks"}
+    for call in (
+        [n for n in ast.walk(routing) if isinstance(n, ast.Call) and _is_entry_call(n)]
+        if routing
+        else []
+    ):
+        assert all(k.arg is not None for k in call.keywords), (
+            "the contract call passes **keywords, which this gate cannot read; name "
+            "each callback"
+        )
     for call in (
         [n for n in ast.walk(routing) if isinstance(n, ast.Call) and _is_entry_call(n)]
         if routing
@@ -809,12 +875,15 @@ def test_the_handler_is_granted_what_its_contract_reads(template, lid):
     becomes "keep". So the grant is tied to what the handler passes the contract."""
     _directory, entry_file, entry = handler_paths(template, lid)
     needed = needed_stack_actions(entry_file.read_text(encoding="utf-8"), entry)
-    granted = granted_stack_actions(template, lid)
-    missing = sorted(needed - granted)
-    assert not missing, (
-        f"{template}:{lid} needs {missing} on its own stack (idp_common.cfn reads the "
-        "stack's status, and its resources for the rename-aware cleanup)"
-    )
+    served = served_templates(template, lid)
+    assert served
+    for stack in sorted(served):
+        missing = sorted(needed - granted_stack_actions(template, lid, stack))
+        assert not missing, (
+            f"{template}:{lid} needs {missing} on the stack of {stack}, which holds a "
+            "resource it serves (idp_common.cfn reads that stack's status, and its "
+            "resources for the rename-aware cleanup)"
+        )
 
 
 @pytest.mark.parametrize("template,lid", PACKAGED, ids=PACKAGED_IDS)
@@ -1012,6 +1081,33 @@ def test_the_grant_rule_reads_a_sam_policy_on_the_stack(monkeypatch):
     assert granted_stack_actions("t", "Fn") == {"cloudformation:DescribeStacks"}
 
 
+def test_the_grant_rule_refuses_the_parent_stack_for_a_nested_resource():
+    """UpdateConfigurationFunction serves resources in the pattern stack; a grant on
+    the root stack alone would be denied at run time."""
+    actions = granted_stack_actions(
+        "template.yaml", "UpdateConfigurationFunction", "patterns/unified/template.yaml"
+    )
+    assert "cloudformation:DescribeStacks" in actions
+    assert not _names_the_stack(
+        {"Ref": "AWS::StackId"}, "template.yaml", "patterns/unified/template.yaml"
+    )
+    assert _names_the_stack(
+        {
+            "Fn::Sub": "arn:x:cloudformation:r:a:stack/${AWS::StackName}-PATTERNSTACK-*/*"
+        },
+        "template.yaml",
+        "patterns/unified/template.yaml",
+    )
+
+
+def test_the_grant_rule_refuses_keywords_it_cannot_read():
+    with pytest.raises(AssertionError, match="keywords"):
+        needed_stack_actions(
+            "def handler(e, c):\n    return custom_resource.run(e, c, **CALLBACKS)\n",
+            "handler",
+        )
+
+
 _AFTER = """
 from idp_common.cfn import custom_resource
 def handler(event, context):
@@ -1084,3 +1180,58 @@ def test_the_self_dispatch_rule_sees_other_spellings(code):
 
 def test_reading_the_request_type_in_a_log_line_is_allowed():
     assert self_dispatch_sites('logger.info("%s", event.get("RequestType"))\n') == []
+
+
+_NEGATED = """
+from idp_common.cfn import custom_resource
+def handler(event, context):
+    if not custom_resource.is_custom_resource_event(event):
+        return api(event)
+    table.delete_item(Key={})
+    return custom_resource.run(event, context, create=make)
+"""
+
+_NEGATED_API = """
+from idp_common.cfn import custom_resource
+def handler(event, context):
+    if not custom_resource.is_custom_resource_event(event):
+        return revoke_everything(event)
+    return custom_resource.run(event, context, create=make)
+"""
+
+_NON_RETURNING_GUARD = """
+from idp_common.cfn import custom_resource
+def handler(event, context):
+    if custom_resource.is_custom_resource_event(event):
+        log(event)
+    table.delete_item(Key={})
+    return custom_resource.run(event, context, create=make)
+"""
+
+_SIBLING_PRIVATE = """
+from idp_common.cfn import custom_resource
+from helpers import tidy
+def handler(event, context):
+    tidy()
+    return custom_resource.run(event, context, create=make)
+"""
+
+
+def test_the_destructive_rule_reads_a_guard_by_its_polarity_and_its_return():
+    assert unguarded_destructive_calls(_NEGATED, "handler") == [(6, "delete_item")]
+    assert unguarded_destructive_calls(_NON_RETURNING_GUARD, "handler") == [
+        (6, "delete_item")
+    ]
+    # The router shape every handler with other traffic uses passes.
+    assert unguarded_destructive_calls(_MIXED, "handler") == []
+    # So does the negated one: its body serves other traffic, however destructive.
+    assert unguarded_destructive_calls(_NEGATED_API, "handler") == []
+
+
+def test_the_destructive_rule_follows_a_sibling_helpers_own_helpers(tmp_path):
+    (tmp_path / "helpers.py").write_text(
+        "def tidy():\n    _really()\ndef _really():\n    ssm.delete_parameter(Name='n')\n"
+    )
+    assert unguarded_destructive_calls(_SIBLING_PRIVATE, "handler", tmp_path) == [
+        (4, "delete_parameter")
+    ]

@@ -15,8 +15,7 @@ custom-resource contract (``idp_common.cfn.custom_resource``):
   rename leaves it to the successor that adopted it.
 * ``remove_created`` is the same callback, and the contract runs it only for a
   rollback Delete of a Create that made the gateway: an adopted gateway is kept,
-  because the resource the rollback returns to still serves it (the audit's
-  DESTRUCTIVE row).
+  because the resource the rollback returns to still serves it (the old code destroyed it there).
 
 A failed deletion is logged and answered with success, so it never blocks a delete.
 """

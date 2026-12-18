@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT-0
 """S3VectorBucketAndIndex and KnowledgeBaseS3VectorsCustom under the contract.
 
-Both Creates adopt what already exists under their fixed names (the audit's finding:
+Both Creates adopt what already exists under their fixed names (the old code's failure:
 an old resource's Delete and the new resource's Create name the same bucket, index
 and knowledge base), and both Deletes remove it only where the contract's table says
 the resource is really going away.

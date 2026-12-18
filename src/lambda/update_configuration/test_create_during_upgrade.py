@@ -88,6 +88,15 @@ def test_a_create_never_resets_an_active_version(deploy):
     manager.activate_version.assert_not_called()
 
 
+def test_a_create_whose_read_of_the_active_version_fails_activates_nothing(deploy):
+    run, manager, _migrate = deploy
+    manager.list_config_versions.side_effect = RuntimeError("throttled")
+    response = run(None, "Create", DEFAULT)
+    assert response.status == cr.SUCCESS, response.reason
+    manager.activate_version.assert_not_called()
+    manager.list_config_versions.assert_any_call(raise_errors=True)
+
+
 def test_the_schema_resource_is_created_the_same_way(deploy):
     run, manager, migrate = deploy
     response = run("UPDATE_IN_PROGRESS", "Create", {"Schema": {"type": "object"}})
