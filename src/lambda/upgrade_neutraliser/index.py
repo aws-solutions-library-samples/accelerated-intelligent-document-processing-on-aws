@@ -609,7 +609,10 @@ def restore(request: custom_resource.Request) -> Report:
 
 
 def log_report(what: str, report: Report) -> None:
-    LOG.info("%s: %s", what, json.dumps(report.__dict__, default=str))
+    # The one record of what an upgrade did to the previous release's functions, and
+    # CloudFormation shows no reason for a success, so it is logged at WARNING: the
+    # stack's LogLevel defaults to WARN, which would otherwise drop it (measured).
+    LOG.warning("%s: %s", what, json.dumps(report.__dict__, default=str))
 
 
 # --- the custom resource -------------------------------------------------------------
