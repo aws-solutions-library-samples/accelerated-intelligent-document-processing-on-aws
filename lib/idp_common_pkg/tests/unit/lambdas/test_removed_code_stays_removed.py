@@ -84,9 +84,13 @@ class TestTheSource:
         too, so a return placed ahead of the ``try`` is caught as well.
         """
         handler = _function(INVOKE, "handler")
-        first_try = next(i for i, n in enumerate(handler.body) if isinstance(n, ast.Try))
+        first_try = next(
+            i for i, n in enumerate(handler.body) if isinstance(n, ast.Try)
+        )
         ahead = handler.body[:first_try]
-        assert [n for s in ahead for n in ast.walk(s) if isinstance(n, ast.Return)] == []
+        assert [
+            n for s in ahead for n in ast.walk(s) if isinstance(n, ast.Return)
+        ] == []
         statements = handler.body[first_try].body  # the body of its try
         position = {
             "job": next(
