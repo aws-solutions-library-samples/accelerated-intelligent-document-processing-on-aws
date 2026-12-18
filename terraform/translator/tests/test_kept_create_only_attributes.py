@@ -62,7 +62,9 @@ def test_every_managed_policy_keeps_its_description_and_name(tree):
     policies = 0
     for module in [tree, *sorted((tree / "modules").iterdir())]:
         text = "\n".join(p.read_text() for p in sorted(module.glob("*.tf")))
-        for label in re.findall(r'^resource "aws_iam_policy" "([a-z0-9_]+)"', text, re.M):
+        for label in re.findall(
+            r'^resource "aws_iam_policy" "([a-z0-9_]+)"', text, re.M
+        ):
             body = _block(module, "aws_iam_policy", label)
             assert {"name", "description"} <= _ignored(body), f"{module.name}/{label}"
             policies += 1
