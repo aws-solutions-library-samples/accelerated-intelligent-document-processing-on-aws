@@ -82,9 +82,9 @@ make dep-audit DEP_AUDIT_ARGS=--no-unmapped   # skip the GitHub advisory pass
     `cdn.sheetjs.com`, which OSV cannot model).
   - Bumping a pin can be blocked downstream: a fix release may raise its own
     floor on a package another manifest caps (check `requires_dist` on PyPI
-    before planning the bump), and a Pillow bump can break SAM's arm64 build
-    (see `feature-platform/pii-anonymizer/hook/Makefile` for the
-    multi-`--platform` workaround).
+    before planning the bump). A Pillow bump no longer breaks an arm64
+    function's build: the publish-time image build resolves wheels for the
+    Lambda runtime's own platform tags (manylinux_2_34 and older).
 
 ## Suppressing a finding so it stays suppressed (SRT *and* ASH)
 

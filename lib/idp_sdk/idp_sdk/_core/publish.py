@@ -797,6 +797,48 @@ STDERR:
             ).pinned
         os.environ["BUILDKIT_IMAGE"] = buildkit
 
+    #: Set to 1 (or true/yes) to leave the dockerfile-recipe images out of the build.
+    SKIP_DOCKERFILE_IMAGES_VARIABLE = "IDP_SKIP_DOCKERFILE_IMAGES"
+
+    def _buildable_image_specs(self, specs, arm64_execution=None, environ=None):
+        """``specs`` without the dockerfile-recipe images when they are not to be built.
+
+        Those images (the decision-model decider and the Test Set Generator's
+        AgentCore container) run their Dockerfiles' arm64 steps, which need an
+        arm64 host or QEMU, and under QEMU the decider takes hours. They are left
+        out when ``IDP_SKIP_DOCKERFILE_IMAGES`` is set, or when this host can run no
+        arm64 steps. The rest of the publish still builds; the warning names the
+        images left out, and ``self.images_left_out`` records their keys, because
+        the extensions that use them cannot be deployed from this publish.
+        """
+        from .images import BuildError, dockerfile_build, recipes
+
+        environ = os.environ if environ is None else environ
+        check = arm64_execution or dockerfile_build.arm64_execution
+        self.images_left_out = []
+        left_out = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
+        if not left_out:
+            return specs
+        reason = None
+        skip = environ.get(self.SKIP_DOCKERFILE_IMAGES_VARIABLE, "").strip().lower()
+        if skip in ("1", "true", "yes", "y", "on"):
+            reason = f"{self.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set"
+        else:
+            try:
+                check()
+            except BuildError as error:
+                reason = str(error)
+        if reason is None:
+            return specs
+        self.images_left_out = [s.key for s in left_out]
+        self.console.print(
+            "[yellow]Warning: not building "
+            + ", ".join(self.images_left_out)
+            + f" ({reason}); the extensions that use them cannot be deployed from "
+            "this publish[/yellow]"
+        )
+        return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
+
     def build_container_images(self):
         """Build every digest-form image the templates name into the local layout.
 
@@ -814,7 +856,7 @@ STDERR:
         )
 
         try:
-            specs = specs_from_inventory(Path.cwd())
+            specs = self._buildable_image_specs(specs_from_inventory(Path.cwd()))
             self.console.print(
                 f"[bold cyan]Building {len(specs)} container images (arm64, into "
                 f"{IMAGE_LAYOUT_DIR})[/bold cyan]"
@@ -829,6 +871,8 @@ STDERR:
                     or image_settings.MirrorSettings.from_sources(),
                     builder=PUBLISH_BUILDER,
                     jobs=getattr(self, "max_workers", None),
+                    # Keep a left-out image's blobs: the next full publish reuses it.
+                    prune=not getattr(self, "images_left_out", []),
                     log=self.log_verbose,
                 ),
             )

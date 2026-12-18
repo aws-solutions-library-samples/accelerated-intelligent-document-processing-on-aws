@@ -2,9 +2,9 @@
 # Publish the IDP Data Generator extension end-to-end, then print the Launch URL.
 #
 # Wraps `idp-feature-cli publish` (the public Feature Platform SDK). That command
-# already: validates feature.yaml, runs the UI buildCommand, runs the agentSource
-# packageCommand (package_agent_source.sh), runs `sam build`/`sam package` on
-# template.yaml, uploads all artifacts, and prints a Launch Stack URL.
+# already: validates feature.yaml, runs the UI build, runs `sam build`/`sam package`
+# on template.yaml, uploads all artifacts, and prints a Launch Stack URL. The
+# function and AgentCore images are built by the accelerator's image build.
 #
 # This wrapper just enforces the prerequisites and gives one command to run.
 #

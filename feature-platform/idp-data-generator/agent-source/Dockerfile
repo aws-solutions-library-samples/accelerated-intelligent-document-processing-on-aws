@@ -1,15 +1,19 @@
 # AgentCore Runtime container for the SEED document generator (extension build).
 #
-# Build context = the agent-source.zip root (see buildspec.yml). The vendored
-# layout is flatter than the host's nested stack: idp_common_pkg, the SEED
-# generator, the runtime handler and requirements all live under agent-source/.
+# Built at publish time by the dockerfile recipe from ./image.json: the build
+# context is this directory (agent-source/), and the accelerator's
+# lib/idp_common_pkg arrives as the named build context `idp_common_pkg`. Both are
+# the files git tracks there, so nothing ignored reaches the image.
 #
 # AgentCore Runtime requires a linux/arm64 image serving the HTTP service
 # contract on port 8080. A full Debian base is used (not the Lambda base)
 # because WeasyPrint's native stack (Pango, cairo, GDK-Pixbuf, HarfBuzz,
-# fontconfig, fonts) and OpenCV install cleanly there. The Python base is
-# pulled from the ECR Public mirror to avoid Docker Hub rate limits in CodeBuild.
-FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.12-slim-bookworm
+# fontconfig, fonts) and OpenCV install cleanly there. The build passes
+# BASE_IMAGE pinned by digest from image.json (the ECR Public mirror of the
+# Docker Official Image, to avoid Docker Hub rate limits). The RUN steps below
+# execute arm64 code, so the publish needs an arm64 host or QEMU.
+ARG BASE_IMAGE=public.ecr.aws/docker/library/python:3.12-slim-bookworm
+FROM ${BASE_IMAGE}
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -55,14 +59,14 @@ RUN pip install "seed-data[augment]==0.0.7" "xhtml2pdf==0.2.28"
 
 # Extra runtime deps not in seed-data (AgentCore HTTP server + SigV4 helpers)
 # plus idp_common[synthesis] for the synthesis adapter glue.
-# idp_common_pkg is staged into the build-context root by package_agent_source.sh;
-# requirements.txt references it as ./idp_common_pkg[synthesis].
-COPY idp_common_pkg /app/idp_common_pkg
-COPY agent-source/requirements.txt /tmp/runtime-requirements.txt
+# idp_common_pkg is the named build context of the same name (lib/idp_common_pkg);
+# requirements.txt references it as ./idp_common_pkg[synthesis], under /app.
+COPY --from=idp_common_pkg . /app/idp_common_pkg
+COPY requirements.txt /tmp/runtime-requirements.txt
 RUN cd /app && pip install -r /tmp/runtime-requirements.txt
 
 # AgentCore runtime entrypoint (the /invocations + /ping HTTP server).
-COPY agent-source/runtime/*.py /app/
+COPY runtime/*.py /app/
 
 # /app stays owned by root, so the runtime user can read the code it runs but
 # not write to it. The process starts in the user's home directory instead,

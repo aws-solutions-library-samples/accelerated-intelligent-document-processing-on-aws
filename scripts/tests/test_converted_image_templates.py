@@ -240,9 +240,99 @@ def handler_problems(
     return problems
 
 
+#: Directories of an image source the build never copies (python_build's code layer).
+_NOT_SHIPPED_DIRS = {"tests", "test", "__pycache__", ".pytest_cache"}
+
+
+def _imports_idp_common(path: Path) -> bool:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(a.name.split(".")[0] == "idp_common" for a in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0 and (node.module or "").split(".")[0] == "idp_common":
+                return True
+    return False
+
+
+def idp_common_problems(
+    template: str, document: dict, root: Path = gate_premises.REPO_ROOT
+) -> list[str]:
+    """Each Python image whose shipped code imports idp_common its image lacks.
+
+    A zip function received idp_common from a layer; an image has only what its
+    requirements name. An image whose code imports ``idp_common`` (at any depth,
+    including lazily inside a function) while its ``requirements.txt`` does not name
+    ``lib/idp_common_pkg`` builds and deploys, then fails on the first call that
+    reaches the import.
+    """
+    import idp_common_carriers  # noqa: PLC0415 - sibling helper, as other guards
+
+    problems: list[str] = []
+    seen: set[str] = set()
+    for logical_id, body in _functions(document).items():
+        metadata = (body.get("Metadata") or {}).get("IdpImage") or {}
+        source = metadata.get("source")
+        if metadata.get("recipe") not in ("python", "python-lwa") or not source:
+            continue
+        if source in seen:
+            continue
+        seen.add(source)
+        base = root / source
+        importing = sorted(
+            p.relative_to(base).as_posix()
+            for p in base.rglob("*.py")
+            if not _NOT_SHIPPED_DIRS & set(p.relative_to(base).parts[:-1])
+            and not p.name.startswith("test_")
+            and p.name != "conftest.py"
+            and _imports_idp_common(p)
+        )
+        if importing and idp_common_carriers.idp_common_extras(source, root) is None:
+            problems.append(
+                f"{logical_id}: {source} imports idp_common ({', '.join(importing)}) "
+                "and its requirements.txt does not name lib/idp_common_pkg"
+            )
+    return problems
+
+
 # --------------------------------------------------------------------------- #
 # The gate
 # --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("template", _converted_templates())
+def test_an_image_whose_code_imports_idp_common_carries_it(template: str) -> None:
+    problems = idp_common_problems(template, image_inventory.load_template(template))
+    assert not problems, f"{template}: {problems}"
+
+
+def test_the_idp_common_check_reports_a_missing_requirement(tmp_path: Path) -> None:
+    (tmp_path / "lib" / "idp_common_pkg").mkdir(parents=True)
+    (tmp_path / "lib" / "idp_common_pkg" / "pyproject.toml").write_text(
+        '[project]\nname = "idp_common"\n', encoding="utf-8"
+    )
+    code = tmp_path / "src"
+    (code / "tests").mkdir(parents=True)
+    (code / "index.py").write_text(
+        "def handler(e, c):\n    from idp_common.x import y\n", encoding="utf-8"
+    )
+    (code / "tests" / "test_x.py").write_text("import idp_common\n", encoding="utf-8")
+    body = {
+        "Type": "AWS::Serverless::Function",
+        "Metadata": {"IdpImage": {"source": "src", "recipe": "python"}},
+        "Properties": {"PackageType": "Image"},
+    }
+    document = {"Resources": {"F": body}}
+    (problem,) = idp_common_problems("t.yaml", document, tmp_path)
+    assert "imports idp_common (index.py)" in problem
+    (code / "requirements.txt").write_text(
+        "../lib/idp_common_pkg[core]\n", encoding="utf-8"
+    )
+    assert idp_common_problems("t.yaml", document, tmp_path) == []
+    (code / "requirements.txt").write_text("requests\n", encoding="utf-8")
+    (code / "index.py").write_text("import json\n", encoding="utf-8")
+    assert idp_common_problems("t.yaml", document, tmp_path) == []
 
 
 def test_some_template_is_converted() -> None:

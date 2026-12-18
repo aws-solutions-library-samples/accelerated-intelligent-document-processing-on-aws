@@ -5,12 +5,12 @@
 
 AgentCore Runtime has no native CloudFormation resource, so this control-plane
 custom resource creates / updates / deletes it via the bedrock-agentcore-control
-API (clone of the shape used by agentcore_gateway_manager). It runs after the
-container image has been built and pushed to ECR.
+API (clone of the shape used by agentcore_gateway_manager). The container is
+built at publish time and named by digest in ``ContainerUri``.
 
 Create  -> CreateAgentRuntime (HTTP protocol, PUBLIC network), poll to READY.
-Update  -> UpdateAgentRuntime with the same container URI so the :latest image
-           digest is re-resolved when a new image was pushed (BuildHash change).
+Update  -> UpdateAgentRuntime with the template's container URI, so a new
+           release's image (a new digest) reaches the runtime.
 Delete  -> DeleteAgentRuntime.
 
 The runtime ARN is returned as the ``AgentRuntimeArn`` output and the agent

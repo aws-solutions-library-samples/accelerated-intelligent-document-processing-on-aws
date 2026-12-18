@@ -196,7 +196,7 @@ These threats span multiple STRIDE categories and components:
 | **SDK dependency compromise** | Code execution on developer machines | Pinned versions, dependency scanning |
 | **Lambda layer compromise** | Code execution in processing pipeline | Verified layers, integrity checks; first-party packages installed from the checkout, not by name; custom-resource Lambdas carry the CloudFormation response helper beside the handler rather than installing `cfnresponse` from the public index |
 | **React dependency compromise** | XSS in web UI | Lock files, dependency scanning, CSP |
-| **In-account image built from third-party code** — the Strands Decider extension builds upstream source and model weights with CodeBuild (FEAT.T06) | Code processing document content inside the account, with egress | Commit-SHA pins for source and weights, fork and branch revisions refused, scan on push, logs-only function role |
+| **In-account image built from third-party code** — the Strands Decider extension ships an image of upstream source and model weights, built at publish time (FEAT.T06) | Code processing document content inside the account, with egress | Commit-SHA pins for source and weights, fork and branch revisions refused, image pinned by digest, scan on push, logs-only function role |
 
 ### 8.2 AI/ML-Specific Threats
 

@@ -259,50 +259,6 @@
       ],
       "reason": "rule_validation and postprocessing build their issues through document_failure.record_section_failure from handlers in patterns/unified/src/, after extraction and assessment have written the section result.json, and nothing rewrites that file afterwards. So a stage in this list is one the harness is structurally blind to, and the whole point of registering it is that the blindness is written down instead of discovered again -- #1378 is itself an instance of a check firing into a field nobody read. The closure is an equality with no authored inventory on either side: the left-hand set is every stage whose only ProcessingIssue construction is the document_failure pass-through, derived by AST, and the right is this list, so a sixth stage lands in the left and fails rather than being silently unread. What a reviewer should check is that the equality is real -- add a *_STAGE constant to document_failure.py and watch test_every_declared_stage_is_either_covered_or_a_named_boundary fail. The reason this is not an exemption is that there is no gate here for it to excuse: nothing in this repository asserts the harness sees every stage, because measurement says it does not, and an assertion to the contrary is the defect rather than the fix."
     },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_DIRS": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, for directories not shipped",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Layer size reduction, not a gate.",
-      "ratchetGap": "Not a gate; an over-broad prune shows up as an ImportError at runtime."
-    },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, for files not shipped",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Layer size reduction, not a gate.",
-      "ratchetGap": "Not a gate; same as PRUNE_DIRS."
-    },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS_FLIGHT": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, an extra in-flight prune set",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Layer size reduction, not a gate.",
-      "ratchetGap": "Not a gate; same as PRUNE_DIRS."
-    },
-    "feature-platform/confbench-testset/shared/prune_layer.py::PRUNE_GLOBS_S3": {
-      "kind": "prune",
-      "memberKind": "path",
-      "turnsOff": "Lambda layer packaging, for pyarrow's S3 filesystem",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "non-vacuity",
-      "ratchetEvidence": "feature-platform/confbench-testset/shared/prune_layer.py",
-      "reason": "Layer size reduction, not a gate. The build fails if either glob matched nothing or if a surviving object links libarrow_s3, and tests/test_prune_layer.py fails if a function that mounts the layer names pyarrow.fs, S3FileSystem or an s3:// URI in a pyarrow call."
-    },
     "feature-platform/seller-entitlement-service/tests/test_payload_robustness.py::_ALLOWED": {
       "kind": "enforced-universe",
       "memberKind": "response shape",
@@ -2850,7 +2806,7 @@
       "premise": [
         "vcs_ignored_build_output"
       ],
-      "reason": "Two trees under feature-platform/idp-data-generator, each a copy of lib/idp_common_pkg that the feature's packaging step stages beside a build context: one at the AgentCore image root, one inside the bootstrap-processor Lambda's CodeUri. They are two entries and not one spanning pattern because each has its own ignore rule and its own reason to exist, and the one-pattern spelling would also pre-exempt whatever third copy the build stages next. basedpyright discovers files by walking the filesystem and has no ignore-file support at all -- no config key, no CLI option, and the string occurs in none of the 5,032 files the 1.32.1 npm package ships -- so an exclude entry is the only mechanism available; ruff needs no equivalent because respect-gitignore defaults to true and it never sees these trees. Excluding them costs no coverage: the library they copy is read at its tracked location, lib/idp_common_pkg.",
+      "reason": "Two trees under feature-platform/idp-data-generator, each a copy of lib/idp_common_pkg that the feature's former in-account image build staged beside a build context: one at the AgentCore image root, one inside the bootstrap-processor Lambda's code directory. Nothing stages them now; a copy left on a developer's tree from an earlier build stays ignored and excluded. They are two entries and not one spanning pattern because each has its own ignore rule and its own reason to exist, and the one-pattern spelling would also pre-exempt whatever third copy the build stages next. basedpyright discovers files by walking the filesystem and has no ignore-file support at all -- no config key, no CLI option, and the string occurs in none of the 5,032 files the 1.32.1 npm package ships -- so an exclude entry is the only mechanism available; ruff needs no equivalent because respect-gitignore defaults to true and it never sees these trees. Excluding them costs no coverage: the library they copy is read at its tracked location, lib/idp_common_pkg.",
       "memberKind": "path",
       "ratchet": "staleness",
       "ratchetEvidence": [

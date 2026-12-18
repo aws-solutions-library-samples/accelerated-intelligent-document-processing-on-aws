@@ -986,7 +986,7 @@
     "check_id": "LAMBDA-015",
     "status": "suppressed",
     "isCustomResource": false,
-    "suppressionReason": "Scanner limitation: the ImageUri is !Sub of this stack's own ECRRepository (KMS-encrypted with the host's customer-managed key, ScanOnPush true, a repository policy limited to this function), tagged by the image-build custom resource. The scanner cannot resolve the intrinsic to see that it is Amazon ECR."
+    "suppressionReason": "Scanner limitation: the ImageUri is !Sub of this stack's own ECRRepository (KMS-encrypted with the host's customer-managed key, ScanOnPush true, immutable tags, a repository policy limited to this account's functions), pinned by the digest of the image the publish built. The scanner cannot resolve the intrinsic to see that it is Amazon ECR."
   },
   {
     "source": "security-matrix",
