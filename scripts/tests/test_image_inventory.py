@@ -102,76 +102,6 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
             "TextractInsightsOCRProjectFunction",
         }
     ),
-    "template.yaml": frozenset(
-        {
-            "AgentChatProcessorFunction",
-            "AgentCoreGatewayManagerFunction",
-            "AgentCoreMCPHandlerFunction",
-            "AgentProcessorFunction",
-            "ApiHandlerFunction",
-            "BackfillTriggerFunction",
-            "BackfillWorkerFunction",
-            "BatchPreProcessorFunction",
-            "BlueprintOptimizationFunction",
-            "CalculateCapacityFunction",
-            "CalculateCapacityResolverFunction",
-            "ChatStreamProcessorFunction",
-            "ChatWithDocumentProcessorFunction",
-            "CircuitBreakerManagerFunction",
-            "CognitoUserPoolEmailDomainVerifyFunction",
-            "CompleteSectionReviewFunction",
-            "ConfigurationCopyFunction",
-            "CustomerManagedKmsKeyCheckFunction",
-            "DashboardMergerFunction",
-            "DataMartMigrationDispatcherFunction",
-            "DataMartRollupFunction",
-            "DiscoveryProcessorFunction",
-            "ExternalIdPGroupMappingFunction",
-            "ExtractBenchProDeployerFunction",
-            "FccDatasetDeployerFunction",
-            "FinetuningDeploymentHandlerFunction",
-            "FinetuningJobCreatorFunction",
-            "FinetuningJobStatusCheckerFunction",
-            "FinetuningJobsResolverFunction",
-            "FinetuningListDocumentsFunction",
-            "FinetuningMergeDataFunction",
-            "FinetuningProcessDocumentFunction",
-            "GetDomainLambda",
-            "InitializeConcurrencyTableLambda",
-            "JobTracker",
-            "LookupFunction",
-            "McpCredentialManagerFunction",
-            "McpDefaultCredentialFunction",
-            "McpIdentityInterceptorFunction",
-            "McpInterceptorAttachFunction",
-            "MeteringHourMigrationFunction",
-            "MultiDocDiscoveryPrepareFunction",
-            "OcrBenchmarkDeployerFunction",
-            "PostProcessingDecompressor",
-            "QueueProcessor",
-            "QueueSender",
-            "ReadPreviousIDPPatternFunction",
-            "ResolveOIDCClientSecretFunction",
-            "ReviewQueueSweeperFunction",
-            "RvlCdipNmpDeployerFunction",
-            "SaveReportingDataFunctionV2",
-            "StartUICodeBuild",
-            "TestFileCopierFunction",
-            "TestRunSweeperFunction",
-            "TestSetBucketAutoDeleteFunction",
-            "TestSetBucketNotificationFunction",
-            "TestSetFileCopierFunction",
-            "TestSetZipExtractorFunction",
-            "UpdateConfigurationFunction",
-            "UpdateSettingsFunction",
-            "UserManagementFunction",
-            "UserSyncFunction",
-            "VersionCheckResolverFunction",
-            "W2DatasetDeployerFunction",
-            "WebUIClientOAuthUrlsFunction",
-            "WorkflowTracker",
-        }
-    ),
 }
 
 #: The image bootstrap of each image-owning stack, the one function the rule lets stay
@@ -183,7 +113,9 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
 IMAGE_BOOTSTRAP_EXEMPT: dict[str, str] = {
     "template.yaml#ImageBootstrapFunction": (
         "the root stack's image bootstrap: it copies the root's and the nested stacks' "
-        "images into ImageRepository, and runs the stack-name and export-import preflight"
+        "images into ImageRepository, and runs the stack-name and export-import "
+        "preflight and the CustomerManagedKmsKeyArn check, which cannot be an image "
+        "because ImageRepository is encrypted with the key it answers for"
     ),
 }
 
@@ -226,7 +158,7 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
 #: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
 #: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
 #: lowered as functions are converted, so the backlog only grows by a visible edit here.
-PENDING_CEILING = 83
+PENDING_CEILING = 17
 
 
 def _inventory() -> image_inventory.Inventory:
@@ -887,6 +819,71 @@ def test_the_tree_reads_the_data_generator_runtime_as_an_image_user() -> None:
     }
     assert member in users
     assert member in {c.member for c in _inventory().containers}
+
+
+_ROOT_BOUND_URI = (
+    'ImageUri: !Sub ["${ImageRepositoryUri}@<IMAGE_DIGEST:a>", '
+    "{ImageRepositoryUri: !If [UseExternalImageRepository, "
+    "!Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]}]\n"
+    "  Sibling"
+)
+
+
+def test_the_root_template_may_bind_its_repository_switch(tmp_path: Path) -> None:
+    """The root stack has no ImageRepositoryUri parameter: it binds the switch."""
+    _write(
+        tmp_path, "template.yaml", _SYNTHETIC.replace(_CONVERTED_URI, _ROOT_BOUND_URI)
+    )
+    inventory = image_inventory.build_inventory(tmp_path, ["template.yaml"])
+    (converted,) = [f for f in inventory.functions if f.logical_id == "Converted"]
+    assert (converted.packaging, converted.image_key, converted.image_form) == (
+        "image",
+        "a",
+        "digest",
+    )
+    assert converted.image_repository == "ImageRepositoryUri"
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        # the branches swapped, so a stack that owns its repository pulls elsewhere
+        "{ImageRepositoryUri: !If [UseExternalImageRepository, "
+        "!GetAtt ImageRepository.RepositoryUri, !Ref ExternalImageRepositoryUri]}",
+        # another condition
+        "{ImageRepositoryUri: !If [SomethingElse, "
+        "!Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]}",
+        # the switch plus a second variable
+        "{ImageRepositoryUri: !If [UseExternalImageRepository, "
+        "!Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri], "
+        "Other: x}",
+        # the external repository alone
+        "{ImageRepositoryUri: !Ref ExternalImageRepositoryUri}",
+    ],
+    ids=["swapped", "other-condition", "extra-variable", "external-only"],
+)
+def test_any_other_root_binding_is_refused(tmp_path: Path, binding: str) -> None:
+    uri = (
+        f'ImageUri: !Sub ["${{ImageRepositoryUri}}@<IMAGE_DIGEST:a>", {binding}]\n'
+        "  Sibling"
+    )
+    _write(tmp_path, "template.yaml", _SYNTHETIC.replace(_CONVERTED_URI, uri))
+    with pytest.raises(image_inventory.InventoryError, match="without a variable map"):
+        image_inventory.build_inventory(tmp_path, ["template.yaml"])
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["nested/x/template.yaml", "feature-platform/f/template.yaml"],
+)
+def test_the_root_binding_is_refused_outside_the_root_template(
+    tmp_path: Path, template: str
+) -> None:
+    """A nested stack receives ImageRepositoryUri as a parameter, and a feature stack
+    has its own repository, so neither may rebind it."""
+    _write(tmp_path, template, _SYNTHETIC.replace(_CONVERTED_URI, _ROOT_BOUND_URI))
+    with pytest.raises(image_inventory.InventoryError, match="without a variable map"):
+        image_inventory.build_inventory(tmp_path, [template])
 
 
 def test_a_leading_dot_slash_names_the_same_source(tmp_path: Path) -> None:

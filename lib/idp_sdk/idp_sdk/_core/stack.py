@@ -33,8 +33,9 @@ logger = logging.getLogger(__name__)
 # UPDATE_ROLLBACK_FAILED.
 #
 # CustomerManagedKmsKeyArn chooses the key that encrypts the deployment's data
-# (#2016). The template's Custom::CustomerManagedKmsKeyCheck refuses a change and
-# the update rolls back; refusing it here says so before anything is touched.
+# (#2016). The template's CustomerManagedKmsKeyCheck (the image bootstrap's
+# kms-key-check mode) refuses a change and the update rolls back; refusing it
+# here says so before anything is touched.
 CREATION_FIXED_PARAMETERS: Dict[str, str] = {
     "ExternalIdPEmailMutable": "false",
     "CustomerManagedKmsKeyArn": "",

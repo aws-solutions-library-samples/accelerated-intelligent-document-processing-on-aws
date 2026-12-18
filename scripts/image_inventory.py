@@ -301,17 +301,39 @@ def _image_uri(resource_type: str, properties: dict, globals_fn: dict) -> Any:
     return code.get("ImageUri") if isinstance(code, dict) else None
 
 
-def _uri_text(value: Any) -> str | None:
+#: The one variable map a root-template ``ImageUri`` may carry. The root stack owns
+#: ``ImageRepository`` only when no ``ExternalImageRepositoryUri`` is given, so it has
+#: no single name for "the repository the functions pull from"; this binding is that
+#: switch, spelled exactly as ``ImageBootstrap`` and the ``ImageRepositoryUri`` output
+#: spell it. The nested stacks receive the same value as their ``ImageRepositoryUri``
+#: parameter.
+ROOT_REPOSITORY_BINDING = {
+    "ImageRepositoryUri": {
+        "!If": [
+            "UseExternalImageRepository",
+            {"!Ref": "ExternalImageRepositoryUri"},
+            {"!GetAtt": "ImageRepository.RepositoryUri"},
+        ]
+    }
+}
+
+
+def _uri_text(value: Any, template: str = "") -> str | None:
     """The ``ImageUri`` text, or None when it is computed or binds its own variables.
 
     A list-form ``!Sub`` with a variable map can rebind ``ImageRepositoryUri`` (or
-    anything else) to any value, so its text does not say what it pulls.
+    anything else) to any value, so its text does not say what it pulls. The one
+    exception is the root template's :data:`ROOT_REPOSITORY_BINDING`, which binds it
+    to the stack's own repository switch and nothing else.
     """
     if isinstance(value, str):
         return value
     sub = _intrinsic(value, "Sub")
     if isinstance(sub, list):
-        if len(sub) != 1 and not (len(sub) == 2 and not sub[1]):
+        bound = len(sub) == 2 and sub[1] == ROOT_REPOSITORY_BINDING
+        if bound and template != ROOT_TEMPLATE:
+            return None
+        if len(sub) != 1 and not (len(sub) == 2 and not sub[1]) and not bound:
             return None
         sub = sub[0]
     return sub if isinstance(sub, str) else None
@@ -335,9 +357,9 @@ def read_image(
     resource_type = resource.get("Type", "")
     where = f"{template}: {logical_id}"
     if uri_property is None:
-        text = _uri_text(_image_uri(resource_type, properties, globals_fn))
+        text = _uri_text(_image_uri(resource_type, properties, globals_fn), template)
     else:
-        text = _uri_text(properties.get(uri_property))
+        text = _uri_text(properties.get(uri_property), template)
         if text is None or not _DIGEST_URI.match(text.strip()):
             raise InventoryError(
                 f"{where} carries Metadata.IdpImage, so its {uri_property} must be "

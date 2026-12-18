@@ -33,6 +33,19 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
     For a customer-owned repository (``ExternalImageRepositoryUri``): checks that
     every image exists there, and fails naming the missing ones. It never writes
     to or deletes from that repository.
+``kms-key-check``
+    Keeps ``CustomerManagedKmsKeyArn`` (the ``KeyArn`` property) a creation-time
+    choice, and checks a supplied key before anything uses it. An Update that
+    changes the value, in either direction, is refused unless the stack is rolling
+    back; a Create with a key while the stack is being updated (an existing stack
+    being given a key on upgrade) is refused; a Create with a key on a new stack
+    checks that the key is an enabled, symmetric, encrypt/decrypt customer managed
+    key in this account and Region. The empty default makes no call. ``KeyArn`` is
+    echoed as the ``KeyArn`` attribute, which every reference to a supplied key
+    reads, so a refused change fails before anything is re-encrypted. This runs on
+    the bootstrap function rather than an image of its own because the image
+    repository is encrypted with that key: an image function here would wait for
+    the repository, which waits for the check.
 
 Delete is a no-op in every mode and every stack status. On a stack delete the
 repository's ``EmptyOnDelete`` removes the images; during a rollback, or when an
@@ -109,7 +122,24 @@ from idp_sdk._core.oci_ecr import (
 LOG = logging.getLogger()
 LOG.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
-MODES = ("preflight", "copy", "verify")
+MODES = ("preflight", "copy", "verify", "kms-key-check")
+#: The last segment of the stack id the Terraform bridge sends
+#: (``terraform/bridge/index.py``); a CloudFormation stack id ends in a UUID.
+TERRAFORM_STACK_ID_SUFFIX = "/terraform"
+KEY_CHANGE_REFUSED = (
+    "CustomerManagedKmsKeyArn is fixed when the stack is created and cannot be "
+    "changed on an existing stack (it was '{old}', this update asks for "
+    "'{new}'). Data already written stays encrypted with the key it was written "
+    "with, so switching keys would leave it unreadable to the application. "
+    "Deploy this update with the parameter's previous value; to use a "
+    "different key, deploy a new stack."
+)
+KEY_ADDED_ON_UPGRADE_REFUSED = (
+    "CustomerManagedKmsKeyArn can only be set when a stack is created. This "
+    "stack already exists and encrypts its data with the key it created, so it "
+    "cannot be switched to '{new}' by an update. Deploy this update with the "
+    "parameter empty; to use your own key, deploy a new stack."
+)
 CONTINUATION_KEY = "IdpImageBootstrapContinuation"
 #: The resource's ServiceTimeout when its properties do not say (CloudFormation's
 #: maximum, and what the template sets).
@@ -465,6 +495,91 @@ def importing_stacks(exports: Any, stack: Stack) -> Dict[str, Set[str]]:
     return found
 
 
+def key_problem(
+    meta: Dict[str, Any], key_arn: str, region: str, account: str
+) -> Optional[str]:
+    """Why the key ``meta`` describes cannot encrypt this stack, or None."""
+    parts = key_arn.split(":")
+    if len(parts) < 6 or parts[3] != region:
+        return f"the key {key_arn} is not in this stack's Region ({region})"
+    if meta.get("AWSAccountId") != account:
+        return (
+            f"the key {key_arn} belongs to account {meta.get('AWSAccountId')}, "
+            f"not to this stack's account ({account})"
+        )
+    if meta.get("KeyManager") != "CUSTOMER":
+        return f"the key {key_arn} is an AWS managed key; supply a customer managed key"
+    if meta.get("KeySpec") != "SYMMETRIC_DEFAULT":
+        return (
+            f"the key {key_arn} is {meta.get('KeySpec')}; supply a symmetric "
+            "(SYMMETRIC_DEFAULT) key"
+        )
+    if meta.get("KeyUsage") != "ENCRYPT_DECRYPT":
+        return (
+            f"the key {key_arn} has KeyUsage {meta.get('KeyUsage')}; it must be "
+            "ENCRYPT_DECRYPT"
+        )
+    if meta.get("KeyState") != "Enabled":
+        return f"the key {key_arn} is {meta.get('KeyState')}; it must be Enabled"
+    return None
+
+
+def kms_key_check(event: Dict[str, Any], stack: Stack, context: Any) -> Result:
+    props = event.get("ResourceProperties") or {}
+    new = str(props.get("KeyArn") or "")
+    physical = str(
+        event.get("PhysicalResourceId")
+        or f"{props.get('StackName') or 'stack'}-kms-key-check"
+    )
+    data = {"KeyArn": new}
+    # The bridge's stack id names no stack: answered without calling CloudFormation,
+    # which a service control policy may deny outright under Terraform.
+    terraform = stack.stack_id.endswith(TERRAFORM_STACK_ID_SUFFIX)
+    if event["RequestType"] == "Update":
+        old = str((event.get("OldResourceProperties") or {}).get("KeyArn") or "")
+        if old == new:
+            return Result(SUCCESS, physical, "CustomerManagedKmsKeyArn unchanged", data)
+        # Fail closed: a change is allowed only while the stack rolls back.
+        status = None if terraform else stack.status(required=False)
+        if status and "ROLLBACK" in status:
+            return Result(
+                SUCCESS,
+                physical,
+                f"Stack is {status}; restoring the previous value",
+                data,
+            )
+        raise BootstrapError(KEY_CHANGE_REFUSED.format(old=old, new=new))
+    if not new:
+        return Result(
+            SUCCESS, physical, "The stack creates and manages its own key", data
+        )
+    if not terraform:
+        try:
+            status = stack.status()
+        except BootstrapError as error:
+            raise BootstrapError(
+                "Could not read this stack's status to check "
+                f"CustomerManagedKmsKeyArn: {error}"
+            ) from None
+        if status and status.startswith("UPDATE"):
+            raise BootstrapError(KEY_ADDED_ON_UPGRADE_REFUSED.format(new=new))
+    try:
+        meta = client("kms", stack.region).describe_key(KeyId=new)["KeyMetadata"]
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code", "error")
+        raise BootstrapError(
+            f"CustomerManagedKmsKeyArn: cannot describe {new} ({code}). The key must "
+            "exist in this account and Region, and its key policy must allow this "
+            "account's IAM principals to use it."
+        ) from None
+    arn = str(getattr(context, "invoked_function_arn", "") or stack.stack_id)
+    account = arn.split(":")[4] if arn.count(":") >= 5 else ""
+    problem = key_problem(meta, new, stack.region, account)
+    if problem:
+        raise BootstrapError(f"CustomerManagedKmsKeyArn: {problem}.")
+    return Result(SUCCESS, physical, f"Using the supplied key {new}", data)
+
+
 def verify(event: Dict[str, Any], stack: Stack) -> Result:
     props = event.get("ResourceProperties") or {}
     ref = repository(props, stack.region)
@@ -683,6 +798,8 @@ def handle(event: Dict[str, Any], context: Any) -> Optional[Result]:
         raise BootstrapError(f"RequestType {request!r} is not Create, Update or Delete")
     if mode == "preflight":
         return preflight(event, stack)
+    if mode == "kms-key-check":
+        return kms_key_check(event, stack, context)
     event = dict(event)
     event.setdefault("_idpInvocationStart", now())
     status = stack.status(required=False)

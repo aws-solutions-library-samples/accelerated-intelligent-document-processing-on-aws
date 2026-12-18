@@ -50,7 +50,7 @@ _REAL_MODULES = {name: sys.modules.get(name, _ABSENT) for name in _STUBBABLE_MOD
 def restore_stubbed_top_level_modules():
     """Undo a test's wholesale replacement of `boto3` in `sys.modules`.
 
-    `test_webui_oauth_urls_handler.py` execs an inline CloudFormation handler
+    `test_webui_oauth_urls_handler.py` (now src/lambda/webui_client_oauth_urls/test_index.py) execed an inline CloudFormation handler
     outside Lambda, and to do that it assigns a `types.ModuleType` stub over
     `sys.modules["boto3"]` (and `["cfnresponse"]`) without restoring either. The
     stub has no `DEFAULT_SESSION`, which is precisely the attribute

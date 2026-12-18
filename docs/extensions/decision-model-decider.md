@@ -52,9 +52,11 @@ it, and compiles the inference library, so the publishing host reaches
 `github.com`, `huggingface.co`, `public.ecr.aws`, PyPI and the PyTorch package index.
 Those steps run arm64 code. On an arm64 Linux host they run natively. On an x86_64
 host they need QEMU registered for arm64 binaries
-(`docker run --privileged --rm tonistiigi/binfmt --install arm64`), and the
-publish refuses with that remedy when it is not, because the build would otherwise
-fail on its first step. The Dockerfile's `BASE` argument is set to the same pinned
+(`docker run --privileged --rm tonistiigi/binfmt --install arm64`), and under
+emulation the build takes hours. Where neither is available the publish leaves this
+image (and the Test Set Generator's) out with a warning naming that remedy, and
+`IDP_SKIP_DOCKERFILE_IMAGES=1` leaves them out on purpose; either way this
+extension cannot be deployed from that publish. The Dockerfile's `BASE` argument is set to the same pinned
 AWS Lambda python3.12 arm64 base every other Python image uses. The build is not
 byte-reproducible, because its package installs resolve against what their servers
 serve on the day; the digest the published template names is the digest of the

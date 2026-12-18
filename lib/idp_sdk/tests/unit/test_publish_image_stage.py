@@ -70,16 +70,37 @@ def test_a_host_without_arm64_execution_leaves_out_only_the_dockerfile_images():
     def refuse():
         raise images.BuildError("this x86_64 host cannot run the arm64 build steps")
 
-    kept = publisher._buildable_image_specs(_SPECS, refuse)
+    kept = publisher._buildable_image_specs(_SPECS, refuse, environ={})
 
     assert [s.key for s in kept] == ["fn"]
+    assert publisher.images_left_out == ["f/decider"]
     output = publisher.console.file.getvalue()  # type: ignore[attr-defined]
     assert "not building f/decider" in output and "cannot run" in output
 
 
 @pytest.mark.parametrize("answer", ["native", "emulated"])
 def test_a_host_that_runs_arm64_steps_builds_every_image(answer):
-    assert make_publisher()._buildable_image_specs(_SPECS, lambda: answer) == _SPECS
+    publisher = make_publisher()
+    assert (
+        publisher._buildable_image_specs(_SPECS, lambda: answer, environ={}) == _SPECS
+    )
+    assert publisher.images_left_out == []
+
+
+@pytest.mark.parametrize(
+    ("value", "skipped"), [("1", True), ("true", True), ("0", False), ("", False)]
+)
+def test_the_opt_out_leaves_out_the_dockerfile_images_even_where_they_build(
+    value, skipped
+):
+    """Under QEMU the decider takes hours, so a developer can leave it out."""
+    publisher = make_publisher()
+    kept = publisher._buildable_image_specs(
+        _SPECS, lambda: "emulated", environ={"IDP_SKIP_DOCKERFILE_IMAGES": value}
+    )
+
+    assert [s.key for s in kept] == (["fn"] if skipped else ["fn", "f/decider"])
+    assert publisher.images_left_out == (["f/decider"] if skipped else [])
 
 
 def test_every_mirror_flag_is_parsed(project):

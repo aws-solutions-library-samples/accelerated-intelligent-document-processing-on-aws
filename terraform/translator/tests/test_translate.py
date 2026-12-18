@@ -1166,7 +1166,23 @@ def test_a_list_parameter_is_never_given_the_emptiness_stand_in():
 
 
 # ---------------------------------- a supplied deployment key (#2016)
-def _supplied_key_template() -> dict:
+#: The two shapes of the CustomerManagedKmsKeyArn check: the image bootstrap's
+#: kms-key-check mode, and the function of its own that published releases have.
+KEY_CHECK_SHAPES = {
+    "bootstrap-mode": {
+        "Type": "Custom::IdpImageBootstrap",
+        "Properties": {"Mode": "kms-key-check"},
+    },
+    "own-function": {"Type": "Custom::CustomerManagedKmsKeyCheck", "Properties": {}},
+}
+
+
+@pytest.fixture(params=sorted(KEY_CHECK_SHAPES))
+def key_check_shape(request) -> str:
+    return request.param
+
+
+def _supplied_key_template(shape: str = "bootstrap-mode") -> dict:
     """The main template's shape: a key created only when no ARN is supplied,
     a check that echoes the ARN and that the key waits on, and a log group and a
     bucket that use the supplied ARN (through the check) or the created key."""
@@ -1178,8 +1194,9 @@ def _supplied_key_template() -> dict:
     }
     r = t["Resources"]
     r["KeyCheck"] = {
-        "Type": "Custom::CustomerManagedKmsKeyCheck",
+        "Type": KEY_CHECK_SHAPES[shape]["Type"],
         "Properties": {
+            **KEY_CHECK_SHAPES[shape]["Properties"],
             "ServiceToken": {"Fn::GetAtt": ["CheckFunction", "Arn"]},
             "KeyArn": {"Ref": "KeyArnParam"},
         },
@@ -1217,10 +1234,12 @@ def _supplied_key_template() -> dict:
     return t
 
 
-def test_a_supplied_key_reads_the_parameter_not_the_checks_result(vendored):
+def test_a_supplied_key_reads_the_parameter_not_the_checks_result(
+    vendored, key_check_shape
+):
     """The check echoes its KeyArn, so Terraform reads the variable: nothing
     waits for the invocation, and the value is known at plan."""
-    tr = Translator(_supplied_key_template(), vendored)
+    tr = Translator(_supplied_key_template(key_check_shape), vendored)
     main = tr.render()["main.tf"]
     group = _block(main, 'resource "aws_cloudwatch_log_group" "group"')
     assert (
@@ -1230,10 +1249,12 @@ def test_a_supplied_key_reads_the_parameter_not_the_checks_result(vendored):
     assert "aws_lambda_invocation.key_check" not in group
 
 
-def test_a_key_reference_through_fn_if_is_still_an_arn_for_s3(vendored):
+def test_a_key_reference_through_fn_if_is_still_an_arn_for_s3(
+    vendored, key_check_shape
+):
     """``Ref`` on a key is its id; the provider's S3 encryption takes an ARN,
     on each branch of a conditional reference alike."""
-    tr = Translator(_supplied_key_template(), vendored)
+    tr = Translator(_supplied_key_template(key_check_shape), vendored)
     main = tr.render()["main.tf"]
     assert (
         "kms_master_key_id = (local.c_use_supplied ? var.key_arn_param : "
@@ -1241,8 +1262,10 @@ def test_a_key_reference_through_fn_if_is_still_an_arn_for_s3(vendored):
     ) in main
 
 
-def test_the_bridge_uses_a_conditional_key_and_drops_the_checks_edge(vendored):
-    tr = Translator(_supplied_key_template(), vendored)
+def test_the_bridge_uses_a_conditional_key_and_drops_the_checks_edge(
+    vendored, key_check_shape
+):
+    tr = Translator(_supplied_key_template(key_check_shape), vendored)
     files = tr.render()
     assert tr.bridge_kms_key() == (
         "(local.c_use_supplied ? var.key_arn_param : one(aws_kms_key.key[*].arn))"
@@ -1254,6 +1277,18 @@ def test_the_bridge_uses_a_conditional_key_and_drops_the_checks_edge(vendored):
         "DependsOn KeyCheck left out" in w and "creation-fixed" in w
         for w in tr.report.warnings
     )
+
+
+def test_another_bootstrap_mode_is_not_an_echoed_key_check(vendored):
+    """Only the kms-key-check mode echoes KeyArn: a bootstrap resource in another
+    mode is read through the invocation, like any custom resource."""
+    t = _supplied_key_template("bootstrap-mode")
+    t["Resources"]["KeyCheck"]["Properties"]["Mode"] = "copy"
+    tr = Translator(t, vendored)
+    group = _block(
+        tr.render()["main.tf"], 'resource "aws_cloudwatch_log_group" "group"'
+    )
+    assert "var.key_arn_param" not in group
 
 
 def test_a_conditional_value_with_a_novalue_branch_is_not_the_bridges_key(vendored):

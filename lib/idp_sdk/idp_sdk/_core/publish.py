@@ -845,31 +845,47 @@ STDERR:
             ).pinned
         os.environ["BUILDKIT_IMAGE"] = buildkit
 
-    def _buildable_image_specs(self, specs, arm64_execution=None):
-        """``specs`` without the dockerfile-recipe images when this host cannot build them.
+    #: Set to 1 (or true/yes) to leave the dockerfile-recipe images out of the build.
+    SKIP_DOCKERFILE_IMAGES_VARIABLE = "IDP_SKIP_DOCKERFILE_IMAGES"
+
+    def _buildable_image_specs(self, specs, arm64_execution=None, environ=None):
+        """``specs`` without the dockerfile-recipe images when they are not to be built.
 
         Those images (the decision-model decider and the Test Set Generator's
         AgentCore container) run their Dockerfiles' arm64 steps, which need an
-        arm64 host or QEMU. Without either, the rest of the publish still builds, and
-        the warning names the images left out: the extensions that use them cannot
-        be deployed from this publish's artifacts.
+        arm64 host or QEMU, and under QEMU the decider takes hours. They are left
+        out when ``IDP_SKIP_DOCKERFILE_IMAGES`` is set, or when this host can run no
+        arm64 steps. The rest of the publish still builds; the warning names the
+        images left out, and ``self.images_left_out`` records their keys, because
+        the extensions that use them cannot be deployed from this publish.
         """
         from .images import BuildError, dockerfile_build, recipes
 
+        environ = os.environ if environ is None else environ
         check = arm64_execution or dockerfile_build.arm64_execution
+        self.images_left_out = []
         left_out = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
         if not left_out:
             return specs
-        try:
-            check()
-        except BuildError as error:
-            self.console.print(
-                "[yellow]Warning: not building "
-                + ", ".join(s.key for s in left_out)
-                + f": {error}[/yellow]"
-            )
-            return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
-        return specs
+        reason = None
+        skip = environ.get(self.SKIP_DOCKERFILE_IMAGES_VARIABLE, "").strip().lower()
+        if skip in ("1", "true", "yes", "y", "on"):
+            reason = f"{self.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set"
+        else:
+            try:
+                check()
+            except BuildError as error:
+                reason = str(error)
+        if reason is None:
+            return specs
+        self.images_left_out = [s.key for s in left_out]
+        self.console.print(
+            "[yellow]Warning: not building "
+            + ", ".join(self.images_left_out)
+            + f" ({reason}); the extensions that use them cannot be deployed from "
+            "this publish[/yellow]"
+        )
+        return [s for s in specs if s.recipe not in recipes.DOCKERFILE_RECIPES]
 
     def build_container_images(self):
         """Build every digest-form image the templates name into the local layout.
@@ -3527,19 +3543,6 @@ STDERR:
                     "<UNIFIED_SOURCE_ZIPFILE_TOKEN>": unified_source_zipfile,
                     # Unified image version extracted from source zipfile hash
                     "<UNIFIED_IMAGE_VERSION>": unified_image_version,
-                    # Lambda Layer zip filenames
-                    "<IDP_COMMON_BASE_LAYER_ZIP>": self._layer_arns.get("base", {}).get(
-                        "zip_name", "idp-common-base.zip"
-                    ),
-                    "<IDP_COMMON_REPORTING_LAYER_ZIP>": self._layer_arns.get(
-                        "reporting", {}
-                    ).get("zip_name", "idp-common-reporting.zip"),
-                    "<IDP_COMMON_AGENTS_LAYER_ZIP>": self._layer_arns.get(
-                        "agents", {}
-                    ).get("zip_name", "idp-common-agents.zip"),
-                    "<IDP_COMMON_MULTI_DOC_DISCOVERY_LAYER_ZIP>": self._layer_arns.get(
-                        "multi_document_discovery", {}
-                    ).get("zip_name", "idp-common-multi_document_discovery.zip"),
                     "<HASH_TOKEN>": self.get_directory_checksum("./lib")[:16],
                     "<LAMBDA_HASH_TOKEN>": self.get_directory_checksum(
                         "./src/lambda/agentcore_gateway_manager"
@@ -3606,15 +3609,6 @@ STDERR:
                     ),
                     **self.image_bootstrap_replacements(template_content),
                 }
-
-                # Debug: show layer ARNs being used
-                self.console.print(
-                    f"[dim]Layer ARNs for token replacement: {list(self._layer_arns.keys())}[/dim]"
-                )
-                for layer_name, layer_info in self._layer_arns.items():
-                    self.console.print(
-                        f"[dim]  {layer_name}: {layer_info.get('zip_name', 'NOT SET')}[/dim]"
-                    )
 
                 self.log_verbose("Inline edit main template to replace:")
                 for token, value in replacements.items():

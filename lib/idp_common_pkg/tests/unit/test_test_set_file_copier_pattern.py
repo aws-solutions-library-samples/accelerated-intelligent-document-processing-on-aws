@@ -495,16 +495,16 @@ class TestInputBucketPatternLeavesOutArchives:
         import re
 
         copier, _s3 = env
-        template = next(
-            parent / "template.yaml"
+        # The notification is written by TestSetBucketNotificationFunction, whose
+        # handler is src/lambda/test_set_bucket_notification/index.py.
+        handler = next(
+            parent / "src" / "lambda" / "test_set_bucket_notification" / "index.py"
             for parent in Path(__file__).resolve().parents
             if (parent / "src" / "lambda" / "test_set_zip_extractor").is_dir()
         ).read_text()
-        start = template.index("'Id': 'TestSetZipExtractor'")
-        block = template[
-            start : template.index("]", template.index("FilterRules", start))
-        ]
-        suffixes = re.findall(r"'Name':\s*'suffix',\s*'Value':\s*'([^']+)'", block)
+        start = handler.index('"Id": "TestSetZipExtractor"')
+        block = handler[start : handler.index("]", handler.index("FilterRules", start))]
+        suffixes = re.findall(r'"Name":\s*"suffix",\s*"Value":\s*"([^"]+)"', block)
         assert suffixes, "the extractor's suffix filter was not found"
         assert suffixes == [copier.ZIP_EXTRACTOR_SUFFIX]
 
