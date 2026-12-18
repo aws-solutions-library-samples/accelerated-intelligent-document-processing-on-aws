@@ -269,6 +269,61 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
 
   # =========================================================================
+  # GENAIIDP-bedrock-converse-v2-proxy
+  # Forwards LambdaHook 'converse' requests, including protocol version 2 agent
+  # turns with tools, to Bedrock Converse
+  # =========================================================================
+  BedrockConverseV2ProxyFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (model ID and log level)"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for sample Lambda hook function - errors handled by IDP pipeline"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency - sample function for demonstration purposes"
+    Properties:
+      FunctionName: GENAIIDP-bedrock-converse-v2-proxy
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      CodeUri: GENAIIDP-bedrock-converse-v2-proxy/
+      Timeout: 900
+      MemorySize: 512
+      Environment:
+        Variables:
+          TARGET_MODEL_ID: !Ref TargetModelId
+          LOG_LEVEL: INFO
+      Policies:
+        - Statement:
+            # Read images and documents from the IDP working bucket, and from the
+            # discovery bucket (agentic policy discovery) when one is given
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+                - !If
+                  - HasDiscoveryBucket
+                  - !Sub "arn:${AWS::Partition}:s3:::${IDPDiscoveryBucket}/temp/lambdahook/*"
+                  - !Ref AWS::NoValue
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:GetInferenceProfile
+              Resource:
+                - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+      LoggingConfig:
+        LogGroup: !Ref BedrockConverseV2ProxyFunctionLogGroup
+
+  BedrockConverseV2ProxyFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    # Not CMK-encrypted: this template takes no CustomerManagedEncryptionKeyArn
+    # parameter, so it has no key to use and stays deployable standalone. Add the
+    # parameter and a KmsKeyId here if your account requires CMK-encrypted logs.
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/BedrockConverseV2ProxyFunction"
+      RetentionInDays: !Ref LogRetentionDays
+
+  # =========================================================================
   # GENAIIDP-sagemaker-hook
   # Forwards LambdaHook payloads to a SageMaker real-time inference endpoint
   # =========================================================================
@@ -467,6 +522,10 @@ Outputs:
   BedrockEmbeddingsProxyFunctionArn:
     Description: ARN of the Bedrock embeddings proxy Lambda hook function
     Value: !GetAtt BedrockEmbeddingsProxyFunction.Arn
+
+  BedrockConverseV2ProxyFunctionArn:
+    Description: ARN of the Bedrock Converse v2 proxy Lambda hook function
+    Value: !GetAtt BedrockConverseV2ProxyFunction.Arn
 
   SageMakerHookFunctionArn:
     Description: ARN of the SageMaker Lambda hook function

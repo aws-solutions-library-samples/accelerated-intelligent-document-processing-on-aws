@@ -267,6 +267,7 @@ OUTSIDE_CMK_TEMPLATES: dict[str, tuple[str, set[str]]] = {
     "samples/lambda-hook-inference/template.yaml": (
         "customer-deployable sample; deliberate, and stated per group in-template",
         {
+            "BedrockConverseV2ProxyFunctionLogGroup",
             "BedrockEmbeddingsProxyFunctionLogGroup",
             "BedrockProxyFunctionLogGroup",
             "ChandraOcrHookFunctionLogGroup",

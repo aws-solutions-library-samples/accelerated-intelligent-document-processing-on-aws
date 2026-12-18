@@ -44,8 +44,8 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Classification** (combined) | `classification.combined.llm.model` | `classification.combined.llm.model_lambda_hook_arn` | Document type classification in one call |
 | **Classification** (splitting) | `classification.split_then_classify.splitting.llm.model` | `classification.split_then_classify.splitting.llm.model_lambda_hook_arn` | The splitting call of split-then-classify |
 | **Classification** (section classification) | `classification.split_then_classify.section_classification.llm.model` | `classification.split_then_classify.section_classification.llm.model_lambda_hook_arn` | The per-section call of split-then-classify (`method: llm`) |
-| **Extraction** | `extraction.model` | `extraction.model_lambda_hook_arn` | Structured data extraction (simple mode) |
-| **Extraction** (validation escalation) | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` | The re-extraction of fields that failed schema validation (`fail_action: escalate`, simple mode) |
+| **Extraction** | `extraction.model` | `extraction.model_lambda_hook_arn` | Structured data extraction; agentic extraction sends each agent turn as a [Converse request with tools](#converse-requests-with-tools) |
+| **Extraction** (validation escalation) | `extraction.validation.escalation_model` | `extraction.model_lambda_hook_arn` | The re-extraction of fields that failed schema validation (`fail_action: escalate`) |
 | **Assessment** | `extraction.confidence.model` | `extraction.confidence.model_lambda_hook_arn` | Confidence scoring |
 | **Assessment** (escalation) | `extraction.confidence.escalation_model` | `extraction.confidence.model_lambda_hook_arn` | Re-scoring the rows the confidence model left unscored |
 | **Summarization** | `summarization.model` | `summarization.model_lambda_hook_arn` | Document summarization |
@@ -58,7 +58,7 @@ the ARN to your function; the ARN is used only when the model is `LambdaHook`.
 | **Class discovery** | `discovery.without_ground_truth.model_id` | `discovery.without_ground_truth.model_lambda_hook_arn` | Discovering a class schema from a sample document |
 | **Class discovery** (with ground truth) | `discovery.with_ground_truth.model_id` | `discovery.with_ground_truth.model_lambda_hook_arn` | Discovering a class schema from a sample and its expected values |
 | **Auto-split** | `discovery.auto_split.model_id` | `discovery.auto_split.model_lambda_hook_arn` | Detecting section boundaries in a discovery sample |
-| **Policy discovery** | `discovery.rules.model` | `discovery.rules.model_lambda_hook_arn` | Discovering rules from a policy document (traditional path) |
+| **Policy discovery** | `discovery.rules.model` | `discovery.rules.model_lambda_hook_arn` | Discovering rules from a policy document; the agentic path (`rules.agentic.enabled`) sends a [Converse request with tools](#converse-requests-with-tools) per turn |
 | **Classification** (section embeddings) | `classification.split_then_classify.section_classification.embeddings.model` | `classification.split_then_classify.section_classification.embeddings.model_lambda_hook_arn` | The embedding requests of section classification by embeddings (`method: embeddings`); an [`embed` request](#embedding-requests) |
 | **Evaluation** (SEMANTIC method) | `evaluation.semantic_method.model_id` | `evaluation.semantic_method.model_lambda_hook_arn` | The embeddings a `SEMANTIC` field is compared with (Evaluation section, *SEMANTIC method*); an [`embed` request](#embedding-requests) |
 | **Multi-document discovery** (embeddings) | `discovery.multi_document.embedding_model_id` | `discovery.multi_document.model_lambda_hook_arn` | The document embeddings clustering runs on (YAML or JSON only); an [`embed` request](#embedding-requests) |
@@ -101,15 +101,6 @@ the setting itself is `LambdaHook`:
 - **The section-embeddings low-confidence fallback** classifies a section with
   `section_classification.llm`, which has its own model and hook ARN; hook it too
   if direct Bedrock calls are denied.
-- **Agentic extraction** (`extraction.mode: advanced`, which sets
-  `extraction.agentic.enabled`) runs a Strands agent and does not reach the hook,
-  so `extraction.model` and the validation escalation go to Bedrock on that path
-  ([#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610)).
-- **Agentic policy discovery** (`discovery.rules.agentic.enabled`) runs the same
-  agent and does not reach the hook. With `discovery.rules.model` set to
-  `LambdaHook` and agentic mode on, policy discovery stops with a configuration
-  error naming both settings before any model call; turn agentic mode off to send
-  it to the hook.
 - The Z3 rule-generation request reads only the model and hook of the active
   profile's `rule_validation.z3_rule_translator` block; its prompts are the
   packaged ones. With no such block it uses the packaged model. When the active
@@ -122,14 +113,14 @@ number will move to the tables above when that issue is done.
 
 | Setting or feature | Why it does not reach the hook | Issue |
 |--------------------|--------------------------------|-------|
-| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent with tools; only the reflection report (above) honours the hook. The picklist does not offer `LambdaHook` for that reason | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| `extraction.agentic.review_agent_model` | A Strands agent; the hook protocol carries one request with no tool use | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| `discovery.rules.agentic.review_agent_model` | A Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| `agents.chat_companion.model_id` | The agent companion chat's agents are Strands agents | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| `agents.error_analyzer.model_id` | The error analyzer is a Strands agent | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| Agent companion chat's sample calculator agent | A Strands agent on the fixed default agent model id, which no setting selects | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| Web UI Quick Start | A Strands agent with tools and no model setting | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
-| Workflow agent steps | The model comes from the `WORKFLOWS_AGENT_MODEL_ID` stack setting, which has no hook ARN beside it, and every request carries a `toolConfig` | [#2610](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/issues/2610) |
+| `discovery.multi_document.analysis_model_id` | The per-cluster analysis agent reads it and is a Strands agent that calls Bedrock directly; only the reflection report (above) honours the hook. The picklist does not offer `LambdaHook` for that reason | — |
+| `extraction.agentic.review_agent_model` | Deprecated and ignored: no review agent is run, so it names no model call | — |
+| `discovery.rules.agentic.review_agent_model` | Deprecated and ignored: no review agent is run | — |
+| `agents.chat_companion.model_id` | The agent companion chat's agents are Strands agents that call Bedrock directly; only agentic extraction and agentic policy discovery use the hook's Strands provider so far | — |
+| `agents.error_analyzer.model_id` | The error analyzer is a Strands agent that calls Bedrock directly | — |
+| Agent companion chat's sample calculator agent | A Strands agent on the fixed default agent model id, which no setting selects | — |
+| Web UI Quick Start | A Strands agent with tools and no model setting | — |
+| Workflow agent steps | The model comes from the `WORKFLOWS_AGENT_MODEL_ID` stack setting, which has no hook ARN beside it | — |
 | Synthetic test-set generation in idp-cli bootstrap | The generator calls Bedrock through its own clients. With `--model-lambda-hook-arn` the configuration profile is still created and the test set is skipped, with a message saying so | — |
 | Local class discovery and auto-split (SDK and CLI local mode) | Reads only the shipped defaults and an optional model id, and takes no hook ARN; run discovery against a stack to use the hook | — |
 | `classification.split_then_classify.splitting.boundary_model` | Not a Bedrock call: an external model behind its own endpoint (backend `lambda` invokes a `GENAIIDP-` function directly) | — |
@@ -470,6 +461,102 @@ version 1 Converse request; a function serving both branches on `operation`. The
 multi-document embed function stages images in the discovery bucket under
 `temp/lambdahook/`, so the hook needs `s3:GetObject` there as well.
 
+## Converse requests with tools
+
+**Agentic extraction** (`extraction.mode: advanced`) and **agentic policy
+discovery** (`discovery.rules.agentic.enabled`) run a Strands agent that calls
+tools over several turns. With `extraction.model` (or `discovery.rules.model`)
+set to `LambdaHook`, every turn of that agent is sent to the hook as a protocol
+version 2 `converse` request, and no Bedrock model is called. The request is the
+Converse request the agent would have sent Bedrock, with the whole conversation
+so far:
+
+```json
+{
+  "protocolVersion": 2,
+  "operation": "converse",
+  "modelId": "LambdaHook",
+  "messages": [
+    {"role": "user", "content": [
+      {"text": "Extract ..."},
+      {"image": {"format": "png", "source": {"s3Location": {"uri": "s3://working-bucket/temp/lambdahook/abc.png"}}}}
+    ]},
+    {"role": "assistant", "content": [
+      {"toolUse": {"toolUseId": "tooluse_1", "name": "extraction_tool", "input": {"extraction": {"InvoiceNumber": "INV-7"}}}}
+    ]},
+    {"role": "user", "content": [
+      {"toolResult": {"toolUseId": "tooluse_1", "content": [{"text": "Extraction succeeded, the data format is correct"}]}}
+    ]}
+  ],
+  "system": [{"text": "You are a useful assistant ..."}],
+  "inferenceConfig": {"temperature": 0.0},
+  "toolConfig": {
+    "tools": [{"toolSpec": {"name": "extraction_tool", "description": "...", "inputSchema": {"json": {}}}}],
+    "toolChoice": {"auto": {}}
+  },
+  "context": "Extraction"
+}
+```
+
+- **`messages`** carries every turn: the assistant's `toolUse` blocks and the
+  `toolResult` blocks answering them, whose content can include an image (the
+  `view_image` tool returns one). Images and documents are passed by S3
+  reference in every turn; the same page re-sent on a later turn reuses its first
+  upload.
+- **`toolConfig`** holds the agent's tool specs and `toolChoice` unchanged.
+- **`inferenceConfig`** carries the sampling settings; `maxTokens` is sent only
+  when the caller sets one, because the accelerator does not know which model the
+  hook calls. A hook should apply its model's output limit when it is absent.
+- **`context`** is `Extraction`, `ExtractionEscalation` (the validation
+  escalation in agentic mode) or `RulesDiscovery`.
+- Bedrock-only parts of the request are not sent: `cachePoint` blocks, the
+  guardrail and the service tier.
+
+The reply is a Converse response with the version echoed:
+
+```json
+{
+  "protocolVersion": 2,
+  "output": {"message": {"role": "assistant", "content": [
+    {"toolUse": {"toolUseId": "tooluse_2", "name": "view_buffer_data", "input": {}}}
+  ]}},
+  "stopReason": "tool_use",
+  "usage": {"inputTokens": 1500, "outputTokens": 200, "totalTokens": 1700}
+}
+```
+
+**`stopReason` is required and must be accurate.** The agent runs the requested
+tools and sends the next turn on `tool_use`, finishes on `end_turn`, and treats
+`max_tokens` as a truncated answer (agentic extraction's existing handling); a
+reply without a valid `stopReason`, without `protocolVersion: 2`, without an
+assistant message, with a `toolUse` block lacking `toolUseId`, `name` or an
+object `input`, or with `tool_use` and no `toolUse` block fails the run with an
+error naming the hook. A hook written for protocol version 1 is therefore refused
+rather than read as a final answer. Each turn is metered under
+`<context>/lambda_hook/<function name>` from its `usage`.
+
+A `toolResult` block keeps its `status` (`success` or `error`); Bedrock accepts
+it for Claude models only, so a hook forwarding to another model drops it (the
+sample does). Images are fitted to Bedrock's request size before staging, as for
+a Bedrock agent. A turn is not started in the last seconds of the extraction
+Lambda's invocation, but one already started runs to its end, and a throttled or
+failed turn is retried by the agent's own retry ladder, not by a second ladder
+per turn: a Lambda throttle, service error or resource conflict, an unhandled
+function error (a crash or timeout of the hook) and a dropped connection are
+retried by that ladder. An unhandled function error (any exception your hook
+does not catch, which Lambda reports as `Unhandled`) is re-invoked once at once
+and then fails the turn without further retries, so a hook that always fails is
+not retried for the length of the workflow; a refused reply is not retried. Each turn is metered with `requests` and any unit the hook reports, as
+a version 1 call is.
+
+The hook returns one reply per turn; streaming is not part of the protocol. The
+payload limit of a Lambda invocation (6 MB) applies to the whole conversation,
+images excluded since they travel by reference; a very long agent run on a large
+document can reach it. Agentic policy discovery stages its policy document in the
+discovery bucket. The other Strands agents (Quick Start, the agent companion
+chat, the error analyzer, the multi-document cluster analysis) still call Bedrock
+directly; see the table above.
+
 ## Sample Lambda Functions
 
 Ready-to-deploy sample Lambda hook functions are provided in [`samples/lambda-hook-inference/`](../samples/lambda-hook-inference/):
@@ -482,6 +569,7 @@ Ready-to-deploy sample Lambda hook functions are provided in [`samples/lambda-ho
 | **GENAIIDP-mistral-ocr-hook** | Calls the hosted [Mistral OCR](https://mistral.ai/news/ocr-4/) API for high-quality OCR — returns Markdown **plus per-word confidence and bounding-box geometry** (Textract format) for explainability, with per-page cost metering. Fully serverless |
 | **GENAIIDP-cohere-parse-hook** | Calls the hosted [Cohere Parse](https://cohere.com/blog/parse) API for low-cost OCR ($1.50 / 1,000 pages) — converts Cohere's HTML tables to Markdown pipe tables and returns **table/figure bounding boxes**, but **no confidence scores** (Parse provides none). Fully serverless |
 | **GENAIIDP-bedrock-embeddings-proxy** | Answers protocol version 2 `embed` requests with a Bedrock embeddings model (Cohere Embed v4, US profile, by default; set `TargetModelId` elsewhere); see [Embedding requests](#embedding-requests) |
+| **GENAIIDP-bedrock-converse-v2-proxy** | Forwards protocol version 2 `converse` requests (agentic extraction and agentic policy discovery) to Bedrock Converse unchanged and echoes the version; answers version 1 requests too. See [Converse requests with tools](#converse-requests-with-tools) |
 | **GENAIIDP-w2-copy-consistency** | **Assessment** hook (not OCR): deterministically flags Form-W2 fields that disagree across duplicate copies of the same employee on one page (hand-filled Copy B vs Copy C). Pure Python comparison — no LLM call, no added inference cost. No-op passthrough for every other document class |
 
 Each sample includes:
@@ -865,7 +953,12 @@ The Lambda Hook includes built-in retry logic:
 
 One request makes at most `max_retries + 1` invocations of your hook, whatever mix of
 these failures it meets, where `max_retries` is the IDP Bedrock client's retry count
-(7 unless the caller sets another, so at most 8 invocations). Each retry re-runs whatever the hook charges for, so the
+(7 unless the caller sets another, so at most 8 invocations). An agent turn
+([Converse requests with tools](#converse-requests-with-tools)) is retried
+differently: by the agent's own retry ladder, one invocation per attempt within
+its backoff allowance, so the number of invocations per turn depends on that
+allowance rather than on `max_retries`; agentic policy discovery also keeps
+Strands' own throttle retries. Each retry re-runs whatever the hook charges for, so the
 bound is worth knowing when you price a hook. A function error followed by a
 throttle or a timeout used to be retried at more than one level at once: measured,
 one request could make 40 invocations at the default retry count.

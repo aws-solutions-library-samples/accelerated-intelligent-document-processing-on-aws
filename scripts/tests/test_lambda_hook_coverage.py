@@ -13,7 +13,7 @@ is covered:
    ``HOOKABLE_SETTINGS`` and ``UNCOVERED_MODEL_SETTINGS`` -- a field in neither is
    unaccounted and fails -- and a hookable one must name a hook field that exists.
 2. **Call sites.** Scan the deployed trees and the CLI for the places that build a
-   model client (``BedrockClient(``, ``BedrockModel(``,
+   model client (``BedrockClient(``, ``BedrockModel(``, ``LambdaHookModel(``,
    ``create_strands_bedrock_model(``, and ``.client(`` on ``bedrock-runtime``,
    ``bedrock-agent-runtime``, ``sagemaker-runtime`` or
    ``bedrock-data-automation-runtime``). Each (module, enclosing
@@ -71,8 +71,15 @@ SCANNED_PATHSPECS = (
     "feature-platform/*.py",
 )
 
+#: ``LambdaHookModel`` is the Strands provider that sends an agent's turns to a
+#: hook (#2610); a new agent built on it is a model client like the others.
 CONSTRUCTORS = frozenset(
-    {"BedrockClient", "BedrockModel", "create_strands_bedrock_model"}
+    {
+        "BedrockClient",
+        "BedrockModel",
+        "LambdaHookModel",
+        "create_strands_bedrock_model",
+    }
 )
 #: The three runtime services #2603 names, plus Bedrock Data Automation's, which
 #: also runs models on the document.

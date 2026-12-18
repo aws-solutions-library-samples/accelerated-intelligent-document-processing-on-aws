@@ -163,3 +163,177 @@ def parse_embed_reply(reply: Any, lambda_arn: str, expected: int) -> List[List[f
             )
         vectors.append([float(v) for v in vector])
     return vectors
+
+
+# ---------------------------------------------------------------------------
+# converse (version 2: the whole conversation, with tools)
+# ---------------------------------------------------------------------------
+
+#: The Converse ``stopReason`` values. A version 2 reply must carry one: the
+#: agent loop runs the requested tools on ``tool_use``, and detects truncation on
+#: ``max_tokens``, so an assumed ``end_turn`` would silently end a run early.
+CONVERSE_STOP_REASONS = frozenset(
+    {
+        "end_turn",
+        "tool_use",
+        "max_tokens",
+        "stop_sequence",
+        "guardrail_intervened",
+        "content_filtered",
+        "malformed_model_output",
+        "malformed_tool_use",
+        "model_context_window_exceeded",
+    }
+)
+
+#: Request keys a version 2 Converse request carries from the Converse request
+#: Strands builds. ``modelId`` is replaced by ``LambdaHook``; ``guardrailConfig``,
+#: ``serviceTier`` and ``additionalModelResponseFieldPaths`` name Bedrock
+#: features of the Bedrock model a hook replaces, and are not sent.
+CONVERSE_REQUEST_KEYS = (
+    "messages",
+    "system",
+    "inferenceConfig",
+    "toolConfig",
+    "additionalModelRequestFields",
+)
+
+
+def _without_cache_points(blocks: Any) -> Any:
+    """``blocks`` with every ``cachePoint`` block removed.
+
+    A cache point is a Bedrock prompt-caching marker for the Bedrock model a hook
+    replaces, and Bedrock refuses one for a model that does not cache; the hook
+    chooses its own model, so none is sent (version 1 strips ``<<CACHEPOINT>>``
+    for the same reason).
+    """
+    if not isinstance(blocks, list):
+        return blocks
+    return [b for b in blocks if not (isinstance(b, dict) and "cachePoint" in b)]
+
+
+def build_converse_payload(request: Dict[str, Any], context: str) -> Dict[str, Any]:
+    """A version 2 ``converse`` request from a Converse request.
+
+    ``request`` is the keyword arguments of a Bedrock ``converse`` call, as
+    Strands' ``BedrockModel.format_request`` builds them, with its images and
+    documents already passed by S3 reference. Every turn is carried, including
+    the assistant's ``toolUse`` blocks and the user's ``toolResult`` blocks, with
+    ``toolConfig`` (tool specs and ``toolChoice``) unchanged except that cache
+    points are removed.
+    """
+    payload: Dict[str, Any] = {
+        PROTOCOL_VERSION_FIELD: PROTOCOL_VERSION_2,
+        OPERATION_FIELD: OPERATION_CONVERSE,
+        "modelId": "LambdaHook",
+    }
+    for key in CONVERSE_REQUEST_KEYS:
+        if key not in request or request[key] is None:
+            continue
+        value = request[key]
+        if key == "system":
+            value = _without_cache_points(value)
+        elif key == "messages":
+            value = [
+                {**m, "content": _without_cache_points(m.get("content"))}
+                if isinstance(m, dict)
+                else m
+                for m in value
+            ]
+        elif key == "toolConfig" and isinstance(value, dict):
+            value = {**value, "tools": _without_cache_points(value.get("tools"))}
+        payload[key] = value
+    payload["context"] = context
+    return payload
+
+
+def parse_converse_reply(reply: Any, lambda_arn: str) -> Dict[str, Any]:
+    """A version 2 ``converse`` reply as a Converse response.
+
+    The reply is ``{"protocolVersion": 2, "output": {"message": {"role":
+    "assistant", "content": [...]}}, "stopReason": "...", "usage": {...}}``. The
+    returned dict carries ``output``, ``stopReason`` and ``usage`` (input,
+    output and total tokens, 0 where the hook reported none) in the shape a
+    Bedrock ``converse`` call returns.
+
+    Raises:
+        LambdaHookProtocolError: When the reply does not echo the version, has no
+            assistant message, has no known ``stopReason``, carries a ``toolUse``
+            block without ``toolUseId``, ``name`` and an object ``input``, or
+            stops on ``tool_use`` without requesting a tool.
+    """
+    reply = require_version_2_reply(reply, lambda_arn, OPERATION_CONVERSE)
+    name = _hook_name(lambda_arn)
+    message = (
+        (reply.get("output") or {}).get("message")
+        if isinstance(reply.get("output"), dict)
+        else None
+    )
+    if (
+        not isinstance(message, dict)
+        or message.get("role") != "assistant"
+        or not isinstance(message.get("content"), list)
+        or not all(isinstance(block, dict) for block in message["content"])
+    ):
+        raise LambdaHookProtocolError(
+            f"LambdaHook {name} answered a 'converse' request without "
+            "output.message holding role 'assistant' and a list of content blocks."
+        )
+    stop_reason = reply.get("stopReason")
+    if stop_reason not in CONVERSE_STOP_REASONS:
+        raise LambdaHookProtocolError(
+            f"LambdaHook {name} answered a protocolVersion 2 'converse' request "
+            f"with stopReason {stop_reason!r}. It must be one of "
+            f"{', '.join(sorted(CONVERSE_STOP_REASONS))}: the agent decides from "
+            "it whether to run tools and whether the answer was truncated, so a "
+            "missing one is not read as end_turn."
+        )
+    tool_uses = [block["toolUse"] for block in message["content"] if "toolUse" in block]
+    for tool_use in tool_uses:
+        if (
+            not isinstance(tool_use, dict)
+            or not isinstance(tool_use.get("toolUseId"), str)
+            or not tool_use["toolUseId"]
+            or not isinstance(tool_use.get("name"), str)
+            or not tool_use["name"]
+            or not isinstance(tool_use.get("input"), dict)
+        ):
+            raise LambdaHookProtocolError(
+                f"LambdaHook {name} returned a toolUse block without a toolUseId, "
+                "a name and an object input."
+            )
+    for block in message["content"]:
+        if "reasoningContent" not in block:
+            continue
+        reasoning = block["reasoningContent"]
+        text = (
+            reasoning.get("reasoningText", {}).get("text")
+            if isinstance(reasoning, dict)
+            and isinstance(reasoning.get("reasoningText"), dict)
+            else None
+        )
+        if not isinstance(text, str):
+            raise LambdaHookProtocolError(
+                f"LambdaHook {name} returned a reasoningContent block without "
+                "reasoningText.text; return reasoning as text, or omit the block."
+            )
+    if stop_reason == "tool_use" and not tool_uses:
+        raise LambdaHookProtocolError(
+            f"LambdaHook {name} stopped on tool_use without a toolUse block."
+        )
+    raw_usage = reply.get("usage") if isinstance(reply.get("usage"), dict) else {}
+    usage: Dict[str, Any] = {
+        key: int(value)
+        for key, value in raw_usage.items()
+        if isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    }
+    for key in ("inputTokens", "outputTokens"):
+        usage.setdefault(key, 0)
+    usage.setdefault("totalTokens", usage["inputTokens"] + usage["outputTokens"])
+    return {
+        "output": {"message": {"role": "assistant", "content": message["content"]}},
+        "stopReason": stop_reason,
+        "usage": usage,
+    }

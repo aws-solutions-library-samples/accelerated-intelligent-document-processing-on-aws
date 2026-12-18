@@ -1126,6 +1126,12 @@ class RulesDiscovery:
         rules_config_override.extraction.agentic.review_agent_model = (
             self.rules_config.agentic.review_agent_model
         )
+        # With discovery.rules.model LambdaHook, the agent's turns go to the
+        # rules hook (structured_output reads extraction.model_lambda_hook_arn),
+        # and the policy document is staged in the discovery bucket.
+        rules_config_override.extraction.model_lambda_hook_arn = (
+            self.rules_config.model_lambda_hook_arn
+        )
 
         try:
             structured_data, response_with_metering = structured_output(

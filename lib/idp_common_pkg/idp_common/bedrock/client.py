@@ -3074,6 +3074,135 @@ class BedrockClient:
                 usage["inputTokens"] = int(tokens)
         return vector
 
+    def _stage_blocks_for_hook(
+        self, content: Any, staged: Optional[Dict[str, Dict[str, Any]]] = None
+    ) -> Any:
+        """``content`` with every image and document passed by S3 reference.
+
+        Walks a Converse content list, including the content of each
+        ``toolResult`` block (a tool may return an image). An image or document
+        whose bytes ``staged`` already holds, keyed by their SHA-256, reuses that
+        upload, so a conversation that re-sends the same page every turn uploads
+        it once.
+
+        Raises:
+            ValueError: When an image or document carries bytes and cannot be
+                staged; a JSON payload cannot carry the bytes.
+        """
+        import hashlib
+
+        if not isinstance(content, list):
+            return content
+        staged = {} if staged is None else staged
+        result: List[Any] = []
+        for block in content:
+            if not isinstance(block, dict):
+                result.append(block)
+                continue
+            if "toolResult" in block and isinstance(block["toolResult"], dict):
+                tool_result = block["toolResult"]
+                result.append(
+                    {
+                        "toolResult": {
+                            **tool_result,
+                            "content": self._stage_blocks_for_hook(
+                                tool_result.get("content"), staged
+                            ),
+                        }
+                    }
+                )
+                continue
+            kind = (
+                "image"
+                if "image" in block
+                else "document"
+                if "document" in block
+                else None
+            )
+            data = (
+                ((block[kind] or {}).get("source") or {}).get("bytes") if kind else None
+            )
+            if kind is None or data is None:
+                result.append(block)
+                continue
+            raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+            key = f"{kind}:{hashlib.sha256(raw).hexdigest()}"
+            if key not in staged:
+                convert = (
+                    self._convert_images_to_s3_refs
+                    if kind == "image"
+                    else self._convert_documents_to_s3_refs
+                )
+                (converted,) = convert([block])
+                if "s3Location" not in converted[kind].get("source", {}):
+                    raise ValueError(
+                        f"A LambdaHook conversation carries an {kind}, and it could "
+                        "not be staged in S3 to pass it to the hook by reference "
+                        "(set WORKING_BUCKET, or the client's "
+                        "lambda_hook_staging_bucket)."
+                    )
+                staged[key] = converted[kind]["source"]
+            result.append({kind: {**block[kind], "source": copy.deepcopy(staged[key])}})
+        return result
+
+    def invoke_lambda_hook_converse(
+        self,
+        lambda_arn: Optional[str],
+        request: Dict[str, Any],
+        context: str = "Unspecified",
+        max_retries: Optional[int] = None,
+        staged: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Send one Converse request, every turn and its tools, to a LambdaHook.
+
+        ``request`` is the keyword arguments of a Bedrock ``converse`` call. It is
+        sent as a protocol version 2 ``converse`` request
+        (``lambda_hook_protocol.build_converse_payload``), with images and
+        documents in every turn passed by S3 reference, through the ladder a
+        version 1 hook call takes, and its reply must echo ``protocolVersion: 2``
+        and carry a ``stopReason`` (``parse_converse_reply``).
+
+        Args:
+            lambda_arn: The ``GENAIIDP-`` function to invoke.
+            request: The Converse request.
+            context: The ``context`` the hook receives, and the metering prefix.
+            max_retries: Override of the client's retry count.
+            staged: Uploads already made for this conversation, by content hash;
+                updated in place (see ``_stage_blocks_for_hook``).
+
+        Returns:
+            ``(response, metering)``: the reply as a Converse response
+            (``output``, ``stopReason``, ``usage``), and its metering under
+            ``{context}/lambda_hook/{function name}``.
+
+        Raises:
+            ValueError: For a missing or non-``GENAIIDP-`` ARN, or an image or
+                document that cannot be staged.
+            LambdaHookProtocolError: When the reply does not follow version 2.
+        """
+        from .lambda_hook_protocol import build_converse_payload, parse_converse_reply
+
+        lambda_arn = validate_lambda_hook_arn(lambda_arn)
+        self._put_metric("LambdaHookRequestsTotal", 1)
+        staged = {} if staged is None else staged
+        messages = [
+            {**m, "content": self._stage_blocks_for_hook(m.get("content"), staged)}
+            if isinstance(m, dict)
+            else m
+            for m in request.get("messages") or []
+        ]
+        payload = build_converse_payload({**request, "messages": messages}, context)
+        result = self._invoke_lambda_hook_with_retry(
+            lambda_arn=lambda_arn,
+            lambda_payload=payload,
+            retry_count=0,
+            max_retries=max_retries if max_retries is not None else self.max_retries,
+            request_start_time=time.time(),
+            context=context,
+        )
+        response = parse_converse_reply(result.get("response"), lambda_arn)
+        return response, result.get("metering") or {}
+
     def _generate_embedding_with_retry(
         self,
         model_id: str,
@@ -3918,7 +4047,11 @@ class BedrockClient:
                     # out-of-time raise above: ``except Exception`` below counts it on
                     # the way out. Counting it at both points reported every request
                     # that ended on a function error as two failures (#1706).
-                    raise RuntimeError(f"LambdaHook function error: {error_message}")
+                    # ``function_error`` says which kind it was, for a caller that
+                    # retries in its own ladder (LambdaHookConverseClient).
+                    error = RuntimeError(f"LambdaHook function error: {error_message}")
+                    error.function_error = function_error  # type: ignore[attr-defined]
+                    raise error
             else:
                 # Parse response payload
                 response_payload = json.loads(

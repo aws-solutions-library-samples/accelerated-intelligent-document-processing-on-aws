@@ -114,6 +114,11 @@ EXPECTED_WRITER_UNITS = {
         "totalTokens",
         "total_tokens",
     },
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-converse-v2-proxy/index.py": {
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+    },
     "samples/lambda-hook-inference/GENAIIDP-bedrock-embeddings-proxy/index.py": {
         "inputTokens",
     },
