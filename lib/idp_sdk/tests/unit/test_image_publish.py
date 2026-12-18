@@ -743,3 +743,54 @@ def test_every_image_token_in_the_published_templates_resolves_and_every_image_i
         assert image_publish.unresolved_tokens(stamped) == [], feature_dir
 
     pub.check_every_image_is_stamped(main_rebuilt=True)
+
+
+def test_an_extension_template_is_uploaded_stamped_from_its_own_scope(
+    tmp_path, monkeypatch, s3
+):
+    """Through the real upload: the feature's ``hook`` is ``<directory>/hook``.
+
+    A root image with the same short key exists too, so stamping without the scope
+    would publish the root's digest into the extension's template.
+    """
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    feature_dir = tmp_path / "feature-platform" / "pii-anonymizer"
+    packaged = _write(
+        feature_dir,
+        ".aws-sam/packaged.yaml",
+        'Resources:\n  Hook:\n    Properties:\n      ImageUri: "r@<IMAGE_DIGEST:hook>"\n'
+        "      V: '<FEATURE_VERSION_TOKEN>'\n",
+    )
+    bundle = _write(feature_dir, "feature-ui/dist/ui-bundle.js", 'v="1.0.0"\n')
+    manifest = SimpleNamespace(
+        featureId="pii-anonymizer",
+        version="1.0.0",
+        template=SimpleNamespace(path="template.yaml"),
+        displayName="PII",
+        description="",
+        iconUrl="",
+        capabilities=[],
+        defaultParameters={},
+        marketplace=SimpleNamespace(productCode="", listingUrl=""),
+        configPreset=None,
+        agentSource=None,
+    )
+    pub = _publisher(s3)
+    pub.image_digests = {"hook": DIGEST_A, "pii-anonymizer/hook": DIGEST_B}
+
+    pub._upload_sample_feature_artifacts(
+        feature_dir, manifest, bundle, packaged_template_path=packaged
+    )
+
+    body = (
+        s3.get_object(Bucket=BUCKET, Key="idp/extensions/pii-anonymizer/template.yaml")[
+            "Body"
+        ]
+        .read()
+        .decode()
+    )
+    assert f"r@{DIGEST_B}" in body and DIGEST_A not in body
+    assert image_publish.unresolved_tokens(body) == []
+    assert pub.stamped_image_keys == {"pii-anonymizer/hook"}
