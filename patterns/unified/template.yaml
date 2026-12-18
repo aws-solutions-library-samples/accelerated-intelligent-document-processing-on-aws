@@ -299,6 +299,20 @@ Parameters:
     Type: CommaDelimitedList
     Default: ""
     Description: "Optional - Comma-separated list of private subnet IDs"
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
 
   EnableMLflow:
     Type: String
@@ -335,6 +349,12 @@ Conditions:
   # with the rest of this.
   EnableXRayTracingCondition: !Equals [!Ref EnableXRayTracing, "true"]
   DeployInVPC: !Not [!Equals [!Ref VpcId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   HasGuardrailConfig:
     !And [
       !Not [!Equals [!Ref BedrockGuardrailId, ""]],
@@ -5400,9 +5420,12 @@ Resources:
         !If
           - DeployInVPC
           - VpcId: !Ref VpcId
-            Subnets: !Ref PrivateSubnetIds
+            Subnets: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
             SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
           - !Ref AWS::NoValue
       Artifacts:
         Type: NO_ARTIFACTS

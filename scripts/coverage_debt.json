@@ -592,6 +592,7 @@
         "scripts/ux_story_mcp.py": 98.4,
         "scripts/ux_test_proxy.py": 97.99,
         "scripts/ux_test_session.py": 0.0,
+        "scripts/vpc_egress.py": 96.69,
         "scripts/vpc_endpoint_inventory.py": 77.83
       }
     },

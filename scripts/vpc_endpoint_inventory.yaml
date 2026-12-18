@@ -27,9 +27,13 @@
 # every Region and partition was not. An entry whose name is not on that page says
 # so in not_offered or needs_egress.
 #
-# For needs_egress entries other than cognito-idp, used_by names the module (or
-# build file) that makes the call, not every function that imports it; resolve
-# importers to function directories before attaching functions to egress subnets.
+# The needs_egress entries decide which resources the EgressSubnetIds stack
+# parameter places on the egress subnets (scripts/vpc_egress.py resolves them): a
+# used_by item that names a function's code directory, a file inside it, or
+# <template>#<LogicalId> attaches that function or CodeBuild project. An item naming
+# shared library code or a build file attaches nothing by itself, so name the
+# functions that reach it through that code as well, as cognito-idp does, when they
+# should be attached.
 #
 # Fields of one entry:
 #
@@ -43,10 +47,10 @@
 #                  entry, and every name listed must still be found in that code.
 #   purpose        What the service is used for, in one line.
 #   used_by        Repository paths (function directories or idp_common modules),
-#                  or <template>#<LogicalId> for a function written inline, that
-#                  call it. For a "needs egress" entry this list is complete
-#                  for direct boto3 callers (the test enforces it); otherwise it is
-#                  a set of examples.
+#                  or <template>#<LogicalId> for a function written inline or a
+#                  CodeBuild project, that call it. For a "needs egress" entry
+#                  this list is complete for direct boto3 callers (the test
+#                  enforces it); otherwise it is a set of examples.
 #   used_by_note   Optional: callers this list cannot name (indirect callers,
 #                  "most functions").
 #   template       How scripts/vpc-endpoints.yaml offers it:
@@ -474,6 +478,7 @@ entries:
     purpose: Updating the WAF IP set with the published Lambda service IP ranges (deploy time)
     used_by:
       - src/lambda/ipset_updater
+    used_by_note: No template deploys this function, so no deployed function calls wafv2 today.
     template: {parameter: CreateWafv2Endpoint, default: false}
     create_script: optional
 
@@ -538,7 +543,6 @@ entries:
       - lib/idp_common_pkg/idp_common/review_queues/annotators.py
       - lib/idp_common_pkg/idp_common/agents/common/oauth_auth.py
       - src/lambda/workflow_tracker
-      - src/lambda/review_queue_sweeper
       - nested/api-resolvers/src/lambda/bulk_review_worker
       - nested/api-resolvers/src/lambda/review_queues_resolver
       - nested/api-resolvers/src/lambda/test_set_resolver
@@ -547,7 +551,7 @@ entries:
       - src/lambda/agent_chat_processor
       - src/lambda/chat_stream_processor
       - template.yaml#WebUIClientOAuthUrlsFunction
-    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway.
+    used_by_note: The function directories from workflow_tracker on reach Cognito through the review_queues, notifications and agents modules (the agent processors only when an external MCP agent is configured; bulk_review_resolver is inferred from its Cognito grant). They were found by searching imports and IAM grants, which the scan does not enforce. src/lambda/review_queue_sweeper imports the same modules but is not listed, because it has neither USER_POOL_ID nor a Cognito grant, so a notice it addresses to a group is refused before any Cognito call. WebUIClientOAuthUrlsFunction is written inline in template.yaml and runs at deploy time when the Web UI is hosted on API Gateway.
     needs_egress: The stack's user pool has a domain with managed login, and AWS refuses PrivateLink access to cognito-idp for such a pool ("PrivateLink access is disabled for the user pool that has ManagedLogin configured").
 
   - name: marketplace-entitlement
@@ -576,13 +580,6 @@ entries:
       - src/lambda/w2_dataset_deployer
     needs_egress: A public internet host, not an AWS service. Disable the test-set parameters, or give these functions egress.
 
-  - name: ip-ranges.amazonaws.com
-    boto3: []
-    purpose: Reading the published AWS IP ranges for the WAF IP set (deploy time)
-    used_by:
-      - src/lambda/ipset_updater
-    needs_egress: A public HTTPS file with no VPC endpoint.
-
   - name: mlflow-tracking-server
     boto3: []
     purpose: Logging evaluation runs to an MLflow tracking server (MlflowTrackingURI)
@@ -603,6 +600,10 @@ entries:
     purpose: The code intelligence agent's DeepWiki MCP tool
     used_by:
       - lib/idp_common_pkg/idp_common/agents/code_intelligence/agent.py
+      - src/lambda/agent_processor
+      - src/lambda/agent_chat_processor
+      - src/lambda/chat_stream_processor
+    used_by_note: The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them.
     needs_egress: A public internet host, not an AWS service.
 
   - name: external-mcp-servers
@@ -610,6 +611,10 @@ entries:
     purpose: External MCP agents connecting to the MCP server URLs you configure
     used_by:
       - lib/idp_common_pkg/idp_common/agents/external_mcp/agent.py
+      - src/lambda/agent_processor
+      - src/lambda/agent_chat_processor
+      - src/lambda/chat_stream_processor
+    used_by_note: The three function directories reach it through the agent registry, found by searching imports; the scan does not enforce them.
     needs_egress: The URLs are yours, so whether they are reachable from the VPC depends on where they are hosted.
 
   - name: container-build-dependencies
@@ -618,5 +623,16 @@ entries:
     used_by:
       - Dockerfile.optimized
       - nested/multi-doc-discovery/Dockerfile
+      - patterns/unified/template.yaml#DockerBuildProject
+      - nested/multi-doc-discovery/template.yaml#DockerBuildProject
     used_by_note: CodeBuild runs these builds in the VPC, so the codebuild and ECR endpoints are not enough on their own. vpc-secured-mode.md describes mirroring them for an environment with no internet access.
     needs_egress: Public registries and package indexes with no VPC endpoint.
+
+  - name: ui-build-dependencies
+    boto3: []
+    purpose: The deploy-time Web UI build installing Node.js (nodejs.org), npm packages (registry.npmjs.org) and the SheetJS package (cdn.sheetjs.com)
+    used_by:
+      - src/ui/package-lock.json
+      - template.yaml#UICodeBuildProject
+    used_by_note: CodeBuild runs this build in the VPC.
+    needs_egress: Public download hosts and a package registry with no VPC endpoint.
