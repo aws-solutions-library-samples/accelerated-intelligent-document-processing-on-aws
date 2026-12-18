@@ -86,10 +86,15 @@ from functools import lru_cache
 from pathlib import Path
 
 import gate_premises
+import idp_common_carriers
 import pytest
 import repo_files
 
 pytestmark = pytest.mark.unit
+
+#: Stands in for an IDPCommon layer reference on a container-image function whose
+#: requirements.txt names lib/idp_common_pkg (see _serverless_functions).
+IMAGE_IDP_COMMON_MARKER = "image:lib/idp_common_pkg"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL = REPO_ROOT / "lib/idp_common_pkg/idp_common/utils/log_sanitizer.py"
@@ -421,22 +426,20 @@ def _serverless_functions() -> tuple[tuple[Path, tuple[str, ...]], ...]:
         starts.append(len(lines))
         for start, end in zip(starts, starts[1:]):
             block = "\n".join(lines[start:end])
-            if "AWS::Serverless::Function" not in block:
-                continue
             match = re.search(r"CodeUri:\s*(\S+)", block)
-            # An image function names its code directory as Metadata.IdpImage's
-            # `source`, relative to the repository root rather than the template.
-            image = re.search(
-                r"\n\s+IdpImage:\s*\n(?:\s+[a-z]+:[^\n]*\n)*?\s+source:\s*(\S+)", block
-            )
-            if match:
-                code_dir = (template.parent / match.group(1)).resolve()
-            elif image:
-                code_dir = (REPO_ROOT / image.group(1)).resolve()
-            else:
+            if not match or "AWS::Serverless::Function" not in block:
                 continue
+            code_dir = (template.parent / match.group(1)).resolve()
             layers = tuple(re.findall(r"!Ref (IDPCommon\w*Layer(?:Arn)?)\b", block))
             functions.append((code_dir, layers))
+    # A container image has no CodeUri and no layers: its code is
+    # Metadata.IdpImage.source, and it carries idp_common when its requirements.txt
+    # names lib/idp_common_pkg, read with the image build's own parser. The marker
+    # stands in for the layer reference, so everything below reads one shape.
+    for _template, _logical_id, source in idp_common_carriers.image_function_sources():
+        extras = idp_common_carriers.idp_common_extras(source)
+        marker = () if extras is None else (IMAGE_IDP_COMMON_MARKER,)
+        functions.append(((REPO_ROOT / source).resolve(), marker))
     return tuple(functions)
 
 
@@ -482,7 +485,7 @@ def _lambda_trees() -> dict[str, int]:
         if code_dir in seen or not code_dir.is_dir():
             continue
         if not any(code_dir.glob("*.py")):
-            continue  # a non-Python (java) image function
+            continue  # a container-image or non-Python function
         seen.add(code_dir)
         key = code_dir.parent.relative_to(REPO_ROOT).as_posix()
         trees[key] = trees.get(key, 0) + 1

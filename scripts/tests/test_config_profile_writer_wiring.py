@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import config_profile_writers as writers
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -163,31 +164,20 @@ def _functions() -> List[Tuple[str, str, Dict[str, Any], Dict[str, Any]]]:
 
 
 def _source_files(template: str, resource: Dict[str, Any]) -> Optional[List[Path]]:
-    """The Lambda's own code files, or None if they cannot be located.
-
-    A zip function names its directory as ``CodeUri`` (template-relative); an image
-    function names it as ``Metadata.IdpImage.source`` (repository-relative), which
-    is the directory the publisher builds its code layer from.
-    """
+    """The Lambda's own code files, or None if they cannot be located."""
+    # CodeUri, or a digest-form image's Metadata.IdpImage.source.
+    path = idp_common_carriers.function_code_dir(template, resource)
+    if path is None or not path.is_dir():
+        return None
+    # Several image functions can share one directory and differ only in their
+    # handler, so an image's code is the closure of the module its command names.
     props = resource.get("Properties") or {}
-    base = (REPO_ROOT / template).parent
-    code_uri = props.get("CodeUri")
-    if isinstance(code_uri, str):
-        path = (base / code_uri).resolve()
-        return writers.lambda_files(path) if path.is_dir() else None
-    if props.get("PackageType") != "Image":
-        return None
-    image = (resource.get("Metadata") or {}).get("IdpImage") or {}
-    if not isinstance(image.get("source"), str):
-        return None
-    source = REPO_ROOT / image["source"]
-    if not source.is_dir():
-        return None
     command = ((props.get("ImageConfig") or {}).get("Command")) or []
-    if command and isinstance(command[0], str) and "." in command[0]:
-        files = writers.entry_closure(source, command[0].rsplit(".", 1)[0])
-        return files or None
-    return writers.lambda_files(source)
+    if props.get("PackageType") == "Image" and command:
+        entry = command[0]
+        if isinstance(entry, str) and "." in entry:
+            return writers.entry_closure(path, entry.rsplit(".", 1)[0]) or None
+    return writers.lambda_files(path)
 
 
 FUNCTIONS = _functions()

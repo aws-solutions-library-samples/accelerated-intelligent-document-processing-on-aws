@@ -118,10 +118,17 @@ def _presigner_lambda_dirs() -> List[Path]:
                 # in the VPC and is meant to call S3 through the endpoint.
                 continue
 
+            # A container image names its code in Metadata.IdpImage.source,
+            # repository-relative; a zip function in CodeUri, template-relative.
+            idp_image = (resource.get("Metadata") or {}).get("IdpImage") or {}
+            source = idp_image.get("source") if isinstance(idp_image, dict) else None
             code_uri = props.get("CodeUri")
-            if not isinstance(code_uri, str):
+            if props.get("PackageType") == "Image" and isinstance(source, str):
+                candidate = (root / source).resolve()
+            elif isinstance(code_uri, str):
+                candidate = (full.parent / code_uri).resolve()
+            else:
                 continue
-            candidate = (full.parent / code_uri).resolve()
             index = candidate / "index.py"
             if index.is_file():
                 dirs.append(index)

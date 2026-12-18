@@ -159,10 +159,11 @@ _PACKAGED_SOURCE_RE = re.compile(
 #:
 #: Before this, `patterns/unified/template.yaml` declared 16 image-built functions and
 #: one `CodeUri` function, so 15 of the 16 source trees under `patterns/unified/src/`
-#: were invisible here (those functions are now built at publish time and named by
-#: `Metadata.IdpImage`, below; the feature stacks' CodeBuild builds still use this) and a `test_*.py` beside one of those handlers satisfied both
+#: were invisible here and a `test_*.py` beside one of those handlers satisfied both
 #: halves of :func:`is_test_only_path` — the premise that makes the test-shape
-#: heuristic safe, absent for the trees it was most needed on (#1389).
+#: heuristic safe, absent for the trees it was most needed on (#1389). Those functions
+#: are now built at publish time and named by `Metadata.IdpImage` (read below); the
+#: feature stacks' CodeBuild image builds are what this reader still serves.
 #:
 #: The buildspec is resolved from this property rather than found by globbing: a
 #: sibling buildspec carrying `export FUNCTION_` lines of its own would make a glob
@@ -190,27 +191,6 @@ _UNRESOLVABLE_VALUE_PREFIXES = ("|", ">", "&", "*", "!", "{", "[", "s3://", "arn
 #: than to raw lines, so a commented-out export is not read as a live one.
 _FUNCTION_EXPORT_RE = re.compile(
     r'export\s+FUNCTION_[A-Za-z0-9_]+="(?P<path>[^"]+)"',
-)
-
-#: The directory a publish-built container image is assembled from.
-#:
-#: A function built into an image by the publisher (`idp_sdk/_core/images`) names
-#: its source tree in `Metadata.IdpImage.source`, **repository-relative**, and that
-#: tree's files become the image's code layer. The image build leaves out test-shaped
-#: files, but its rule (`python_build.CODE_EXCLUDED_*`) and this module's test shape
-#: are two lists, so the tree is counted as packaged here, as a `CodeUri` tree is:
-#: a finding there keeps gating rather than relying on the two lists agreeing.
-#: Both the block form (`IdpImage:` then an indented `source:`) and the flow form
-#: (`IdpImage: {source: ..., recipe: ...}`) are read.
-_IDP_IMAGE_BLOCK_RE = re.compile(
-    r"^(?P<indent>[ \t]*)IdpImage:[ \t]*(?:#[^\n]*)?\n"
-    r"(?:(?P=indent)[ \t]+[^\n]*\n)*?"
-    r"(?P=indent)[ \t]+source:[ \t]*(?P<value>[^\s#]+)",
-    re.MULTILINE,
-)
-_IDP_IMAGE_FLOW_RE = re.compile(
-    r"^[ \t]*IdpImage:[ \t]*\{[^}\n]*\bsource:[ \t]*(?P<value>[^\s,}#]+)",
-    re.MULTILINE,
 )
 
 #: File suffixes worth opening when looking for a template.
@@ -496,20 +476,6 @@ def _image_build_source_dirs(project_root, tracked, template_rel, text):
     return found
 
 
-def _idp_image_source_dirs(root, text):
-    """Repository-relative source trees of the publish-built images a template names."""
-    found = set()
-    for pattern in (_IDP_IMAGE_BLOCK_RE, _IDP_IMAGE_FLOW_RE):
-        for match in pattern.finditer(text):
-            value = match.group("value").strip().strip("'\"")
-            if value.startswith(("!", "{", "s3://")) or "${" in value:
-                continue
-            resolved = _repo_relative("", value)
-            if resolved and (Path(root) / resolved).is_dir():
-                found.add(resolved)
-    return found
-
-
 def packaged_source_dirs(project_root):
     """Directories a deployment artifact is built from, or None if unknown.
 
@@ -524,10 +490,8 @@ def packaged_source_dirs(project_root):
     directory sitting beside a handler is packaged with it and runs in a customer's
     account. Deciding on shape alone demoted 99 such files.
 
-    Three kinds of source are read, because the packaging types name their trees in
-    different places. A function the publisher builds into an image names its tree
-    in `Metadata.IdpImage.source` (repository-relative; see
-    :data:`_IDP_IMAGE_BLOCK_RE`). A `Zip` function names its directory in the template, under
+    Two kinds of source are read, because the two packaging types name their trees in
+    different places. A `Zip` function names its directory in the template, under
     :data:`_PACKAGED_SOURCE_KEYS`. An `Image` function names an ECR tag and nothing
     else, so its tree is read from the buildspec its CodeBuild project points at —
     see :data:`_BUILDSPEC_KEY`. A container build copies its context whole, exactly
@@ -571,8 +535,13 @@ def packaged_source_dirs(project_root):
             resolved = _repo_relative(base, value)
             if resolved and (root / resolved).is_dir():
                 found.add(resolved)
-
-        found |= _idp_image_source_dirs(root, text)
+        # A function that is a publish-built image names its tree in
+        # Metadata.IdpImage.source, repository-relative. Counted as packaged, so a
+        # test-shaped file there keeps gating as it did when the tree was a CodeUri.
+        for value in _idp_image_sources(text):
+            resolved = _repo_relative("", value)
+            if resolved and (root / resolved).is_dir():
+                found.add(resolved)
 
         image_dirs = _image_build_source_dirs(root, tracked, rel, text)
         if image_dirs is None:
@@ -587,6 +556,38 @@ def packaged_source_dirs(project_root):
         return None
 
     return frozenset(found)
+
+
+_IDP_IMAGE_RE = re.compile(r"^(?P<indent>[ \t]*)IdpImage:[ \t]*(?P<rest>.*)$")
+_FLOW_SOURCE_RE = re.compile(r"\bsource:\s*(?P<value>[^\s,}#]+)")
+_BLOCK_SOURCE_RE = re.compile(r"^[ \t]+source:[ \t]*(?P<value>[^\s#]+)")
+
+
+def _idp_image_sources(text):
+    """Every ``Metadata.IdpImage.source`` value in a template, block or flow form."""
+    lines = text.splitlines()
+    sources = []
+    for number, line in enumerate(lines):
+        match = _IDP_IMAGE_RE.match(line)
+        if not match:
+            continue
+        rest = match.group("rest").strip()
+        if rest.startswith("{"):
+            flow = _FLOW_SOURCE_RE.search(rest)
+            if flow:
+                sources.append(flow.group("value").strip("'\""))
+            continue
+        indent = len(match.group("indent"))
+        for following in lines[number + 1 :]:
+            if not following.strip() or following.lstrip().startswith("#"):
+                continue
+            if len(following) - len(following.lstrip()) <= indent:
+                break
+            block = _BLOCK_SOURCE_RE.match(following)
+            if block:
+                sources.append(block.group("value").strip("'\""))
+                break
+    return sources
 
 
 def _in_packaged_tree(rel, packaged):

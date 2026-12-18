@@ -2120,8 +2120,9 @@ Resources:
   #   ImageRepository (or, with ExternalImageRepositoryUri, checks that they are
   #   there), keeping two generations by digest set.
   #
-  # Functions do not yet pull from ImageRepository; the template conversion
-  # makes each one depend on ImageBootstrap and use ImageRepositoryUri.
+  # The functions of APIRESOLVERSTACK and FeaturePlatformStack pull from it:
+  # both stacks depend on ImageBootstrap and receive ImageRepositoryUri. The
+  # root's own functions, and the other nested stacks, are not converted yet.
   ##########################################################################
 
   ImageBootstrapRole:
@@ -2310,7 +2311,13 @@ Resources:
       # the update; the preflight refuses at the start instead. An export is listed
       # by the change that changes its value, and only then: listed early, the
       # refusal blocks every update of a stack with an importer for nothing.
-      ExportsChangingThisRelease: []
+      # The feature platform's three host-function exports change because their
+      # functions became images (FeaturePlatformStack); an extension still on a
+      # release that imports them has to be updated first.
+      ExportsChangingThisRelease:
+        - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
+        - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
+        - !Sub "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"
       ReleaseVersion: "<VERSION>"
 
   ImageRepository:
@@ -4099,8 +4106,11 @@ Resources:
   ##########################################################################
 
   APIRESOLVERSTACK:
+    # ImageBootstrap: this stack's function images must be in ImageRepository
+    # before any of its functions is created.
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./nested/api-resolvers/.aws-sam/packaged.yaml
@@ -4198,9 +4208,11 @@ Resources:
         ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
         ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
                 
-        # Lambda Layers
-        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
-        IDPCommonAgentsLayerArn: !Ref IDPCommonAgentsLayer
+        # Every function in this stack is an image ImageBootstrap has copied here.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         
         # User management (for config-version scoping)
         UsersTableName: !Ref UsersTable
@@ -4342,6 +4354,9 @@ Resources:
   FeaturePlatformStack:
     Type: AWS::CloudFormation::Stack
     Condition: IsFeaturePlatformEnabled
+    # This stack's function images must be in ImageRepository before any of its
+    # functions is created.
+    DependsOn: ImageBootstrap
     Properties:
       TemplateURL: ./feature-platform/main-stack-extensions/.aws-sam/packaged.yaml
       Parameters:
@@ -4419,10 +4434,11 @@ Resources:
         # ConfigurationCopyFunction). listCatalogFeatures / getFeatureLaunchUrl
         # read it at runtime - the catalog source, no artifacts-bucket dependency.
         ConfigurationBucketName: !Ref ConfigurationBucket
-        # So applyFeatureConfigPreset can record a feature's config preset as a
-        # REVISION of the feature's profile instead of minting a new profile per
-        # feature release (issue #697).
-        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
+        # Every function in this stack is an image ImageBootstrap has copied here.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         LogLevel: !Ref LogLevel
         # Retention for the six UI-facing resolver Lambdas' log groups. Without
         # this the nested stack's resolvers logged to Lambda's auto-created

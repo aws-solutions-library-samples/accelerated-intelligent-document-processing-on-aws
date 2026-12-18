@@ -1159,5 +1159,35 @@
     "firstDetectedAt": "2026-12-11T14:57:27.111Z",
     "assessmentCount": 1,
     "suppressionReason": "Accepted (scanner limitation): the stage's MethodSettings for ResourcePath '/*' HttpMethod '*' set LoggingLevel to !If [EnableApiAccessLogs, ERROR, OFF] with DataTraceEnabled false, writing to WorkflowsIamApiExecutionLogGroup (KMS-encrypted, with retention). It is conditional because execution logging needs the Region's API Gateway CloudWatch role, set by the API resolver stack under the same condition, and ERROR-only because INFO would echo request and response payloads. SRT cannot resolve Fn::If. Same disposition as the host REST API's HttpApiStage in nested/api-resolvers/template.yaml."
+  },
+  {
+    "source": "security-matrix",
+    "path": "template.yaml",
+    "resourceType": "AWS::Lambda::Function",
+    "resourceName": "ImageBootstrapFunction",
+    "priority": "HIGH",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-18T00:23:34.597Z",
+    "assessmentCount": 1,
+    "issue": "No X-Ray tracing configured for Lambda function",
+    "fix": "Add TracingConfig property to the Lambda function configuration. For CloudFormation templates, ensure the Lambda function's exeuction role has the AWSXrayDaemonWriteAccess policy attached.",
+    "check_id": "LAMBDA-004",
+    "suppressionReason": "Accepted: ImageBootstrapFunction is the CloudFormation custom-resource handler of ImageBootstrapPreflight and ImageBootstrap only (plus its own continuation invocations of a long copy); it runs during stack operations and serves no request path, so a trace would show nothing its log group does not. The template's other functions follow the EnableXRayTracing parameter with !If, which this scanner cannot resolve (see the DmnEngineFunction entry), so the only form that passes the check is unconditional Active tracing plus new X-Ray grants on ImageBootstrapRole, overriding a deployer's EnableXRayTracing=false for this one function."
+  },
+  {
+    "source": "security-matrix",
+    "path": "template.yaml",
+    "resourceType": "AWS::Lambda::Function",
+    "resourceName": "ImageBootstrapFunction",
+    "priority": "HIGH",
+    "status": "suppressed",
+    "isCustomResource": false,
+    "firstDetectedAt": "2026-12-18T00:23:34.599Z",
+    "assessmentCount": 1,
+    "issue": "Lambda function lacks CloudWatch alarms for monitoring",
+    "fix": "Create CloudWatch alarms for the following Lambda metrics: Errors,Throttles,Duration,Invocations,ConcurrentExecutions,DeadLetterErrors. Configure alarm actions (e.g., SNS notifications) to assign an owner who will monitor and respond to incidents.",
+    "check_id": "LAMBDA-011",
+    "suppressionReason": "Accepted: ImageBootstrapFunction runs only as the handler of the ImageBootstrapPreflight and ImageBootstrap custom resources, during a stack create, update or delete. A failure, throttle or timeout fails that custom resource, which fails the stack operation and names the reason in its events, so whoever or whatever started the operation is told; there is no steady-state traffic for an Errors, Throttles or Duration alarm to watch between stack operations."
   }
 ]

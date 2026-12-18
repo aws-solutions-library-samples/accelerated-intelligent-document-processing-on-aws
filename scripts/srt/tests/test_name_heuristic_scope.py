@@ -572,6 +572,18 @@ def _function_resources() -> list[tuple[str, str, dict]]:
     return found
 
 
+def _idp_image_source(template_rel: str, logical_id: str) -> str | None:
+    """A publish-built image's ``Metadata.IdpImage.source``, normalised, or None."""
+    body = (_document(template_rel).get("Resources") or {}).get(logical_id) or {}
+    metadata = (
+        (body.get("Metadata") or {}).get("IdpImage") if isinstance(body, dict) else None
+    )
+    source = metadata.get("source") if isinstance(metadata, dict) else None
+    if not isinstance(source, str) or not source.strip():
+        return None
+    return _join("", source.strip())
+
+
 def _container_builds_read_no_checkout(template_rel: str) -> bool:
     """Whether every CodeBuild project the template declares has no source.
 
@@ -658,6 +670,16 @@ def test_every_resource_whose_code_is_a_local_directory_has_one_packaged(
                 )
             continue
         if properties.get("PackageType") == "Image":
+            source = _idp_image_source(template_rel, logical_id)
+            if source is not None:
+                # A publish-built image names its own tree, repository-relative, in
+                # Metadata.IdpImage.source, so attribution is exact, as for CodeUri.
+                if source not in packaged:
+                    unattributed.append(
+                        f"{template_rel} {logical_id} (Image; Metadata.IdpImage.source "
+                        f"{source!r} is not in the packaged set)"
+                    )
+                continue
             build_dirs = _image_build_inputs(template_rel)
             if not build_dirs and _container_builds_read_no_checkout(template_rel):
                 # Built by a NO_SOURCE project: the image holds no code from this

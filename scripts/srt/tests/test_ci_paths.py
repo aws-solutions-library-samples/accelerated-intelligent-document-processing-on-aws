@@ -710,75 +710,72 @@ class TestPackagedSourceDirsFromAContainerBuild:
 
 
 class TestPackagedSourceDirsFromAPublishBuiltImage:
-    """A function the publisher builds into an image names its tree in
-    `Metadata.IdpImage.source`, repository-relative, and that tree is packaged.
+    """A publish-built image names its tree in ``Metadata.IdpImage.source``.
 
-    Reading it is what keeps the unified pattern's and the nested stacks' handler
-    trees in the packaged set now that no buildspec names them.
+    Such a function has no ``CodeUri`` and no CodeBuild project, so without this
+    reader its tree drops out of the packaged set, and a test-shaped file beside its
+    handler stops gating where it gated while the tree was a ``CodeUri``.
     """
-
-    _repo = staticmethod(TestPackagedSourceDirsFromAContainerBuild._repo)
 
     BLOCK = (
         "AWSTemplateFormatVersion: '2010-09-09'\n"
         "Resources:\n"
-        "  OCRFunction:\n"
+        "  F:\n"
         "    Type: AWS::Serverless::Function\n"
         "    Metadata:\n"
-        "      SkipBuild: True\n"
+        "      # the image's tree\n"
         "      IdpImage:\n"
         "        recipe: python\n"
-        "        source: {source}\n"
+        "        source: nested/x/src/lambda/f\n"
         "    Properties:\n"
         "      PackageType: Image\n"
+        "      ImageUri: !Sub \"${ImageRepositoryUri}@<IMAGE_DIGEST:f>\"\n"
+    )
+    FLOW = BLOCK.replace(
+        "      IdpImage:\n        recipe: python\n        source: nested/x/src/lambda/f\n",
+        "      IdpImage: {recipe: python, source: ./nested/x/src/lambda/f}\n",
     )
 
-    def test_the_block_form_names_a_repository_relative_tree(self, tmp_path):
-        self._repo(
+    @pytest.mark.parametrize("form", ["BLOCK", "FLOW"])
+    def test_the_image_source_is_packaged_and_keeps_its_tests_gating(
+        self, tmp_path, form
+    ):
+        TestPackagedSourceDirsFromAContainerBuild._repo(
             tmp_path,
-            {"stacks/a/template.yaml": self.BLOCK.format(source="src/ocr_function")},
-            dirs=("src/ocr_function",),
+            {"nested/x/template.yaml": getattr(self, form)},
+            dirs=("nested/x/src/lambda/f",),
         )
         packaged = packaged_source_dirs(tmp_path)
-        assert packaged == frozenset({"src/ocr_function"})
-        assert not is_test_only_path("src/ocr_function/test_index.py", packaged)
+        assert packaged == frozenset({"nested/x/src/lambda/f"})
+        assert not is_test_only_path("nested/x/src/lambda/f/test_index.py", packaged)
 
-    def test_the_flow_form_is_read_too(self, tmp_path):
-        template = (
-            "AWSTemplateFormatVersion: '2010-09-09'\n"
-            "Resources:\n"
-            "  F:\n"
-            "    Type: AWS::Lambda::Function\n"
-            "    Metadata:\n"
-            "      IdpImage: {source: lib/handler, recipe: python}\n"
+    def test_a_source_that_names_no_directory_adds_nothing(self, tmp_path):
+        TestPackagedSourceDirsFromAContainerBuild._repo(
+            tmp_path, {"nested/x/template.yaml": self.BLOCK}
         )
-        self._repo(tmp_path, {"template.yaml": template}, dirs=("lib/handler",))
-        assert packaged_source_dirs(tmp_path) == frozenset({"lib/handler"})
+        assert packaged_source_dirs(tmp_path) == frozenset()
 
-    def test_a_source_key_outside_the_block_is_not_read(self, tmp_path):
-        """`source:` under a sibling key at the block's own depth is not the image's."""
-        template = (
-            "AWSTemplateFormatVersion: '2010-09-09'\n"
-            "Resources:\n"
-            "  F:\n"
-            "    Type: AWS::Serverless::Function\n"
+    def test_a_sibling_key_after_the_mapping_is_not_read_as_its_source(self):
+        text = (
             "    Metadata:\n"
             "      IdpImage:\n"
             "        recipe: python\n"
-            "      Other:\n"
-            "        source: src/not_an_image\n"
+            "    Properties:\n"
+            "      source: not/the/image\n"
         )
-        self._repo(tmp_path, {"template.yaml": template}, dirs=("src/not_an_image",))
-        assert packaged_source_dirs(tmp_path) == frozenset()
+        assert ci_paths._idp_image_sources(text) == []
 
-    def test_this_trees_image_sources_are_packaged(self):
-        """Non-vacuity against the real templates: the converted stacks' trees."""
-        packaged = packaged_source_dirs(Path(__file__).resolve().parents[3])
+    def test_the_real_tree_packages_the_converted_image_trees(self):
+        """Non-vacuity against this checkout: a converted function's tree is read."""
+        root = Path(__file__).resolve().parents[3]
+        packaged = packaged_source_dirs(root)
         assert packaged is not None
         for tree in (
+            "nested/api-resolvers/src/lambda/http_api_dispatcher",
             "patterns/unified/src/ocr_function",
             "nested/bedrockkb/src/get_seed_urls",
             "nested/workflows/src/workflows_api",
             "src/lambda/multi_doc_discovery",
         ):
             assert tree in packaged, tree
+

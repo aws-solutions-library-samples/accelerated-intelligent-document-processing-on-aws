@@ -130,7 +130,9 @@ def test_one_inline_function_serves_every_bootstrap_resource(resources) -> None:
     assert tokens == {"ImageBootstrapFunction"}
     function = resources["ImageBootstrapFunction"]
     assert function["Type"] == "AWS::Lambda::Function"
-    assert function["Properties"]["Code"] == {"ZipFile": image_bootstrap_inline.TOKEN}
+    assert function["Properties"]["Code"] == {
+        "ZipFile": image_bootstrap_inline.PLACEHOLDER
+    }
 
 
 def test_the_function_has_the_measured_size_and_the_house_shape(resources) -> None:
@@ -157,9 +159,15 @@ def test_the_stack_name_check_moved_into_the_preflight(resources) -> None:
     assert props["Mode"] == "preflight"
     assert props["StackNameMaxLength"] == 25
     assert props["StackName"] == {"Fn::Ref": "AWS::StackName"}
-    # Empty until the change that changes an export's value lists it: listed early,
-    # the refusal blocks every update of a stack with an importer for nothing.
-    assert props["ExportsChangingThisRelease"] == []
+    # Listed by the change that changes the export's value, and only then: listed
+    # early, the refusal blocks every update of a stack with an importer for nothing.
+    # The feature platform's host functions became images, which changes the three
+    # function-ARN exports.
+    assert props["ExportsChangingThisRelease"] == [
+        {"Fn::Sub": "${AWS::StackName}-RegisterFeatureFunctionArn"},
+        {"Fn::Sub": "${AWS::StackName}-RegisterFeatureHooksFunctionArn"},
+        {"Fn::Sub": "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"},
+    ]
 
 
 def test_both_bootstrap_resources_change_on_every_release(resources) -> None:
@@ -402,7 +410,7 @@ def test_the_publisher_inlines_exactly_the_source() -> None:
     from idp_sdk._core.publish import IDPPublisher
 
     text = (REPO_ROOT / TEMPLATE).read_text(encoding="utf-8")
-    assert text.count(image_bootstrap_inline.TOKEN) == 1
+    assert text.count(image_bootstrap_inline.PLACEHOLDER) == 1
     publisher = IDPPublisher.__new__(IDPPublisher)
     cwd = Path.cwd()
     try:
@@ -470,7 +478,7 @@ def test_the_bootstrap_premise_refuses_a_bootstrap_serving_another_resource(
         "    Type: AWS::Lambda::Function\n"
         "    Properties:\n"
         "      Code:\n"
-        f"        ZipFile: {image_bootstrap_inline.TOKEN}\n"
+        f"        ZipFile: {image_bootstrap_inline.PLACEHOLDER}\n"
         "  Boot:\n"
         "    Type: Custom::IdpImageBootstrap\n"
         "    Properties:\n"

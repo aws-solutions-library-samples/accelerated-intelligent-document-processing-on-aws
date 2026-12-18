@@ -4,9 +4,11 @@
 
 The script's build runs only where Docker is; what is tested here is that its
 verdicts are right: a missing daemon is a skip locally and a failure where CI
-requires Docker, and the layer check finds a host path and a missing pin.
+requires Docker, and the layer check finds a host path, a stale or dangling RECORD
+row and a missing pin.
 """
 
+import base64
 import gzip
 import hashlib
 import importlib.util
@@ -62,12 +64,32 @@ def test_a_missing_daemon_fails_where_docker_is_required(smoke, monkeypatch, cap
     assert capsys.readouterr().out.startswith("FAILED")
 
 
+def _record_hash(data):
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + digest.decode()
+
+
+SCRIPT_BYTES = b"#!/var/lang/bin/python3.12\nimport boto3\n"
+METADATA = b"Name: boto3\n"
+
+
+def _record(script=SCRIPT_BYTES):
+    rows = [
+        f"bin/tool,{_record_hash(script)},{len(script)}",
+        f"boto3-1.0.dist-info/METADATA,{_record_hash(METADATA)},{len(METADATA)}",
+        "boto3-1.0.dist-info/RECORD,,",
+    ]
+    return ("\n".join(rows) + "\n").encode()
+
+
 def test_a_clean_image_has_no_layer_findings(smoke, tmp_path):
     layers = _store(
         tmp_path,
         {
             "var/task/index.py": b"X = 1\n",
-            "var/task/boto3-1.0.dist-info/METADATA": b"Name: boto3\n",
+            "var/task/bin/tool": SCRIPT_BYTES,
+            "var/task/boto3-1.0.dist-info/METADATA": METADATA,
+            "var/task/boto3-1.0.dist-info/RECORD": _record(),
         },
     )
     record = {
@@ -93,6 +115,78 @@ def test_a_host_path_and_a_missing_pin_are_both_found(smoke, tmp_path):
     findings = smoke.layer_findings(tmp_path, [record])
     assert any("holds" in f and "bin/tool" in f for f in findings)
     assert any("boto3==1.0 is in the lock but not installed" in f for f in findings)
+
+
+def test_a_record_row_left_as_uv_wrote_it_is_found(smoke, tmp_path):
+    """The script was rewritten, its RECORD row still hashes the host-path version."""
+    as_installed = (
+        b"#!/bin/sh\n'''exec' '/long/host/path/python' \"$0\" \"$@\"\n' '''\n"
+    )
+    layers = _store(
+        tmp_path,
+        {
+            "var/task/bin/tool": SCRIPT_BYTES,
+            "var/task/boto3-1.0.dist-info/METADATA": METADATA,
+            "var/task/boto3-1.0.dist-info/RECORD": _record(as_installed),
+        },
+    )
+    record = {"key": "k", "recipe": "python", "layers": layers, "lock": {}}
+    assert smoke.layer_findings(tmp_path, [record]) == [
+        "k: var/task/boto3-1.0.dist-info/RECORD lists bin/tool"
+        " with a hash its content does not have"
+    ]
+
+
+def test_a_record_row_with_the_right_hash_and_a_wrong_size_is_found(smoke, tmp_path):
+    wrong_size = _record().replace(
+        f",{len(SCRIPT_BYTES)}\n".encode(), f",{len(SCRIPT_BYTES) + 1}\n".encode(), 1
+    )
+    layers = _store(
+        tmp_path,
+        {
+            "var/task/bin/tool": SCRIPT_BYTES,
+            "var/task/boto3-1.0.dist-info/METADATA": METADATA,
+            "var/task/boto3-1.0.dist-info/RECORD": wrong_size,
+        },
+    )
+    record = {"key": "k", "recipe": "python", "layers": layers, "lock": {}}
+    assert smoke.layer_findings(tmp_path, [record]) == [
+        "k: var/task/boto3-1.0.dist-info/RECORD lists bin/tool with size "
+        f"{len(SCRIPT_BYTES) + 1}, and it holds {len(SCRIPT_BYTES)} bytes"
+    ]
+
+
+def test_a_record_row_naming_a_file_the_image_lacks_is_found(smoke, tmp_path):
+    layers = _store(
+        tmp_path,
+        {
+            "var/task/boto3-1.0.dist-info/METADATA": METADATA,
+            "var/task/boto3-1.0.dist-info/RECORD": _record(),
+        },
+    )
+    record = {"key": "k", "recipe": "python", "layers": layers, "lock": {}}
+    findings = smoke.layer_findings(tmp_path, [record])
+    assert findings == [
+        "k: var/task/boto3-1.0.dist-info/RECORD lists bin/tool"
+        ", which the image does not hold"
+    ]
+
+
+def test_an_image_with_a_lock_and_no_record_has_nothing_checked_and_says_so(
+    smoke, tmp_path
+):
+    layers = _store(tmp_path, {"var/task/index.py": b"X = 1\n"})
+    record = {"key": "k", "recipe": "python", "layers": layers, "lock": {"pins": []}}
+    assert smoke.layer_findings(tmp_path, [record]) == [
+        "k: no .dist-info/RECORD to check"
+    ]
+
+
+def test_a_code_only_image_needs_no_record(smoke, tmp_path):
+    """No requirements means no lock and no installed distribution."""
+    layers = _store(tmp_path, {"var/task/index.py": b"X = 1\n"})
+    record = {"key": "k", "recipe": "python", "layers": layers, "lock": None}
+    assert smoke.layer_findings(tmp_path, [record]) == []
 
 
 def test_the_plan_covers_every_recipe(smoke):

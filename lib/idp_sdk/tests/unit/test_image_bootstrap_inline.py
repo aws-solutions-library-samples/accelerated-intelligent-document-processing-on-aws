@@ -282,8 +282,9 @@ def test_the_publisher_fills_every_bootstrap_token_and_only_when_present():
     from idp_sdk._core.publish import IDPPublisher
 
     publisher = IDPPublisher.__new__(IDPPublisher)
-    assert image_bootstrap_inline.TOKEN not in publisher.image_bootstrap_replacements(
-        ""
+    assert (
+        image_bootstrap_inline.PLACEHOLDER
+        not in publisher.image_bootstrap_replacements("")
     )
     assert (
         publisher.image_bootstrap_replacements("")["<IMAGES_MANIFEST_KEY_TOKEN>"] == ""

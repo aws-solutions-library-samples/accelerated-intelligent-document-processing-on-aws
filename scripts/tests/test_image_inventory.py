@@ -97,19 +97,6 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
             "UiDeployerFunction",
         }
     ),
-    "feature-platform/main-stack-extensions/template.yaml": frozenset(
-        {
-            "ApplyFeatureConfigPresetFunction",
-            "CheckFeatureEntitlementFunction",
-            "GetFeatureLaunchUrlFunction",
-            "ListCatalogFeaturesFunction",
-            "ListInstalledFeaturesFunction",
-            "RegisterFeatureFunction",
-            "RegisterFeatureHooksFunction",
-            "SubscribeFeatureFunction",
-            "UnsubscribeFeatureFunction",
-        }
-    ),
     "feature-platform/pii-anonymizer/template.yaml": frozenset(
         {
             "FeatureApiFunction",
@@ -134,46 +121,6 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
     "feature-platform/seller-entitlement-service/template.yaml": frozenset(
         {
             "ActivateFunction",
-        }
-    ),
-    "nested/api-resolvers/template.yaml": frozenset(
-        {
-            "AbortTestRunsResolverFunction",
-            "AbortWorkflowResolverFunction",
-            "AgentChatResolverFunction",
-            "AgentRequestHandlerFunction",
-            "BulkReviewResolverFunction",
-            "BulkReviewWorkerFunction",
-            "CircuitBreakerResolverFunction",
-            "ConfigurationResolverFunction",
-            "CopyToBaselineResolverFunction",
-            "CreateDocumentResolverFunction",
-            "DeleteAgentChatSessionFunction",
-            "DeleteDocumentResolverFunction",
-            "DeleteTestsResolverFunction",
-            "DiscoveryUploadResolverFunction",
-            "DocumentVersionsResolverFunction",
-            "GetAgentChatMessagesFunction",
-            "GetFileContentsResolverFunction",
-            "GetSampleDocumentResolverFunction",
-            "GetStepFunctionExecutionResolverFunction",
-            "HttpApiDispatcherFunction",
-            "ListAgentChatSessionsFunction",
-            "ListAvailableAgentsFunction",
-            "ListDocumentsByDateRangeResolverFunction",
-            "ListDocumentsGSIResolverFunction",
-            "NotificationsResolverFunction",
-            "ProcessChangesResolverFunction",
-            "QueryKnowledgeBaseResolverFunction",
-            "ReprocessDocumentResolverFunction",
-            "ReviewQueuesResolverFunction",
-            "SendChatDocumentMessageResolverFunction",
-            "SyncBdaIdpResolverFunction",
-            "TestResultsResolverFunction",
-            "TestRunnerFunction",
-            "TestSetResolverFunction",
-            "UploadResolverFunction",
-            "ValueProtectionResolverFunction",
         }
     ),
     "template.yaml": frozenset(
@@ -300,7 +247,7 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
 #: How many functions PENDING_IMAGE_CONVERSION held when this was last edited. The list
 #: may not exceed it, and test_the_pending_list_is_pinned_to_its_ceiling requires it to be
 #: lowered as functions are converted, so the backlog only grows by a visible edit here.
-PENDING_CEILING = 136
+PENDING_CEILING = 91
 
 
 def _inventory() -> image_inventory.Inventory:

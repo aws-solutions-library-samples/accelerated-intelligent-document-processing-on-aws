@@ -78,6 +78,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -388,21 +389,29 @@ def _source_for(body: dict, template_path: Path) -> Path | None:
     """The directory holding the function's code, or ``None`` for inline code.
 
     Handles both shapes this repo uses: a ``CodeUri`` path relative to the
-    template, and an image function's ``Metadata.IdpImage.source``, the directory
-    the publisher builds its code layer from, relative to the repository root.
-    Inline code has no directory.
+    template, and an image's ``Metadata.IdpImage.source``, relative to the
+    repository root. Inline code has no directory.
     """
     props = body.get("Properties") or {}
     template_dir = template_path.parent
+
+    if props.get("PackageType") == "Image" and (body.get("Metadata") or {}).get(
+        "IdpImage"
+    ):
+        # A digest-form image names its code in Metadata.IdpImage.source.
+        try:
+            relative = template_path.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            relative = None
+        if relative is not None:
+            found = idp_common_carriers.function_code_dir(relative.as_posix(), body)
+            if found is not None:
+                return found
 
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str) and code_uri.strip():
         return (template_dir / code_uri).resolve()
 
-    image = (body.get("Metadata") or {}).get("IdpImage") or {}
-    source = image.get("source") if isinstance(image, dict) else None
-    if isinstance(source, str) and source.strip():
-        return (REPO_ROOT / source.strip()).resolve()
     return None
 
 
