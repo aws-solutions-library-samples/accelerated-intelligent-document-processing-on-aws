@@ -885,7 +885,7 @@ storyboards:
     audience: Solution builders choosing a processing service for their documents
     hook: Amazon Textract Insights is now built into the accelerator. We'll turn it on in a
       configuration and look at a document it processed. Then we'll use Test Studio to compare
-      it with Amazon Bedrock Data Automation on accuracy and cost.
+      it with Bedrock Data Automation and with Pipeline mode, on accuracy and cost.
     persona: Admin
     duration_target: '3:45'
     fixtures:
@@ -894,12 +894,13 @@ storyboards:
     - 'realkie-fcc-verified-blueprint-bda and realkie-fcc-verified-blueprint-textract-insights:
       copies of realkie-fcc-verified with use_aws_blueprints true and blueprint_service set,
       each synced (Textract Insights from the UI, since the CLI needs botocore 1.44.8 or later).'
-    - One finished RealKIE-FCC-Verified run under each, with 'Blueprint mode' in the context
-      so the run list can be filtered to them.
     - realkie-fcc-verified-textract-insights (Pipeline mode, ocr.backend textract-insights)
       for the last segment.
     - 'Display-only scripts installed after every reload: one replaces the signed-in email and
       the account id, one draws the highlight box and arrow.'
+    - 'Three RealKIE-FCC-Verified runs with ''3-way'' in the context: realkie-fcc-verified (Pipeline
+      mode) and the two Blueprint-mode copies. A Textract Insights document that runs for hours
+      (see docs/textract-insights.md Limitations) can be stopped so the run finishes.'
     recording_method: 'See Recording in .claude/skills/product-demo/SKILL.md: one mark per beat
       listed in the steps, set up and highlighted while paused, mark before resume.'
     chapters:
@@ -958,47 +959,50 @@ storyboards:
       - 'Beat ''What it cost'' (one mark, saying: The estimated cost lists the pages under Textract
         Insights'' own metering keys. All six pages matched a blueprint, so they''re billed
         at the custom rate.): Reports → Estimated Cost; highlight the two TextractInsights rows.'
-    - label: Two services, one test set
-      say: To compare the two services, we use Test Studio with Real K I E. It's a public test
-        set of seventy-five invoices from the Federal Communications Commission, with verified
-        labels. We made two Blueprint mode copies of the Real K I E profile. One runs on Bedrock
-        Data Automation and the other on Textract Insights, and we ran the test set once under
-        each. Bedrock Data Automation finished all seventy-five documents. Textract Insights
-        finished seventy-four, because one long invoice did not complete.
+    - label: Three ways, one test set
+      say: To compare the options, we use Test Studio with Real K I E. It's a public test set
+        of seventy-five invoices from the Federal Communications Commission, with verified labels.
+        We ran the test set three times, each under its own profile. Pipeline mode uses Amazon
+        Textract to read the text and a language model to extract the fields. The other two
+        are Blueprint mode, once on each service. Pipeline mode and Bedrock Data Automation
+        finished all seventy-five documents. Textract Insights finished seventy-four, because
+        one long invoice did not complete.
       do:
-      - 'Beat ''The Real K I E test set'' (one mark, saying: To compare the two services, we
-        use Test Studio with Real K I E. It''s a public test set of seventy-five invoices from
-        the Federal Communications Commission, with verified labels.): Test Executions → choose
+      - 'Beat ''The Real K I E test set'' (one mark, saying: To compare the options, we use
+        Test Studio with Real K I E. It''s a public test set of seventy-five invoices from the
+        Federal Communications Commission, with verified labels.): Test Executions → choose
         RealKIE-FCC-Verified; highlight Select Test Set.'
-      - 'Beat ''Two profiles, one per service'' (one mark, saying: We made two Blueprint mode
-        copies of the Real K I E profile. One runs on Bedrock Data Automation and the other
-        on Textract Insights, and we ran the test set once under each.): Open Configuration
-        Profile; highlight the two realkie-fcc-verified-blueprint options.'
-      - 'Beat ''Both runs finished'' (one mark, saying: Bedrock Data Automation finished all
-        seventy-five documents. Textract Insights finished seventy-four, because one long invoice
-        did not complete.): Filter Test Results by ''Blueprint mode''; highlight both rows.
-        Narration states the run counts recorded on this stack; update it on a re-record.'
+      - 'Beat ''Three ways to process it'' (one mark, saying: We ran the test set three times,
+        each under its own profile. Pipeline mode uses Amazon Textract to read the text and
+        a language model to extract the fields. The other two are Blueprint mode, once on each
+        service.): Open Configuration Profile; highlight realkie-fcc-verified and the two realkie-fcc-verified-blueprint
+        options.'
+      - 'Beat ''All three runs'' (one mark, saying: Pipeline mode and Bedrock Data Automation
+        finished all seventy-five documents. Textract Insights finished seventy-four, because
+        one long invoice did not complete.): Filter Test Results by ''3-way''; highlight the
+        three rows. The counts are the recorded runs''; re-read them on a re-record.'
     - label: Compare accuracy and cost
-      say: We select both runs and open the comparison. Because one run has a document fewer,
-        cost per page is the fair measure. Both services cost about four cents a page. On this
-        test set, Textract Insights scored slightly higher. Its weighted overall score is 0.806,
-        against 0.798 for Bedrock Data Automation, and its average confidence is higher too.
-        The configuration comparison confirms that the blueprint service is the only processing
-        setting that changed between the two runs.
+      say: We select all three runs and open the comparison. Because one run has a document
+        fewer, cost per page is the fair measure. All three cost about four cents a page. On
+        this test set, Pipeline mode scored highest, at 0.814. Textract Insights followed at
+        0.808, and Bedrock Data Automation at 0.800. The configuration comparison shows the
+        two settings that separate the runs. One turns Blueprint mode on, and the other chooses
+        the service that runs it.
       do:
-      - 'Beat ''Compare the runs'' (one mark, saying: We select both runs and open the comparison.):
-        Select both rows; highlight Test Comparison (2).'
+      - 'Beat ''Compare the runs'' (one mark, saying: We select all three runs and open the
+        comparison.): Select the three rows; highlight Test Comparison (3).'
       - 'Beat ''Cost per page'' (one mark, saying: Because one run has a document fewer, cost
-        per page is the fair measure. Both services cost about four cents a page.): Open the
-        comparison (load ~40 s, while paused); highlight Avg Cost/Page.'
-      - 'Beat ''Accuracy and confidence'' (one mark, saying: On this test set, Textract Insights
-        scored slightly higher. Its weighted overall score is 0.806, against 0.798 for Bedrock
-        Data Automation, and its average confidence is higher too.): Highlight Average Weighted
-        Overall Score and Average Confidence. Figures are from the recorded runs; re-read them
-        on a re-record.'
-      - 'Beat ''Only the service differs'' (one mark, saying: The configuration comparison confirms
-        that the blueprint service is the only processing setting that changed between the two
-        runs.): Scroll to Configuration Comparison; highlight the blueprint_service row.'
+        per page is the fair measure. All three cost about four cents a page.): Open the comparison
+        (about 40 s to load, while paused); highlight Avg Cost/Page.'
+      - 'Beat ''Accuracy'' (one mark, saying: On this test set, Pipeline mode scored highest,
+        at 0.814. Textract Insights followed at 0.808, and Bedrock Data Automation at 0.800.):
+        Highlight Average Weighted Overall Score. The figures are the recorded runs''; re-read
+        them on a re-record.'
+      - 'Beat ''What differs'' (one mark, saying: The configuration comparison shows the two
+        settings that separate the runs. One turns Blueprint mode on, and the other chooses
+        the service that runs it.): Scroll to Configuration Comparison; box the use_aws_blueprints
+        and blueprint_service rows separately, finding each by its first cell (the notes row
+        also contains the text use_aws_blueprints).'
     - label: Also an OCR backend
       say: Textract Insights can also run just the OCR step in Pipeline mode. That takes one
         setting, the OCR backend.
@@ -1007,21 +1011,22 @@ storyboards:
         the OCR step in Pipeline mode. That takes one setting, the OCR backend.): Configuration
         → realkie-fcc-verified-textract-insights → OCR; highlight OCR backend.'
     closing: Textract Insights is one setting away, as the service behind Blueprint mode or
-      as an OCR backend. Test Studio measures what it does for your own documents. See the Amazon
-      Textract Insights page of the documentation.
+      as an OCR backend. Test Studio measures what each option does for your own documents.
+      See the Amazon Textract Insights page of the documentation.
     takeaways:
     - Blueprint service chooses Bedrock Data Automation or Amazon Textract Insights per profile
     - Sync blueprints turns your existing classes into a Textract Insights project
     - Results keep per-field confidence and locations, and pages are metered per service
-    - Test Studio compares the two services on your documents, on accuracy and cost
+    - Test Studio compares Pipeline mode and both Blueprint services on your own documents
     - Textract Insights can also be the OCR step of Pipeline mode
     not_shown:
-    - 'ExtractBench Pro: Test Studio cannot show cost or accuracy for its runs yet (#2663).'
-    - The Textract Insights concurrent-job limit failing documents in large Pipeline-mode OCR
-      runs (#2662).
+    - 'ExtractBench Pro in Blueprint mode: many of its classes exceed blueprint field limits,
+      and the account''s BDA blueprint quota was full.'
+    - The long RealKIE invoice's Textract Insights job, which fails after about 2 hours (reported
+      to the service).
     - Region availability and account access for Textract Insights (in the docs).
     docs: docs/textract-insights.md
     category: Configuration & Management
     last_recorded:
-      date: '2026-12-17'
+      date: '2026-12-18'
       version: 0.6.19.dev2
