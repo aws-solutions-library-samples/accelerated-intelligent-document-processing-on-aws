@@ -274,13 +274,22 @@ def test_no_requirements_file_is_an_empty_set(checkout):
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("recipe", recipes.RECIPES)
+@pytest.mark.parametrize(
+    "recipe", [r for r in recipes.RECIPES if r not in recipes.DOCKERFILE_RECIPES]
+)
 def test_no_recipe_runs_anything_in_the_image(recipe):
     text = recipes.dockerfile(
         recipe, recipes.Layers(1, True, True), ("a::b",), {"k": "v"}
     )
     instructions = {line.split()[0] for line in text.splitlines()}
     assert instructions <= {"ARG", "FROM", "COPY", "ENV", "CMD", "ENTRYPOINT", "LABEL"}
+
+
+def test_the_dockerfile_recipe_is_never_generated():
+    """Its Dockerfile is the image's own; generating one would drop its RUN steps."""
+    assert recipes.DOCKERFILE_RECIPES == ("dockerfile",)
+    with pytest.raises(recipes.RecipeError, match="none is generated"):
+        recipes.dockerfile("dockerfile", recipes.Layers(0, False, True), None)
 
 
 def test_the_lwa_recipe_overrides_the_entrypoint_and_copies_the_arm64_adapter():

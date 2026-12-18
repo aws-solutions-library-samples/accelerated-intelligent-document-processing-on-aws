@@ -1,0 +1,529 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The ``dockerfile`` recipe: an image built from a Dockerfile that runs commands.
+
+Every other recipe is generated and ``COPY``-only, so building it for ``linux/arm64``
+on any host executes nothing. Two images cannot be written that way, because their
+Dockerfiles install system packages or compile and convert things with ``RUN``:
+
+* the decision-model decider's Lambda image, whose Dockerfile belongs to the
+  upstream ``strands-decider`` repository (it compiles llama.cpp and downloads,
+  merges and quantizes the model);
+* the Test Set Generator's AgentCore Runtime container, which needs Debian's Pango
+  and cairo for WeasyPrint.
+
+Their ``RUN`` steps execute arm64 code, so the build needs an arm64 host or QEMU
+user-mode emulation registered with the kernel (``binfmt_misc``).
+:func:`arm64_execution` reports which one this host has and refuses when it has
+neither, naming the remedy, because BuildKit would otherwise fail on the first
+``RUN`` with ``exec format error``.
+
+What is built is declared in ``image.json``, in the directory that
+``Metadata.IdpImage.source`` names::
+
+    {
+      "schemaVersion": 1,
+      "dockerfile": "deploy/lambda/Dockerfile",
+      "context": {"git": {"repository": "https://github.com/o/r", "revision": "<sha>"}},
+      "contexts": {"idp_common_pkg": "lib/idp_common_pkg"},
+      "baseImage": {"arg": "BASE", "lock": "lambda-python"},
+      "buildArgs": {"MODEL": "o/m", "MODEL_REVISION": "<sha>"},
+      "huggingFaceModels": [{"model": "o/m", "revision": "<sha>"}],
+      "timeoutMinutes": 300
+    }
+
+``context``
+    Either ``{"git": ...}``, a public HTTPS repository at a full commit SHA, or
+    ``{"path": "."}``, a directory relative to the descriptor's own (the default).
+    A git commit is accepted only when one of the repository's own branches or tags
+    contains it, because GitHub serves a fork's commits through the parent's URL.
+    The context is ``git archive`` of the commit, so nothing outside it is sent. A
+    path context, and every named context, is the files git tracks there (minus
+    test directories), so an ignored file never reaches an image.
+``contexts``
+    Named build contexts (``docker buildx build --build-context``), repository
+    relative, for a Dockerfile's ``COPY --from=<name>``.
+``baseImage``
+    The build argument that names the ``FROM`` image, and its pin: either a name in
+    ``images/base-images.lock.json`` (so the publish's override and mirror settings
+    apply to it), or a ``ref`` and ``digest`` of its own (the registry mirrors
+    apply). The build passes ``<ref>@<digest>``, so the base is pulled by content.
+``huggingFaceModels``
+    Model revisions the Dockerfile downloads. Each must be a commit of that model on
+    the Hugging Face Hub (a branch name resolves to its current commit, which
+    differs from the name), checked against the Hub's API before the build.
+
+**Not reproducible.** ``apt-get``, ``dnf`` and an unhashed ``pip install`` resolve
+against what their servers serve on the day, so two builds from the same inputs can
+differ in bytes, and the digest the templates carry is the digest of the build the
+release made. The image's cache key in the engine is a function of these inputs
+only (the descriptor's bytes, the context's tree hash, every named context's, the
+base digest), so a second Region's publish on the same host reuses the build
+instead of making a second, different one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import re
+import tarfile
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Callable, Mapping
+
+from .settings import ImageRef, apply_mirrors, normalize_reference, split_digest
+from .tools import BuildError, Runner, fresh_dir, publish_dir, tree_hash
+
+DESCRIPTOR = "image.json"
+DESCRIPTOR_SCHEMA_VERSION = 1
+#: Bumped when this module changes what it sends to BuildKit, so every key moves.
+DOCKERFILE_RECIPE_VERSION = 1
+#: Where the kernel records QEMU's registration for arm64 binaries.
+BINFMT_AARCH64 = Path("/proc/sys/fs/binfmt_misc/qemu-aarch64")
+#: The Hugging Face Hub, or the mirror ``HF_ENDPOINT`` names.
+HUB_ENDPOINT_VARIABLE = "HF_ENDPOINT"
+DEFAULT_HUB_ENDPOINT = "https://huggingface.co"
+DEFAULT_TIMEOUT_MINUTES = 120
+#: Directory names left out of a path context, as they are out of a code layer.
+CONTEXT_EXCLUDED_DIRS = frozenset({"tests", "test", "__pycache__", ".pytest_cache"})
+
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_CONTEXT_NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
+_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+@dataclass(frozen=True)
+class Descriptor:
+    """One ``image.json``, validated."""
+
+    source: str  # the repository-relative directory holding image.json
+    sha256: str  # of the file's bytes, part of the cache key
+    dockerfile: str
+    git_repository: str | None
+    git_revision: str | None
+    context_path: str | None  # repository-relative, when not a git context
+    contexts: tuple[tuple[str, str], ...]
+    base_arg: str
+    base_lock: str | None
+    base_ref: ImageRef | None
+    build_args: tuple[tuple[str, str], ...]
+    hub_models: tuple[tuple[str, str], ...] = field(default=())
+    timeout_minutes: int = DEFAULT_TIMEOUT_MINUTES
+
+
+def _require(condition: bool, where: str, message: str) -> None:
+    if not condition:
+        raise BuildError(f"{where}: {message}")
+
+
+def _relative(where: str, value: object, what: str) -> str:
+    _require(
+        isinstance(value, str) and bool(value.strip()), where, f"{what} is not a path"
+    )
+    path = PurePosixPath(str(value).strip())
+    _require(
+        not path.is_absolute() and ".." not in path.parts,
+        where,
+        f"{what} {value!r} must be relative and stay inside its directory",
+    )
+    return path.as_posix()
+
+
+def read_descriptor(source_dir: Path, source: str) -> Descriptor:
+    """Parse and validate ``<source>/image.json``; every problem names the file."""
+    path = Path(source_dir) / source / DESCRIPTOR
+    where = f"{source}/{DESCRIPTOR}"
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        raise BuildError(
+            f"{where} does not exist; the dockerfile recipe reads what to build from it"
+        ) from None
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise BuildError(f"{where} is not JSON: {error}") from None
+    _require(isinstance(document, dict), where, "is not a JSON object")
+    _require(
+        document.get("schemaVersion") == DESCRIPTOR_SCHEMA_VERSION,
+        where,
+        f"schemaVersion is {document.get('schemaVersion')!r}, and this build reads "
+        f"{DESCRIPTOR_SCHEMA_VERSION}",
+    )
+    known = {
+        "schemaVersion",
+        "about",
+        "dockerfile",
+        "context",
+        "contexts",
+        "baseImage",
+        "buildArgs",
+        "huggingFaceModels",
+        "timeoutMinutes",
+    }
+    unknown = sorted(set(document) - known)
+    _require(not unknown, where, f"unknown keys {unknown}")
+    dockerfile = _relative(where, document.get("dockerfile"), "dockerfile")
+
+    context = document.get("context") or {"path": "."}
+    _require(
+        isinstance(context, dict) and len(context) == 1,
+        where,
+        "context must be {'git': {...}} or {'path': '<dir>'}",
+    )
+    git_repository = git_revision = context_path = None
+    if "git" in context:
+        git = context["git"]
+        _require(isinstance(git, dict), where, "context.git is not an object")
+        git_repository, git_revision = git.get("repository"), git.get("revision")
+        parsed = urllib.parse.urlparse(str(git_repository or ""))
+        _require(
+            parsed.scheme == "https"
+            and bool(parsed.netloc)
+            and not parsed.username
+            and not parsed.password
+            and not parsed.query,
+            where,
+            f"context.git.repository {git_repository!r} must be a public https URL "
+            "with no credentials",
+        )
+        _require(
+            isinstance(git_revision, str) and bool(_SHA.match(git_revision)),
+            where,
+            f"context.git.revision {git_revision!r} must be a full 40-character "
+            "commit SHA, so the build cannot follow a moving branch",
+        )
+    elif "path" in context:
+        relative = _relative(where, context["path"], "context.path")
+        context_path = (PurePosixPath(source) / relative).as_posix()
+        _require(
+            (Path(source_dir) / context_path).is_dir(),
+            where,
+            f"context.path {relative!r} is not a directory",
+        )
+    else:
+        raise BuildError(f"{where}: context must be {{'git': ...}} or {{'path': ...}}")
+
+    contexts_raw = document.get("contexts") or {}
+    _require(isinstance(contexts_raw, dict), where, "contexts is not an object")
+    contexts: list[tuple[str, str]] = []
+    for name, value in sorted(contexts_raw.items()):
+        _require(
+            bool(_CONTEXT_NAME.match(str(name))),
+            where,
+            f"context name {name!r} is not a lowercase build-context name",
+        )
+        rel = _relative(where, value, f"contexts.{name}")
+        _require(
+            (Path(source_dir) / rel).is_dir(),
+            where,
+            f"contexts.{name} {rel!r} is not a directory of the checkout",
+        )
+        contexts.append((str(name), rel))
+
+    base = document.get("baseImage")
+    _require(isinstance(base, dict), where, "baseImage is required")
+    base_arg = base.get("arg")
+    _require(
+        isinstance(base_arg, str) and bool(_NAME.match(base_arg)),
+        where,
+        f"baseImage.arg {base_arg!r} is not a build-argument name",
+    )
+    base_lock = base.get("lock")
+    base_ref = None
+    if base_lock is not None:
+        _require(
+            isinstance(base_lock, str) and set(base) == {"arg", "lock"},
+            where,
+            "baseImage gives either 'lock' or 'ref' and 'digest', not both",
+        )
+    else:
+        ref, digest = base.get("ref"), base.get("digest")
+        _require(
+            isinstance(ref, str)
+            and isinstance(digest, str)
+            and set(base) == {"arg", "ref", "digest"},
+            where,
+            "baseImage needs 'lock', or 'ref' and 'digest'",
+        )
+        try:
+            bare, embedded = split_digest(str(ref))
+            _require(
+                embedded is None, where, "baseImage.ref carries a digest; use 'digest'"
+            )
+            split_digest(f"x@{digest}")
+            base_ref = ImageRef(normalize_reference(bare), str(digest))
+        except ValueError as error:
+            raise BuildError(f"{where}: baseImage: {error}") from None
+
+    args_raw = document.get("buildArgs") or {}
+    _require(isinstance(args_raw, dict), where, "buildArgs is not an object")
+    build_args: list[tuple[str, str]] = []
+    for name, value in sorted(args_raw.items()):
+        _require(bool(_NAME.match(str(name))), where, f"build argument {name!r} is bad")
+        _require(
+            isinstance(value, str), where, f"build argument {name} is not a string"
+        )
+        _require(
+            name not in (base_arg, "SOURCE_DATE_EPOCH"),
+            where,
+            f"build argument {name} is set by the build itself",
+        )
+        build_args.append((str(name), str(value)))
+
+    models: list[tuple[str, str]] = []
+    for entry in document.get("huggingFaceModels") or []:
+        _require(
+            isinstance(entry, dict) and set(entry) == {"model", "revision"},
+            where,
+            "each huggingFaceModels entry is {'model', 'revision'}",
+        )
+        model, revision = entry["model"], entry["revision"]
+        _require(
+            isinstance(model, str) and bool(_MODEL.match(model)),
+            where,
+            f"{model!r} is not a Hub model id",
+        )
+        _require(
+            isinstance(revision, str) and bool(_SHA.match(revision)),
+            where,
+            f"the revision of {model} must be a full 40-character commit SHA",
+        )
+        models.append((model, revision))
+
+    timeout = document.get("timeoutMinutes", DEFAULT_TIMEOUT_MINUTES)
+    _require(
+        isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0,
+        where,
+        "timeoutMinutes must be a positive integer",
+    )
+    return Descriptor(
+        source=source,
+        sha256=hashlib.sha256(raw).hexdigest(),
+        dockerfile=dockerfile,
+        git_repository=git_repository,
+        git_revision=git_revision,
+        context_path=context_path,
+        contexts=tuple(contexts),
+        base_arg=base_arg,  # type: ignore[arg-type]
+        base_lock=base_lock,
+        base_ref=base_ref,
+        build_args=tuple(build_args),
+        hub_models=tuple(models),
+        timeout_minutes=timeout,
+    )
+
+
+def base_image(
+    descriptor: Descriptor,
+    images: Mapping[str, ImageRef],
+    mirrors: tuple = (),
+) -> ImageRef:
+    """The pinned ``FROM`` image: the resolved lock entry, or the descriptor's own."""
+    if descriptor.base_lock is not None:
+        if descriptor.base_lock not in images:
+            raise BuildError(
+                f"{descriptor.source}/{DESCRIPTOR}: baseImage.lock "
+                f"{descriptor.base_lock!r} is not an image of "
+                f"images/base-images.lock.json ({', '.join(sorted(images))})"
+            )
+        return images[descriptor.base_lock]
+    assert descriptor.base_ref is not None
+    return ImageRef(
+        apply_mirrors(descriptor.base_ref.name, mirrors), descriptor.base_ref.digest
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Can this host execute arm64 build steps?
+# --------------------------------------------------------------------------- #
+
+
+def arm64_execution(machine: str | None = None, binfmt: Path | None = None) -> str:
+    """``"native"`` on an arm64 host, ``"emulated"`` where QEMU is registered.
+
+    Raises a :class:`BuildError` naming both remedies when neither holds.
+    """
+    machine = (machine if machine is not None else platform.machine()).lower()
+    if machine in ("aarch64", "arm64"):
+        return "native"
+    path = BINFMT_AARCH64 if binfmt is None else binfmt
+    try:
+        registered = path.read_text(encoding="utf-8").splitlines()[:1] == ["enabled"]
+    except OSError:
+        registered = False
+    if registered:
+        return "emulated"
+    raise BuildError(
+        f"this {machine or 'unknown'} host cannot run the arm64 build steps of a "
+        "dockerfile-recipe image: QEMU is not registered for arm64 binaries "
+        f"({path} is missing or disabled). Publish from an arm64 Linux host, or "
+        "register QEMU once with `docker run --privileged --rm "
+        "tonistiigi/binfmt --install arm64` (emulated builds are much slower)"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Inputs
+# --------------------------------------------------------------------------- #
+
+
+def _source_files(root: Path) -> list[str]:
+    # Imported here so this module loads without python_build's own imports.
+    from .python_build import source_files  # noqa: PLC0415
+
+    return [
+        name
+        for name in source_files(root)
+        if not any(part in CONTEXT_EXCLUDED_DIRS for part in name.split("/")[:-1])
+    ]
+
+
+def stage_tree(source_dir: Path, relative: str, cache: Path) -> tuple[Path, str]:
+    """The tracked files of a checkout directory, copied into the cache; ``(dir, hash)``."""
+    root = Path(source_dir) / relative
+    files = _source_files(root)
+    if not files:
+        raise BuildError(
+            f"{relative} has no files to send to the build; if it holds files, git "
+            "reports them as ignored, and an ignored file is never put in an image"
+        )
+    content = tree_hash(root, files)
+    final = cache / "contexts" / content
+    if final.is_dir():
+        return final, content
+    staging = fresh_dir(cache / "contexts" / f".{content}")
+    tree = staging / "tree"
+    tree.mkdir()
+    for name in files:
+        target = tree / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((root / name).read_bytes())
+        target.chmod(0o755 if os.stat(root / name).st_mode & 0o111 else 0o644)
+    publish_dir(tree, final)
+    staging.rmdir()
+    return final, content
+
+
+def fetch_git(
+    repository: str, revision: str, cache: Path, runner: Runner
+) -> tuple[Path, str]:
+    """``git archive`` of ``revision``, after checking a branch or tag contains it."""
+    final = cache / "git-contexts" / revision
+    if final.is_dir():
+        return final, tree_hash(final)
+    clone = cache / "git" / hashlib.sha256(repository.encode()).hexdigest()[:24]
+    if not (clone / "HEAD").is_file() and not (clone / ".git").is_dir():
+        clone.mkdir(parents=True, exist_ok=True)
+        runner.run(["git", "init", "-q", "."], "initialising the source cache", clone)
+        runner.run(
+            ["git", "remote", "add", "upstream", repository],
+            "adding the source remote",
+            clone,
+        )
+    # Commits and trees only (cheap); git archive fetches the blobs it needs.
+    runner.run(
+        [
+            "git",
+            "fetch",
+            "-q",
+            "--filter=blob:none",
+            "upstream",
+            "+refs/heads/*:refs/remotes/upstream/*",
+            "+refs/tags/*:refs/tags/*",
+        ],
+        f"fetching {repository}",
+        clone,
+        timeout=1800,
+    )
+    exists = runner.run(
+        ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
+        f"looking up {revision}",
+        clone,
+        check=False,
+    )
+    containing = runner.run(
+        [
+            "git",
+            "for-each-ref",
+            "--contains",
+            revision,
+            "refs/remotes/upstream",
+            "refs/tags",
+        ],
+        f"finding a branch or tag of {repository} that contains {revision}",
+        clone,
+        check=False,
+    )
+    if exists.returncode != 0 or not containing.stdout.strip():
+        raise BuildError(
+            f"{revision} is on no branch or tag of {repository}; GitHub also serves a "
+            "fork's commits through the parent's URL, so such a commit is refused"
+        )
+    archive = cache / "git-contexts" / f".{revision}.tar"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    runner.run(
+        ["git", "archive", "--format=tar", "-o", str(archive), revision],
+        f"archiving {revision}",
+        clone,
+        timeout=1800,
+    )
+    staging = fresh_dir(cache / "git-contexts" / f".{revision}")
+    with tarfile.open(archive) as tar:
+        tar.extractall(staging, filter="data")
+    archive.unlink()
+    publish_dir(staging, final)
+    return final, tree_hash(final)
+
+
+def fetch_json(url: str) -> object:
+    """GET ``url`` and parse JSON; the Hub's API is public for a public model."""
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=60) as response:  # nosec B310 - https only, checked by the caller
+        return json.loads(response.read())
+
+
+def verify_hub_revisions(
+    descriptor: Descriptor,
+    environ: Mapping[str, str] | None = None,
+    fetch: Callable[[str], object] = fetch_json,
+) -> None:
+    """Refuse a model revision that is not a commit of that model on the Hub."""
+    environ = os.environ if environ is None else environ
+    endpoint = (environ.get(HUB_ENDPOINT_VARIABLE) or DEFAULT_HUB_ENDPOINT).rstrip("/")
+    if urllib.parse.urlparse(endpoint).scheme != "https":
+        raise BuildError(f"{HUB_ENDPOINT_VARIABLE} {endpoint!r} is not an https URL")
+    for model, revision in descriptor.hub_models:
+        url = f"{endpoint}/api/models/{model}/revision/{revision}"
+        try:
+            answer = fetch(url)
+        except Exception as error:  # noqa: BLE001 - reported with the model named
+            raise BuildError(
+                f"could not check revision {revision} of {model} with the Hub: {error}"
+            ) from None
+        sha = answer.get("sha") if isinstance(answer, dict) else None
+        if sha != revision:
+            raise BuildError(
+                f"Hub revision {revision} of {model} resolves to {sha!r}: it is not a "
+                "commit, so a later build could serve other weights"
+            )
+
+
+def build_arguments(descriptor: Descriptor, base: ImageRef) -> dict[str, str]:
+    arguments = dict(descriptor.build_args)
+    arguments[descriptor.base_arg] = base.pinned
+    return arguments
+
+
+def labels(descriptor: Descriptor) -> dict[str, str]:
+    found = {"org.idp.image.recipe": "dockerfile"}
+    if descriptor.git_revision:
+        found["org.idp.image.source-repository"] = str(descriptor.git_repository)
+        found["org.idp.image.source-revision"] = descriptor.git_revision
+    return found
