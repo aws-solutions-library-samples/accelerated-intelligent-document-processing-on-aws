@@ -176,7 +176,8 @@ ANY_PROJECT = {
 }
 
 
-def expect_role_policies(c: Clients):
+def expect_role_policies(c: Clients, kms_rules=None):
+    expect_bucket_encryption(c, kms_rules)
     c.iam.add_response(
         "update_assume_role_policy", {}, {"RoleName": ROLE, "PolicyDocument": ANY}
     )
@@ -189,6 +190,20 @@ def expect_role_policies(c: Clients):
         "put_role_policy",
         {},
         {"RoleName": ROLE, "PolicyName": ANY, "PolicyDocument": ANY},
+    )
+
+
+def expect_bucket_encryption(c: Clients, rules=None):
+    """The bucket's default encryption: SSE-S3 unless ``rules`` says otherwise."""
+    c.s3.add_response(
+        "get_bucket_encryption",
+        {
+            "ServerSideEncryptionConfiguration": {
+                "Rules": rules
+                or [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]
+            }
+        },
+        {"Bucket": BUCKET},
     )
 
 
@@ -474,36 +489,25 @@ def expect_upload_and_start(c: Clients, minutes):
 
 
 def expect_logs(c: Clients, lines, token="t1"):
+    """One poll of the log tail: a page of events (ids 0, 1, ...)."""
     c.logs.add_response(
-        "get_log_events",
+        "filter_log_events",
         {
-            "events": [{"timestamp": 1, "message": m + "\n"} for m in lines],
-            "nextForwardToken": token,
+            "events": [
+                {"eventId": f"e{i}", "timestamp": 1000 + i, "message": m + "\n"}
+                for i, m in enumerate(lines)
+            ]
         },
-        {"logGroupName": GROUP, "logStreamName": "stream-1", "startFromHead": True},
-    )
-    c.logs.add_response(
-        "get_log_events",
-        {"events": [], "nextForwardToken": token},
-        {
-            "logGroupName": GROUP,
-            "logStreamName": "stream-1",
-            "startFromHead": True,
-            "nextToken": token,
-        },
+        {"logGroupName": GROUP, "logStreamNames": ["stream-1"], "startTime": ANY},
     )
 
 
 def expect_quiet_logs(c: Clients, token="t1"):
+    """A poll that finds nothing new."""
     c.logs.add_response(
-        "get_log_events",
-        {"events": [], "nextForwardToken": token},
-        {
-            "logGroupName": GROUP,
-            "logStreamName": "stream-1",
-            "startFromHead": True,
-            "nextToken": token,
-        },
+        "filter_log_events",
+        {"events": []},
+        {"logGroupName": GROUP, "logStreamNames": ["stream-1"], "startTime": ANY},
     )
 
 
@@ -712,8 +716,8 @@ def test_a_log_stream_not_yet_created_is_waited_for_quietly(tmp_path):
         builder = _ready(c.builder(expected_bucket_owner=ACCOUNT))
         expect_upload_and_start(c, 600)
         c.codebuild.add_response("batch_get_builds", _build("FAILED"), None)
-        c.logs.add_client_error("get_log_events", "ResourceNotFoundException")
-        c.logs.add_client_error("get_log_events", "ResourceNotFoundException")
+        c.logs.add_client_error("filter_log_events", "ResourceNotFoundException")
+        c.logs.add_client_error("filter_log_events", "ResourceNotFoundException")
         expect_cleanup(c)
         with pytest.raises(BuildError, match="no log lines were read"):
             builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
@@ -932,6 +936,7 @@ def test_a_role_at_the_inline_policy_size_limit_names_the_delete_command():
         c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
         c.iam.add_response("update_assume_role_policy", {}, None)
         c.iam.add_response("put_role_policy", {}, None)
+        expect_bucket_encryption(c)
         c.iam.add_client_error("put_role_policy", "LimitExceeded", http_status_code=409)
         with pytest.raises(BuildError, match="size limit.*remote_arm64_builder delete"):
             c.builder().ensure(lambda _l: None)
@@ -1137,3 +1142,212 @@ def test_a_cancelled_builder_starts_no_new_build(tmp_path):
         builder.cancel()
         with pytest.raises(BuildError, match="was cancelled"):
             builder.build(_request(tmp_path), tmp_path / "o.tar", lambda _l: None)
+
+
+# --------------------------------------------------------------------------- #
+# A bucket encrypted with a customer managed key; private ECR images
+# --------------------------------------------------------------------------- #
+
+KEY_ARN = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+
+
+def _staging_document(c: Clients) -> dict:
+    """The staging policy the builder put, read back from the stubbed call."""
+    seen = {}
+
+    def record(params, **_):
+        if params.get("PolicyName", "").startswith("staging-"):
+            seen["doc"] = json.loads(params["PolicyDocument"])
+
+    c.clients["iam"].meta.events.register(
+        "provide-client-params.iam.PutRolePolicy", record
+    )
+    return seen
+
+
+def _ensure_existing(c: Clients, rules) -> None:
+    c.logs.add_response("create_log_group", {}, None)
+    c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+    c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+    expect_role_policies(c, rules)
+    c.codebuild.add_response(
+        "batch_get_projects",
+        {"projects": [{"name": NAME, "tags": _tags_list(TAGS, "key", "value")}]},
+        None,
+    )
+    c.codebuild.add_response("update_project", {"project": {"name": NAME}}, None)
+
+
+def _kms_rule(key):
+    return [
+        {
+            "ApplyServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "aws:kms",
+                "KMSMasterKeyID": key,
+            }
+        }
+    ]
+
+
+def test_a_bucket_with_a_customer_key_grants_that_key_through_s3_only():
+    with Clients() as c:
+        seen = _staging_document(c)
+        _ensure_existing(c, _kms_rule(KEY_ARN))
+        c.builder().ensure(lambda _l: None)
+    (statement,) = [
+        s for s in seen["doc"]["Statement"] if s["Sid"].startswith("UseTheBucketKey")
+    ]
+    assert statement["Resource"] == KEY_ARN
+    assert sorted(statement["Action"]) == ["kms:Decrypt", "kms:GenerateDataKey"]
+    assert statement["Condition"] == {
+        "StringEquals": {"kms:ViaService": f"s3.{REGION}.amazonaws.com"}
+    }
+
+
+def test_a_key_named_by_alias_is_resolved_to_its_arn():
+    with Clients() as c:
+        c.clients["kms"] = _FakeKms({"alias/rab-bucket": KEY_ARN})
+        seen = _staging_document(c)
+        _ensure_existing(c, _kms_rule("alias/rab-bucket"))
+        c.builder().ensure(lambda _l: None)
+    assert any(s.get("Resource") == KEY_ARN for s in seen["doc"]["Statement"])
+
+
+class _FakeKms:
+    def __init__(self, arns):
+        self.arns = arns
+
+    def describe_key(self, KeyId):  # noqa: N803 - boto3's
+        return {"KeyMetadata": {"Arn": self.arns[KeyId]}}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}],
+        # aws:kms with no key named is the AWS managed aws/s3 key: no grant needed.
+        [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "aws:kms"}}],
+    ],
+)
+def test_a_bucket_without_a_customer_key_gets_no_kms_grant(rules):
+    with Clients() as c:
+        seen = _staging_document(c)
+        _ensure_existing(c, rules)
+        c.builder().ensure(lambda _l: None)
+    assert not [s for s in seen["doc"]["Statement"] if "kms:Decrypt" in str(s)]
+
+
+def test_an_unreadable_bucket_encryption_is_said_and_grants_nothing():
+    with Clients() as c:
+        seen = _staging_document(c)
+        c.logs.add_response("create_log_group", {}, None)
+        c.logs.add_response("put_retention_policy", {}, ANY_RETENTION)
+        c.iam.add_response("get_role", _role(), {"RoleName": ROLE})
+        c.s3.add_client_error(
+            "get_bucket_encryption", "AccessDenied", http_status_code=403
+        )
+        c.iam.add_response("update_assume_role_policy", {}, None)
+        c.iam.add_response("put_role_policy", {}, None)
+        c.iam.add_response("put_role_policy", {}, None)
+        c.codebuild.add_response("batch_get_projects", {"projects": []}, None)
+        c.codebuild.add_response("create_project", {"project": {"name": NAME}}, None)
+        logged: list[str] = []
+        c.builder().ensure(logged.append)
+    assert any("could not read the encryption" in line for line in logged)
+    assert len(seen["doc"]["Statement"]) == 2
+
+
+ECR = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"
+
+
+def test_a_build_pulling_from_private_ecr_may_pull_exactly_those_repositories(tmp_path):
+    request = remote.RemoteBuildRequest(
+        key="f/decider",
+        context=tmp_path,
+        contexts={},
+        command=(
+            "docker",
+            "buildx",
+            "build",
+            "--build-arg",
+            f"BASE={ECR}/rab-ecr-public/lambda/python:3.12-arm64@sha256:" + "a" * 64,
+            "--build-arg",
+            "MODEL=o/m",
+            str(remote.REMOTE_CONTEXT),
+        ),
+        buildkit_image=f"{ECR}/rab-mirror/moby/buildkit:v0.35.2@sha256:" + "b" * 64,
+        timeout_minutes=10,
+    )
+    images = request.ecr_images()
+    assert [i[3] for i in images] == [
+        "rab-ecr-public/lambda/python",
+        "rab-mirror/moby/buildkit",
+    ]
+    with Clients() as c:
+        builder = c.builder()
+        document = builder.registry_policy(images)
+        c.iam.add_response(
+            "put_role_policy",
+            {},
+            {"RoleName": ROLE, "PolicyName": ANY, "PolicyDocument": ANY},
+        )
+        builder._grant_registries(images, lambda _l: None)
+    pull = document["Statement"][1]
+    assert pull["Resource"] == [
+        f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/rab-ecr-public/lambda/python",
+        f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/rab-mirror/moby/buildkit",
+    ]
+    assert (
+        "ecr:PutImage" not in pull["Action"]
+        and "ecr:InitiateLayerUpload" not in pull["Action"]
+    )
+    assert document["Statement"][0] == {
+        "Sid": "SignInToTheRegistry",
+        "Effect": "Allow",
+        "Action": "ecr:GetAuthorizationToken",
+        "Resource": "*",
+    }
+
+
+def test_a_line_delivered_late_with_an_earlier_timestamp_is_printed_once():
+    """CodeBuild delivers one timestamp's lines in more than one batch; each poll
+    re-reads from the last timestamp less a margin and skips ids already printed."""
+    import collections
+
+    with Clients() as c:
+        builder = c.builder()
+        stream = {"logs": {"groupName": GROUP, "streamName": "stream-1"}}
+        early = [
+            {"eventId": "a", "timestamp": 50_000, "message": "load metadata\n"},
+            {"eventId": "b", "timestamp": 50_000, "message": "metadata DONE\n"},
+        ]
+        late = {"eventId": "c", "timestamp": 50_000, "message": "RUN step\n"}
+        c.logs.add_response(
+            "filter_log_events",
+            {"events": early},
+            {"logGroupName": GROUP, "logStreamNames": ["stream-1"], "startTime": 0},
+        )
+        c.logs.add_response(
+            "filter_log_events",
+            {"events": [*early, late]},
+            {
+                "logGroupName": GROUP,
+                "logStreamNames": ["stream-1"],
+                "startTime": 50_000 - rab.LOG_OVERLAP_MS,
+            },
+        )
+        lines: list[str] = []
+        cursor: dict = {}
+        tail: collections.deque = collections.deque(maxlen=5)
+        builder._tail_logs(stream, cursor, tail, lines.append, "k")
+        builder._tail_logs(stream, cursor, tail, lines.append, "k")
+    assert lines == [
+        "  [codebuild k] load metadata",
+        "  [codebuild k] metadata DONE",
+        "  [codebuild k] RUN step",
+    ]
+
+
+def test_a_build_with_only_public_images_grants_no_ecr():
+    with Clients() as c:
+        c.builder()._grant_registries([], lambda _l: None)  # no IAM call queued

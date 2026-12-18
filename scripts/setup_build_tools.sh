@@ -350,7 +350,8 @@ aarch64 | arm64)
 	fi
 	echo "    the decision-model decider (and any image not declared qemuSafe) is built by publish"
 	echo "    in an AWS CodeBuild arm64 build in your account (--remote-arm64-builder auto|always|never),"
-	echo "    which needs CodeBuild, IAM and CloudWatch Logs permissions there; see docs/deployment.md."
+	echo "    which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there; see"
+	echo "    docs/deployment.md, and iam-roles/publisher/ for a least-privilege publisher role."
 	echo "    IDP_SKIP_DOCKERFILE_IMAGES=1 leaves those images out instead."
 	;;
 esac

@@ -72,6 +72,11 @@ REMOTE_ROOT = PurePosixPath("/tmp/idp-remote-build")
 REMOTE_CONTEXT = REMOTE_ROOT / "context"
 REMOTE_OUTPUT = REMOTE_ROOT / "out" / "image.oci.tar"
 REMOTE_RESULT = REMOTE_ROOT / "out" / "result.json"
+#: A Dockerfile the engine generated (``addFiles``), shipped beside the context.
+REMOTE_DOCKERFILE = REMOTE_ROOT / "dockerfile" / "Dockerfile"
+#: Link-local addresses the build's own containers must not reach: the
+#: CodeBuild container credentials endpoint and the instance metadata service.
+BLOCKED_ADDRESSES = ("169.254.170.2/32", "169.254.169.254/32")
 #: The docker-container builder the remote build creates for itself.
 REMOTE_BUILDER = "idp-remote-arm64"
 #: ``result.json`` schema.
@@ -84,6 +89,10 @@ BUILDX_RELEASE = "0.39.1"
 BUILDX_SHA256_ARM64 = "05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8"
 
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+#: A private Amazon ECR image reference: host, Region, repository.
+_ECR = re.compile(
+    r"^(?P<host>(?P<account>\d{12})\.dkr\.ecr\.(?P<region>[a-z0-9-]+)\.amazonaws\.com(?:\.cn)?)/(?P<repo>[a-z0-9][a-z0-9._/-]*?)(?::[\w.-]+)?(?:@sha256:[0-9a-f]{64})?$"
+)
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -174,6 +183,30 @@ class RemoteBuildRequest:
     command: tuple[str, ...]  # docker buildx build ..., from engine.buildx_command
     buildkit_image: str  # <ref>@sha256:<digest>, after overrides and mirrors
     timeout_minutes: int
+    #: A Dockerfile generated outside the context, sent as REMOTE_DOCKERFILE.
+    dockerfile: Path | None = None
+
+    def ecr_images(self) -> list[tuple[str, str, str, str]]:
+        """``(host, account, region, repository)`` of each private ECR image the
+        build pulls: the BuildKit image and any image named by a build argument
+        (the pinned base, after registry mirrors)."""
+        refs = [self.buildkit_image]
+        command = list(self.command)
+        for i, word in enumerate(command[:-1]):
+            if word == "--build-arg":
+                refs.append(command[i + 1].partition("=")[2])
+        found: dict[str, tuple[str, str, str, str]] = {}
+        for ref in refs:
+            match = _ECR.match(ref)
+            if match:
+                item = (
+                    match["host"],
+                    match["account"],
+                    match["region"],
+                    match["repo"],
+                )
+                found[ref] = item
+        return sorted(set(found.values()))
 
 
 @dataclass(frozen=True)
@@ -259,6 +292,26 @@ def run_script(request: RemoteBuildRequest) -> str:
         "echo " + _q(f"remote arm64 build of {request.key} on") + ' "$(uname -m)"',
         '[ "$(uname -m)" = aarch64 ] || { echo "not an arm64 machine" >&2; exit 1; }',
         "docker version --format 'Docker {{.Server.Version}}'",
+        # The build's own containers run on Docker's bridge; drop their traffic to
+        # the credentials endpoint and IMDS, or refuse to build. The CodeBuild
+        # container's own calls (aws s3 cp, docker pull) do not cross DOCKER-USER.
+        *(
+            f"iptables -I DOCKER-USER -d {address} -j REJECT || "
+            '{ echo "cannot block the build containers from '
+            f"{address}; refusing to build" + '" >&2; exit 1; }'
+            for address in BLOCKED_ADDRESSES
+        ),
+        "iptables -S DOCKER-USER",
+        *(
+            "for attempt in 1 2 3 4 5 6; do "
+            f"if aws ecr get-login-password --region {_q(region)} | "
+            f"docker login --username AWS --password-stdin {_q(host)}; "
+            "then break; fi; "
+            '[ "$attempt" = 6 ] && exit 1; sleep 10; done'
+            for host, region in sorted(
+                {(h, r) for h, _a, r, _repo in request.ecr_images()}
+            )
+        ),
         "if ! docker buildx version >/dev/null 2>&1; then",
         f"  url=https://github.com/docker/buildx/releases/download/v{BUILDX_RELEASE}"
         f"/buildx-v{BUILDX_RELEASE}.linux-arm64",
@@ -358,6 +411,13 @@ def stage_input(request: RemoteBuildRequest, path: Path) -> str:
             with tarfile.open(fileobj=compressed, mode="w|") as archive:
                 _add_bytes(archive, "run.sh", run_script(request).encode(), 0o755)
                 _add_bytes(archive, "result.py", RESULT_SCRIPT.encode(), 0o644)
+                if request.dockerfile is not None:
+                    _add_bytes(
+                        archive,
+                        "dockerfile/Dockerfile",
+                        Path(request.dockerfile).read_bytes(),
+                        0o644,
+                    )
                 _add_tree(archive, request.context, "context")
                 for name in sorted(request.contexts):
                     _add_tree(archive, request.contexts[name], f"contexts/{name}")

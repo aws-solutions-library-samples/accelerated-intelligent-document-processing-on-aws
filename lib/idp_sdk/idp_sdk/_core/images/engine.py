@@ -509,6 +509,20 @@ def _build_image(
                 f"image {spec.key}: {descriptor.dockerfile} is not a file of its "
                 "build context"
             )
+        added = dockerfile_build.stage_added_files(descriptor, build_context, cache)
+        generated_dockerfile: Path | None = None
+        if added is not None:
+            contexts[dockerfile_build.ADDED_FILES_CONTEXT], added_hash = added
+            inputs.append(("added-files", added_hash))
+            text = dockerfile_build.with_added_files(
+                dockerfile_path.read_text(encoding="utf-8")
+            )
+            generated_dockerfile = (
+                cache / "dockerfiles" / key_of("dockerfile", text) / "Dockerfile"
+            )
+            generated_dockerfile.parent.mkdir(parents=True, exist_ok=True)
+            generated_dockerfile.write_text(text, encoding="utf-8")
+            dockerfile_path = generated_dockerfile
         base = dockerfile_build.base_image(
             descriptor, images, options.settings.registry_mirrors
         )
@@ -611,6 +625,7 @@ def _build_image(
                     images,
                     output,
                     options,
+                    generated_dockerfile,
                 )
             else:
                 runner.run(
@@ -700,6 +715,7 @@ def _build_remotely(
     images: dict[str, ImageRef],
     output: Path,
     options: BuildOptions,
+    generated_dockerfile: Path | None = None,
 ) -> remote.RemoteBuildResult:
     """Build one dockerfile-recipe image with ``options.remote_builder``.
 
@@ -714,7 +730,11 @@ def _build_remotely(
         build_args,
         {name: remote.remote_context(name) for name in contexts},
         options.no_cache,
-        dockerfile=remote.REMOTE_CONTEXT / descriptor.dockerfile,
+        dockerfile=(
+            remote.REMOTE_DOCKERFILE
+            if generated_dockerfile is not None
+            else remote.REMOTE_CONTEXT / descriptor.dockerfile
+        ),
         labels=labels,
     )
     request = remote.RemoteBuildRequest(
@@ -724,6 +744,7 @@ def _build_remotely(
         command=tuple(command),
         buildkit_image=images["buildkit"].pinned,
         timeout_minutes=descriptor.timeout_minutes,
+        dockerfile=generated_dockerfile,
     )
     assert options.remote_builder is not None
     return options.remote_builder.build(

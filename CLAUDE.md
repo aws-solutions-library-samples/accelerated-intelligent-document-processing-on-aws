@@ -51,9 +51,12 @@ The build process:
   On an x86_64 host the publish builds each one it cannot build locally in an **AWS
   CodeBuild arm64 build in the publishing account** (the remote arm64 builder,
   `lib/idp_sdk/idp_sdk/_core/images/remote.py` and `_core/remote_arm64_builder.py`),
-  which needs CodeBuild, IAM and CloudWatch Logs permissions there;
+  which needs CodeBuild, IAM, CloudWatch Logs and S3 staging permissions there
+  (`iam-roles/publisher/IDP-Publisher-Role.yaml` is a least-privilege publisher role holding everything a publish
+  calls, tied to the code by `scripts/tests/test_publisher_role.py`);
   `--remote-arm64-builder never` refuses instead, and `IDP_SKIP_DOCKERFILE_IMAGES=1`
-  leaves them out (the release script and the CI publish set it). Nothing is built in
+  leaves them out (the CI publish sets it, and the release script does unless
+  `make release DOCKERFILE_IMAGES=include`, its single switch). Nothing is built in
   a deployed stack. See `docs/deployment.md`
 - Builds CloudFormation templates and assets using SAM
 - All pattern functions are built within the unified pattern directory

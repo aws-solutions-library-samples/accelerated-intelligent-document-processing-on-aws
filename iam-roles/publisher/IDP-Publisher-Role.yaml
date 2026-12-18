@@ -1,0 +1,277 @@
+AWSTemplateFormatVersion: '2010-09-09'
+# Optional least-privilege role for publishing the IDP Accelerator from source with
+# `idp-cli publish` (or `python3 publish.py`). Publishing is separate from deploying:
+# this role uploads a release's artifacts and, where it is used, runs the remote
+# arm64 builder; it cannot deploy a stack. To deploy, see
+# iam-roles/cloudformation-management/.
+#
+# Every action below is one the publisher calls. scripts/tests/test_publisher_role.py
+# derives the calls from the publisher's code and fails if this template lacks one or
+# grants one nothing calls, so the two cannot drift. README.md beside this file says,
+# per statement, which part of the publish needs it.
+Description: >
+  OPTIONAL least-privilege role for publishing the IDP Accelerator from source
+  (idp-cli publish): the artifacts bucket, CloudFormation template validation, an
+  optional push to an ECR repository you own, and the remote arm64 builder (an AWS
+  CodeBuild build the publish creates in this account for images whose build steps
+  need native arm64). It cannot deploy a stack.
+
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: >-
+      ARN of the IAM principal (a role or user in this account, or the account root)
+      allowed to assume this role to publish.
+    AllowedPattern: '^arn:aws[a-z-]*:iam::\d{12}:(root|role/.+|user/.+)$'
+  ArtifactsBucketBasename:
+    Type: String
+    Default: ''
+    Description: >-
+      The --bucket-basename you publish with. The publisher appends the Region, so the
+      role covers <basename>-<any Region>. Empty means idp-cli's default,
+      idp-accelerator-artifacts-<this account id>.
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,40}$'
+  ArtifactsBucketKmsKeyArn:
+    Type: String
+    Default: ''
+    Description: >-
+      ARN of the customer managed KMS key the artifacts bucket is encrypted with by
+      default, if any. Leave empty for SSE-S3 or the AWS managed aws/s3 key.
+    AllowedPattern: '^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key/[0-9a-f-]+$'
+  EcrRepositoryArn:
+    Type: String
+    Default: ''
+    Description: >-
+      ARN of an ECR repository you own that `idp-cli publish --ecr-repository` pushes
+      the built images to. Leave empty if you do not use --ecr-repository.
+    AllowedPattern: '^$|^arn:aws[a-z-]*:ecr:[a-z0-9-]+:\d{12}:repository/.+$'
+  RemoteArm64Builder:
+    Type: String
+    Default: enabled
+    AllowedValues: [enabled, disabled]
+    Description: >-
+      enabled lets the publish create, use and delete the remote arm64 builder's
+      CodeBuild project, IAM role and log group. disabled is for publishing with
+      --remote-arm64-builder never or IDP_SKIP_DOCKERFILE_IMAGES=1.
+  RemoteArm64BuilderName:
+    Type: String
+    Default: idp-publish-arm64
+    Description: >-
+      IDP_REMOTE_ARM64_BUILDER_NAME, if you set it. The builder's project is named
+      this, its role <name>-<Region>, its log group /aws/codebuild/<name>.
+    AllowedPattern: '^[A-Za-z][A-Za-z0-9_-]{0,39}$'
+  RemoteArm64BuilderBoundaryArn:
+    Type: String
+    Default: ''
+    Description: >-
+      IDP_REMOTE_ARM64_PERMISSIONS_BOUNDARY, if your account requires a permissions
+      boundary on new roles. When set, this role may create or re-permission the
+      builder's role only with exactly this boundary.
+    AllowedPattern: '^$|^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/.+$'
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ''
+    Description: Optional permissions boundary for this publisher role itself.
+    AllowedPattern: '^$|^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/.+$'
+
+Conditions:
+  HasBasename: !Not [!Equals [!Ref ArtifactsBucketBasename, '']]
+  HasBucketKey: !Not [!Equals [!Ref ArtifactsBucketKmsKeyArn, '']]
+  HasEcrRepository: !Not [!Equals [!Ref EcrRepositoryArn, '']]
+  HasRemoteBuilder: !Equals [!Ref RemoteArm64Builder, enabled]
+  HasRemoteBuilderBoundary: !Not [!Equals [!Ref RemoteArm64BuilderBoundaryArn, '']]
+  HasRemoteBuilderAndBucketKey: !And [!Condition HasRemoteBuilder, !Condition HasBucketKey]
+  HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
+
+Resources:
+  PublisherPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_111
+            comment: >-
+              cloudformation:ValidateTemplate supports no resource-level permission,
+              so its Resource is "*"; it reads a template and changes nothing.
+    Properties:
+      Description: What idp-cli publish calls (iam-roles/publisher/README.md).
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          # The artifacts bucket: created when missing, versioned, given the
+          # EnforceSSLOnly policy, and listed by `aws s3 sync`, HeadBucket and the
+          # remote builder's leftover sweep; its encryption is read so the remote
+          # builder can be granted a customer managed key.
+          - Sid: ArtifactsBucket
+            Effect: Allow
+            Action:
+              - s3:CreateBucket
+              - s3:ListBucket
+              - s3:PutBucketVersioning
+              - s3:GetBucketPolicy
+              - s3:PutBucketPolicy
+              - s3:GetEncryptionConfiguration
+              - s3:ListBucketMultipartUploads
+            Resource: !Sub
+              - 'arn:${AWS::Partition}:s3:::${Basename}-*'
+              - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
+          # Its objects: templates, the image layout, the web UI bundle, the
+          # configuration library and samples are uploaded (sam package, aws s3 sync,
+          # the SDK), read back (HeadObject, the Terraform versions index,
+          # ValidateTemplate by URL) and, with `public`, made public-read; a failed
+          # multipart upload is aborted.
+          - Sid: ArtifactsObjects
+            Effect: Allow
+            Action:
+              - s3:GetObject
+              - s3:PutObject
+              - s3:PutObjectAcl
+              - s3:AbortMultipartUpload
+            Resource: !Sub
+              - 'arn:${AWS::Partition}:s3:::${Basename}-*/*'
+              - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
+          - Sid: ValidateTemplates
+            Effect: Allow
+            Action: cloudformation:ValidateTemplate
+            Resource: '*'
+          - !If
+            - HasBucketKey
+            - Sid: ArtifactsBucketKey
+              Effect: Allow
+              Action:
+                - kms:Decrypt
+                - kms:GenerateDataKey
+              Resource: !Ref ArtifactsBucketKmsKeyArn
+              Condition:
+                StringLike:
+                  kms:ViaService: !Sub 's3.*.${AWS::URLSuffix}'
+            - !Ref AWS::NoValue
+          # --ecr-repository: the byte-preserving push of idp_sdk/_core/oci_ecr.py,
+          # over the ECR API only (no docker login).
+          - !If
+            - HasEcrRepository
+            - Sid: PushToYourRepository
+              Effect: Allow
+              Action:
+                - ecr:BatchCheckLayerAvailability
+                - ecr:InitiateLayerUpload
+                - ecr:UploadLayerPart
+                - ecr:CompleteLayerUpload
+                - ecr:PutImage
+                - ecr:ListImages
+                - ecr:DescribeImages
+              Resource: !Ref EcrRepositoryArn
+            - !Ref AWS::NoValue
+          # The remote arm64 builder (idp_sdk/_core/remote_arm64_builder.py): its own
+          # project, role and log group, by name, and the staged objects of its builds.
+          - !If
+            - HasRemoteBuilder
+            - Sid: RemoteBuilderProject
+              Effect: Allow
+              Action:
+                - codebuild:BatchGetProjects
+                - codebuild:CreateProject
+                - codebuild:UpdateProject
+                - codebuild:DeleteProject
+                - codebuild:StartBuild
+                - codebuild:BatchGetBuilds
+                - codebuild:StopBuild
+              Resource: !Sub 'arn:${AWS::Partition}:codebuild:*:${AWS::AccountId}:project/${RemoteArm64BuilderName}'
+            - !Ref AWS::NoValue
+          - !If
+            - HasRemoteBuilder
+            - Sid: RemoteBuilderRoleRead
+              Effect: Allow
+              Action:
+                - iam:GetRole
+                - iam:ListRolePolicies
+                - iam:DeleteRolePolicy
+                - iam:DeleteRole
+                - iam:UpdateAssumeRolePolicy
+                - iam:PutRolePolicy
+                - iam:TagRole
+              Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RemoteArm64BuilderName}-*'
+            - !Ref AWS::NoValue
+          # Creating the builder's role, and setting its boundary, are confined to
+          # the boundary you name when you name one.
+          - !If
+            - HasRemoteBuilder
+            - Sid: RemoteBuilderRoleCreate
+              Effect: Allow
+              Action:
+                - iam:CreateRole
+                - iam:PutRolePermissionsBoundary
+              Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RemoteArm64BuilderName}-*'
+              Condition: !If
+                - HasRemoteBuilderBoundary
+                - StringEquals:
+                    iam:PermissionsBoundary: !Ref RemoteArm64BuilderBoundaryArn
+                - !Ref AWS::NoValue
+            - !Ref AWS::NoValue
+          - !If
+            - HasRemoteBuilder
+            - Sid: RemoteBuilderRolePass
+              Effect: Allow
+              Action: iam:PassRole
+              Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${RemoteArm64BuilderName}-*'
+              Condition:
+                StringEquals:
+                  iam:PassedToService: !Sub 'codebuild.${AWS::URLSuffix}'
+            - !Ref AWS::NoValue
+          - !If
+            - HasRemoteBuilder
+            - Sid: RemoteBuilderLogGroup
+              Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:TagResource
+                - logs:ListTagsForResource
+                - logs:PutRetentionPolicy
+                - logs:FilterLogEvents
+                - logs:DeleteLogGroup
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}'
+                - !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/${RemoteArm64BuilderName}:*'
+            - !Ref AWS::NoValue
+          - !If
+            - HasRemoteBuilder
+            - Sid: RemoteBuilderStagedObjects
+              Effect: Allow
+              Action: s3:DeleteObject
+              Resource: !Sub
+                - 'arn:${AWS::Partition}:s3:::${Basename}-*/idp-remote-arm64-builds/*'
+                - Basename: !If [HasBasename, !Ref ArtifactsBucketBasename, !Sub 'idp-accelerator-artifacts-${AWS::AccountId}']
+            - !Ref AWS::NoValue
+          # A bucket key named by alias or id is resolved to its ARN for the
+          # builder's role.
+          - !If
+            - HasRemoteBuilderAndBucketKey
+            - Sid: RemoteBuilderBucketKey
+              Effect: Allow
+              Action: kms:DescribeKey
+              Resource: !Ref ArtifactsBucketKmsKeyArn
+            - !Ref AWS::NoValue
+
+  PublisherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Publishes the IDP Accelerator from source (iam-roles/publisher).
+      PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      MaxSessionDuration: 43200
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Ref PublisherPolicy
+
+Outputs:
+  PublisherRoleArn:
+    Description: Assume this role to publish.
+    Value: !GetAtt PublisherRole.Arn
+  PublisherPolicyArn:
+    Description: The policy, to attach to a role or user of your own instead.
+    Value: !Ref PublisherPolicy

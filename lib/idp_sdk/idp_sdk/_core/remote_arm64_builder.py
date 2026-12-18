@@ -86,6 +86,8 @@ POLL_SECONDS = 10
 ROLE_PROPAGATION_ATTEMPTS = 12
 ROLE_PROPAGATION_SECONDS = 5
 LOG_TAIL_LINES = 25
+#: How far back each log poll re-reads, so a line delivered late is not lost.
+LOG_OVERLAP_MS = 10_000
 
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
 _POLICY_ARN = re.compile(r"^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/[\w+=,.@/-]+$")
@@ -106,8 +108,10 @@ PUBLISHER_PERMISSIONS = (
     "iam:PutRolePolicy, iam:PutRolePermissionsBoundary (only with "
     f"{BOUNDARY_VARIABLE}), iam:PassRole (to codebuild.amazonaws.com); "
     "logs:CreateLogGroup, logs:TagResource, logs:ListTagsForResource, "
-    "logs:PutRetentionPolicy, logs:GetLogEvents; and s3:PutObject, s3:GetObject and "
-    "s3:DeleteObject on the artifacts bucket's idp-remote-arm64-builds/ prefix"
+    "logs:PutRetentionPolicy, logs:FilterLogEvents; and s3:PutObject, s3:GetObject and "
+    "s3:DeleteObject on the artifacts bucket's idp-remote-arm64-builds/ prefix, "
+    "s3:GetEncryptionConfiguration on the bucket, and kms:DescribeKey when its "
+    "default key is named by alias or id"
 )
 #: What ``delete`` needs besides the read calls above.
 DELETE_PERMISSIONS = (
@@ -273,12 +277,32 @@ class CodeBuildArm64Builder:
     def staging_policy_name(self) -> str:
         return "staging-" + hashlib.sha256(self.bucket.encode()).hexdigest()[:16]
 
-    def staging_policy(self) -> dict:
+    def staging_policy(self, kms_key: str | None = None) -> dict:
+        """The bucket's staging grants; with ``kms_key`` (the bucket's customer
+        managed default key), the use of that key through S3 alone."""
         _, partition = self._account()
         objects = f"arn:{partition}:s3:::{self.bucket}/{STAGING_PREFIX}"
+        key = (
+            [
+                {
+                    "Sid": "UseTheBucketKeyThroughS3",
+                    "Effect": "Allow",
+                    "Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+                    "Resource": kms_key,
+                    "Condition": {
+                        "StringEquals": {
+                            "kms:ViaService": f"s3.{self.region}.amazonaws.com"
+                        }
+                    },
+                }
+            ]
+            if kms_key
+            else []
+        )
         return {
             "Version": "2012-10-17",
-            "Statement": [
+            "Statement": key
+            + [
                 {
                     "Sid": "ReadBuildInput",
                     "Effect": "Allow",
@@ -417,7 +441,7 @@ class CodeBuildArm64Builder:
             iam.put_role_policy(
                 RoleName=self.role_name,
                 PolicyName=self.staging_policy_name(),
-                PolicyDocument=json.dumps(self.staging_policy()),
+                PolicyDocument=json.dumps(self.staging_policy(self._bucket_key(log))),
             )
         except ClientError as error:
             if _error_code(error) == "LimitExceeded":
@@ -431,6 +455,88 @@ class CodeBuildArm64Builder:
                 ) from None
             raise self._denied(error, f"set the policies of {self.role_name}")
         return role["Arn"]
+
+    def _bucket_key(self, log: Callable[[str], None]) -> str | None:
+        """The ARN of the bucket's customer managed default KMS key, if any.
+
+        A bucket encrypted with the AWS managed ``aws/s3`` key, or with SSE-S3,
+        needs no grant. One that cannot be read is assumed to need none, with a
+        line saying so, since the build then fails naming KMS if it does.
+        """
+        try:
+            rules = self._client("s3").get_bucket_encryption(
+                Bucket=self.bucket, **self._s3_extra()
+            )["ServerSideEncryptionConfiguration"]["Rules"]
+        except ClientError as error:
+            if _error_code(error) != "ServerSideEncryptionConfigurationNotFoundError":
+                log(
+                    "  remote arm64 builder: could not read the encryption of "
+                    f"s3://{self.bucket} ({_error_code(error)}); granting no KMS key"
+                )
+            return None
+        for rule in rules:
+            default = rule.get("ApplyServerSideEncryptionByDefault") or {}
+            key = default.get("KMSMasterKeyID")
+            if default.get("SSEAlgorithm", "").startswith("aws:kms") and key:
+                if key.startswith("arn:") and ":key/" in key:
+                    return key
+                try:  # a key id or an alias: the policy needs the key's ARN
+                    return self._client("kms").describe_key(KeyId=key)["KeyMetadata"][
+                        "Arn"
+                    ]
+                except ClientError as error:
+                    raise self._denied(error, f"describe the bucket's KMS key {key}")
+        return None
+
+    def registry_policy(self, images: list[tuple[str, str, str, str]]) -> dict:
+        """Pull (and pull-through-cache import) on exactly these repositories."""
+        _, partition = self._account()
+        repositories = sorted(
+            {
+                f"arn:{partition}:ecr:{region}:{account}:repository/{repo}"
+                for _host, account, region, repo in images
+            }
+        )
+        return {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Sid": "SignInToTheRegistry",
+                    "Effect": "Allow",
+                    "Action": "ecr:GetAuthorizationToken",
+                    "Resource": "*",
+                },
+                {
+                    "Sid": "PullTheBuildsImages",
+                    "Effect": "Allow",
+                    "Action": [
+                        "ecr:BatchGetImage",
+                        "ecr:GetDownloadUrlForLayer",
+                        "ecr:BatchCheckLayerAvailability",
+                        "ecr:BatchImportUpstreamImage",
+                        "ecr:CreateRepository",
+                    ],
+                    "Resource": repositories,
+                },
+            ],
+        }
+
+    def _grant_registries(
+        self, images: list[tuple[str, str, str, str]], log: Callable[[str], None]
+    ) -> None:
+        """Let the role pull the private ECR images this build names."""
+        if not images:
+            return
+        document = json.dumps(self.registry_policy(images), sort_keys=True)
+        name = "registry-" + hashlib.sha256(document.encode()).hexdigest()[:16]
+        try:
+            self._client("iam").put_role_policy(
+                RoleName=self.role_name, PolicyName=name, PolicyDocument=document
+            )
+        except ClientError as error:
+            raise self._denied(error, f"let {self.role_name} pull from ECR")
+        repos = ", ".join(sorted({r for _h, _a, _r, r in images}))
+        log(f"  remote arm64 builder: the build may pull from ECR repositories {repos}")
 
     def _project_is_ours(self) -> bool:
         """Whether the project exists (and is ours); refuses if it is not ours."""
@@ -493,6 +599,7 @@ class CodeBuildArm64Builder:
     ) -> remote.RemoteBuildResult:
         self._raise_if_cancelled(request.key)
         self.ensure(log)
+        self._grant_registries(request.ecr_images(), log)
         token = re.sub(r"[^A-Za-z0-9-]+", "-", request.key).strip("-")[:60]
         token = f"{token}-{secrets.token_hex(TOKEN_HEX_DIGITS // 2)}"
         base = f"{STAGING_PREFIX}/{token}"
@@ -654,42 +761,49 @@ class CodeBuildArm64Builder:
         log: Callable[[str], None],
         key: str = "",
     ) -> None:
-        """Print the build's new log lines; quiet until the stream exists."""
+        """Print the build's new log lines; quiet until the stream exists.
+
+        Each poll reads the stream from the last timestamp printed, less
+        :data:`LOG_OVERLAP_MS`, and skips events already printed by their id. A
+        forward token of ``get_log_events`` was used before, and it lost lines live:
+        CodeBuild delivers lines of one timestamp in more than one batch, and a token
+        read between them never returned the rest (measured: a stream of 163 lines
+        tailed as 100, while the same reader over the finished stream got all 163).
+        """
         stream = (build.get("logs") or {}).get("streamName")
         group = (build.get("logs") or {}).get("groupName") or self.log_group
         if not stream:
             return
-        logs = self._client("logs")
-        while True:
-            arguments = {
-                "logGroupName": group,
-                "logStreamName": stream,
-                "startFromHead": True,
-            }
-            if cursor.get("token"):
-                arguments["nextToken"] = cursor["token"]
-            try:
-                page = logs.get_log_events(**arguments)
-            except ClientError as error:
-                if _error_code(error) == "ResourceNotFoundException":
-                    return
-                if not cursor.get("warned"):
-                    cursor["warned"] = True
-                    log(f"  remote arm64 builder: cannot read the build log: {error}")
+        seen: set = cursor.setdefault("seen", set())
+        start = max(0, int(cursor.get("timestamp", 0)) - LOG_OVERLAP_MS)
+        try:
+            pages = (
+                self._client("logs")
+                .get_paginator("filter_log_events")
+                .paginate(logGroupName=group, logStreamNames=[stream], startTime=start)
+            )
+            for page in pages:
+                for event in page.get("events", []):
+                    event_id = event.get("eventId")
+                    if event_id in seen:
+                        continue
+                    seen.add(event_id)
+                    stamp = int(event.get("timestamp") or 0)
+                    cursor["timestamp"] = max(int(cursor.get("timestamp", 0)), stamp)
+                    message = str(event.get("message", "")).rstrip("\n")
+                    for line in message.splitlines():
+                        tail.append(line)
+                        log(
+                            f"  [codebuild {key}] {line}"
+                            if key
+                            else f"  [codebuild] {line}"
+                        )
+        except ClientError as error:
+            if _error_code(error) == "ResourceNotFoundException":
                 return
-            for event in page.get("events", []):
-                for line in str(event.get("message", "")).rstrip("\n").splitlines():
-                    tail.append(line)
-                    log(
-                        f"  [codebuild {key}] {line}"
-                        if key
-                        else f"  [codebuild] {line}"
-                    )
-            token = page.get("nextForwardToken")
-            if not token or token == cursor.get("token"):
-                cursor["token"] = token or cursor.get("token")
-                return
-            cursor["token"] = token
+            if not cursor.get("warned"):
+                cursor["warned"] = True
+                log(f"  remote arm64 builder: cannot read the build log: {error}")
 
     def _collect(
         self,

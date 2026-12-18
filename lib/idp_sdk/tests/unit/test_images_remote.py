@@ -730,6 +730,211 @@ def test_the_cli_hands_its_mode_and_builder_to_the_engine(monkeypatch, tmp_path)
     assert seen["options"].remote_builder == ("builder", "always", "bk", "us-west-2")
 
 
+# --------------------------------------------------------------------------- #
+# addFiles: licence and notice files an upstream Dockerfile leaves out
+# --------------------------------------------------------------------------- #
+
+LICENSE_TEXT = b"Apache License\nVersion 2.0\n"
+
+
+def _with_added_files(checkout, monkeypatch, extra=()):  # noqa: F811
+    import hashlib
+
+    from idp_sdk._core.images import dockerfile_build
+
+    image = checkout / "features/f/runtime"
+    (image / "LICENSE").write_text("upstream licence\n")
+    monkeypatch.setattr(dockerfile_build, "fetch_bytes", lambda url: LICENSE_TEXT)
+    _descriptor(
+        image,
+        qemuSafe=False,
+        addFiles=[
+            {"to": "/licenses/upstream/LICENSE", "context": "LICENSE"},
+            {
+                "to": "/licenses/model/LICENSE",
+                "url": "https://example.com/LICENSE",
+                "sha256": hashlib.sha256(LICENSE_TEXT).hexdigest(),
+            },
+            *extra,
+        ],
+    )
+
+
+def _image_files(store_dir, digest):
+    from idp_sdk._core.images.store import Store
+
+    store = Store(store_dir)
+    names = set()
+    for layer, _ in store.manifest(digest).layers:
+        import gzip
+
+        with (
+            gzip.open(store.blob_path(layer)) as raw,
+            tarfile.open(fileobj=raw, mode="r|") as archive,
+        ):
+            names |= {m.name for m in archive}
+    return names
+
+
+def test_added_files_are_copied_into_the_final_stage(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    _with_added_files(checkout, monkeypatch)
+    report, _ = _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+    argv = tools("docker", ["buildx", "build"])[0]["argv"]
+    dockerfile = Path(argv[argv.index("--file") + 1])
+    text = dockerfile.read_text()
+    assert text.startswith("ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n")
+    assert text.rstrip().endswith("COPY --from=idp-added-files . /")
+    assert any(a.startswith("idp-added-files=") for a in argv)
+    files = _image_files(tmp_path / "one" / "oci", report.records[0]["digest"])
+    assert {"licenses/upstream/LICENSE", "licenses/model/LICENSE"} <= files
+
+
+def test_an_added_url_whose_bytes_differ_from_the_pin_is_refused(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    from idp_sdk._core.images import dockerfile_build
+
+    _with_added_files(checkout, monkeypatch)
+    monkeypatch.setattr(dockerfile_build, "fetch_bytes", lambda url: b"other terms\n")
+    with pytest.raises(BuildError, match="hashes to .* pins"):
+        _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+    assert tools("docker", ["buildx", "build"]) == []
+
+
+def test_a_changed_added_file_changes_the_cache_key(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    _with_added_files(checkout, monkeypatch)
+    _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+    (checkout / "features/f/runtime/LICENSE").write_text("upstream licence, revised\n")
+    report, _ = _build(checkout, tmp_path, "one", arm64_execution=lambda: "native")
+    assert report.built == ["f/runtime"]
+
+
+def test_added_files_reach_a_remote_build_as_a_native_build_would(
+    tools,  # noqa: F811
+    checkout,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+):
+    _with_added_files(checkout, monkeypatch)
+    native, _ = _build(checkout, tmp_path, "native", arm64_execution=lambda: "native")
+    builder = LocalStandIn(tmp_path / "standin")
+    report, _ = _build(
+        checkout,
+        tmp_path,
+        "remote",
+        arm64_execution=lambda: "emulated",
+        remote_builder=builder,
+    )
+    (request,) = builder.requests
+    assert request.dockerfile is not None
+    command = list(request.command)
+    assert command[command.index("--file") + 1] == str(remote.REMOTE_DOCKERFILE)
+    assert report.records == native.records
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ({"to": "licenses/x", "context": "LICENSE"}, "absolute file path"),
+        ({"to": "/a/../b", "context": "LICENSE"}, "absolute file path"),
+        ({"to": "/a/", "context": "LICENSE"}, "absolute file path"),
+        ({"to": "/a", "url": "http://e.com/x", "sha256": "0" * 64}, "https URL"),
+        ({"to": "/a", "url": "https://u:p@e.com/x", "sha256": "0" * 64}, "https URL"),
+        ({"to": "/a", "url": "https://e.com/x", "sha256": "abc"}, "64 lowercase hex"),
+        ({"to": "/a", "url": "https://e.com/x"}, "is {'to', 'context'}"),
+        ({"to": "/a", "context": "/etc/passwd"}, "must be relative"),
+    ],
+)
+def test_a_bad_added_file_is_refused(checkout, entry, message):  # noqa: F811
+    from idp_sdk._core.images import dockerfile_build
+
+    _descriptor(checkout / "features/f/runtime", addFiles=[entry])
+    with pytest.raises(BuildError, match=re.escape(message)):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def test_an_added_file_named_twice_and_the_reserved_context_are_refused(checkout):  # noqa: F811
+    from idp_sdk._core.images import dockerfile_build
+
+    image = checkout / "features/f/runtime"
+    _descriptor(
+        image,
+        addFiles=[
+            {"to": "/a", "context": "Dockerfile"},
+            {"to": "/a", "context": "Dockerfile"},
+        ],
+    )
+    with pytest.raises(BuildError, match="names /a twice"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+    _descriptor(image, contexts={"idp-added-files": "lib/pkg"})
+    with pytest.raises(BuildError, match="is the build's own"):
+        dockerfile_build.read_descriptor(checkout, "features/f/runtime")
+
+
+def test_the_decider_image_carries_every_upstream_licence_and_notice():
+    """Its upstream Dockerfile deletes the repository's LICENSE and ships no model
+    licence, so the descriptor adds them, each pinned."""
+    from idp_sdk._core.images import dockerfile_build
+
+    decider = dockerfile_build.read_descriptor(
+        REPO_ROOT, "feature-platform/decision-model-decider/image"
+    )
+    added = {to: (kind, value) for to, kind, value, _ in decider.add_files}
+    assert added["/licenses/strands-decider/LICENSE"] == ("context", "LICENSE")
+    assert added["/licenses/strands-decider/THIRD_PARTY_NOTICES.md"] == (
+        "context",
+        "THIRD_PARTY_NOTICES.md",
+    )
+    model = dict(decider.build_args)["MODEL_REVISION"]
+    assert added["/licenses/strands-decider-2B-qwen3.5-v1-2610/LICENSE.md"][1].endswith(
+        f"/resolve/{model}/LICENSE.md"
+    )
+    assert "/licenses/Qwen3.5-2B-Base/LICENSE" in added
+    assert "/licenses/llama.cpp/LICENSE" in added
+    assert all(kind == "context" or digest for _, kind, _, digest in decider.add_files)
+
+
+# --------------------------------------------------------------------------- #
+# run.sh: the metadata endpoints, and private registries
+# --------------------------------------------------------------------------- #
+
+
+def test_run_sh_blocks_the_metadata_endpoints_or_refuses(tmp_path):
+    script = remote.run_script(_request(tmp_path))
+    for address in ("169.254.170.2/32", "169.254.169.254/32"):
+        line = next(x for x in script.splitlines() if f"-d {address}" in x)
+        assert line.startswith("iptables -I DOCKER-USER")
+        assert "refusing to build" in line and "exit 1" in line
+    # Before the builder exists, so no build container predates the rules.
+    assert script.index("iptables -I") < script.index("docker buildx create")
+
+
+def test_run_sh_signs_in_only_to_the_private_registries_it_pulls_from(tmp_path):
+    ecr = "123456789012.dkr.ecr.eu-west-1.amazonaws.com"
+    public = _request(tmp_path)
+    assert "docker login" not in remote.run_script(public)
+    private = _request(
+        tmp_path, buildkit_image=f"{ecr}/mirror/moby/buildkit@sha256:" + "a" * 64
+    )
+    script = remote.run_script(private)
+    assert f"--password-stdin {ecr}" in script
+    assert "--region eu-west-1" in script
+    assert script.index("docker login") < script.index("docker buildx create")
+
+
 def test_the_two_shipped_descriptors_declare_their_qemu_safety():
     from idp_sdk._core.images import dockerfile_build
 

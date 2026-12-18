@@ -510,7 +510,7 @@ case.
 | Category | Services Count | Services |
 |----------|---------------|----------|
 | Core Infrastructure | 2 | CloudFormation, IAM (scoped — see below) |
-| Compute & Serverless | 3 | Lambda, Step Functions, CodeBuild |
+| Compute & Serverless | 3 | Lambda, Step Functions, CodeBuild (upgrade-only: delete and read, see below) |
 | AI/ML Services | 1 | Bedrock |
 | Storage Services | 3 | S3, DynamoDB, ECR |
 | API & Application | 2 | API Gateway, AppSync (vestigial — upgrade-only, see below) |
@@ -532,7 +532,7 @@ this role as least-privilege — it is not.
 | IAM | **Scoped** — specific actions, name-prefixed resources, permissions-boundary and PassedToService conditions | Role and policy management for IDP components |
 | Lambda | Full Access | Function creation and management |
 | Step Functions | Full Access | State machine orchestration |
-| CodeBuild | Full Access | Build automation for custom container images |
+| CodeBuild | Delete and read only | Removing the CodeBuild projects of a stack created before 0.7, on an in-place upgrade |
 | Bedrock | Full Access | Foundation models, Data Automation projects, Knowledge Bases |
 | S3 | Full Access | Bucket and object management |
 | DynamoDB | Full Access | Table and data management |
@@ -777,19 +777,34 @@ states:*
 <details>
 <summary><strong>AWS CodeBuild</strong> (<code>codebuild</code>)</summary>
 
-**Permission Level**: Full (`*`)
+**Permission Level**: Upgrade-only: delete and read (statement `LegacyCodeBuildProjectRemoval`)
 
-**Purpose**: Build automation for custom container images and deployment artifacts
+**Purpose**: No template declares a CodeBuild project any more: container images
+and the web UI are built when a release is published, and a stack builds nothing.
+A stack created by a release before 0.7 does hold CodeBuild projects, and an
+in-place update to 0.7 or later deletes them in its cleanup phase through this
+role.
 
-**Actions Granted**:
+**Actions Granted** (on `arn:<partition>:codebuild:<region>:<account>:project/*`):
 ```
-codebuild:*
+codebuild:BatchGetProjects
+codebuild:DeleteProject
+codebuild:DeleteWebhook
 ```
-- `CreateProject`, `UpdateProject`, `DeleteProject`
-- `BatchGetProjects`, `ListProjects`
-- `StartBuild`, `StopBuild`, `BatchGetBuilds`, `ListBuilds`
-- `CreateReportGroup`, `DeleteReportGroup`
-- `BatchGetReportGroups`, `ListReportGroups`
+These are what CloudFormation's `AWS::CodeBuild::Project` delete and read
+handlers declare (`aws cloudformation describe-type --type RESOURCE --type-name
+AWS::CodeBuild::Project`). The delete handler also declares `iam:PassRole`,
+which is why `codebuild` stays in the PassRole statement's `iam:PassedToService`
+list. `CreateProject` and `UpdateProject` are not kept: CloudFormation deletes a
+removed resource only after the update has succeeded, so no rollback recreates
+one. The resource is every project in the account and Region because some older
+templates gave their projects generated names without the stack name. Remove the
+statement once upgrades from before 0.7 are no longer supported.
+
+`ecr:*` is kept, for a different reason: every stack still owns an
+`AWS::ECR::Repository` that its image bootstrap fills, so the role creates,
+updates and deletes that repository. The images are pushed by the bootstrap
+function under its own role, not by this one.
 
 </details>
 

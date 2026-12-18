@@ -491,6 +491,11 @@ def phase_publish(version: str, account: str | None, assume_yes: bool) -> None:
     LOG_DIR.mkdir(exist_ok=True)
     log_path = LOG_DIR / f"release-{version}-publish.log"
     say(f"Publish (log: {log_path.relative_to(ROOT)})")
+    images = os.environ.get("RELEASE_DOCKERFILE_IMAGES") or "skip"
+    say(
+        f"  dockerfile-recipe images (decider, test set generator): {images} "
+        "(RELEASE_DOCKERFILE_IMAGES; make release DOCKERFILE_IMAGES=...)"
+    )
     say(
         f"  $ bash {RELEASE_SCRIPT.relative_to(ROOT)} > {log_path.relative_to(ROOT)} 2>&1"
     )

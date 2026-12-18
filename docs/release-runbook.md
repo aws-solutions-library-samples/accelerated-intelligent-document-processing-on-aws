@@ -69,7 +69,7 @@ advertise; a region that was not published cannot be deployed.
 | `<prefix>/idp-main.yaml` | Overwritten by every release | Launch Stack buttons, and `idp-cli deploy` (see below) |
 | `<prefix>/idp-main_<VERSION>.yaml` | Written once per version | Anyone who wants to deploy or upgrade to that exact version, such as the `## Templates` links in `CHANGELOG.md` |
 | `<prefix>/idp-main-latest.json` | Overwritten by every release | The Web UI's "update available" indicator in deployed stacks |
-| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation and CodeBuild while a stack deploys: nested and pattern templates, Lambda code and layers, the Web UI bundle, the configuration library and samples |
+| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, Lambda code and layers, the Web UI bundle, the configuration library and samples |
 | `<prefix>/extensions/<id>/…` | Not versioned | The feature platform's extension catalog |
 
 `idp-main.yaml` and `idp-main-latest.json` are the only keys a release overwrites, so
@@ -164,7 +164,21 @@ creates the builder. It also needs tools it does not check for in advance:
   under when that interpreter has pip, so run the publish with a Python 3.12 or
   later that does.
 
-Container images are built by CodeBuild when a stack deploys.
+Container images are built by the publish, with the Docker toolchain above; a
+stack builds nothing when it deploys.
+
+**The two `dockerfile`-recipe images are left out of a release by default.** They
+are the Strands Decider image (which carries the model's weights) and the Test Set
+Generator's container. `scripts/aws-release.sh` reads one switch,
+`RELEASE_DOCKERFILE_IMAGES`: `skip` (the default) or `include`, set with
+`make release DOCKERFILE_IMAGES=include`. With `skip`, every publish line runs with
+`IDP_SKIP_DOCKERFILE_IMAGES=1`, prints a warning naming the two images, and the two
+extensions cannot be deployed from the release. With `include`, the publish builds
+them. Their build steps run arm64 code, so from an x86_64 release host the publish
+builds them in an AWS CodeBuild build in the publishing account (the remote arm64
+builder, in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)),
+which needs the extra permissions in section 1.4. The decider took about 8 minutes
+there in December 2026; the first Region builds them and the others reuse the build.
 
 ### 1.4 Account, credentials and buckets
 
@@ -196,6 +210,20 @@ profile.
 
 Enabling versioning on the release buckets is recommended. It lets you recover an
 earlier copy of an overwritten key if you ever need to.
+
+**With `RELEASE_DOCKERFILE_IMAGES=include` from an x86_64 host**, the identity also
+needs what the remote arm64 builder calls: `codebuild:` project, build and log
+actions on its own project, `iam:` actions on its own role (including
+`iam:PassRole` to CodeBuild), `logs:` actions on its own log group,
+`s3:DeleteObject` on the bucket's `idp-remote-arm64-builds/` prefix and
+`s3:GetEncryptionConfiguration` on the bucket. The full list is in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+
+**A ready-made role.** `iam-roles/publisher/IDP-Publisher-Role.yaml` is a
+least-privilege role holding exactly what a publish calls, the remote builder's
+part included, scoped to your bucket basename. A test derives the calls from the
+publisher's code, so the role and the code cannot drift; see
+[its README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md).
 
 ## 2. Ordered steps
 

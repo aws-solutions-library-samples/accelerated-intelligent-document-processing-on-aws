@@ -344,6 +344,8 @@ Resources:
                       - !Sub 'cloudformation.${AWS::URLSuffix}'
                       - !Sub 'cloudfront.${AWS::URLSuffix}'
                       - !Sub 'cloudwatch.${AWS::URLSuffix}'
+                      # UPGRADE-ONLY: the CodeBuild delete handler declares
+                      # iam:PassRole (see LegacyCodeBuildProjectRemoval).
                       - !Sub 'codebuild.${AWS::URLSuffix}'
                       - !If
                         - IsGovCloudWest
@@ -572,7 +574,6 @@ Resources:
                   - sqs:*
                   - ssm:*
                   - secretsmanager:*
-                  - codebuild:*
                   - scheduler:*
                   - ec2:*
                   - ecr:*
@@ -610,6 +611,31 @@ Resources:
                   # "Enabling it".
                   - guardduty:*
                 Resource: '*'
+              # UPGRADE-ONLY, like the AppSync statement below. No template
+              # declares an AWS::CodeBuild::Project any more: container images
+              # and the web UI are built when a release is published, and a stack
+              # builds nothing. A stack created by a release before 0.7 does hold
+              # CodeBuild projects, and an in-place update deletes them in its
+              # cleanup phase, through this role, so it keeps exactly what
+              # CloudFormation's AWS::CodeBuild::Project delete and read handlers
+              # declare (`aws cloudformation describe-type --type-name
+              # AWS::CodeBuild::Project`: DeleteProject, BatchGetProjects,
+              # DeleteWebhook, and iam:PassRole, which is why codebuild stays in
+              # the PassedToService list above). Create and Update are not kept:
+              # CloudFormation deletes a removed resource only after the update
+              # succeeded, so no rollback recreates one, and nothing creates or
+              # updates a project. Projects are named per account and Region (an
+              # older template gave some generated names without the stack name),
+              # so the resource is the account's projects in this Region.
+              # Remove this statement once upgrades from before 0.7 are no longer
+              # supported.
+              - Sid: LegacyCodeBuildProjectRemoval
+                Effect: Allow
+                Action:
+                  - codebuild:BatchGetProjects
+                  - codebuild:DeleteProject
+                  - codebuild:DeleteWebhook
+                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/*'
               # UPGRADE-ONLY. No current template declares an AWS::AppSync::*
               # resource, so a first-time deployment of 0.6.0 or later never
               # exercises this statement. It exists because an IN-PLACE update
