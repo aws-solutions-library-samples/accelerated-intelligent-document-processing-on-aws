@@ -274,23 +274,18 @@ def _template_with_cloudfront():
                     ]
                 },
             },
-            # A resource that references the Function URL (like the UI CodeBuild
-            # env var VITE_STREAM_URL) — must be blanked, not left dangling.
-            "UICodeBuildProject": {
-                "Type": "AWS::CodeBuild::Project",
+            # A resource that references the Function URL (like the web UI's
+            # runtime config streamUrl) — must be blanked, not left dangling.
+            "WebUIDeployment": {
+                "Type": "Custom::IdpWebUIDeployment",
                 "Properties": {
-                    "Environment": {
-                        "EnvironmentVariables": [
-                            {
-                                "Name": "VITE_STREAM_URL",
-                                "Value": {
-                                    "Fn::GetAtt": [
-                                        "ChatStreamProcessorUrl",
-                                        "FunctionUrl",
-                                    ]
-                                },
-                            }
-                        ]
+                    "RuntimeConfig": {
+                        "streamUrl": {
+                            "Fn::GetAtt": [
+                                "ChatStreamProcessorUrl",
+                                "FunctionUrl",
+                            ]
+                        },
                     }
                 },
             },
@@ -451,14 +446,11 @@ def test_lambda_function_url_and_permission_removed():
 
 
 def test_function_url_reference_blanked_not_dangling():
-    """VITE_STREAM_URL (GetAtt <url>.FunctionUrl) is blanked, not left dangling."""
+    """The runtime config's streamUrl (GetAtt <url>.FunctionUrl) is blanked."""
     t = GovCloudTemplateTransformer()
     result = t.apply_transforms(_template_with_cloudfront())
-    env = result["Resources"]["UICodeBuildProject"]["Properties"]["Environment"][
-        "EnvironmentVariables"
-    ]
-    stream = next(e for e in env if e["Name"] == "VITE_STREAM_URL")
-    assert stream["Value"] == ""
+    config = result["Resources"]["WebUIDeployment"]["Properties"]["RuntimeConfig"]
+    assert config["streamUrl"] == ""
     # The output that GetAtt'd the URL is dropped entirely.
     assert "ChatStreamUrlOutput" not in result.get("Outputs", {})
 

@@ -276,7 +276,20 @@ def test_an_unchanged_source_reuses_the_bundle_without_npm(tmp_path):
         ui, cache, "b" * 64, lint=False, env={"PATH": ""}, runner=runner
     )
     assert built_new and len(runner.calls) == 4
-    assert [p.name for p in cache.iterdir()] == ["b" * 16]
+    assert [p.name for p in cache.iterdir()] == ["b" * 16 + "-nolint"]
+
+
+def test_a_bundle_built_without_lint_is_not_reused_with_lint(tmp_path):
+    ui, cache = _ui(tmp_path), tmp_path / "cache"
+    runner = _Runner()
+    webui_bundle.build_bundle(
+        ui, cache, "a" * 64, lint=False, env={"PATH": ""}, runner=runner
+    )
+    _, built = webui_bundle.build_bundle(
+        ui, cache, "a" * 64, lint=True, env={"PATH": ""}, runner=runner
+    )
+    assert built
+    assert ["run", "lint"] in [c[0][1:] for c in runner.calls]
 
 
 def test_the_source_checksum_moves_with_an_edit_and_a_rename(tmp_path):

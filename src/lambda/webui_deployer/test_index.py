@@ -289,6 +289,12 @@ class TestBundle:
         with pytest.raises(mod.DeployError, match="SHA-256"):
             bundle.read("index.html")
 
+    def test_an_entry_without_a_digest_is_refused(self):
+        with pytest.raises(mod.DeployError, match="no SHA-256"):
+            mod.Bundle(
+                make_bundle({"index.html": b"x"}, **{"index.html": {"sha256": None}})
+            )
+
     def test_a_bundle_without_index_html_is_refused(self):
         with pytest.raises(mod.DeployError, match="no index.html"):
             mod.Bundle(make_bundle({"assets/a-AAAAAAAA.js": b"x"}))
@@ -582,6 +588,26 @@ class TestInvalidation:
         )
         assert result["Data"]["InvalidationId"] == "I1"
 
+    def test_each_update_of_a_long_named_stack_gets_its_own_invalidation(
+        self, aws, monkeypatch
+    ):
+        """A reused CallerReference returns the earlier invalidation instead."""
+        s3, cloudfront = aws
+        long_stack = (
+            f"arn:aws:cloudformation:{REGION}:123456789012:stack/{'s' * 128}/guid"
+        )
+        key = publish(s3, "a", generation("a"))
+        status(monkeypatch, "UPDATE_IN_PROGRESS")
+        for request_id in ("first", "second"):
+            e = event("Update", key, DistributionId="E123")
+            e["StackId"] = long_stack
+            e["PhysicalResourceId"] = f"{'s' * 128}-WebUIDeployment"
+            e["RequestId"] = request_id
+            assert mod.handler(e, None)["Status"] == "SUCCESS"
+        refs = [c["InvalidationBatch"]["CallerReference"] for c in cloudfront.calls]
+        assert len(refs) == 2 and refs[0] != refs[1]
+        assert all(len(r) <= 64 for r in refs)
+
     def test_api_gateway_hosting_invalidates_nothing(self, aws, monkeypatch):
         s3, cloudfront = aws
         deploy(
@@ -655,6 +681,38 @@ class TestDelete:
         # What the Create added in place of nothing is removed; features/ is not touched.
         assert "runtime-config.json" not in present and mod.RECORD_KEY not in present
         assert FEATURE_KEY in present
+
+    def test_a_create_that_fails_part_way_is_still_undone(self, aws, monkeypatch):
+        """The overwritten versions are recorded before index.html is replaced."""
+        s3, _ = aws
+        s3.put_object(Bucket=WEBUI, Key="index.html", Body=b"old index")
+        real = mod.client("s3")
+
+        class FailingFinalRecord:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def put_object(self, **kwargs):
+                if (
+                    kwargs["Key"] == mod.RECORD_KEY
+                    and b"provisional" not in kwargs["Body"]
+                ):
+                    from botocore.exceptions import ClientError
+
+                    raise ClientError({"Error": {"Code": "SlowDown"}}, "PutObject")
+                return real.put_object(**kwargs)
+
+        monkeypatch.setitem(mod._CLIENTS, "s3", FailingFinalRecord())
+        status(monkeypatch, "UPDATE_IN_PROGRESS")
+        failed = mod.handler(event("Create", publish(s3, "a", generation("a"))), None)
+        assert failed["Status"] == "FAILED"
+        assert body(s3, "index.html") != b"old index"
+        monkeypatch.setitem(mod._CLIENTS, "s3", real)
+        status(monkeypatch, "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS")
+        result = mod.handler(event("Delete", "idp/0.7.0/webui/a.zip"), None)
+        assert "put back" in result["Reason"]
+        assert body(s3, "index.html") == b"old index"
+        assert mod.RECORD_KEY not in keys(s3)
 
     def test_rollback_delete_of_another_resource_puts_nothing_back(
         self, aws, monkeypatch

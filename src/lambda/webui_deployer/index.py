@@ -33,7 +33,9 @@ Create and Update, in this order:
    ``index.html`` last, so the live ``index.html`` never names a file that is not
    there yet. ``runtime-config.json`` is written just before ``index.html``.
 2. ``.idp-webui-manifest.json`` records this deployment's file list (``current``)
-   and the one before it (``previous``).
+   and the one before it (``previous``). A Create first writes a provisional record
+   naming the version of every object it is about to overwrite, before it writes
+   any of them, so a Create that fails part-way can still be undone.
 3. Two-generation cleanup: a file listed in the record's ``previous`` generation
    (two deployments back) and in neither the generation being replaced nor the new
    one is deleted. A browser tab holding the replaced ``index.html`` still finds every
@@ -416,6 +418,9 @@ class Bundle:
                 )
             if path.startswith(ENCRYPTION_MARKER_PREFIX):
                 raise DeployError(f"the bundle may not carry {path}")
+            digest = entry.get("sha256")
+            if not isinstance(digest, str) or len(digest) != 64:
+                raise DeployError(f"{path}: the manifest gives no SHA-256")
             if path in self.files:
                 raise DeployError(f"{BUNDLE_MANIFEST} lists {path} twice")
             self.files[path] = entry
@@ -433,8 +438,7 @@ class Bundle:
         data = self._zip.read(path)
         entry = self.files.get(path)
         if entry is not None:
-            digest = entry.get("sha256")
-            if digest and hashlib.sha256(data).hexdigest() != digest:
+            if hashlib.sha256(data).hexdigest() != entry["sha256"]:
                 raise DeployError(f"{path} does not match its SHA-256 in the manifest")
         return data
 
@@ -524,6 +528,17 @@ def read_record(bucket: str) -> Optional[Dict[str, Any]]:
         LOG.warning("%s has an unknown schema; treating it as absent", RECORD_KEY)
         return None
     return record
+
+
+def write_record(bucket: str, record: Dict[str, Any], kms_key_arn: str) -> None:
+    put(
+        bucket,
+        RECORD_KEY,
+        json.dumps(record, indent=2, sort_keys=True).encode(),
+        "application/json",
+        "no-store",
+        kms_key_arn,
+    )
 
 
 def generation_files(record: Optional[Dict[str, Any]], name: str) -> Set[str]:
@@ -697,6 +712,27 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
     if request_type == "Create":
         mutable = [k for wave in bundle.upload_order()[1:] for k in wave]
         overwritten = current_versions(bucket, mutable + [RECORD_KEY])
+        # Recorded before the first object it describes is overwritten, so a Create
+        # that fails part-way can still be undone by the rollback's Delete. The
+        # generations are carried over unchanged, so a cleanup reading this record
+        # sees what it saw before.
+        write_record(
+            bucket,
+            {
+                "schemaVersion": RECORD_SCHEMA,
+                "current": (record or {}).get("current"),
+                "previous": (record or {}).get("previous"),
+                "deployment": {
+                    "physicalResourceId": pid,
+                    "requestType": request_type,
+                    "requestId": event.get("RequestId"),
+                    "stackStatus": stack.status(),
+                    "overwritten": overwritten,
+                    "provisional": True,
+                },
+            },
+            kms_key_arn,
+        )
 
     config_body = (json.dumps(config, indent=2) + "\n").encode()
 
@@ -744,14 +780,7 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
             "overwritten": overwritten,
         },
     }
-    put(
-        bucket,
-        RECORD_KEY,
-        json.dumps(new_record, indent=2, sort_keys=True).encode(),
-        "application/json",
-        "no-store",
-        kms_key_arn,
-    )
+    write_record(bucket, new_record, kms_key_arn)
 
     data: Dict[str, Any] = {
         "BundleId": bundle.bundle_id,
@@ -775,7 +804,12 @@ def deploy(event: Dict[str, Any], stack: Stack) -> Dict[str, Any]:
             LOG.warning("re-encryption pass failed: %s", error)
     if distribution_id:
         try:
-            token = f"{pid}-{event.get('RequestId', '')}-{bundle.bundle_id}"[:120]
+            token = (
+                "webui-"
+                + hashlib.sha256(
+                    f"{pid}|{event.get('RequestId', '')}|{bundle.bundle_id}".encode()
+                ).hexdigest()[:40]
+            )
             data["InvalidationId"] = invalidate(
                 distribution_id, invalidation_paths(bundle), token
             )["id"]

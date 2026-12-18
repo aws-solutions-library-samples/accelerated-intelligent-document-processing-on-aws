@@ -290,11 +290,12 @@ def build_bundle(
 ) -> tuple[Bundle, bool]:
     """``(bundle, built)``: the bundle for this UI source, built only when needed.
 
-    The bundle of a source checksum is kept in ``cache_dir/<checksum[:16]>/``, so an
-    unchanged ``src/ui`` publishes the same zip without running npm. ``built`` says
-    whether npm ran.
+    The bundle of a source checksum is kept in
+    ``cache_dir/<checksum[:16]>-<lint|nolint>/``, so an unchanged ``src/ui`` publishes
+    the same zip without running npm, and a bundle built without the lint is not
+    reused by a publish that asks for it. ``built`` says whether npm ran.
     """
-    slot = cache_dir / source_checksum[:16]
+    slot = cache_dir / f"{source_checksum[:16]}-{'lint' if lint else 'nolint'}"
     cached = sorted(slot.glob("webui-*.zip")) if slot.is_dir() else []
     if len(cached) == 1:
         try:
