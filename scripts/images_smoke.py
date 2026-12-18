@@ -9,7 +9,7 @@ and the pinned Maven container. One image per recipe and per layer shape, from
 directories that exist in today's tree:
 
 * ``summarization`` -- python, with the shared ``idp_common`` layer and dependencies;
-* ``notifications-resolver`` -- python, code only;
+* ``create-document-resolver`` -- python, code only (its requirements name nothing);
 * ``chat-stream`` -- python-lwa (the Lambda Web Adapter from its arm64 image);
 * ``dmn-engine`` -- java, whose jar Maven builds in a container as the host user.
 
@@ -79,9 +79,9 @@ WORK = REPO_ROOT / ".aws-sam" / "images-smoke"
 SPECS = [
     ImageSpec("summarization", "python", "patterns/unified/src/summarization_function"),
     ImageSpec(
-        "notifications-resolver",
+        "create-document-resolver",
         "python",
-        "nested/api-resolvers/src/lambda/notifications_resolver",
+        "nested/api-resolvers/src/lambda/create_document_resolver",
     ),
     ImageSpec("chat-stream", "python-lwa", "src/lambda/chat_stream_processor"),
     ImageSpec(

@@ -78,6 +78,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -408,6 +409,19 @@ def _source_for(body: dict, template_path: Path) -> Path | None:
     """
     props = body.get("Properties") or {}
     template_dir = template_path.parent
+
+    if props.get("PackageType") == "Image" and (body.get("Metadata") or {}).get(
+        "IdpImage"
+    ):
+        # A digest-form image names its code in Metadata.IdpImage.source.
+        try:
+            relative = template_path.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            relative = None
+        if relative is not None:
+            found = idp_common_carriers.function_code_dir(relative.as_posix(), body)
+            if found is not None:
+                return found
 
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str) and code_uri.strip():

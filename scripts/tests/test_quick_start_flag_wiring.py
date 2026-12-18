@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 import gate_premises
+import idp_common_carriers
 import pytest
 from repo_files import tracked_paths
 
@@ -72,10 +73,10 @@ def _handlers() -> list[tuple[str, str, dict, dict]]:
         for name, body in (template.get("Resources") or {}).items():
             if not isinstance(body, dict) or body.get("Type") not in FUNCTION_TYPES:
                 continue
-            code = (body.get("Properties") or {}).get("CodeUri")
-            if not isinstance(code, str) or code.startswith("s3://"):
+            # CodeUri, or a container image's Metadata.IdpImage.source.
+            directory = idp_common_carriers.function_code_dir(relative, body)
+            if directory is None:
                 continue
-            directory = (path.parent / code).resolve()
             if directory.is_dir() and HANDLES_QUICK_START.search(_source(directory)):
                 found.append((relative, name, body, template))
     return found
