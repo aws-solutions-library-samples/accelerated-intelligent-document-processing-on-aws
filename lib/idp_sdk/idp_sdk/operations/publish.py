@@ -242,7 +242,7 @@ class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
     This operation namespace consolidates the functionality of:
-    - publish.py: Build Lambda functions, layers, SAM templates, and upload to S3
+    - publish.py: Build the Lambda images and SAM templates, and upload to S3
     - generate_govcloud_template.py: Transform templates for headless deployment
 
     Usage via SDK:

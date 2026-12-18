@@ -69,7 +69,7 @@ advertise; a region that was not published cannot be deployed.
 | `<prefix>/idp-main.yaml` | Overwritten by every release | Launch Stack buttons, and `idp-cli deploy` (see below) |
 | `<prefix>/idp-main_<VERSION>.yaml` | Written once per version | Anyone who wants to deploy or upgrade to that exact version, such as the `## Templates` links in `CHANGELOG.md` |
 | `<prefix>/idp-main-latest.json` | Overwritten by every release | The Web UI's "update available" indicator in deployed stacks |
-| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, Lambda code and layers, the Web UI bundle, the configuration library and samples |
+| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, the image layout under `images/` that each stack copies its images from, the Web UI bundle, the configuration library and samples |
 | `<prefix>/extensions/<id>/…` | Not versioned | The feature platform's extension catalog |
 
 `idp-main.yaml` and `idp-main-latest.json` are the only keys a release overwrites, so
