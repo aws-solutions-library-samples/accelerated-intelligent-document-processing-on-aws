@@ -26,7 +26,7 @@ def handler(event, context):
 def read_pattern(request):
     """
     Reads the current IDPPattern from SSM SettingsParameter before
-    UpdateSettingsValues overwrites it with "Unified".
+    UpdateSettingsValuesG2 overwrites it with "Unified".
     This detects Pattern-1 → Unified upgrades so BDA can be auto-enabled.
     Never fails: an unreadable parameter answers an empty IDPPattern.
     """

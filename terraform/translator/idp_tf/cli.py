@@ -540,6 +540,10 @@ def main(argv: list[str] | None = None) -> int:
         loader = None
     expanded = expand(source)
     try:
+        try:
+            renames = moved.load_renames(args.renames)
+        except ValueError as exc:
+            raise TranslationError(str(exc)) from exc
         tr = Translator(
             expanded,
             AwsccSchema(args.awscc_schema),
@@ -551,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
             survey=args.survey,
             nested_loader=loader,
+            renames=renames,
         )
         tr.directory_readers = args.label_template is not None
         suppression_source = args.suppressions_source or (
@@ -563,10 +568,6 @@ def main(argv: list[str] | None = None) -> int:
         errors, stale_declarations, edges = tree_checks(tr)
         resources = tree_resources(tr)
         live = {a for e in resources for a in e["addresses"]}
-        try:
-            renames = moved.load_renames(args.renames)
-        except ValueError as exc:
-            raise TranslationError(str(exc)) from exc
         previous = (
             load_manifest(args.previous_manifest) if args.previous_manifest else {}
         )

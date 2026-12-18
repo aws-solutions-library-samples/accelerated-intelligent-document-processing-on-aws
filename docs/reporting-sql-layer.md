@@ -227,7 +227,7 @@ one-shot snapshot of the old-layout key list. Anything written at
 emitting the new layout is unreachable by the new `date=X/hour=HH/` projection
 — not an error, just silently absent from `metering` and every rollup built on
 it. `SaveReportingDataFunctionV2` is the sole writer of `metering/` parquet, so
-`MeteringHourMigrationCustomResource` declares
+`MeteringHourMigrationCustomResourceG2` declares
 `DependsOn: SaveReportingDataFunctionV2` and the full ordering is:
 
 ```

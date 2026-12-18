@@ -10,12 +10,12 @@ key and every reference to the deployment's key is the supplied ARN.
 Both halves are asserted structurally over ``template.yaml``:
 
 - every reference to ``CustomerManagedEncryptionKey`` is the one
-  ``Fn::If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, <the old
+  ``Fn::If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, <the old
   reference>]`` form (``scripts/tests/deployment_key.py``), so the empty case
   resolves to the reference the template always had, and a supplied key is only
   used once the check has accepted it;
 - collapsing every such ``Fn::If`` to its default branch and removing the check
-  (``CustomerManagedKmsKeyCheck``, a mode of the image bootstrap function, whose
+  (``CustomerManagedKmsKeyCheckG2``, a mode of the image bootstrap function, whose
   role's one ``UseSuppliedKmsKey`` statement collapses away) leaves a template
   that names neither the parameter, its conditions nor the check anywhere — which
   is the statement "the default render is the template without the feature";
@@ -40,7 +40,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CHECK = "CustomerManagedKmsKeyCheck"
+CHECK = "CustomerManagedKmsKeyCheckG2"
 # The check is a mode of the image bootstrap function: ImageRepository is encrypted
 # with the key it answers for, so it cannot be an image of its own.
 CHECK_FUNCTION = "ImageBootstrapFunction"
@@ -125,7 +125,7 @@ def test_every_reference_to_the_stack_key_is_the_deployment_key_form(template):
         "these name CustomerManagedEncryptionKey directly, so with "
         "CustomerManagedKmsKeyArn set they would name a resource that is not "
         f"created. Write `!If [UseSuppliedKmsKey, !GetAtt "
-        f"CustomerManagedKmsKeyCheck.KeyArn, <reference>]` instead: {bare}"
+        f"CustomerManagedKmsKeyCheckG2.KeyArn, <reference>]` instead: {bare}"
     )
 
 

@@ -3,7 +3,7 @@
 
 """The UI config schema is template data, so it has to obey template rules.
 
-`UpdateSchemaConfig`'s `Schema` property in `patterns/unified/template.yaml` is
+`UpdateSchemaConfigG2`'s `Schema` property in `patterns/unified/template.yaml` is
 the schema that drives the configuration panel. It is authored as free-form YAML
 inside a CloudFormation resource property, and that is the trap: **`cfn-lint`
 does not look inside it**, because to cfn-lint it is an opaque value, so a

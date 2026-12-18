@@ -246,7 +246,7 @@ to the published VERSION template with `UsePreviousValue=true` on every paramete
 process the same document → diff the outputs. Record: parameter-set diff (added /
 removed / newly required), `UPDATE_COMPLETE` with no rollback, `Description` now
 `(v<VERSION>)`, and the per-section field / null / **value-difference** counts (the
-v0.6.6 record's table). Tail the `UpdateDefaultConfig` Lambda during the update; it
+v0.6.6 record's table). Tail the `UpdateDefaultConfigG2` (before 0.7.0, `UpdateDefaultConfig`) Lambda during the update; it
 is where upgrades deadlock. **Pull the S3 outputs before teardown** — an
 `UPDATE_COMPLETE` that silently broke extraction is still a regression, and you
 cannot prove otherwise once the bucket is gone.

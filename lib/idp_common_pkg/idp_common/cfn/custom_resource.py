@@ -38,8 +38,9 @@ anything else, or a status that cannot be read         keep                    k
 With the default ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided
 by :func:`classify_cleanup`, from ``ListStackResources``: a replacement (the logical id
 listed with another physical id) or a removal destroys; a rename (a resource holding
-the same base physical id, one whose logical id extends this one's, or one sharing a
-``Custom::`` type), or a resource list that cannot be read, keeps. ``DESTROY`` and ``KEEP`` are the fixed alternatives.
+the same base physical id, one whose logical id extends this one's or is another
+generation of it (``ResourceG2`` to ``ResourceG3``), or one sharing a ``Custom::``
+type), or a resource list that cannot be read, keeps. ``DESTROY`` and ``KEEP`` are the fixed alternatives.
 
 A Create that fails is recorded in its physical id as ``{"failed": true}`` and treated
 as adopted by either kind of rollback, which then removes nothing, because what it
@@ -48,8 +49,11 @@ and companion a success would have reported.
 
 A nested stack that its parent's update removes reports ``DELETE_IN_PROGRESS``, so its
 handlers read that Delete as a stack delete. That is right when the update removes the
-nested stack's resources for good, and wrong if a release renames the nested stack
-itself, which none does yet; the rename work owns that case.
+nested stack's resources for good, and would be wrong for a nested stack renamed by
+its parent, whose successor adopts the state. No release renames one: the ``…G2``
+renames are of custom resources only, and
+``scripts/tests/test_custom_resource_renames.py`` fails if a nested stack of the main
+template is renamed, or a ``renames.yaml`` entry names one.
 
 The last row matters as much as the first. A rollback reverts a role the update
 changed in place before CloudFormation sends the rollback Delete, so a permission the
@@ -98,6 +102,7 @@ import binascii
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -370,6 +375,16 @@ def stack_resources(event: Mapping[str, Any]) -> Optional[list]:
         return None
 
 
+#: A generation suffix of the rename convention: ``G2``, ``G3``, ...
+_GENERATION = re.compile(r"G(?:[2-9]|[1-9][0-9]+)$")
+
+
+def generation_base(logical_id: str) -> str:
+    """``logical_id`` without its generation suffix (``MergedDashboardG3`` to
+    ``MergedDashboard``); every generation of one resource has the same base."""
+    return _GENERATION.sub("", logical_id)
+
+
 def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
     """Whether a cleanup Delete follows a replacement, a rename or a removal.
 
@@ -377,7 +392,8 @@ def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
     different physical id is a replacement, whatever its status. Another resource,
     not being deleted, is a successor and makes the Delete a rename when it holds the
     same base physical id (it adopted the state), when its logical id extends this
-    one's with the same type (the rename convention, ``Resource`` to ``ResourceG2``),
+    one's, or has the same :func:`generation_base`, with the same type (the rename
+    convention, ``Resource`` to ``ResourceG2`` to ``ResourceG3``),
     or when it shares a ``Custom::`` type; the generic type alone is no sign. Neither
     is a removal. A handler whose state survives a rename should make its physical id
     name the state, not the logical id, so the first rule applies whatever the new
@@ -406,9 +422,13 @@ def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
             and resource_type != GENERIC_CUSTOM_RESOURCE_TYPE
             and resource.get("ResourceType") == resource_type
         ) or (
-            # The rename convention: the successor's logical id extends this one's
-            # (``Resource`` to ``ResourceG2``), and it has the same type.
-            listed_lid.startswith(logical_id)
+            # The rename convention, with the same type: the successor's logical id
+            # extends this one's (``Resource`` to ``ResourceG2``), or is another
+            # generation of it (``ResourceG2`` to ``ResourceG3``).
+            (
+                listed_lid.startswith(logical_id)
+                or generation_base(listed_lid) == generation_base(logical_id)
+            )
             and resource.get("ResourceType") == resource_type
         )
         same_state = bool(own_base) and split_physical_id(listed_id)[0] == own_base

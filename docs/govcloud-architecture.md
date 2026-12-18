@@ -112,7 +112,7 @@ in `us-gov-west-1`, but that project shape is not: the API rejects it with
 `ValidationException: Sync project does not support video/audio/document
 modality in Standard Output Configuration`.
 
-`BDAOCRProject` (in the nested unified pattern stack) is therefore gated on
+`BDAOCRProjectG2` (in the nested unified pattern stack) is therefore gated on
 `ShouldCreateBDAOCRProject` — the `aws` partition only. Outside it the project
 is not created, `BDA_OCR_PROJECT_ARN` is empty, and the OCR service raises a
 clear error *only if* `ocr.backend` is actually set to `bda`. Use

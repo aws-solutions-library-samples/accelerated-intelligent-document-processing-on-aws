@@ -539,7 +539,7 @@ def test_a_scalar_dependson_naming_the_removed_api_is_deleted_entirely():
 
 
 # --------------------------------------------------------------------------
-# Headless: orphaned outputs and UpdateSettingsValues
+# Headless: orphaned outputs and UpdateSettingsValuesG2
 # --------------------------------------------------------------------------
 
 
@@ -566,7 +566,7 @@ def test_outputs_referencing_removed_resources_are_dropped_by_both_routes():
 def test_update_settings_values_is_neutralised_for_headless():
     template = {
         "Resources": {
-            "UpdateSettingsValues": {
+            "UpdateSettingsValuesG2": {
                 "Properties": {
                     "SettingsKeyValuePairs": {
                         "KnowledgeBaseId": {"Ref": "DocumentKB"},
@@ -584,7 +584,7 @@ def test_update_settings_values_is_neutralised_for_headless():
 
     HeadlessTemplateTransformer()._clean_update_settings_values(template)
 
-    kvp = template["Resources"]["UpdateSettingsValues"]["Properties"][
+    kvp = template["Resources"]["UpdateSettingsValuesG2"]["Properties"][
         "SettingsKeyValuePairs"
     ]
     assert kvp == {

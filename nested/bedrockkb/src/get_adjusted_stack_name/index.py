@@ -4,9 +4,9 @@
 
 Serves two custom resources in ``nested/bedrockkb/template.yaml``:
 
-- ``AdjustedStackName``: the stack name lower-cased and cut to 32 characters, for
+- ``AdjustedStackNameG2``: the stack name lower-cased and cut to 32 characters, for
   names that allow neither upper case nor more length.
-- ``S3VectorBucketNameLowercase`` (``ExactS3VectorBucketName: "true"``): the
+- ``S3VectorBucketNameLowercaseG2`` (``ExactS3VectorBucketName: "true"``): the
   stack's own S3 vector bucket name exactly as the S3 Vectors handler derives it,
   so the IAM grant built from it matches that bucket. That handler's
   ``sanitize_bucket_name()`` changes a name only by collapsing ``--`` or by

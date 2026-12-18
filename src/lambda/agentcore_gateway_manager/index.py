@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""AgentCoreGatewayManagerFunction: the stack's AgentCore Gateway (AgentCoreGateway).
+"""AgentCoreGatewayManagerFunction: the stack's AgentCore Gateway (AgentCoreGatewayG2).
 
 The gateway's name is fixed per stack (``<StackName>-analytics-gateway``). Under the
 custom-resource contract (``idp_common.cfn.custom_resource``):

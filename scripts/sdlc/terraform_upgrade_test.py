@@ -184,12 +184,19 @@ class UpgradeRewrite:
 #: (``src/lambda/start_codebuild``) keeps its id on an Update, and the random id
 #: crhelper generated for them before that is accounted for by
 #: :func:`defaulted_physical_id_keys`, so an upgrade to a release that still
-#: rotates it is not reported while a stable id is held to.
+#: rotates it is not reported while a stable id is held to. Each is listed by its
+#: logical id before and after 0.7.0 renamed it (``G2``): an upgrade from an earlier
+#: release forgets the old record, which then stays as it was, and creates the new
+#: one, which is an added object and not judged; an upgrade from 0.7.0 on rewrites
+#: the ``G2`` record.
 BRIDGE_PER_RUN_PHYSICAL_IDS = frozenset(
     (
         "CopyConfigurationFiles",
         "CopySampleFiles",
         "UpdateSettingsValues",
+        "CopyConfigurationFilesG2",
+        "CopySampleFilesG2",
+        "UpdateSettingsValuesG2",
     )
 )
 
@@ -240,7 +247,7 @@ UPGRADE_REWRITES = (
         "configuration_bucket",
         "changed",
         re.compile(r"config_library/.+"),
-        "CopyConfigurationFiles copies the release's configuration library over "
+        "CopyConfigurationFilesG2 copies the release's configuration library over "
         "the previous release's copy",
     ),
     UpgradeRewrite(
@@ -248,7 +255,7 @@ UPGRADE_REWRITES = (
         "configuration_bucket",
         "changed",
         re.compile(r"samples/.+"),
-        "CopySampleFiles copies the release's sample documents over the previous "
+        "CopySampleFilesG2 copies the release's sample documents over the previous "
         "release's copy",
     ),
     UpgradeRewrite(

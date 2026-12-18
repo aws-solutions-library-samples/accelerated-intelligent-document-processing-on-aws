@@ -5,7 +5,7 @@
 A pre-deployed test set is two things: a dataset deployer in ``template.yaml``
 (a ``Custom::*Deployer`` resource, its function and the function's log group),
 and the managed configuration profile Test Studio selects for it, which the
-pattern stack's ``UpdateDefaultConfig`` loads from ``config_library/managed_config/``.
+pattern stack's ``UpdateDefaultConfigG2`` loads from ``config_library/managed_config/``.
 A stack parameter ``EnableTestSet<Name>`` in the "Test Sets (Test Studio)" group
 turns both off together.
 
@@ -94,7 +94,7 @@ def _profiles_of(deployer: str) -> set[str]:
 
 
 def _managed_profiles() -> dict[str, Any]:
-    props = PATTERN_T["Resources"]["UpdateDefaultConfig"]["Properties"]
+    props = PATTERN_T["Resources"]["UpdateDefaultConfigG2"]["Properties"]
     return {k: v for k, v in props.items() if "managed_config/" in str(v)}
 
 
@@ -143,7 +143,7 @@ def test_each_deployers_profile_is_switched_by_the_same_parameter(deployer):
     profiles = _profiles_of(deployer)
     assert profiles, (
         f"{deployer}'s Lambda names no managed profile (TEST_SET_ID or "
-        f"CONFIG_PROFILE matching an UpdateDefaultConfig property)"
+        f"CONFIG_PROFILE matching an UpdateDefaultConfigG2 property)"
     )
     param = _deployer_param(deployer)
     passed = PARENT_T["Resources"]["PATTERNSTACK"]["Properties"]["Parameters"]

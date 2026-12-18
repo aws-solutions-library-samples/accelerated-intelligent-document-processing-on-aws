@@ -654,7 +654,7 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     attached = sorted(
         name
         for name, body in resources.items()
-        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGateway")
+        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGatewayG2")
         and isinstance(body, dict)
         and "AgentCoreGatewayManagerFunction"
         in repr(_without_neutraliser_lists(name, body))

@@ -51,7 +51,7 @@ def test_each_profile_differs_from_the_preset_only_in_mode_and_metadata(
 
 @pytest.mark.unit
 def test_the_stack_deploys_every_managed_lending_profile_in_the_commercial_partition():
-    """Each is loaded by UpdateDefaultConfig, behind the commercial-partition
+    """Each is loaded by UpdateDefaultConfigG2, behind the commercial-partition
     condition: the profiles name commercial model ids and one names a service
     the other partitions do not offer."""
     template = (REPO / "patterns" / "unified" / "template.yaml").read_text()
