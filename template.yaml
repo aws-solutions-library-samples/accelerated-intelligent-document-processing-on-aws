@@ -19033,6 +19033,15 @@ Resources:
                     - W2DatasetDeployerFunction
                     - WebUIClientOAuthUrlsFunction
                     # END upgrade-neutraliser function-logical-ids
+            # Alerting an operator when a rollback leaves the shim on a function.
+            - Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref AlertsTopic
+            - Effect: Allow
+              Action:
+                - kms:GenerateDataKey
+                - kms:Decrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # An API resolver takes its caller from the event, so no role but the
             # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
             # No resolver backs a custom resource, so none is a target either.
@@ -19093,7 +19102,6 @@ Resources:
       - AgentTable
       - AgentTranscriptDrainIncompleteAlarm
       - AgentTranscriptMessageDroppedAlarm
-      - AlertsTopic
       - AnnotatorGroup
       - AssessmentConfidenceUnavailableAlarm
       - AttributeEvaluationsTable
@@ -19399,6 +19407,9 @@ Resources:
         # BEGIN upgrade-neutraliser legacy-cleanup
         - EngineArtifactBucket
         # END upgrade-neutraliser legacy-cleanup
+      # Where a rollback that could not remove the shim from every function says so
+      # (the alerts topic mails AdminEmail).
+      AlertsTopicArn: !Ref AlertsTopic
       # Orders this resource after every conditional resource of this stack, which
       # DependsOn cannot name (a false condition makes the template invalid).
       OrderAfter:

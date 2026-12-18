@@ -150,18 +150,41 @@ def _shimmed(original):
     except Exception as error:  # noqa: BLE001 - a Delete must still be answered
         print("UPGRADE SHIM original handler import failed:", repr(error)[:300])
 
+    # Every invocation logs one UPGRADE SHIM line saying what answered it, so that the
+    # function's log shows, per request, whether the original handler ran.
     def handler(event, context):
         if isinstance(event, dict):
             if event.get(PROBE_KEY) is True:
                 _resolve(original)
+                print("UPGRADE SHIM answered probe", original)
                 return dict(PROBE_ANSWER, original=original)
             if event.get("RequestType") == "Delete" and "ResponseURL" in event:
                 logical_id = event.get("LogicalResourceId")
+                request_id = event.get("RequestId")
                 if logical_id not in PASS_DELETE:
-                    print("UPGRADE SHIM skipped Delete", logical_id, original)
                     _respond(event)
+                    print(
+                        "UPGRADE SHIM skipped Delete", logical_id, request_id, original
+                    )
                     return None
-                print("UPGRADE SHIM passing Delete", logical_id, "to", original)
+                print(
+                    "UPGRADE SHIM passing Delete",
+                    logical_id,
+                    request_id,
+                    "to",
+                    original,
+                )
+                return _resolve(original)(event, context)
+            if "ResponseURL" in event:
+                print(
+                    "UPGRADE SHIM passing",
+                    event.get("RequestType"),
+                    event.get("LogicalResourceId"),
+                    "to",
+                    original,
+                )
+                return _resolve(original)(event, context)
+        print("UPGRADE SHIM passing a non-CloudFormation event to", original)
         return _resolve(original)(event, context)
 
     return handler

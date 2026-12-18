@@ -385,6 +385,20 @@ def test_an_undo_that_cannot_restore_says_so(world, monkeypatch):
     # The others were restored.
     for name in world.old[1:]:
         assert world.lam.functions[name] == world.before[name]
+    # And the operator is told, on the stack's alerts topic, with the remedy.
+    assert len(world.sns.published) == 1
+    message = world.sns.published[0]["Message"]
+    assert world.old[0] in message and "idp-cli upgrade restore-shims" in message
+
+
+def test_a_complete_undo_alerts_nobody(world, monkeypatch):
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    created = harness.invoke(index.handler, _event(world))
+    harness.status = ROLLBACK_CLEANUP
+    harness.invoke(
+        index.handler, _event(world, "Delete", physical_id=created.physical_id)
+    )
+    assert world.sns.published == []
 
 
 def test_an_undo_retries_a_failed_restore(world, monkeypatch):

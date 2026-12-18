@@ -183,3 +183,24 @@ def test_the_shim_imports_only_the_standard_library():
         elif isinstance(node, ast.ImportFrom):
             names.add((node.module or "").split(".")[0])
     assert names <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)
+
+
+def test_every_invocation_logs_what_answered_it(layer, capsys):
+    """The live evidence reads these lines: one per invocation, naming the answer."""
+    module, _calls, _sent = layer
+    handler = _shimmed(module)
+    capsys.readouterr()
+    handler({"idpUpgradeShimProbe": True}, None)
+    handler(testing.event("Delete", logical_id="X"), None)
+    handler(testing.event("Delete", logical_id="CodeBuildRun"), None)
+    handler(testing.event("Update", logical_id="Y"), None)
+    handler({"Records": []}, None)
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "UPGRADE SHIM" in ln]
+    assert [ln.split()[2] for ln in lines] == [
+        "answered",
+        "skipped",
+        "passing",
+        "passing",
+        "passing",
+    ]
+    assert "request-delete" in lines[1] and "X" in lines[1]

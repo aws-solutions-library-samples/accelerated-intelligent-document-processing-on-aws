@@ -339,6 +339,16 @@ class S3:
         return {}
 
 
+class SNS:
+    def __init__(self) -> None:
+        self.published: List[Dict[str, Any]] = []
+
+    def publish(self, **kwargs):
+        _validate("sns", "Publish", kwargs)
+        self.published.append(kwargs)
+        return {"MessageId": "m-1"}
+
+
 def summary(
     logical_id: str, resource_type: str, physical: str, status: str = "UPDATE_COMPLETE"
 ):
@@ -358,6 +368,7 @@ class World:
         self.lam.tmp = tmp_path
         self.cfn = CloudFormation()
         self.s3 = S3()
+        self.sns = SNS()
         self.cfn.stacks[ROOT_ID] = [
             summary("PATTERNSTACK", "AWS::CloudFormation::Stack", PATTERN_ID),
             summary(
@@ -454,6 +465,7 @@ class World:
             "PassDeleteLogicalIds": ["CodeBuildRun"],
             "LegacyCleanup": ["EngineArtifactBucket"],
             "ReleaseVersion": "0.7.0",
+            "AlertsTopicArn": f"arn:aws:sns:{REGION}:{ACCOUNT}:alerts",  # arn-partition-ok: a test fixture
         }
         props.update(extra)
         return props
@@ -464,7 +476,7 @@ def world(tmp_path, monkeypatch):
     import index
 
     w = World(tmp_path)
-    clients = {"cloudformation": w.cfn, "lambda": w.lam, "s3": w.s3}
+    clients = {"cloudformation": w.cfn, "lambda": w.lam, "s3": w.s3, "sns": w.sns}
     monkeypatch.setattr(index, "aws", lambda service, region: clients[service])
     monkeypatch.setattr(index, "WORKERS", 4)
     monkeypatch.setattr(index.time, "sleep", lambda _s: None)

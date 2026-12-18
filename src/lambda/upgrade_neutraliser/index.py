@@ -648,8 +648,40 @@ def restore(request: custom_resource.Request) -> Report:
     report.seconds = round(time.monotonic() - started, 1)
     log_report("restore", report)
     if errors:
+        alert_left_shimmed(request, errors)
         raise NeutraliserError("; ".join(errors))
     return report
+
+
+def alert_left_shimmed(request: custom_resource.Request, errors: List[str]) -> None:
+    """Say that functions still carry the shim where an operator will see it.
+
+    CloudFormation reads a rollback Delete's failure as nothing to stop for (the
+    contract answers it SUCCESS, and a FAILED one is ignored during rollback cleanup,
+    measured), and this function's own log group goes with the rollback. So the
+    stack's alerts topic, which mails the AdminEmail address, carries it, and
+    ``idp-cli upgrade check`` and ``idp-cli deploy`` refuse until it is removed."""
+    LOG.error("upgrade shim left on functions: %s", "; ".join(errors))
+    topic = request.properties.get("AlertsTopicArn")
+    if not topic:
+        return
+    stack = request.stack_name or stack_name_of(request.stack_id)
+    message = (
+        f"The rollback of an upgrade of stack {stack} could not remove the upgrade "
+        "shim from every function, so those functions answer their custom "
+        "resources' Deletes without acting:\n\n"
+        + "\n".join(errors)
+        + "\n\nRemove it with: idp-cli upgrade restore-shims --stack-name "
+        + stack
+    )
+    try:
+        aws("sns", custom_resource.region_of(request.event)).publish(
+            TopicArn=topic,
+            Subject=f"IDP upgrade: the shim is still on functions of {stack}"[:100],
+            Message=message,
+        )
+    except (ClientError, BotoCoreError) as error:
+        LOG.error("could not publish the alert to %s: %s", topic, error)
 
 
 def log_report(what: str, report: Report) -> None:

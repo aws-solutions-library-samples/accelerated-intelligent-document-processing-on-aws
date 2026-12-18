@@ -397,6 +397,9 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
         "lambda:GetLayerVersion",
         "s3:ListBucketVersions",
         "s3:DeleteObjectVersion",
+        "sns:Publish",
+        "kms:GenerateDataKey",
+        "kms:Decrypt",
     }
     for statement in _role_statements():
         if "lambda:UpdateFunctionConfiguration" in _actions(statement):

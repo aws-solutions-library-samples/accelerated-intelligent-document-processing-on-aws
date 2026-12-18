@@ -432,8 +432,11 @@ updates an existing stack and submits nothing when the check refuses.
 > the deployed stack. CloudFormation's `GetTemplate` returns every non-ASCII character
 > as `?`, so resubmitting it rewrites stored values that contained one.
 
-If an update rolled back and `idp-cli upgrade check` reports functions that still carry
-the shim (the rollback's restore could not complete), remove it before anything else:
+If a rollback cannot remove the shim from every function, the neutraliser sends an alert
+to the stack's alerts topic (the `AdminEmail` address receives it once the subscription is
+confirmed) naming each function, and `idp-cli upgrade check` and `idp-cli deploy` refuse
+until it is removed. CloudFormation itself shows nothing: the stack still reaches
+`UPDATE_ROLLBACK_COMPLETE`. Remove it before anything else:
 
 ```bash
 idp-cli upgrade restore-shims --stack-name <your-stack>
