@@ -120,9 +120,10 @@ the fixed name `<MainStackName>-fp-register-feature` on a host of this release, 
 on an older host the ARN of its `<MainStackName>-RegisterFeatureFunctionArn` export,
 read with `ListExports`. Do not import that export: its value changes with the host's
 upgrade to this release, and an importing stack blocks that upgrade. The role needs
-`lambda:InvokeFunction` on `function:<MainStackName>-*`, a `Deny` on functions tagged
-`idp:api-resolver=true`, and `cloudformation:ListExports`, as this template's
-`template.yaml` grants them. (This replaced a SigV4-signed AppSync mutation; AppSync
+`lambda:InvokeFunction` on the fixed names, and on `function:<MainStackName>-*` only
+for the three functions' logical-id tag (an older host's generated names), a `Deny` on
+functions tagged `idp:api-resolver=true`, and `cloudformation:ListExports`, as this
+template's `template.yaml` grants them. (This replaced a SigV4-signed AppSync mutation; AppSync
 has been removed from the solution, but the resolver event shape is unchanged, which
 is why the payload still looks like a GraphQL resolver event.)
 

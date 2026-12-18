@@ -413,10 +413,23 @@ def test_the_ui_deployer_finds_the_host_functions_at_run_time(template):
         if s.get("Effect") == "Allow"
         and "lambda:InvokeFunction" in _as_list(s["Action"])
     ]
-    assert len(invokes) == 1, invokes
-    assert _sub_text(invokes[0]["Resource"]).endswith(":function:${MainStackName}-*"), (
-        invokes[0]["Resource"]
-    )
+    assert len(invokes) == 2, invokes
+    fixed = sorted(_sub_text(r) for r in _as_list(invokes[0]["Resource"]))
+    assert [r.rsplit(":function:", 1)[1] for r in fixed] == [
+        "${MainStackName}-fp-apply-feature-config-preset",
+        "${MainStackName}-fp-register-feature",
+        "${MainStackName}-fp-register-feature-hooks",
+    ], fixed
+    # An older host's generated names, only the three functions' by their tag.
+    older = invokes[1]
+    assert _sub_text(older["Resource"]).endswith(":function:${MainStackName}-*")
+    assert older["Condition"]["StringEquals"][
+        "aws:ResourceTag/aws:cloudformation:logical-id"
+    ] == [
+        "RegisterFeatureFunction",
+        "RegisterFeatureHooksFunction",
+        "ApplyFeatureConfigPresetFunction",
+    ]
     denies = [
         s
         for s in statements

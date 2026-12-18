@@ -200,6 +200,15 @@ Resources:
                   StringEquals:
                     'aws:ResourceTag/aws:cloudformation:stack-id': !Ref AWS::StackId
                     'aws:ResourceTag/aws:cloudformation:logical-id': ImageBootstrapFunction
+              # An API resolver takes its caller from the event, so no role but the
+              # host's REST dispatcher may invoke one
+              # (scripts/tests/test_resolver_invoke_grants.py).
+              - Effect: Deny
+                Action: lambda:InvokeFunction
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/idp:api-resolver': 'true'
 
   ImageBootstrapFunction:
     Type: AWS::Lambda::Function
@@ -542,15 +551,28 @@ Resources:
             Version: '2012-10-17'
             Statement:
               # The host's install-time functions, resolved when they are called
-              # rather than imported (idp_common.cfn.host_functions): the fixed names
-              # <MainStackName>-fp-*, or on an older host the generated names its
-              # exports hold, which also start with the host stack's name. An import
-              # would lock the exports and block the host's upgrade. The wildcard
-              # spans the one release in which a host can have either; the next
-              # release narrows it to the fixed names.
+              # rather than imported (idp_common.cfn.host_functions), because an
+              # import would lock the exports and block the host's upgrade: the
+              # fixed names this release's host gives them, and on an older host the
+              # names it generated, which start with the host stack's name and are
+              # told apart by the logical id CloudFormation tagged them with. The
+              # second statement spans the one release in which a host can have
+              # either; the next release drops it.
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-register-feature-hooks'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-fp-apply-feature-config-preset'
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${MainStackName}-*'
+                Condition:
+                  StringEquals:
+                    'aws:ResourceTag/aws:cloudformation:logical-id':
+                      - RegisterFeatureFunction
+                      - RegisterFeatureHooksFunction
+                      - ApplyFeatureConfigPresetFunction
               # An API resolver takes its caller from the event, so no role but the
               # host's REST dispatcher may invoke one
               # (scripts/tests/test_resolver_invoke_grants.py).

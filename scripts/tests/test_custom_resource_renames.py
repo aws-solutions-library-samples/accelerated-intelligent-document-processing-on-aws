@@ -52,12 +52,24 @@ SUFFIX = "G2"
 
 #: The custom resources this release adds rather than renames: none of them was in
 #: an earlier release, so there is no old Delete to stop.
+#: The extension stacks whose functions are images (each copies its own).
+EXTENSIONS_WITH_IMAGES = (
+    "confbench-testset",
+    "decision-model-decider",
+    "feature-template",
+    "idp-data-generator",
+    "pii-anonymizer",
+    "sample-feature",
+    "sample-health-insurance-review",
+)
 NEW_IN_THIS_RELEASE = frozenset(
     {
         (ROOT, "ImageBootstrapPreflight"),
         (ROOT, "ImageBootstrap"),
         (ROOT, "WebUIDeployment"),
     }
+    # Each extension stack's own image bootstrap.
+    | {(f"feature-platform/{f}/template.yaml", "ImageBootstrap") for f in EXTENSIONS_WITH_IMAGES}
 )
 
 #: The main template's nested stacks, by logical id: the ones v0.5.16 to v0.6.18
