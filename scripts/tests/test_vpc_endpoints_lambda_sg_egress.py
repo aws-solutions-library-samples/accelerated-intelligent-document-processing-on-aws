@@ -185,7 +185,7 @@ def test_an_old_stack_keeps_its_rule_untouched(template) -> None:
 
 # ── deploy-vpc-endpoints.py, on stub clients ─────────────────────────────────
 
-ALLOW_ALL = [{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]
+EGRESS_EVERYWHERE = [{"IpProtocol": "-1", "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]
 HTTPS_ANYWHERE = [
     {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443,
      "IpRanges": [{"CidrIp": "0.0.0.0/0"}]},
@@ -198,7 +198,7 @@ HTTP_ANYWHERE = [
     {"IpProtocol": "tcp", "FromPort": 80, "ToPort": 80,
      "IpRanges": [{"CidrIp": "0.0.0.0/0"}]},
 ]  # fmt: skip
-ALLOW_ALL_IPV6 = [{"IpProtocol": "-1", "Ipv6Ranges": [{"CidrIpv6": "::/0"}]}]
+EGRESS_EVERYWHERE_IPV6 = [{"IpProtocol": "-1", "Ipv6Ranges": [{"CidrIpv6": "::/0"}]}]
 UNREADABLE = None
 NEW_STACK = None
 OLD_STACK: dict[str, str] = {"CreateSqsEndpoint": "true"}
@@ -292,17 +292,17 @@ def _py_choice(
 
 # (egress rules, endpoints stack parameters, extra args, value sent)
 CASES = [
-    pytest.param(ALLOW_ALL, NEW_STACK, (), "none", id="new-stack-allow-all-group"),
+    pytest.param(EGRESS_EVERYWHERE, NEW_STACK, (), "none", id="new-stack-allow-all-group"),
     pytest.param(HTTPS_ANYWHERE, NEW_STACK, (), "none", id="new-stack-idp-created-group"),
     pytest.param(HTTP_ANYWHERE, NEW_STACK, (), "https-to-endpoints", id="new-stack-no-https-rule"),
     pytest.param(UNREADABLE, NEW_STACK, (), "none", id="new-stack-unreadable-group"),
-    pytest.param(ALLOW_ALL_IPV6, NEW_STACK, (), "https-to-endpoints", id="new-stack-ipv6-only-group"),
+    pytest.param(EGRESS_EVERYWHERE_IPV6, NEW_STACK, (), "https-to-endpoints", id="new-stack-ipv6-only-group"),
     pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, (), "https-to-endpoints", id="old-stack-narrowed-group"),
     pytest.param(UNREADABLE, OLD_STACK, (), "https-to-endpoints", id="old-stack-unreadable-group"),
     pytest.param(HTTPS_ANYWHERE + ONLY_TO_ENDPOINTS, OLD_STACK, (), "none", id="old-stack-idp-created-group"),
-    pytest.param(ALLOW_ALL, {PARAM: "https-to-endpoints"}, (), "<UsePreviousValue>", id="stored-value-kept"),
+    pytest.param(EGRESS_EVERYWHERE, {PARAM: "https-to-endpoints"}, (), "<UsePreviousValue>", id="stored-value-kept"),
     pytest.param(ONLY_TO_ENDPOINTS, {PARAM: "none"}, (), "<UsePreviousValue>", id="stored-none-kept"),
-    pytest.param(ALLOW_ALL, NEW_STACK, ("--lambda-egress-rule", "https-to-endpoints"), "https-to-endpoints", id="flag-wins-new"),
+    pytest.param(EGRESS_EVERYWHERE, NEW_STACK, ("--lambda-egress-rule", "https-to-endpoints"), "https-to-endpoints", id="flag-wins-new"),
     pytest.param(ONLY_TO_ENDPOINTS, OLD_STACK, ("--lambda-egress-rule", "none"), "none", id="flag-wins-old"),
 ]  # fmt: skip
 
@@ -449,14 +449,22 @@ def test_check_script_prints_no_noop_command_for_a_kept_rule(tmp_path) -> None:
 
 def test_deploy_helper_warns_when_asked_to_narrow_an_open_group(capsys) -> None:
     _, out = _py_choice(
-        capsys, ALLOW_ALL, NEW_STACK, "--lambda-egress-rule", "https-to-endpoints"
+        capsys,
+        EGRESS_EVERYWHERE,
+        NEW_STACK,
+        "--lambda-egress-rule",
+        "https-to-endpoints",
     )
     assert "already allows outbound HTTPS" in out, out
 
 
 def test_check_script_warns_when_asked_to_narrow_an_open_group(tmp_path) -> None:
     _, err = _sh_choice(
-        tmp_path, ALLOW_ALL, NEW_STACK, "--lambda-egress-rule", "https-to-endpoints"
+        tmp_path,
+        EGRESS_EVERYWHERE,
+        NEW_STACK,
+        "--lambda-egress-rule",
+        "https-to-endpoints",
     )
     assert "already allows outbound HTTPS" in err, err
 
