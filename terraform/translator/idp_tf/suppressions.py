@@ -147,20 +147,6 @@ SUPPRESSION_EQUIVALENTS: dict[str, Equivalent] = {
         ("aws_wafv2_web_acl",),
         "both fail unless the Log4j managed rule group is in force",
     ),
-    # cfn IAMWriteAccess.py (CKV_AWS_111, on AWS::IAM::Role/Policy/ManagedPolicy):
-    # fails when cloudsplaining's write_actions_without_constraints is non-empty for
-    # any policy document of the resource. tf resource/aws/IAMWriteAccess.py
-    # (CKV_AWS_290): the same analysis on each policy resource. checkov numbers the
-    # rule separately per framework; CKV_AWS_111 in Terraform is the
-    # aws_iam_policy_document data source, which the translator never writes. A
-    # role's inline policies become aws_iam_role_policy resources, so the skip goes
-    # on each of them.
-    "CKV_AWS_111": Equivalent(
-        "CKV_AWS_290",
-        ("aws_iam_role_policy", "aws_iam_policy"),
-        "both run cloudsplaining's write-without-constraints analysis on the "
-        "same policy documents",
-    ),
 }
 
 #: CloudFormation checkov checks a template in the tree suppresses whose

@@ -100,17 +100,6 @@
     "            'nobody is working on it', which is itself information."
   ],
   "exemptions": {
-    "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py::ALLOWED_THIRD_PARTY": {
-      "kind": "enforced-universe",
-      "memberKind": "top-level third-party package importable by idp_sdk/_core/oci_ecr.py",
-      "turnsOff": "nothing in a gate. It is the complete set of non-stdlib packages the OCI-to-ECR copier may import, so the module can be inlined into the deploy-time bootstrap function, which has only the Lambda runtime's stdlib and boto3/botocore.",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "universe-closure",
-      "ratchetEvidence": "lib/idp_sdk/tests/unit/test_oci_ecr_imports.py",
-      "reason": "The test walks every import statement in the module's AST, so the universe is every import the module makes; each must be stdlib or in this set, and a relative or any other import fails as unaccounted for. The set is what the Lambda python3.12 runtime ships besides the stdlib (boto3 and botocore), a judgement about the runtime that the tree cannot compute."
-    },
     "scripts/tests/test_agent_capabilities.py::PENDING_CONTROL_FINDINGS": {
       "kind": "exemption",
       "memberKind": "an open finding in scripts/tests/agent_capabilities.yaml: an entry whose external output no control limits (entry:<name>), or a role grant declared unused (role:<function>:<kind>:<bucket and key>)",
@@ -680,28 +669,6 @@
       "ratchet": "none",
       "reason": "An enforced universe whose comment records the exact failure this registry exists for: an entry 'was omitted at first and the suite passed anyway, giving false assurance'. Hand-maintained rather than derived, which is the remaining weakness.",
       "ratchetGap": "The list is hand-written, not derived from the nested-stack graph or the publisher, so a new deployed template is absent by default and the suite passes -- the omission its own comment describes."
-    },
-    "lib/idp_sdk/tests/unit/test_webui_rebuild_triggers.py::_EXEMPT": {
-      "kind": "exemption",
-      "memberKind": "path",
-      "turnsOff": "the 'a UI input triggers a rebuild' check",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "Inputs deliberately outside the rebuild trigger set.",
-      "ratchetGap": "No staleness check on the listed paths."
-    },
-    "lib/idp_sdk/tests/unit/test_webui_rebuild_triggers.py::_NON_VITE_BUILD_AFFECTING": {
-      "kind": "enforced-universe",
-      "turnsOff": "nothing; it ADDS a CodeBuild env var to the set the gate requires to force a UI rebuild, for one that affects the built artifact without being named VITE_*",
-      "premise": [
-        "JUDGEMENT"
-      ],
-      "ratchet": "none",
-      "reason": "WEB_UI_HOSTING selects the CloudFront-invalidation branch of the buildspec, so it changes the artifact although its name carries no VITE_ prefix. This widens enforcement rather than narrowing it.",
-      "ratchetGap": "No closure check that every non-VITE_ env var affecting the artifact is listed; one that is not simply goes unasserted, so the gate is quieter rather than wrong.",
-      "memberKind": "CodeBuild environment variable name"
     },
     "notebooks/_validate_notebooks.py::KNOWN_DEPRECATED": {
       "kind": "exemption",

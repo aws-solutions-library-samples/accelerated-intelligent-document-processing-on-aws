@@ -109,6 +109,18 @@ _SIMPLE_PHASES = (
 _CONCURRENT_PHASES = {"build_components_with_smart_detection"}
 
 
+class _DoneFuture:
+    """A finished bundle build."""
+
+    def result(self):
+        return "bundle"
+
+
+class _NoopExecutor:
+    def shutdown(self, wait=True):
+        return None
+
+
 class _Harness:
     """A publisher with every phase of `run` replaced by a recorder.
 
@@ -127,8 +139,9 @@ class _Harness:
         self.build_results = {"nested": True, "patterns": True}
         self.discovered = discovered if discovered is not None else {}
         self.linting_ok = True
-        self.ui_future = None
-        self.ui_executor = None
+        # The bundle stage always runs; by default it resolves to a bundle.
+        self.ui_future = _DoneFuture()
+        self.ui_executor = _NoopExecutor()
 
         pub.account_id = _ACCOUNT
         pub.max_workers = 3
@@ -142,7 +155,7 @@ class _Harness:
             pub, "_validate_cfn_lint", self._recorder("_validate_cfn_lint", True)
         )
         monkeypatch.setattr(pub, "smart_rebuild_detection", self._smart_rebuild)
-        monkeypatch.setattr(pub, "start_ui_validation_parallel", self._start_ui)
+        monkeypatch.setattr(pub, "start_ui_bundle_parallel", self._start_ui)
         monkeypatch.setattr(
             pub, "clear_component_cache", self._recorder("clear_component_cache")
         )
@@ -152,7 +165,9 @@ class _Harness:
             pub, "build_components_with_smart_detection", self._build_category
         )
         monkeypatch.setattr(
-            pub, "package_ui", self._recorder("package_ui", "webui-1234.zip")
+            pub,
+            "upload_ui_bundle",
+            self._recorder("upload_ui_bundle", "webui/webui-1234.zip"),
         )
         monkeypatch.setattr(
             pub,
@@ -182,7 +197,7 @@ class _Harness:
         return self.rebuild
 
     def _start_ui(self):
-        self._record("start_ui_validation_parallel")
+        self._record("start_ui_bundle_parallel")
         return self.ui_future, self.ui_executor
 
     def _build_layers(self):
@@ -246,11 +261,11 @@ def test_run_executes_the_publish_phases_in_order(monkeypatch, tmp_path):
         "_validate_python_linting",
         "setup_artifacts_bucket",
         "smart_rebuild_detection",
-        "start_ui_validation_parallel",
+        "start_ui_bundle_parallel",
         "clear_component_cache",
         "_discover_existing_layer_zips",
         "upload_config_library",
-        "package_ui",
+        "upload_ui_bundle",
         "build_and_upload_sample_features",
         "write_catalog_file",
         "_upload_catalog_to_artifacts",
@@ -513,7 +528,7 @@ def test_run_exits_on_a_nested_stack_build_failure_and_summarises_the_errors(
 
     assert excinfo.value.code == 1
     assert "print_error_summary" in harness.sequence
-    assert "package_ui" not in harness.sequence
+    assert "upload_ui_bundle" not in harness.sequence
     assert "update_component_checksum" not in harness.sequence
     text = _text(pub)
     assert "Failed to build one or more nested stacks" in text
@@ -536,10 +551,10 @@ def test_run_exits_on_a_pattern_build_failure(monkeypatch, tmp_path):
     assert "update_component_checksum" not in harness.sequence
 
 
-def test_run_exits_when_the_parallel_ui_validation_fails_and_shuts_its_pool_down(
+def test_run_exits_when_the_parallel_ui_bundle_build_fails_and_shuts_its_pool_down(
     monkeypatch, tmp_path
 ):
-    """The UI validation runs on its own executor, so it must be shut down either way.
+    """The UI bundle builds on its own executor, so it must be shut down either way.
 
     The failure arrives late — the future is only resolved after the component
     builds — and the `finally` that shuts the pool down is what stops the
@@ -570,15 +585,13 @@ def test_run_exits_when_the_parallel_ui_validation_fails_and_shuts_its_pool_down
     assert excinfo.value.code == 1
     assert shutdowns == [True]
     text = _text(pub)
-    assert "UI validation failed" in text
+    assert "Web UI bundle build failed" in text
     assert "npm run lint found 3 problems" in text
-    assert "package_ui" not in harness.sequence
+    assert "upload_ui_bundle" not in harness.sequence
 
 
-def test_run_waits_for_a_successful_ui_validation_before_packaging_the_ui(
-    monkeypatch, tmp_path
-):
-    """Packaging the UI before its validation resolved would ship an unlinted build."""
+def test_run_waits_for_the_ui_bundle_before_uploading_it(monkeypatch, tmp_path):
+    """Uploading before the build resolved would publish no bundle, or a stale one."""
     monkeypatch.chdir(tmp_path)
     pub = _publisher()
     harness = _Harness(
@@ -602,8 +615,7 @@ def test_run_waits_for_a_successful_ui_validation_before_packaging_the_ui(
     pub.run(_args())
 
     assert resolved == ["ui", "shutdown"]
-    assert "UI validation completed successfully" in _text(pub)
-    assert "package_ui" in harness.sequence
+    assert "upload_ui_bundle" in harness.sequence
 
 
 def test_run_builds_the_feature_platform_stack_only_when_its_directory_exists(
@@ -662,7 +674,7 @@ def test_run_passes_the_sample_feature_results_into_the_main_template_build(
     monkeypatch.setattr(pub, "build_main_template", build_main)
     pub.run(_args())
 
-    assert recorded["webui"] == "webui-1234.zip"
+    assert recorded["webui"] == "webui/webui-1234.zip"
     assert recorded["components"] == [{"component": "main"}]
     assert recorded["sample_features_hash"] == "feathash"
     assert recorded["sample_features_list"] == ["sf"]

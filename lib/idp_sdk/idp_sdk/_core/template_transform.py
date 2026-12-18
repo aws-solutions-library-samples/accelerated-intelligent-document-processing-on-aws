@@ -152,12 +152,11 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "SecurityHeadersPolicy",
             "WebUIBucket",
             "WebUIBucketPolicy",
-            "UICodeBuildProject",
-            "UICodeBuildServiceRole",
-            "StartUICodeBuild",
-            "StartUICodeBuildExecutionRole",
-            "StartUICodeBuildLogGroup",
-            "CodeBuildRun",
+            # The prebuilt UI's deployer (src/lambda/webui_deployer).
+            "WebUIDeployerRole",
+            "WebUIDeployerLogGroup",
+            "WebUIDeployerFunction",
+            "WebUIDeployment",
         }
 
         # UI-API resources to strip for headless. AWS AppSync has been removed;
@@ -406,8 +405,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ChatWithDocumentProcessorFunction",
             "ChatWithDocumentProcessorLogGroup",
             # Chat streaming endpoint (Function URL + LWA). UI-only: reached
-            # directly by the browser via VITE_STREAM_URL (emitted only by the
-            # removed UI CodeBuild/WebUITestEnvFile), invoked by the removed
+            # directly by the browser via the runtime config's streamUrl (written
+            # only by the removed WebUIDeployment), invoked by the removed
             # CognitoAuthorizedRole, and it references the removed UsersTable
             # (RBAC scope) — so a dangling "Fn::GetAtt UsersTable" would block
             # headless deploys. Strip the whole family.
@@ -469,6 +468,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ApplicationWebURL",
             "WebUIBucketName",
             "WebUITestEnvFile",
+            "WebUIRuntimeConfigUrl",
             "SageMakerA2IReviewPortalURL",
             "LabelingConsoleURL",
             "ExternalMCPAgentsSecretName",
@@ -1514,7 +1514,7 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
       1. Collapses every ``Fn::If`` whose condition is ``UseCloudFrontHosting``
          to its else-branch (the API-Gateway path). This rewrites all CloudFront
          *references* — ``${CloudFrontDistribution.DomainName}``, the OAC/CSP
-         refs, the ``CLOUDFRONT_DISTRIBUTION_ID`` env var, ``VITE_CLOUDFRONT_DOMAIN``,
+         refs, ``WebUIDeployment``'s ``DistributionId`` and ``cloudFrontDomain``,
          etc. — to their non-CloudFront values in one pass.
       2. Deletes the three CloudFront resources (``CloudFrontDistribution``,
          ``CloudFrontOriginAccessControl``, ``SecurityHeadersPolicy``) and the
@@ -1617,14 +1617,14 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #    available in GovCloud (per the AWS GovCloud Lambda docs), so they
         #    also raise E3006. The only one is the chat-streaming endpoint; the
         #    UI degrades gracefully (chat streaming disabled) when its
-        #    VITE_STREAM_URL is empty.
+        #    stream URL (runtime config ``streamUrl``) is empty.
         template = self._remove_lambda_function_urls(template)
         # 3b. Remove the functions that CANNOT exist in GovCloud because they
         #     layer in the AWS Lambda Web Adapter (commercial-partition-only
         #     publisher account). Stripping only the Function URL (step 3) left
         #     its handler behind, and the stack rolled back on a 403
         #     lambda:GetLayerVersion for the LWA layer. The Web UI's chat still
-        #     works: it auto-detects the empty VITE_STREAM_URL and falls back to
+        #     works: it auto-detects the empty streamUrl and falls back to
         #     the polling transport, which is served by the (retained)
         #     AgentChatProcessorFunction / ChatWithDocumentProcessorFunction via
         #     the UI REST API — the streaming function is not in that path.
@@ -1759,8 +1759,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
         Also removes the associated AWS::Lambda::Permission statements that grant
         lambda:InvokeFunctionUrl for those URLs, drops any Outputs that GetAtt the
-        removed URL's FunctionUrl, and blanks CodeBuild env / test-env references
-        (e.g. VITE_STREAM_URL) so the UI build still succeeds. The Web UI degrades
+        removed URL's FunctionUrl, and blanks the remaining references (the
+        deployer's ``RuntimeConfig.streamUrl``, the test-env output) so nothing
+        dangles. The Web UI degrades
         gracefully — the only Function URL here is the chat-streaming endpoint,
         which is simply disabled when its stream URL is empty.
         """
@@ -1801,9 +1802,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
                     f"Removed output referencing a removed Function URL: {name}"
                 )
 
-        # Blank remaining .FunctionUrl references (e.g. VITE_STREAM_URL in the UI
-        # CodeBuild env, or Fn::Sub'd values) so nothing dangles. The UI treats an
-        # empty VITE_STREAM_URL as "chat streaming disabled".
+        # Blank remaining .FunctionUrl references (WebUIDeployment's
+        # RuntimeConfig.streamUrl, or Fn::Sub'd values) so nothing dangles. The UI
+        # treats an empty streamUrl as "chat streaming disabled".
         removed = self._blank_function_url_refs(resources, url_resources)
         removed += self._blank_function_url_refs(outputs, url_resources)
         if removed:

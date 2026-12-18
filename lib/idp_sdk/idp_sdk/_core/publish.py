@@ -40,7 +40,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-from . import image_bootstrap_inline
+from . import image_bootstrap_inline, webui_bundle
 from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
 from .images import settings as image_settings
 from .s3_security import (
@@ -242,6 +242,9 @@ MIRROR_FLAGS = {
 }
 MIRROR_FLAGS["--registry-mirror"] = "registry_mirrors"
 REPEATABLE_MIRROR_SETTINGS = ("python_extra_index_url", "registry_mirrors")
+
+#: The web UI source, built into the release's bundle.
+UI_DIR = "src/ui"
 
 #: The Node the web UI declares in ``src/ui/package.json``.
 MIN_NODE_VERSION = "26.0.0"
@@ -1608,154 +1611,88 @@ STDERR:
             f"Config library synced ({file_count} files in {elapsed:.1f}s)"
         )
 
-    def ui_changed(self):
-        """Check if UI has changed based on zipfile hash, returns (changed, zipfile_path)"""
-        ui_hash = self.compute_ui_hash()
-        zipfile_name = f"src-{ui_hash[:16]}.zip"
-        zipfile_path = os.path.join(".aws-sam", zipfile_name)
+    def start_ui_bundle_parallel(self):
+        """Start building the web UI bundle in parallel with the other builds.
 
-        existing_zipfiles = (
-            [
-                f
-                for f in os.listdir(".aws-sam")
-                if f.startswith("src-") and f.endswith(".zip")
-            ]
-            if os.path.exists(".aws-sam")
-            else []
-        )
-
-        if zipfile_name not in existing_zipfiles:
-            # Remove old zipfiles
-            for old_zip in existing_zipfiles:
-                old_path = os.path.join(".aws-sam", old_zip)
-                if os.path.exists(old_path):
-                    os.remove(old_path)
-            return True, zipfile_path
-
-        return not os.path.exists(zipfile_path), zipfile_path
-
-    def start_ui_validation_parallel(self):
-        """Start UI validation in parallel if needed, returns (future, executor)"""
-        if not self.lint_enabled or not os.path.exists("src/ui"):
-            return None, None
-
-        changed, _ = self.ui_changed()
-        if not changed:
-            return None, None
-
+        Returns ``(future, executor)``; the future's result is the built
+        :class:`webui_bundle.Bundle`. The UI is built once per release here and the
+        stack's ``WebUIDeployment`` custom resource copies it into ``WebUIBucket``,
+        so there is no build at deploy time.
+        """
+        if not os.path.exists(UI_DIR):
+            raise Exception(
+                f"{UI_DIR} is missing; the web UI bundle is built from it at publish"
+            )
         ui_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        ui_validation_future = ui_executor.submit(self.validate_ui_build)
+        future = ui_executor.submit(self.build_ui_bundle)
         self.console.print(
-            "[cyan]🔍 Starting UI validation in parallel with builds...[/cyan]"
+            "[cyan]🔨 Building the web UI bundle in parallel with builds...[/cyan]"
         )
-        return ui_validation_future, ui_executor
+        return future, ui_executor
 
-    def compute_ui_hash(self):
-        """Compute hash of UI folder contents"""
-        self.console.print("[cyan]Computing hash of ui folder contents[/cyan]")
-        ui_dir = "src/ui"
-        return self.get_directory_checksum(ui_dir)
+    def _run_ui_step(self, command, cwd, env):
+        """The bundle stage's runner: one npm step, output streamed to the console."""
+        self.console.print(f"[cyan]Running: {' '.join(command)}[/cyan]")
+        process = subprocess.run(  # nosec B603 - fixed npm argument lists, no shell
+            list(command), cwd=cwd, env=dict(env), check=False
+        )
+        return process.returncode
 
-    def validate_ui_build(self):
-        """Validate UI build to catch ESLint/Prettier errors before packaging"""
-        try:
-            self.console.print("[bold cyan]🔍 VALIDATING UI build[/bold cyan]")
-            ui_dir = "src/ui"
-
-            if not os.path.exists(ui_dir):
-                self.console.print(
-                    "[yellow]No UI directory found, skipping UI validation[/yellow]"
-                )
-                return
-
-            # Run npm ci first (clean install from lock file)
-            self.console.print(
-                "[cyan]📦 Installing UI dependencies (this may take a while)...[/cyan]"
-            )
-            success, result = self.run_subprocess_with_logging(
-                ["npm", "ci"], "UI npm ci", ui_dir, realtime=True
-            )
-
-            if not success:
-                raise Exception("npm ci failed")
-
-            # Run npm run build to validate ESLint/Prettier
-            self.console.print(
-                "[cyan]🔨 Building UI (validating ESLint/Prettier)...[/cyan]"
-            )
-            success, result = self.run_subprocess_with_logging(
-                ["npm", "run", "build"], "UI build validation", ui_dir, realtime=True
-            )
-
-            if not success:
-                raise Exception("UI build validation failed")
-
-            self.console.print("[green]✅ UI build validation passed[/green]")
-
-        except Exception as e:
-            self.console.print("[red]❌ UI build validation failed:[/red]")
-            self.console.print(str(e), style="red", markup=False)
-            sys.exit(1)
-
-    def package_ui(self):
-        """Package UI source code"""
-        _, zipfile_path = self.ui_changed()
-
-        # The pseudo-locale marker (src/ui/src/i18n/README.md) travels in this zip on
-        # purpose, so a CodeBuild build of it ships the en-XA pseudo-locale. It is
-        # gitignored and a developer removes it by hand after a test deploy; say so
-        # here, where a forgotten one would otherwise ride into the next stack
-        # unannounced. Said whether or not the zip is rebuilt: its name carries the
-        # marker's hash, so an existing zip for a flagged tree is flagged too.
-        marker = os.path.join("src", "ui", ".pseudo-locale")
+    def build_ui_bundle(self):
+        """Build (or reuse) the web UI bundle for this ``src/ui``."""
+        # The pseudo-locale marker (src/ui/src/i18n/README.md) is read by the UI
+        # build on purpose, so a bundle built with it ships the en-XA pseudo-locale.
+        # It is gitignored and a developer removes it by hand after a test deploy;
+        # say so here, where a forgotten one would otherwise ride into the next
+        # stack unannounced. Said whether or not the bundle is rebuilt: the source
+        # checksum the bundle is cached under (webui_bundle.source_checksum, which
+        # hashes each file's path as well as its content) covers the marker.
+        marker = os.path.join(UI_DIR, ".pseudo-locale")
         if os.path.exists(marker):
             self.console.print(
                 f"[yellow]NOTE: {marker} is present, so this UI build includes the "
                 f"en-XA pseudo-locale (for test stacks). Remove the marker before "
                 f"publishing a production build.[/yellow]"
             )
+        bundle, built = webui_bundle.build_bundle(
+            Path(UI_DIR),
+            Path(".aws-sam") / "webui-bundle",
+            webui_bundle.source_checksum(Path(UI_DIR)),
+            lint=self.lint_enabled,
+            env=os.environ,
+            runner=self._run_ui_step,
+        )
+        verb = "Built" if built else "Reusing"
+        self.console.print(
+            f"[green]✅ {verb} web UI bundle {bundle.bundle_id} "
+            f"({bundle.files} files)[/green]"
+        )
+        return bundle
 
-        if not os.path.exists(zipfile_path):
-            os.makedirs(".aws-sam", exist_ok=True)
-            with zipfile.ZipFile(zipfile_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                ui_dir = "src/ui"
-                exclude_dirs = {"node_modules", "build", ".aws-sam"}
-                for root, dirs, files in os.walk(ui_dir):
-                    dirs[:] = [d for d in dirs if d not in exclude_dirs]
-                    for file in files:
-                        if file == ".env" or file.startswith(".env."):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, ui_dir)
-                        zipf.write(file_path, arcname)
-
-        # Check if file exists in S3 and upload if needed
-        zipfile_name = os.path.basename(zipfile_path)
-        s3_key = f"{self.prefix_and_version}/{zipfile_name}"
+    def upload_ui_bundle(self, bundle):
+        """Upload the bundle under the release prefix; returns its key there."""
+        s3_key = f"{self.prefix_and_version}/{bundle.key}"
         try:
             self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
             self.console.print(
-                f"[green]WebUI zipfile already exists in S3: {zipfile_name}[/green]"
+                f"[green]Web UI bundle already exists in S3: {bundle.key}[/green]"
             )
         except ClientError as e:
-            if e.response["Error"]["Code"] == "404":
-                self.console.print("[cyan]Upload source to S3[/cyan]")
-                try:
-                    self.s3_client.upload_file(zipfile_path, self.bucket, s3_key)
-                    self.console.print(
-                        f"[green]Uploaded WebUI zipfile to S3: {zipfile_name}[/green]"
-                    )
-                except ClientError as upload_error:
-                    self.console.print(
-                        f"[red]Error uploading UI zipfile: {upload_error}[/red]"
-                    )
-                    sys.exit(1)
-            else:
-                self.console.print("[red]Error checking S3 for UI zipfile:[/red]")
+            if e.response["Error"]["Code"] != "404":
+                self.console.print("[red]Error checking S3 for the UI bundle:[/red]")
                 self.console.print(str(e), style="red", markup=False)
                 sys.exit(1)
-
-        return zipfile_name
+            try:
+                self.s3_client.upload_file(str(bundle.path), self.bucket, s3_key)
+                self.console.print(
+                    f"[green]Uploaded web UI bundle to S3: {bundle.key}[/green]"
+                )
+            except ClientError as upload_error:
+                self.console.print(
+                    f"[red]Error uploading the UI bundle: {upload_error}[/red]"
+                )
+                sys.exit(1)
+        return bundle.key
 
     def _upload_template_to_s3(self, template_path, s3_key, description):
         """Helper method to upload template to S3 with error handling.
@@ -4901,10 +4838,10 @@ STDERR:
             components_needing_rebuild = self.smart_rebuild_detection()
             timing_breakdown["Smart rebuild detection"] = time.time() - step_start
 
-            # Start UI validation early in parallel
+            # Start the web UI bundle build early, in parallel
             step_start = time.time()
-            ui_validation_future, ui_executor = self.start_ui_validation_parallel()
-            timing_breakdown["Start UI validation"] = time.time() - step_start
+            ui_bundle_future, ui_executor = self.start_ui_bundle_parallel()
+            timing_breakdown["Start UI bundle build"] = time.time() - step_start
 
             # clear component cache
             step_start = time.time()
@@ -5020,29 +4957,19 @@ STDERR:
                 self.upload_config_library()
                 timing_breakdown["Upload config library"] = time.time() - step_start
 
-            # Wait for UI validation to complete if it was started
-            if ui_validation_future:
-                step_start = time.time()
-                try:
-                    self.console.print(
-                        "[cyan]⏳ Waiting for UI validation to complete...[/cyan]"
-                    )
-                    ui_validation_future.result()
-                    self.console.print(
-                        "[green]✅ UI validation completed successfully[/green]"
-                    )
-                except Exception as e:
-                    self.console.print("[red]❌ UI validation failed:[/red]")
-                    self.console.print(str(e), style="red", markup=False)
-                    sys.exit(1)
-                finally:
-                    ui_executor.shutdown(wait=True)
-                timing_breakdown["UI validation (wait)"] = time.time() - step_start
-
-            # Package UI and start validation in parallel if needed
+            # Wait for the web UI bundle and upload it
             step_start = time.time()
-            webui_zipfile = self.package_ui()
-            timing_breakdown["Package UI"] = time.time() - step_start
+            try:
+                self.console.print("[cyan]⏳ Waiting for the web UI bundle...[/cyan]")
+                ui_bundle = ui_bundle_future.result()
+            except Exception as e:
+                self.console.print("[red]❌ Web UI bundle build failed:[/red]")
+                self.console.print(str(e), style="red", markup=False)
+                sys.exit(1)
+            finally:
+                ui_executor.shutdown(wait=True)
+            webui_zipfile = self.upload_ui_bundle(ui_bundle)
+            timing_breakdown["UI bundle (wait and upload)"] = time.time() - step_start
 
             # Build + package the Feature Platform plumbing nested stack so the
             # `feature-platform/main-stack-extensions/.aws-sam/packaged.yaml`

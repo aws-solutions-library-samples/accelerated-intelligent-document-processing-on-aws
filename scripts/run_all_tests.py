@@ -237,6 +237,8 @@ RUN_ROOTS = [
     "src/lambda/test_set_bucket_auto_delete",
     "src/lambda/test_set_bucket_notification",
     "src/lambda/webui_client_oauth_urls",
+    # The prebuilt web UI's deployer (WebUIDeployment).
+    "src/lambda/webui_deployer",
     "src/lambda/agentcore_gateway_manager",
     "src/lambda/api_handler",
     "src/lambda/batch_pre_processor",

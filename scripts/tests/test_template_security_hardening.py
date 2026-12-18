@@ -21,16 +21,15 @@ below closes one of them and holds it closed:
    derived from the ``TemplateURL`` values rather than listed) names a group
    ``/${AWS::StackName}/codebuild/<LogicalId>`` with retention and the key, and
    its service role may write to that group and may not create log groups at all.
-3. **The UI build runs unprivileged.** ``UICodeBuildProject`` runs ``npm`` and
-   the AWS CLI only; privileged mode exists to run a Docker daemon. If its
-   buildspec ever gains a Docker command, the second assertion says so, rather
-   than the build failing at deploy time with privileged mode off.
+3. **The root stack builds nothing.** The web UI is built when the release is
+   published and deployed by ``WebUIDeployment``, so ``template.yaml`` declares no
+   CodeBuild project; the projects that remain are the nested stacks' image builds.
 4. **BDAProcessResultsFunction has no SSM grant.** ``ssm:GetParameter``,
    ``PutParameter`` and ``GetParametersByPath`` on ``*`` came with the removed
    SageMaker A2I flow; neither the handler nor any ``idp_common`` module it
    imports calls SSM, and it has no ``SETTINGS_PARAMETER``.
 5. **The web UI bucket expires noncurrent versions.** It is versioned and every UI
-   build overwrites its objects, so without a rule the overwritten versions are
+   deployment overwrites its objects, so without a rule the overwritten versions are
    kept forever. Only *noncurrent* versions expire: current objects are the live
    UI.
 6. **The MCP content bucket aborts incomplete multipart uploads bucket-wide**, not
@@ -219,11 +218,17 @@ def _codebuild_projects() -> list[tuple[str, str, dict]]:
     ]
 
 
-def test_the_codebuild_universe_is_not_empty() -> None:
-    found = {(rel, lid) for rel, lid, _ in _codebuild_projects()}
-    assert ("template.yaml", "UICodeBuildProject") in found
-    # The unified and multi-document-discovery image builds are gone: those
-    # functions are images built at publish time (test_pattern_stack_images.py).
+def test_the_main_deployment_builds_nothing_with_codebuild() -> None:
+    """The root stack and its nested stacks declare no CodeBuild project.
+
+    The web UI and every function image are built when the release is published,
+    so nothing builds in the deploying account. The tests below hold any project
+    that is added back to the hardening they describe; this one says that adding
+    one is itself the change to look at.
+    """
+    found = sorted((rel, lid) for rel, lid, _ in _codebuild_projects())
+    assert found == [], found
+    assert _main_deployment_templates(), "no template read; the check is vacuous"
 
 
 @pytest.mark.parametrize(
@@ -292,32 +297,17 @@ def test_codebuild_role_writes_its_group_and_creates_none(rel: str, lid: str) ->
     assert not any("aws/codebuild" in str(s.get("Resource")) for s in stmts)
 
 
-# ------------------------------------------------------- 3. UI privileged mode
-DOCKER = re.compile(r"\b(docker|dockerd|buildx|podman)\b|--use-container")
-
-
-def test_ui_build_runs_unprivileged() -> None:
-    env = _resources("template.yaml")["UICodeBuildProject"]["Properties"]["Environment"]
-    assert env.get("PrivilegedMode") is False
-
-
-def test_ui_buildspec_needs_no_docker_daemon() -> None:
-    spec = _resources("template.yaml")["UICodeBuildProject"]["Properties"]["Source"][
-        "BuildSpec"
+# ------------------------------------------------------- 3. no build in the root stack
+def test_the_root_stack_declares_no_codebuild_project() -> None:
+    projects = [
+        lid
+        for lid, res in _resources("template.yaml").items()
+        if res.get("Type") == "AWS::CodeBuild::Project"
     ]
-    assert isinstance(spec, str) and "phases:" in spec, "BuildSpec is no longer inline"
-    hits = DOCKER.findall(spec)
-    assert not hits, (
-        f"the UI buildspec now runs {hits}: that needs PrivilegedMode true, which "
-        f"test_ui_build_runs_unprivileged forbids. Decide which one changes."
+    assert not projects, (
+        f"template.yaml declares {projects}: the web UI is built at publish and "
+        "deployed by WebUIDeployment, so the root stack should build nothing"
     )
-
-
-def test_the_docker_pattern_matches_what_it_guards() -> None:
-    for line in ("docker build -t x .", "sam build --use-container", "docker buildx b"):
-        assert DOCKER.search(line), line
-    for line in ("npm run build", "aws s3 cp --recursive build s3://b/"):
-        assert not DOCKER.search(line), line
 
 
 # ------------------------------------------------------ 4. BDA results SSM
