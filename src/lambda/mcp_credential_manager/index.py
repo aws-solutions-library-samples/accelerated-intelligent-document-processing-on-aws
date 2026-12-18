@@ -14,7 +14,7 @@ grant a credential only profiles inside their own scope, and cannot create an
 unscoped one, so the page is never a way to widen one's own reach. A scoped Admin
 lists only the credentials inside their scope.
 
-The function is also the service token of ``McpCredentialsCleanup``. Those
+The function is also the service token of ``McpCredentialsCleanupG2``. Those
 credentials were made at run time, so nothing else removes them; under the
 custom-resource contract (``idp_common.cfn.custom_resource``) its ``destroy`` revokes
 every one, and runs only on a stack delete, a failed first create or a Terraform
@@ -318,7 +318,7 @@ CLEANUP_PHYSICAL_ID = "mcp-credentials-cleanup"
 
 
 def _cleanup_create(request: custom_resource.Request) -> custom_resource.Created:
-    """``McpCredentialsCleanup`` Create and Update: nothing to do."""
+    """``McpCredentialsCleanupG2`` Create and Update: nothing to do."""
     return custom_resource.Created(physical_id=CLEANUP_PHYSICAL_ID)
 
 

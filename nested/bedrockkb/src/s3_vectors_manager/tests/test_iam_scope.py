@@ -15,7 +15,7 @@ pattern would not have.
 
 The one grant that names the bucket exactly, ``S3VectorsOwnBucketIndexes``
 (ListIndexes, and DeleteIndex on any index, so the stack Delete can empty the
-bucket), takes the name from the ``S3VectorBucketNameLowercase`` custom
+bucket), takes the name from the ``S3VectorBucketNameLowercaseG2`` custom
 resource. These tests run that resource's handler (src/get_adjusted_stack_name), and
 check its output against ``sanitize_bucket_name`` for every shape of nested
 stack name the parent stack can produce.
@@ -138,8 +138,8 @@ def _run_lowercase_function(template, properties: dict[str, Any]) -> str:
 
 
 def _own_bucket_name(template, stack_name: str) -> str:
-    """``S3VectorBucketNameLowercase.OutputString`` for a stack of this name."""
-    props = template["Resources"]["S3VectorBucketNameLowercase"]["Properties"]
+    """``S3VectorBucketNameLowercaseG2.OutputString`` for a stack of this name."""
+    props = template["Resources"]["S3VectorBucketNameLowercaseG2"]["Properties"]
     assert props == {
         "ServiceToken": {"Fn::GetAtt": "GetAdjustedStackNameFunction.Arn"},
         "InputString": {"Fn::Sub": "${AWS::StackName}-s3-vectors"},
@@ -169,7 +169,7 @@ def _resolve_sub(
         "pS3VectorIndexName": index_name,
     }
     if own_bucket is not None:
-        values["S3VectorBucketNameLowercase.OutputString"] = own_bucket
+        values["S3VectorBucketNameLowercaseG2.OutputString"] = own_bucket
     resolved = re.sub(r"\$\{([^}]+)\}", lambda m: values[m.group(1)], text)
     assert "${" not in resolved
     return resolved
@@ -187,7 +187,7 @@ def _iam_matches(pattern: str, arn: str) -> bool:
 
 def _handler_arns(stack_name: str, index_name: str) -> tuple[str, str]:
     """Build the ARNs exactly as ``create_s3_vector_resources`` does, from the
-    ``BucketName`` the template passes to ``S3VectorBucketAndIndex``."""
+    ``BucketName`` the template passes to ``S3VectorBucketAndIndexG2``."""
     bucket_name = sanitize_bucket_name(f"{stack_name}-s3-vectors")
     bucket_arn = f"arn:{PARTITION}:s3vectors:{REGION}:{ACCOUNT}:bucket/{bucket_name}"
     return bucket_arn, f"{bucket_arn}/index/{index_name}"
@@ -347,10 +347,10 @@ def test_the_parent_cap_is_the_premise_of_the_exact_bucket_grant():
 
 @pytest.mark.unit
 def test_the_lowercase_function_still_truncates_the_collection_name_to_32(template):
-    """``AdjustedStackName`` names the OpenSearch collection and its policies, so
+    """``AdjustedStackNameG2`` names the OpenSearch collection and its policies, so
     a change to its output would replace them on existing stacks. It passes
     exactly the properties it always did, and gets the same output."""
-    assert template["Resources"]["AdjustedStackName"]["Properties"] == {
+    assert template["Resources"]["AdjustedStackNameG2"]["Properties"] == {
         "ServiceToken": {"Fn::GetAtt": "GetAdjustedStackNameFunction.Arn"},
         "InputString": {"Fn::Ref": "AWS::StackName"},
     }
@@ -464,13 +464,13 @@ def test_own_bucket_grant_exists_only_for_the_stack_derived_bucket_name(
         ]
     }
     resources = template["Resources"]
-    assert resources["S3VectorBucketNameLowercase"]["Condition"] == condition
-    bucket_name = resources["S3VectorBucketAndIndex"]["Properties"]["BucketName"]
+    assert resources["S3VectorBucketNameLowercaseG2"]["Condition"] == condition
+    bucket_name = resources["S3VectorBucketAndIndexG2"]["Properties"]["BucketName"]
     assert bucket_name == {
         "Fn::If": [
             "HasS3VectorBucketName",
             {"Fn::Ref": "pS3VectorBucketName"},
-            resources["S3VectorBucketNameLowercase"]["Properties"]["InputString"],
+            resources["S3VectorBucketNameLowercaseG2"]["Properties"]["InputString"],
         ]
     }
 
@@ -549,7 +549,7 @@ def _any_stack_names(count: int = 400) -> list[str]:
 
 @pytest.mark.unit
 def test_the_derived_name_is_the_handlers_bucket_or_no_bucket(template):
-    """For any stack name, S3VectorBucketNameLowercase gives either exactly the
+    """For any stack name, S3VectorBucketNameLowercaseG2 gives either exactly the
     bucket the handler creates, or a name no vector bucket can have. Never a
     different bucket's name."""
     names = _any_stack_names()

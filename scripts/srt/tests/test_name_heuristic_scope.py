@@ -599,7 +599,7 @@ def test_the_dockerfile_recipe_images_are_attributed_to_their_own_trees(
     generator = "feature-platform/idp-data-generator/template.yaml"
     sources = {
         _idp_image_source(decider, "DeciderFunction"),
-        _idp_image_source(generator, "GeneratorAgentRuntime"),
+        _idp_image_source(generator, "GeneratorAgentRuntimeG2"),
     }
     assert sources == {
         "feature-platform/decision-model-decider/image",

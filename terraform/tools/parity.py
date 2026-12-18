@@ -833,7 +833,7 @@ def _custom_attribute(
     the ``GetAtt`` branch counts only if the other branch is a literal, which
     is the same on both sides and so never one of two values that differ. A
     branch that refers to another resource (``!Ref CustomerManagedEncryptionKey``
-    beside ``!GetAtt CustomerManagedKmsKeyCheck.KeyArn``) makes the attribute
+    beside ``!GetAtt CustomerManagedKmsKeyCheckG2.KeyArn``) makes the attribute
     unknown, so the values are compared through that resource's own
     placeholder instead of being named after an attribute nothing read."""
     conditions = conditions or {}

@@ -38,7 +38,7 @@ from idp_sdk._core import image_bootstrap_inline  # noqa: E402
 
 TEMPLATE = "template.yaml"
 BOOTSTRAP_TYPE = "Custom::IdpImageBootstrap"
-STACK_KEY_REFERENCES = ("CustomerManagedEncryptionKey", "CustomerManagedKmsKeyCheck")
+STACK_KEY_REFERENCES = ("CustomerManagedEncryptionKey", "CustomerManagedKmsKeyCheckG2")
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +127,7 @@ def test_one_inline_function_serves_every_bootstrap_resource(resources) -> None:
     custom = {n: b for n, b in resources.items() if b.get("Type") == BOOTSTRAP_TYPE}
     assert set(custom) == {
         "ImageBootstrapPreflight",
-        "CustomerManagedKmsKeyCheck",
+        "CustomerManagedKmsKeyCheckG2",
         "ImageBootstrap",
     }
     tokens = {_refs(b["Properties"]["ServiceToken"]).pop() for b in custom.values()}
@@ -220,7 +220,7 @@ def test_the_preflight_runs_before_the_stack_key_and_the_repository(resources) -
         before
         & {
             "CustomerManagedEncryptionKey",
-            "CustomerManagedKmsKeyCheck",
+            "CustomerManagedKmsKeyCheckG2",
             "ImageRepository",
             "ImageBootstrap",
         }
@@ -239,21 +239,21 @@ def test_the_key_check_runs_on_the_bootstrap_before_either_key(resources) -> Non
     """ImageRepository is encrypted with the key the check answers for, so the check
     cannot be an image from it: it runs on the bootstrap function, and neither key
     nor the repository is in its dependency closure."""
-    check = resources["CustomerManagedKmsKeyCheck"]
+    check = resources["CustomerManagedKmsKeyCheckG2"]
     assert check["Properties"]["Mode"] == "kms-key-check"
     assert _refs(check["Properties"]["ServiceToken"]) == {"ImageBootstrapFunction"}
     assert check["Properties"]["KeyArn"] == {"Fn::Ref": "CustomerManagedKmsKeyArn"}
     assert "Condition" not in check, "a cleared parameter must still be checked"
-    before = _closure(resources, "CustomerManagedKmsKeyCheck")
+    before = _closure(resources, "CustomerManagedKmsKeyCheckG2")
     assert "ImageBootstrapFunction" in before, "the closure walk found nothing"
     blocked = sorted(
         before & {"CustomerManagedEncryptionKey", "ImageRepository", "ImageBootstrap"}
     )
     assert not blocked, f"the key check waits for {blocked}"
-    assert "CustomerManagedKmsKeyCheck" in _depends(
+    assert "CustomerManagedKmsKeyCheckG2" in _depends(
         resources["CustomerManagedEncryptionKey"]
     )
-    assert "CustomerManagedKmsKeyCheck" in _closure(resources, "ImageRepository")
+    assert "CustomerManagedKmsKeyCheckG2" in _closure(resources, "ImageRepository")
     for gone in (
         "CustomerManagedKmsKeyCheckFunction",
         "CustomerManagedKmsKeyCheckFunctionLogGroup",
@@ -492,7 +492,7 @@ def test_the_bootstrap_premise_holds_for_the_root_bootstrap() -> None:
 @pytest.mark.parametrize(
     "member",
     [
-        "template.yaml#CustomerManagedKmsKeyCheck",
+        "template.yaml#CustomerManagedKmsKeyCheckG2",
         "template.yaml#ImageBootstrapRole",
         "template.yaml#NoSuchResource",
     ],

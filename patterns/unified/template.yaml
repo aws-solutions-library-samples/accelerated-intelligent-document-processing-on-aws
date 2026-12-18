@@ -365,7 +365,7 @@ Resources:
   # Uses Pattern-2 schema (superset - includes the use_aws_blueprints toggle for routing)
   ##########################################################################
 
-  UpdateSchemaConfig:
+  UpdateSchemaConfigG2:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !Ref UpdateConfigurationFunctionArn
@@ -5093,7 +5093,7 @@ Resources:
     UpdateReplacePolicy: Delete
     DeletionPolicy: Delete
 
-  UpdateDefaultConfig:
+  UpdateDefaultConfigG2:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !Ref UpdateConfigurationFunctionArn
@@ -5719,7 +5719,7 @@ Resources:
       LogGroupName: !Sub "/${AWS::StackName}/lambda/BDAOCRProjectFunction"
       RetentionInDays: !Ref LogRetentionDays
 
-  BDAOCRProject:
+  BDAOCRProjectG2:
     Type: Custom::BDAOCRProject
     Condition: ShouldCreateBDAOCRProject
     Properties:
@@ -5839,7 +5839,7 @@ Resources:
       LogGroupName: !Sub "/${AWS::StackName}/lambda/TextractInsightsOCRProjectFunction"
       RetentionInDays: !Ref LogRetentionDays
 
-  TextractInsightsOCRProject:
+  TextractInsightsOCRProjectG2:
     Type: Custom::TextractInsightsOCRProject
     Condition: ShouldCreateTextractInsightsOCRProject
     Properties:
@@ -5854,7 +5854,7 @@ Resources:
 
   OCRFunction:
     Type: AWS::Serverless::Function
-    # Ordering on BDAOCRProject is enforced implicitly by the !GetAtt on its
+    # Ordering on BDAOCRProjectG2 is enforced implicitly by the !GetAtt on its
     # ProjectArn in the environment below.
     Metadata:
       SkipBuild: True
@@ -5922,12 +5922,12 @@ Resources:
           # without Bedrock Data Automation - see ShouldCreateBDAOCRProject; the
           # 'bda' backend then errors clearly).
           BDA_OCR_PROJECT_ARN:
-            !If [ShouldCreateBDAOCRProject, !GetAtt BDAOCRProject.ProjectArn, ""]
+            !If [ShouldCreateBDAOCRProject, !GetAtt BDAOCRProjectG2.ProjectArn, ""]
           # ARN of the stack-scoped Textract Insights OCR project, empty where
           # Textract Insights is not available (the 'textract-insights' backend
           # then errors clearly).
           TEXTRACT_INSIGHTS_OCR_PROJECT_ARN:
-            !If [ShouldCreateTextractInsightsOCRProject, !GetAtt TextractInsightsOCRProject.ProjectArn, ""]
+            !If [ShouldCreateTextractInsightsOCRProject, !GetAtt TextractInsightsOCRProjectG2.ProjectArn, ""]
           BEDROCK_ASSUME_ROLE_ARN:
             !If [HasBedrockHubRole, !Ref BedrockHubRoleArn, !Ref AWS::NoValue]
           BEDROCK_ASSUME_ROLE_EXTERNAL_ID:
@@ -6045,7 +6045,7 @@ Resources:
                   "aws:ResourceTag/idp:api-resolver": "true"
             # Bedrock Data Automation data-plane permission for the 'bda' OCR
             # backend. Sync InvokeDataAutomation on the stack-scoped standard-
-            # output project (provisioned by the BDAOCRProject custom resource)
+            # output project (provisioned by the BDAOCRProjectG2 custom resource)
             # + the standard data-automation profile. Control-plane management
             # of the project lives on BDAOCRProjectFunction, not here.
             - Effect: Allow
@@ -6056,7 +6056,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:data-automation-profile/*.data-automation-v1"
                 - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:data-automation-profile/*.data-automation-v1"
             # Amazon Textract Insights for the 'textract-insights' OCR backend: a
-            # job per page on the stack-scoped OCR project (TextractInsightsOCRProject).
+            # job per page on the stack-scoped OCR project (TextractInsightsOCRProjectG2).
             # Textract reads the page image from the output bucket and writes the
             # job's results to the working bucket with this role's S3 and KMS
             # grants above; project management lives on its own function.

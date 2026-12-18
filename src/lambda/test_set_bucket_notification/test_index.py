@@ -5,7 +5,7 @@
 
 S3 permits only ONE conditional bucket-config operation against a bucket at a
 time. A CloudFormation rollback tears down TestSetBucketPolicy,
-TestSetBucketAutoDelete and this notification config concurrently, so
+TestSetBucketAutoDeleteG2 and this notification config concurrently, so
 PutBucketNotificationConfiguration intermittently returns OperationAborted ("A
 conflicting conditional operation is currently in progress").
 
@@ -147,8 +147,8 @@ def _event(request_type, physical_id=None, stack_id=testing.STACK_ID):
         _PROPS,
         physical_id=physical_id
         if physical_id is not None or request_type == "Create"
-        else "test-stack-TestSetBucketNotificationConfiguration",
-        logical_id="TestSetBucketNotificationConfiguration",
+        else "test-stack-TestSetBucketNotificationConfigurationG2",
+        logical_id="TestSetBucketNotificationConfigurationG2",
         stack_id=stack_id,
     )
 
@@ -427,7 +427,7 @@ def test_notification_resource_depends_on_the_bucket_policy(monkeypatch):
     """Ordering the two conditional writes removes the race at the source."""
     cfnlint_decode = pytest.importorskip("cfnlint.decode.cfn_yaml")
     template = cfnlint_decode.load(str(_repo_root() / "template.yaml"))
-    depends = template["Resources"]["TestSetBucketNotificationConfiguration"][
+    depends = template["Resources"]["TestSetBucketNotificationConfigurationG2"][
         "DependsOn"
     ]
     assert "TestSetBucketPolicy" in [str(d) for d in depends]

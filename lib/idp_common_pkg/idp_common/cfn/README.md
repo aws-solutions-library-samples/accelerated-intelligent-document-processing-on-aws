@@ -113,8 +113,9 @@ def handler(event, context):
   (a feature's id, a dashboard's name), never the logical id: the renamed successor
   then holds the same id whatever it is called, and the first rule applies.
   **A rename of a generic-type resource whose handler destroys under the default
-  cleanup must keep the old logical id as a prefix of the new one** (`Resource` to
-  `ResourceG2`), unless the handler names its state in its physical id; otherwise
+  cleanup must keep the old logical id as a prefix of the new one, or change only
+  its generation suffix** (`Resource` to `ResourceG2`, `ResourceG2` to
+  `ResourceG3`), unless the handler names its state in its physical id; otherwise
   the old resource's cleanup Delete reads as a removal and destroys what the new
   one adopted. `test_custom_resource_contract.py` checks every entry of
   `terraform/translator/renames.yaml` against this. A list
@@ -166,8 +167,36 @@ holds the grants its callbacks need.
 One case the table does not tell apart: a nested stack that its parent's update
 removes reports `DELETE_IN_PROGRESS`, so its handlers treat that Delete as a stack
 delete. That is right when the update removes the nested stack's resources for good,
-and wrong if a release renames the nested stack itself, which none does yet; the
-rename work owns that case.
+and would be wrong for a nested stack its parent renames, whose successor adopts the
+state. No release renames one, and `scripts/tests/test_custom_resource_renames.py`
+fails if a nested stack of the main template is renamed or a `renames.yaml` entry
+names one, so the case has to be handled here before a release can do it.
+
+## Renaming a custom resource
+
+CloudFormation refuses to change a custom resource's `ServiceToken`, so when its
+function is replaced (this release makes every function a container image) the
+resource gets a new logical id, the old one with `G2` appended. The update then
+sends Create to the new resource through the new function, and in
+`UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` sends the old resource's Delete to the old
+function. Three things make that safe:
+
+- **The new resource adopts.** Its Create finds the state the old resource managed
+  and adopts it, so if the update rolls back, its Delete keeps that state for the
+  resource the rollback returns to. When a later release renames it again
+  (`ResourceG2` to `ResourceG3`), the rule also accepts a successor with the same
+  id once the generation suffix is stripped (`generation_base`), so that release's
+  handler reads the cleanup Delete as a rename.
+- **The old Delete never runs the old code's destroy path.** It is the previous
+  release's handler, which this module cannot change, so the upgrade neutraliser
+  stops it. `terraform/translator/renames.yaml` lists every renamed resource under
+  `neutralise`, for the neutraliser, in every template including the feature stacks.
+- **Terraform forgets the old invocation** instead of destroying it: each renamed
+  resource in the main template's tree has a `forget_old` entry under `renames`.
+
+`scripts/tests/test_custom_resource_renames.py` derives the custom resources from
+the templates and fails when one is neither renamed and listed nor new in the
+release, or when the two lists disagree.
 
 The one handler that cannot import this module is the image bootstrap, which is inline
 code limited to the standard library and boto3. It carries its own status read, does

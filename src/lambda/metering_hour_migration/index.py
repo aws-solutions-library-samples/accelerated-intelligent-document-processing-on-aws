@@ -32,7 +32,7 @@ Why inline (vs. Step Functions):
   invisible.
 
 The Glue table's ``PartitionKeys`` change only takes effect *after* the
-custom resource returns SUCCESS — the ``DependsOn: MeteringHourMigrationCustomResource``
+custom resource returns SUCCESS — the ``DependsOn: MeteringHourMigrationCustomResourceG2``
 attribute on the ``metering`` Glue table in ``template.yaml`` guarantees
 that ordering.
 """

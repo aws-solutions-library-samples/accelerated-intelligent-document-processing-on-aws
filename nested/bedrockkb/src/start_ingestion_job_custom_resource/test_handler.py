@@ -323,7 +323,7 @@ def _template_job_resources():
     return {
         name: body["Type"]
         for name, body in resources.items()
-        if name in ("StartWebIngestionJob", "StartS3IngestionJob")
+        if name in ("StartWebIngestionJobG2", "StartS3IngestionJobG2")
     }
 
 
@@ -336,21 +336,21 @@ def test_switching_the_data_source_stops_the_removed_one_s_jobs(
     import handler
 
     types = _template_job_resources()
-    assert set(types) == {"StartWebIngestionJob", "StartS3IngestionJob"}
-    assert types["StartWebIngestionJob"] == types["StartS3IngestionJob"]
+    assert set(types) == {"StartWebIngestionJobG2", "StartS3IngestionJobG2"}
+    assert types["StartWebIngestionJobG2"] == types["StartS3IngestionJobG2"]
     testing.Harness(
         monkeypatch,
         "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS",
         [
             testing.resource(
-                "StartWebIngestionJob",
-                types["StartWebIngestionJob"],
+                "StartWebIngestionJobG2",
+                types["StartWebIngestionJobG2"],
                 "DELETE_IN_PROGRESS",
                 physical_id="kb-1/ds-web",
             ),
             testing.resource(
-                "StartS3IngestionJob",
-                types["StartS3IngestionJob"],
+                "StartS3IngestionJobG2",
+                types["StartS3IngestionJobG2"],
                 physical_id="kb-1/ds-s3",
             ),
         ],
@@ -362,8 +362,8 @@ def test_switching_the_data_source_stops_the_removed_one_s_jobs(
     mock_client.get_paginator.return_value = paginator
     mock_client.get_ingestion_job.return_value = {"ingestionJob": {"status": "STOPPED"}}
     event = _cfn_event("Delete", PROPS, physical_id="kb-1/ds-web")
-    event["LogicalResourceId"] = "StartWebIngestionJob"
-    event["ResourceType"] = types["StartWebIngestionJob"]
+    event["LogicalResourceId"] = "StartWebIngestionJobG2"
+    event["ResourceType"] = types["StartWebIngestionJobG2"]
     handler.lambda_handler(event, None)
     stopped = {
         c.kwargs["ingestionJobId"]

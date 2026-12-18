@@ -628,7 +628,7 @@ class TestTestSetBucketPatternLeavesOutArchives:
             for parent in Path(__file__).resolve().parents
             if (parent / "src" / "lambda" / "test_set_zip_extractor").is_dir()
         ).read_text()
-        start = template.index("  TestSetBucketNotificationConfiguration:")
+        start = template.index("  TestSetBucketNotificationConfigurationG2:")
         block = template[start : template.index("\n\n", start)]
         assert "BucketName: !Ref TestSetBucket" in block
         assert "FunctionArn: !GetAtt TestSetZipExtractorFunction.Arn" in block

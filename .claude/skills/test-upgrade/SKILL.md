@@ -178,7 +178,7 @@ AWS_PROFILE=default aws cloudformation wait stack-update-complete \
 
 ## 6. Monitor the config custom resource during the update
 
-The highest-risk step in an X→Y upgrade is the `UpdateDefaultConfig` custom
+The highest-risk step in an X→Y upgrade is the `UpdateDefaultConfigG2` (before 0.7.0, `UpdateDefaultConfig`) custom
 resource in the nested **PATTERNSTACK** (`patterns/unified/template.yaml`). It
 re-validates `config_library/pricing.yaml`, `model_config_limits.yaml`, and
 runs the v0.5→v0.6 config migration **on both update AND rollback** — a

@@ -167,13 +167,13 @@ The UI URL in API Gateway mode is an output of the API resolvers nested stack,
 which is created *after* the Cognito user-pool client. To avoid a circular
 CloudFormation dependency, the stack registers the API Gateway callback / logout
 URLs on the Cognito client via a post-deploy custom resource
-(`WebUIClientOAuthUrls`) rather than declaring them inline. This is transparent —
+(`WebUIClientOAuthUrlsG2`) rather than declaring them inline. This is transparent —
 no action is required — but note that if you use an **External IdP**, the OAuth
 redirect URL is `https://<api-id>.execute-api.<region>.amazonaws.com/api/`.
 
 The [Terraform module](terraform.md) gives those URL lists one writer. The Cognito
 client ignores later changes to its callback and logout URLs, and
-`WebUIClientOAuthUrls` writes them in every hosting mode: the URLs the template
+`WebUIClientOAuthUrlsG2` writes them in every hosting mode: the URLs the template
 declares, plus the API Gateway URLs in this mode. It runs again whenever the
 declared URLs change, so a changed `CustomDomainUrl` still reaches the client, and
 a second `terraform apply` leaves the client as it is.
@@ -224,5 +224,5 @@ If you previously deployed with `WebUIHosting=ALB`:
 - **403 on the UI with WAF enabled**: your client IP is not in
   `WAFAllowedIPv4Ranges`.
 - **OAuth redirect_mismatch with External IdP**: confirm the
-  `WebUIClientOAuthUrls` custom resource succeeded (CloudWatch logs) and the
+  `WebUIClientOAuthUrlsG2` custom resource succeeded (CloudWatch logs) and the
   client's callback URLs include the execute-api `/api/` URL.

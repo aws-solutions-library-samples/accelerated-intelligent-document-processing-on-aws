@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""ConfigurationCopyFunction: copies listed files from the artifacts bucket into a stack bucket (CopyConfigurationFiles, CopySampleFiles).
+"""ConfigurationCopyFunction: copies listed files from the artifacts bucket into a stack bucket (CopyConfigurationFilesG2, CopySampleFilesG2).
 
 Moved out of the template's inline code so it is linted, type-checked and
 built into an image like every other handler. A Delete removes nothing in any

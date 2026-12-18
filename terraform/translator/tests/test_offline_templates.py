@@ -849,7 +849,7 @@ def test_nothing_but_the_switchable_label_needs_cloudformation(variant, variant_
 @pytest.mark.parametrize("variant", [v for t, v in TEMPLATE_VARIANTS])
 def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
     """In every variant that has the Cognito client, the client ignores later
-    changes to its URL lists and ``WebUIClientOAuthUrls`` runs in every hosting
+    changes to its URL lists and ``WebUIClientOAuthUrlsG2`` runs in every hosting
     mode with the declared lists, so a second apply cannot revert the API Gateway
     Web UI's URLs (idp_tf/oauth_urls.py)."""
     text = (variant_trees(variant) / "main.tf").read_text()
@@ -858,7 +858,9 @@ def test_one_writer_owns_the_clients_oauth_urls(variant, variant_trees):
         pytest.skip(f"{variant or 'standard'} has no Cognito client")
     client = text[start : text.index("\n}\n", start)]
     assert "ignore_changes = [generate_secret, callback_urls, logout_urls]" in client
-    start = text.index('resource "aws_lambda_invocation" "web_ui_client_o_auth_urls"')
+    start = text.index(
+        'resource "aws_lambda_invocation" "web_ui_client_o_auth_urls_g2"'
+    )
     invocation = text[start : text.index("\n}\n", start)]
     assert (
         "count           = local.c_terraform_writes_o_auth_urls ? 1 : 0" in invocation

@@ -293,7 +293,7 @@ USER_POOL_CLIENT = UserPoolClientMapper(
 # -------------------------------------------------------------------- domain
 # The prefix domain. Ref is the domain itself, which is the provider's id and
 # its import id. ``UserPoolDomain.Domain`` takes a custom resource's output
-# (GetDomain); the awscc path emitted it as a plain attribute, the edge being
+# (GetDomainG2); the awscc path emitted it as a plain attribute, the edge being
 # reported as not stateful (a domain holds nothing a re-creation loses), and so
 # does this mapping: ``translator_lifecycle`` applies a STABLE_CUSTOM_OUTPUTS
 # entry if one is ever added for it.

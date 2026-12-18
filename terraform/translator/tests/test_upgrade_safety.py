@@ -319,10 +319,16 @@ def test_every_stateful_edge_in_the_standard_template_is_handled(standard):
     assert all(e["handled"] for e in edges if e["stateful"]), edges
     # Propagation crosses module boundaries: a root resource reads a nested
     # stack's output that is a custom resource's.
-    assert any("PATTERNSTACK:BDAOCRProject" in e["sources"] for e in edges)
+    assert any("PATTERNSTACK:BDAOCRProjectG2" in e["sources"] for e in edges)
     text = (standard / "modules" / "documentkb" / "main.tf").read_text()
     # The written module is laid out by `terraform fmt`'s rules: `=` may be padded.
     assert re.search(r"^\s*ignore_changes\s+= \[knowledge_base_id\]$", text, re.M)
+    # A replacement key names a custom resource by its logical id before the G2
+    # renames, so the rename leaves every key, and the collection and the data
+    # sources the keys guard, as an earlier release's module had them.
+    keys = re.findall(r'"custom-resource:([A-Za-z0-9]+)', text)
+    assert "AdjustedStackName" in keys and "KnowledgeBaseS3VectorsCustom" in keys
+    assert not [k for k in keys if k.endswith("G2")], keys
 
 
 def test_no_declaration_is_stale_for_the_standard_template(standard):
@@ -461,9 +467,41 @@ def test_a_type_change_is_reported_not_moved():
 
 
 def test_a_rename_naming_nothing_fails():
+    old = BUCKET_NEW["logicalId"]
+    renames = {old: {"from": old, "to": "Nowhere", "reason": "r"}}
+    result = moved.plan_moves({}, [BUCKET_NEW], renames)
+    assert any("has no Nowhere" in e for e in result.errors)
+
+
+def test_a_rename_with_neither_end_in_the_template_does_not_apply_to_it():
+    """A variant of the main template without the resource (the headless one has
+    no knowledge base) has nothing to move or forget; the main templates are held
+    to every ``to`` by scripts/tests/test_custom_resource_renames.py."""
     renames = {"A": {"from": "A", "to": "Nowhere", "reason": "r"}}
     result = moved.plan_moves({}, [BUCKET_NEW], renames)
-    assert "has no Nowhere" in result.errors[0]
+    assert result.errors == []
+    assert "does not apply" in result.warnings[0]
+
+
+def test_a_rename_naming_nothing_fails_when_the_previous_release_had_the_old_one():
+    """A misspelt ``to`` for a resource the deployment holds would leave it with no
+    move or ``removed`` block, and Terraform would destroy it."""
+    old = dict(BUCKET_NEW, logicalId="A", address="aws_s3_bucket.a")
+    old["addresses"] = ["aws_s3_bucket.a"]
+    renames = {"A": {"from": "A", "to": "Nowhere", "reason": "r"}}
+    result = moved.plan_moves({"resources": [old]}, [BUCKET_NEW], renames)
+    assert any("has no Nowhere" in e for e in result.errors)
+
+
+def test_two_renames_to_one_identity_are_refused(tmp_path):
+    path = tmp_path / "renames.yaml"
+    path.write_text(
+        "renames:\n"
+        '  - {from: A, to: C, since: "0.7.0", reason: r}\n'
+        '  - {from: B, to: C, since: "0.7.0", reason: r}\n'
+    )
+    with pytest.raises(ValueError, match="two entries rename to C"):
+        moved.load_renames(path)
 
 
 def test_earlier_moves_are_kept_and_one_whose_source_exists_again_is_dropped():
@@ -483,6 +521,55 @@ def test_a_chain_of_moves_is_followed_to_a_live_address():
     previous = {"moves": [{"from": "aws_x.a", "to": "aws_x.b"}]}
     kept, _ = moved.carry_history(previous, [("aws_x.b", "aws_x.c")], {"aws_x.c"})
     assert kept == [("aws_x.a", "aws_x.b"), ("aws_x.b", "aws_x.c")]
+
+
+def test_a_move_inside_a_stack_renamed_later_is_carried_where_the_stack_moved():
+    """A release renames a resource inside ``s1``; a later one renames only the
+    stack. The recorded move names ``s1`` at both ends, so its destination is
+    never live; it is carried where the stack's move puts it rather than dropped,
+    which left a deployment that skipped both releases holding ``a`` at an
+    address nothing names."""
+    previous = {
+        "moves": [{"from": "module.s1.aws_x.a", "to": "module.s1.aws_x.b"}],
+    }
+    live = {"module.s2.aws_x.b"}
+    kept, warnings = moved.carry_history(previous, [("module.s1", "module.s2")], live)
+    assert kept == [
+        ("module.s2.aws_x.a", "module.s2.aws_x.b"),
+        ("module.s1", "module.s2"),
+    ]
+    assert warnings == []
+    # Carried again by the release after, whose manifest holds both moves.
+    again = {"moves": [{"from": a, "to": b} for a, b in kept]}
+    assert moved.carry_history(again, [], live) == (kept, [])
+
+
+def test_a_move_inside_a_stack_whose_name_is_live_again_is_not_rewritten():
+    """A call move whose source exists again is dropped, so a move recorded
+    under that path is not sent through it."""
+    previous = {
+        "moves": [
+            {"from": "module.s1.aws_x.a", "to": "module.s1.aws_x.b"},
+            {"from": "module.s1", "to": "module.s2"},
+        ],
+    }
+    live = {"module.s1.aws_x.b", "module.s2.aws_x.c"}
+    kept, warnings = moved.carry_history(previous, [], live)
+    assert kept == [("module.s1.aws_x.a", "module.s1.aws_x.b")]
+    assert "module.s1 exists again" in warnings[0]
+
+
+def test_the_original_identity_follows_renames_and_stack_paths_back():
+    renames = {
+        "A": {"to": "AG2"},
+        "S1": {"to": "S2"},
+        "S2/Mid": {"to": "S2/MidG2"},
+        "S1/Orig": {"to": "S1/Mid"},
+    }
+    assert moved.original_identity("AG2", renames) == "A"
+    assert moved.original_identity("S2/MidG2", renames) == "S1/Orig"
+    assert moved.original_identity("S2/Other", renames) == "S1/Other"
+    assert moved.original_identity("Untouched", renames) == "Untouched"
 
 
 def test_the_committed_rename_table_loads():
@@ -1285,7 +1372,7 @@ def test_every_ignore_changes_the_translator_emits_is_declared(standard_tree):
 
 
 def test_the_key_check_feeds_no_create_only_property(standard):
-    """#2016: every supplied-key reference reads CustomerManagedKmsKeyCheck.KeyArn,
+    """#2016: every supplied-key reference reads CustomerManagedKmsKeyCheckG2.KeyArn,
     which the handler echoes from its KeyArn property, so Terraform renders the
     variable and no create-only property waits on the invocation's result. Were
     the echo not followed here, every queue, function and repository that takes
@@ -1293,7 +1380,11 @@ def test_the_key_check_feeds_no_create_only_property(standard):
     meta = json.loads((standard / "idp-terraform.json").read_text())
     edges = meta["customOutputEdges"]
     assert edges, "no custom-output edges at all; the check reads nothing"
-    assert not [e for e in edges if "CustomerManagedKmsKeyCheck" in e["sources"]]
+    assert not [
+        e
+        for e in edges
+        if any(s.startswith("CustomerManagedKmsKeyCheck") for s in e["sources"])
+    ]
 
 
 def test_the_customer_managed_key_is_kept_like_the_buckets_it_encrypts(standard):

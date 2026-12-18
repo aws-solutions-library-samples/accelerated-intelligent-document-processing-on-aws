@@ -1,13 +1,13 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""GetDomainLambda: lower-cases an input string, with a timestamped variant for the Cognito domain prefix (GetDomain, GetLowercase).
+"""GetDomainLambda: lower-cases an input string, with a timestamped variant for the Cognito domain prefix (GetDomainG2, GetLowercaseG2).
 
 Moved out of the template's inline code so it is linted, type-checked and
 built into an image like every other handler.
 
 Under the custom-resource contract (``idp_common.cfn.custom_resource``):
 
-* ``OutputString`` is adopt-or-create. With a ``UserPoolId`` property (GetDomain),
+* ``OutputString`` is adopt-or-create. With a ``UserPoolId`` property (GetDomainG2),
   the user pool's existing domain prefix is returned when it has one
   (``DescribeUserPool``), and the Create is recorded as adopted. A new timestamped
   prefix is minted only for a pool with no domain yet. Minting one on every Create,

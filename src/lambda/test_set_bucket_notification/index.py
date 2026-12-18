@@ -39,7 +39,7 @@ logger.setLevel(logging.INFO)
 
 # S3 allows only ONE conditional bucket-config operation at a time. A
 # CloudFormation rollback/delete tears down TestSetBucketPolicy,
-# TestSetBucketAutoDelete and this notification config concurrently, so
+# TestSetBucketAutoDeleteG2 and this notification config concurrently, so
 # PutBucketNotificationConfiguration intermittently returns
 # OperationAborted ("A conflicting conditional operation is currently in
 # progress"). It is purely transient - the same call succeeds moments

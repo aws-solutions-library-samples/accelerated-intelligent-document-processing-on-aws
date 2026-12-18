@@ -61,9 +61,9 @@ const expandAll = (node: unknown): unknown => {
 // through the schema as shipped rather than by assumption.
 const extractionSchema = (() => {
   const doc = yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
-    Resources: { UpdateSchemaConfig: { Properties: { Schema: { properties: { extraction: Record<string, unknown> } } } } };
+    Resources: { UpdateSchemaConfigG2: { Properties: { Schema: { properties: { extraction: Record<string, unknown> } } } } };
   };
-  return expandAll(doc.Resources.UpdateSchemaConfig.Properties.Schema.properties.extraction) as Record<string, unknown>;
+  return expandAll(doc.Resources.UpdateSchemaConfigG2.Properties.Schema.properties.extraction) as Record<string, unknown>;
 })();
 
 const PANEL = 'Multi-instance Section Detection';

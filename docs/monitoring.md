@@ -187,7 +187,7 @@ These alarms publish to `AlertsTopic`:
   counter item is the opposite of benign and reaches the same alarm.**
   `active_count > 0` is also false when the `workflow_counter` item or its
   `active_count` attribute does not exist, so the refusal looks identical. That
-  state should be unreachable: `InitializeConcurrencyTableCustomResource` writes
+  state should be unreachable: `InitializeConcurrencyTableCustomResourceG2` writes
   the item at `0` on stack create, and a compensating hand-back always follows a
   *successful* increment, whose own `active_count < MaxConcurrentWorkflows`
   condition would already have refused against a missing attribute. So if you

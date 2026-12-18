@@ -85,7 +85,7 @@ _CONFIG_PRESET_RELATIVE_KEY = os.environ.get(
 # Fail fast (with a clear CloudWatch message) when the publisher's token
 # substitution didn't happen. Without this we'd build a CopyObject source of
 # `.../v<FEATURE_VERSION_TOKEN>/ui-bundle.js`, which surfaces as an opaque
-# NoSuchKey in the RegisterFeatureResource failure event.
+# NoSuchKey in the RegisterFeatureResourceG2 failure event.
 for _var, _val in (
     ("FEATURE_VERSION", _FEATURE_VERSION),
     ("FEATURE_ARTIFACT_PREFIX", _FEATURE_ARTIFACT_PREFIX),

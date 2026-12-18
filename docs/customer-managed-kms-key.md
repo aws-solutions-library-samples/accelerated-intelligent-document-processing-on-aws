@@ -101,7 +101,7 @@ The S3 Vectors statement is needed whenever the document knowledge base is
 created with `KnowledgeBaseVectorStore` set to `S3_VECTORS`, which is the default.
 Without it the knowledge base's vector index cannot be created and the stack
 rolls back, with an `AccessDeniedException` from `CreateIndex` naming
-`indexing.s3vectors.amazonaws.com` on the `S3VectorBucketAndIndex` resource of the
+`indexing.s3vectors.amazonaws.com` on the `S3VectorBucketAndIndexG2` resource of the
 knowledge base's nested stack. You can leave it out only when the knowledge base
 is disabled or uses OpenSearch Serverless.
 
@@ -124,7 +124,7 @@ The key is chosen when the stack is created, and an update cannot change it. Dat
 already written stays encrypted with the key it was written with, so pointing the
 stack at another key would leave that data unreadable to the application, whose
 roles would lose their grant on the old key. A custom resource in the template,
-`CustomerManagedKmsKeyCheck`, refuses each of these updates, and CloudFormation
+`CustomerManagedKmsKeyCheckG2`, refuses each of these updates, and CloudFormation
 rolls the update back:
 
 | Update | What happens |

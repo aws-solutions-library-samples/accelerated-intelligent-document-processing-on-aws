@@ -858,6 +858,47 @@ def test_create_failed_carries_what_the_create_made(monkeypatch):
     assert seen == ["remove"]
 
 
+@pytest.mark.parametrize(
+    "old,new,expected",
+    [
+        ("UpdateDefaultConfig", "UpdateDefaultConfigG2", cr.Cleanup.RENAMED),
+        ("UpdateDefaultConfigG2", "UpdateDefaultConfigG3", cr.Cleanup.RENAMED),
+        ("UpdateDefaultConfigG9", "UpdateDefaultConfigG10", cr.Cleanup.RENAMED),
+        ("UpdateDefaultConfigG2", "UpdateSchemaConfigG3", cr.Cleanup.REMOVED),
+        ("WidgetG2", "WidgetsG3", cr.Cleanup.REMOVED),
+    ],
+)
+def test_every_generation_of_a_generic_resource_is_its_successor(
+    monkeypatch, old, new, expected
+):
+    """A later release renames ``ResourceG2`` to ``ResourceG3``, which does not
+    extend the old id; the generic type alone is no sign, so without the
+    generation rule that cleanup Delete would read as a removal and destroy."""
+    fake = _ListingCfn(
+        [
+            [
+                testing.resource(
+                    old,
+                    cr.GENERIC_CUSTOM_RESOURCE_TYPE,
+                    "DELETE_IN_PROGRESS",
+                    physical_id="old-id",
+                ),
+                testing.resource(
+                    new, cr.GENERIC_CUSTOM_RESOURCE_TYPE, physical_id="new-id"
+                ),
+            ]
+        ]
+    )
+    monkeypatch.setattr(cr, "client", lambda service, region="": fake)
+    event = testing.event(
+        "Delete",
+        physical_id="old-id",
+        logical_id=old,
+        resource_type=cr.GENERIC_CUSTOM_RESOURCE_TYPE,
+    )
+    assert cr.classify_cleanup(event) is expected
+
+
 def _generic_event(logical_id):
     return testing.event(
         "Delete",
