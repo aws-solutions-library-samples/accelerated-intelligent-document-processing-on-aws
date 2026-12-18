@@ -341,12 +341,77 @@
       "Catch": [
         {
           "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": "$.callback_error",
+          "Next": "DescribeDataAutomationTimeoutStep"
+        },
+        {
+          "ErrorEquals": [
             "States.ALL"
           ],
           "Next": "WorkflowFailed"
         }
       ]
     },
+    "DescribeDataAutomationTimeoutStep": {
+      "Type": "Task",
+      "Comment": "The wait for the Blueprint-mode job's result ended. Invokes the invoke function's callback_timed_out branch, which reads the job's status from its service and fails with BlueprintJobTimedOut naming the job and the service's error, so the step error says why instead of an empty States.Timeout.",
+      "Resource": "arn:${Partition}:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${InvokeBDALambdaArn}",
+        "Payload": {
+          "callback_timed_out": true,
+          "callback_timeout_seconds": ${BDACallbackTimeoutSeconds},
+          "execution_arn.$": "$$.Execution.Id",
+          "working_bucket": "${WorkingBucket}",
+          "BDAProjectArn.$": "$.document.bda_project_arn",
+          "document.$": "$.document"
+        }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.CodeArtifactUserPendingException",
+            "Lambda.CodeArtifactUserDeletedException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 5,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException",
+            "ThrottlingException",
+            "ServiceUnavailableException"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        },
+        {
+          "ErrorEquals": [
+            "Sandbox.Timedout",
+            "Lambda.Unknown"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "WorkflowFailed"
+        }
+      ],
+      "Next": "WorkflowFailed"
+    },
+
     "BDA_AssembleDocumentStep": {
       "Type": "Task",
       "Resource": "${BDAProcessResultsLambdaArn}",
