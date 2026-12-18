@@ -158,7 +158,7 @@ def test_a_failed_row_removal_still_lets_the_delete_finish(world, monkeypatch):
 
 
 def test_the_delete_removes_the_row_its_physical_id_names(world):
-    """Round 2: the row is the one this resource registered, not whatever client its
+    """the row is the one this resource registered, not whatever client its
     properties name by the time the Delete arrives."""
     call(world, event("Create"))
     e = event("Delete")
@@ -184,3 +184,23 @@ def test_an_update_to_another_client_is_a_replacement(world):
     ]
     call(world, event("Delete"), "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS")
     assert row(world) is None
+
+
+def test_an_update_to_a_client_whose_row_exists_adopts_it(world):
+    """A rollback of that Update then keeps the row, which predates it."""
+    call(world, event("Create"))
+    world.table.put_item(Item={"clientId": "another-client", "kind": "stack-default"})
+    e = event("Update")
+    e["ResourceProperties"]["ClientId"] = "another-client"
+    e["OldResourceProperties"] = props()
+    response = call(world, e, "UPDATE_IN_PROGRESS")
+    base, record = cr.split_physical_id(response.physical_id)
+    assert base == "another-client|mcp-default-credential" and record == {
+        "adopted": True
+    }
+    call(
+        world,
+        event("Delete", physical_id=response.physical_id),
+        "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS",
+    )
+    assert world.table.get_item(Key={"clientId": "another-client"}).get("Item")

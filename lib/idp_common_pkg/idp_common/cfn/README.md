@@ -108,7 +108,10 @@ def handler(event, context):
   holding the same base physical id, is in the stack, and a removal otherwise.
   For the generic type, `AWS::CloudFormation::CustomResource`, which says nothing about
   what a resource is, only the same base physical id or a logical id that extends
-  this one's (the rename convention, `Resource` to `ResourceG2`) counts as a rename. A list
+  this one's (the rename convention, `Resource` to `ResourceG2`) counts as a rename.
+  So a handler whose state survives a rename makes its physical id name that state
+  (a feature's id, a dashboard's name), never the logical id: the renamed successor
+  then holds the same id whatever it is called, and the first rule applies. A list
   that cannot be read keeps. Choose `KEEP` when the state outlives the resource even
   on a removal (a bucket's contents, a counter the running workflows use). `DESTROY`
   is not used by any handler, and the gate refuses it, since it destroys what a

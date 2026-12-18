@@ -789,7 +789,7 @@ def test_a_successor_holding_the_same_state_is_a_rename_whatever_its_type(monkey
 
 
 def test_the_default_cleanup_keeps_state_a_renamed_successor_adopted(monkeypatch):
-    """The review's blocking case: a handler using the default must not destroy what
+    """a handler using the default must not destroy what
     the renamed resource adopted."""
     harness = testing.Harness(
         monkeypatch,
@@ -880,7 +880,7 @@ def _generic_event(logical_id):
     ids=["generic-sibling", "rename-convention", "same-state"],
 )
 def test_the_generic_type_alone_is_no_sign_of_a_rename(monkeypatch, listed, expected):
-    """Round 2: a web to S3 switch removes StartWebIngestionJob while StartS3IngestionJob,
+    """a web to S3 switch removes StartWebIngestionJob while StartS3IngestionJob,
     of the same generic type, stays; that is a removal, not a rename."""
     fake = _ListingCfn(
         [

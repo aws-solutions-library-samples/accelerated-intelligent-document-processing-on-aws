@@ -76,7 +76,7 @@ def test_an_unreadable_status_is_a_new_stack_create(deploy):
 
 
 def test_a_create_never_resets_an_active_version(deploy):
-    """Review: with the status unreadable the Create takes the Create path, and it
+    """with the status unreadable the Create takes the Create path, and it
     must still leave the version a user activated alone."""
     run, manager, _migrate = deploy
     manager.list_config_versions.return_value = [

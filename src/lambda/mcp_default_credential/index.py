@@ -93,10 +93,13 @@ def create(request):
 
 
 def update(request):
-    physical_id, _existed = register(request)
+    physical_id, existed = register(request)
     if physical_id != request.physical_id:
-        # Another client: a replacement, whose cleanup Delete removes the old row.
-        return custom_resource.Updated(physical_id=physical_id)
+        # Another client: a replacement, whose cleanup Delete removes the old row. A
+        # row that was already there is recorded as adopted, so a rollback keeps it.
+        return custom_resource.Updated(
+            physical_id=custom_resource.physical_id_with(physical_id, adopted=existed)
+        )
     return custom_resource.Updated()
 
 

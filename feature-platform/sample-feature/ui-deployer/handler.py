@@ -207,7 +207,9 @@ def _install(request: custom_resource.Request) -> custom_resource.Created:
     bundle_path = _bundle_ui()
     _register(bundle_path, request.stack_id)
     return custom_resource.Created(
-        physical_id=f"{_FEATURE_ID}-{request.logical_id}",
+        # The feature, not the logical id: a renamed successor then holds the same
+        # id, which is how the contract tells its cleanup Delete is a rename.
+        physical_id=f"{_FEATURE_ID}-RegisterFeatureResource",
         adopted=request.upgrade,
         reason="OK",
     )

@@ -37,9 +37,9 @@ anything else, or a status that cannot be read         keep                    k
 
 With the default ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided
 by :func:`classify_cleanup`, from ``ListStackResources``: a replacement (the logical id
-listed with another physical id) or a removal destroys; a rename (another resource of
-the same type, or one holding the same base physical id), or a resource list that
-cannot be read, keeps. ``DESTROY`` and ``KEEP`` are the fixed alternatives.
+listed with another physical id) or a removal destroys; a rename (a resource holding
+the same base physical id, one whose logical id extends this one's, or one sharing a
+``Custom::`` type), or a resource list that cannot be read, keeps. ``DESTROY`` and ``KEEP`` are the fixed alternatives.
 
 A Create that fails is recorded in its physical id as ``{"failed": true}`` and treated
 as adopted by either kind of rollback, which then removes nothing, because what it
@@ -373,12 +373,15 @@ def stack_resources(event: Mapping[str, Any]) -> Optional[list]:
 def classify_cleanup(event: Mapping[str, Any]) -> Cleanup:
     """Whether a cleanup Delete follows a replacement, a rename or a removal.
 
-    Read from the stack's resource list, by physical id rather than by status, because
-    the status a resource being cleaned up is listed with is not something this
-    depends on. The resource's own logical id listed with a different physical id is
-    a replacement. Another resource, not being deleted, of the same type or holding
-    the same base physical id (a successor that adopted the state) is a rename.
-    Neither is a removal. A stack holding two resources of one type that loses one
+    Read from the stack's resource list. The resource's own logical id listed with a
+    different physical id is a replacement, whatever its status. Another resource,
+    not being deleted, is a successor and makes the Delete a rename when it holds the
+    same base physical id (it adopted the state), when its logical id extends this
+    one's with the same type (the rename convention, ``Resource`` to ``ResourceG2``),
+    or when it shares a ``Custom::`` type; the generic type alone is no sign. Neither
+    is a removal. A handler whose state survives a rename should make its physical id
+    name the state, not the logical id, so the first rule applies whatever the new
+    name. A stack holding two resources of one type that loses one
     reads as a rename, which keeps: the safe direction.
     """
     resources = stack_resources(event)

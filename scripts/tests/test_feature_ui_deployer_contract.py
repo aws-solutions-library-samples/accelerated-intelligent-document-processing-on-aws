@@ -201,3 +201,39 @@ def test_the_rollback_of_an_upgrade_keeps_redaction_on(monkeypatch, feature):
         ),
     )
     assert lam.calls == []
+
+
+@pytest.mark.parametrize("feature", FEATURES)
+@pytest.mark.parametrize(
+    "new_name", ["RegisterFeatureResourceG2", "FeatureRegistration"]
+)
+def test_a_rename_to_any_name_keeps_the_registration(monkeypatch, feature, new_name):
+    """The physical id names the feature, not the logical id, so the renamed resource
+    holds the same id whatever it is called, and the old one's cleanup Delete is read
+    as a rename: nothing is unregistered and the bundle stays."""
+    module, s3, lam, _applied = _load(feature, monkeypatch)
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    created = harness.invoke(
+        module.lambda_handler,
+        dict(_event("Create", feature), LogicalResourceId=new_name),
+    )
+    lam.calls.clear()
+    harness.status = "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"
+    harness.resources = [
+        testing.resource(
+            "RegisterFeatureResource",
+            "AWS::CloudFormation::CustomResource",
+            "DELETE_IN_PROGRESS",
+            physical_id=f"{feature}-RegisterFeatureResource",
+        ),
+        testing.resource(
+            new_name,
+            "AWS::CloudFormation::CustomResource",
+            physical_id=created.physical_id,
+        ),
+    ]
+    harness.invoke(
+        module.lambda_handler,
+        _event("Delete", feature, physical_id=f"{feature}-RegisterFeatureResource"),
+    )
+    assert lam.calls == [] and s3.deletes == []

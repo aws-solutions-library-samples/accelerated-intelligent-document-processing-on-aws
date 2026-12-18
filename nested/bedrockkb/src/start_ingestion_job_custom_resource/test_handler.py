@@ -287,7 +287,7 @@ def test_the_cleanup_delete_does_not_stop_the_successors_job(mock_client, monkey
 def test_a_cleanup_delete_stops_jobs_only_when_the_data_source_goes(
     mock_client, monkeypatch, cleanup, stops
 ):
-    """Review: an update that removes the data source must still stop its running
+    """an update that removes the data source must still stop its running
     jobs, or the data source cannot be deleted; a rename leaves the successor's job."""
     import handler
 
@@ -330,7 +330,7 @@ def _template_job_resources():
 def test_switching_the_data_source_stops_the_removed_one_s_jobs(
     mock_client, monkeypatch
 ):
-    """Round 2's finding: the two job resources share the generic type, so the one
+    """the two job resources share the generic type, so the one
     that remains must not read as the removed one's successor. Driven through the
     real classifier, over the types the template declares."""
     import handler

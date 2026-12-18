@@ -121,7 +121,7 @@ def test_a_rollback_after_a_failed_create_does_not_delete_by_name(monkeypatch, m
 def test_a_create_whose_runtime_never_becomes_ready_reports_it(
     monkeypatch, module, existing
 ):
-    """Review: a runtime the Create made and then gave up on must be removed by the
+    """a runtime the Create made and then gave up on must be removed by the
     rollback, not leaked; one it adopted must not be."""
     harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
     client = _client(monkeypatch, module, existing)
