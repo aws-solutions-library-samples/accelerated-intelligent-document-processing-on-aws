@@ -700,9 +700,11 @@ def _detail_default(key):
 # ``get_test_results`` response by several megabytes. It bounds that term only:
 # the same response also carries the run's captured configuration, and
 # ``compare_test_runs`` returns one response per run compared, so this keeps the
-# detail at most about what the inline form could hold, not the whole response
-# under the 6 MB synchronous Lambda limit. A detail over this size is treated as
-# not fitting and goes to the next omission step.
+# detail's share of one response to 1 MB, a sixth of the 6 MB synchronous Lambda
+# limit, and does not bound the whole response. That is more than the inline
+# form could hold: the item's 400 KB also carries the captured configuration and
+# the Files list. A detail over this size is treated as not fitting and goes to
+# the next omission step.
 _CACHE_DETAIL_MAX_BYTES = 1_000_000
 
 # What the compressed form drops, cumulatively and in this order, when even it
