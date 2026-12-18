@@ -26,7 +26,6 @@ from typing import Any, Dict, List, Optional, cast
 
 from idp_common import bedrock, image
 from idp_common.bedrock.client import (
-    LAMBDA_HOOK_MODEL_ID,
     document_blocks_unsupported_reason,
 )
 from idp_common.config import ConfigurationReader
@@ -886,18 +885,6 @@ class RulesDiscovery:
                 f"Model '{model_id}' is not supported for rule discovery: "
                 f"{reason}. Rule discovery sends whole-PDF document blocks. "
                 "Choose an Anthropic or Nova model."
-            )
-        if self.rules_config.agentic.enabled and model_id == LAMBDA_HOOK_MODEL_ID:
-            # The agentic path builds a Strands agent on a Bedrock model id and
-            # has no hook route, so it would send "LambdaHook" to Bedrock as a
-            # model id (#2610).
-            raise ValueError(
-                "Rule discovery cannot use a LambdaHook with agentic extraction: "
-                "discovery.rules.model is LambdaHook and "
-                "discovery.rules.agentic.enabled is true, and the agentic path has "
-                "no LambdaHook route yet (#2610). Set "
-                "discovery.rules.agentic.enabled to false to send rule discovery "
-                "to the hook, or choose a Bedrock model."
             )
         system_prompt = (
             self.rules_config.system_prompt

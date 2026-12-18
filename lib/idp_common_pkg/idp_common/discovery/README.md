@@ -477,8 +477,9 @@ stack's `DiscoveryBucket` for each operation and passes it to `ClassesDiscovery`
 not written to the process environment, so a process working with two stacks
 stages each one's documents in its own bucket. A headless stack has none, and a
 hook call that has to stage a document then fails naming both variables. Rule discovery's agentic path
-(`rules.agentic.enabled`) does not take a hook, and refuses a `LambdaHook` model
-with a configuration error.
+(`rules.agentic.enabled`) sends every agent turn to `rules.model_lambda_hook_arn`
+when `rules.model` is `LambdaHook`, by passing that ARN to `structured_output` as
+`extraction.model_lambda_hook_arn`.
 
 `multi_document.model_lambda_hook_arn` is read by two steps. With
 `embedding_model_id: LambdaHook`, `EmbeddingService` sends each document image to
