@@ -265,8 +265,15 @@ fails when this section and that module disagree.
 - **Reset to default and restoring a revision are not checked.** Both copy a
   configuration that was checked when it was saved, and both are how an
   administrator gets out of a bad profile.
-- **The routes read the active profile at most 15 seconds late.** If the active
-  profile cannot be read, the features run as they would without the setting.
+- **The routes read the active profile at most 15 seconds late, and by key
+  only.** Each check reads the active-profile record and then that profile with
+  `GetItem`, never a scan of the configuration table, so its cost does not grow
+  with the number of profiles. Every deployment writes the active-profile record
+  if it is missing. Should it still be missing, the features above are refused
+  with a message asking you to activate a configuration profile once, because
+  without it the check cannot tell that the active profile is not hook-only. If
+  a read fails (a throttle, for example), the features run as they would without
+  the setting.
 - **The web UI decides from the profile list.** A user whose profile scope does
   not include the active profile still sees the features; their routes refuse.
 

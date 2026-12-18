@@ -472,6 +472,8 @@ def manager(monkeypatch):
             IDPConfig.model_validate(_defaults(require=False)),
             version=DEFAULT_VERSION,
         )
+        # What every deploy now does (UpdateDefaultConfig).
+        assert mgr.ensure_active_pointer() == DEFAULT_VERSION
         hook_only.reset_cache()
         yield mgr
         hook_only.reset_cache()
@@ -586,6 +588,83 @@ def test_route_refusal_is_cached_for_a_short_window(manager, monkeypatch):
     assert 0 < hook_only.ACTIVE_PROFILE_TTL_SECONDS <= 60
 
 
+def _no_scan(monkeypatch):
+    """Fail the test on any scan of the configuration table."""
+    scans = []
+
+    def refuse(self, *args, **kwargs):
+        scans.append(1)
+        raise AssertionError("the per-request read scanned the configuration table")
+
+    monkeypatch.setattr(ConfigurationManager, "list_config_versions", refuse)
+    return scans
+
+
+def test_the_route_check_reads_only_by_key(manager, monkeypatch):
+    body = _compliant()
+    body["saveAsVersion"] = True
+    assert manager.handle_update_custom_configuration(body, "hooked")
+    manager.activate_version("hooked")
+    scans = _no_scan(monkeypatch)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+    assert scans == []
+
+
+def test_without_the_pointer_features_are_refused_naming_the_remedy(
+    manager, monkeypatch
+):
+    """Never wrong in the direction of letting a hook-only profile call Bedrock:
+    without the pointer the active profile cannot be read by key, so the
+    features are refused rather than the table scanned."""
+    from idp_common.config.constants import ACTIVE_POINTER_KEY
+
+    manager.table.delete_item(Key={"Configuration": ACTIVE_POINTER_KEY})
+    scans = _no_scan(monkeypatch)
+    hook_only.reset_cache()
+
+    assert (
+        hook_only.active_profile_hook_only_state() == hook_only.ACTIVE_PROFILE_UNKNOWN
+    )
+    assert hook_only.active_profile_requires_lambda_hook() is True
+    with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+        hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+    assert excinfo.value.pointer_missing is True
+    assert "Activate a configuration profile once" in str(excinfo.value)
+    assert str(excinfo.value).startswith("Quick Start is turned off")
+    with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+        hook_only.refuse_direct_agent_if_active_profile_is_hook_only()
+    assert "Activate a configuration profile once" in str(excinfo.value)
+    assert scans == []
+
+
+def test_a_read_error_does_not_stop_the_work(manager, monkeypatch):
+    def broken(self):
+        raise RuntimeError("throttled")
+
+    monkeypatch.setattr(ConfigurationManager, "active_version_from_pointer", broken)
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+    hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+
+
+def test_the_deploy_backfills_the_pointer_once(manager):
+    """`ensure_active_pointer` records the IsActive profile when the pointer is
+    absent (a stack deployed before it existed), and leaves one alone."""
+    from idp_common.config.constants import ACTIVE_POINTER_KEY
+
+    manager.save_configuration(CONFIG_TYPE_CONFIG, IDPConfig(notes="p"), version="p")
+    manager.activate_version("p")
+    manager.table.delete_item(Key={"Configuration": ACTIVE_POINTER_KEY})
+    assert manager.active_version_from_pointer() is None
+
+    assert manager.ensure_active_pointer() == "p"
+    assert manager.active_version_from_pointer() == "p"
+
+    manager._write_active_pointer("default")
+    assert manager.ensure_active_pointer() == "default"
+
+
 def test_an_unknown_feature_key_is_a_programming_error():
     with pytest.raises(KeyError):
         hook_only.refuse_if_active_profile_is_hook_only("no_such_feature")
@@ -596,7 +675,7 @@ def test_without_a_configuration_table_nothing_is_refused(monkeypatch):
     hook_only.reset_cache()
     assert hook_only.active_profile_requires_lambda_hook() is False
     # No provider is built, so nothing is read or logged per agent.
-    assert hook_only._providers == {}
+    assert hook_only._cache == {}
     hook_only.reset_cache()
 
 

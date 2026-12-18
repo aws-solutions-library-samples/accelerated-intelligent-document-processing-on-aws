@@ -2086,6 +2086,45 @@ class ConfigurationManager:
             # Non-fatal: resolution falls back to the scan.
             logger.warning(f"Could not write the active-profile pointer: {e}")
 
+    def active_version_from_pointer(self) -> Optional[str]:
+        """The active profile's name from the pointer item alone, or None.
+
+        One ``GetItem``, never a ``Scan``: for per-request callers that must not
+        cost more as profiles are added (the hook-only refusals, #2611). None
+        means the pointer is absent, which ``ensure_active_pointer`` makes
+        unreachable on a deployed stack. A read error is raised.
+        """
+        pointer = self.table.get_item(
+            Key={"Configuration": ACTIVE_POINTER_KEY},
+            ProjectionExpression="ActiveVersion",
+        ).get("Item")
+        if pointer and pointer.get("ActiveVersion"):
+            return str(pointer["ActiveVersion"])
+        return None
+
+    def ensure_active_pointer(self) -> Optional[str]:
+        """Write the active-profile pointer when it is absent; return what it names.
+
+        Run at deploy and upgrade time (the UpdateDefaultConfig custom resource),
+        where one scan is acceptable, so a stack deployed before the pointer
+        existed gets one and the per-request readers never need the scan
+        fallback. An existing pointer is left alone. The profile marked
+        ``IsActive`` is recorded, or ``default`` when none is, which is what
+        ``resolve_active_version`` answers in that case.
+        """
+        existing = self.active_version_from_pointer()
+        if existing:
+            return existing
+        active = None
+        for version_dict in self.list_config_versions(raise_errors=True):
+            if version_dict.get("isActive") and version_dict.get("versionName"):
+                active = str(version_dict["versionName"])
+                break
+        version = active or DEFAULT_VERSION
+        self._write_active_pointer(version)
+        logger.info(f"Backfilled the active-profile pointer: {version}")
+        return version
+
     def resolve_active_version(self, raise_errors: bool = False) -> str:
         """
         Resolve the configuration version a new document should be processed under.

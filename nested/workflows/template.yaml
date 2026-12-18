@@ -1081,16 +1081,13 @@ Resources:
           - Effect: Allow
             Action: s3:PutObject
             Resource: !Sub "arn:${AWS::Partition}:s3:::${InputBucketName}/workflows/*"
-          # Whether the step's profile exists, as the host's ingest checks it.
-          # Scan: an agent step reads the ACTIVE profile to refuse while it is
-          # hook-only (#2611), and finding the active profile falls back to a
-          # scan of the profile heads on a stack whose active-profile pointer
-          # was never written. Without it the read fails and the refusal fails
-          # open. Read-only, and only on the configuration table.
+          # Whether the step's profile exists, as the host's ingest checks it,
+          # and (#2611) the active-profile pointer and the active profile an
+          # agent step reads to refuse while it is hook-only. GetItem only: that
+          # read never scans (idp_common.config.hook_only), and
+          # scripts/tests/test_workflow_steps_config_table_grant.py pins it.
           - Effect: Allow
-            Action:
-              - dynamodb:GetItem
-              - dynamodb:Scan
+            Action: dynamodb:GetItem
             Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ConfigurationTableName}"
           # A refused document resolves its own task token at once, and so does
           # a calibration case's scripted human task or awaited document.

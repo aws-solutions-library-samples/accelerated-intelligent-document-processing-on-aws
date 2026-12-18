@@ -607,69 +607,152 @@ class HookOnlyFeatureRefused(ValueError):
     ``feature_key`` is None for the agent backstop.
     """
 
-    def __init__(self, feature_key: Optional[str]):
+    def __init__(self, feature_key: Optional[str], *, pointer_missing: bool = False):
         self.feature_key = feature_key
-        super().__init__(
-            refusal_message(feature_key) if feature_key else AGENT_REFUSAL_MESSAGE
-        )
+        self.pointer_missing = pointer_missing
+        if pointer_missing:
+            message = POINTER_MISSING_MESSAGE.format(name=_feature_name(feature_key))
+        elif feature_key:
+            message = refusal_message(feature_key)
+        else:
+            message = AGENT_REFUSAL_MESSAGE
+        super().__init__(message)
 
 
 #: How long a reading of the active profile is reused. Short, because an Admin
 #: who activates a hook-only profile expects the features to stop.
 ACTIVE_PROFILE_TTL_SECONDS = 15.0
 
-_providers: dict[str, Any] = {}
-_providers_lock = threading.Lock()
+#: What a reading of the active profile found.
+HOOK_ONLY_ON = "hook_only"
+HOOK_ONLY_OFF = "not_hook_only"
+#: The stack has no active-profile pointer, so which profile is active cannot be
+#: read without scanning the configuration table, which these per-request checks
+#: never do. Treated as hook-only: refusing is never the wrong direction.
+ACTIVE_PROFILE_UNKNOWN = "active_profile_unknown"
+
+#: The refusal while the active profile cannot be read by key.
+POINTER_MISSING_MESSAGE = (
+    "{name} is turned off because this stack has no record of which configuration "
+    "profile is active, so it cannot tell whether that profile is hook-only "
+    f"({REQUIRE_LAMBDA_HOOK_SETTING}). Activate a configuration profile once "
+    "(Configuration Profiles, Set as active), then retry."
+)
+
+_cache: dict[str, tuple[float, str]] = {}
+_cache_lock = threading.Lock()
+
+
+def _read_active_state(table: str, region: Optional[str] = None) -> str:
+    """The active profile's hook-only state, read with ``GetItem`` only.
+
+    The active-profile pointer names the profile; that profile is then read by
+    key and resolved against ``default`` (more ``GetItem`` calls). No ``Scan``:
+    without the pointer the answer is :data:`ACTIVE_PROFILE_UNKNOWN`. A failed
+    read (throttle, network) is :data:`HOOK_ONLY_OFF` with a WARNING, as for any
+    other setting read from the active profile, so a transient error never stops
+    the work.
+    """
+    try:
+        from .configuration_manager import ConfigurationManager
+
+        manager = ConfigurationManager(table_name=table, region=region)
+        version = manager.active_version_from_pointer()
+        if version is None:
+            logger.warning(
+                "event=active_profile_pointer_missing setting=%s: no active-profile "
+                "pointer; features with no hook path are refused until a profile "
+                "is activated",
+                REQUIRE_LAMBDA_HOOK_SETTING,
+            )
+            return ACTIVE_PROFILE_UNKNOWN
+        config = manager.get_merged_configuration(version)
+        if config is None:
+            logger.warning(
+                "event=active_profile_setting_fallback setting=%s reason=not_found",
+                REQUIRE_LAMBDA_HOOK_SETTING,
+            )
+            return HOOK_ONLY_OFF
+        return HOOK_ONLY_ON if requires_lambda_hook(config) else HOOK_ONLY_OFF
+    except Exception as e:  # noqa: BLE001 - logged; a read error never stops the work
+        logger.warning(
+            "event=active_profile_setting_fallback setting=%s reason=%s",
+            REQUIRE_LAMBDA_HOOK_SETTING,
+            type(e).__name__,
+        )
+        return HOOK_ONLY_OFF
+
+
+def active_profile_hook_only_state(
+    config_table_name: Optional[str] = None, region: Optional[str] = None
+) -> str:
+    """:data:`HOOK_ONLY_ON`, :data:`HOOK_ONLY_OFF` or :data:`ACTIVE_PROFILE_UNKNOWN`.
+
+    ``region`` is the table's region; None (inside a Lambda) is the function's
+    own ``AWS_REGION``.
+
+    Reads ``config_table_name`` (default the ``CONFIGURATION_TABLE_NAME``
+    environment variable), cached for :data:`ACTIVE_PROFILE_TTL_SECONDS`. A process
+    with no configuration table (a local agent, a test) has no active profile and
+    gets :data:`HOOK_ONLY_OFF` without any read. Only ``GetItem`` is ever called,
+    so the per-request routes that use this cost a few key reads per cache window
+    whatever the table holds.
+    """
+    import os
+    import time
+
+    table = config_table_name or os.environ.get("CONFIGURATION_TABLE_NAME", "")
+    if not table:
+        return HOOK_ONLY_OFF
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _cache.get(table)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+        state = _read_active_state(table, region)
+        _cache[table] = (now + ACTIVE_PROFILE_TTL_SECONDS, state)
+        return state
 
 
 def active_profile_requires_lambda_hook(
     config_table_name: Optional[str] = None,
 ) -> bool:
-    """Whether the active profile is hook-only, cached for a few seconds.
+    """Whether the features with no hook path must be refused now.
 
-    Reads the active profile from ``config_table_name`` (default the
-    ``CONFIGURATION_TABLE_NAME`` environment variable). When the table is not set
-    or the profile cannot be read the answer is ``False``, with a WARNING: the
-    feature then runs as it would without this setting, and a deployment that
-    denies direct Bedrock calls refuses its model call there.
+    True when the active profile is hook-only, and when the stack has no
+    active-profile pointer (:data:`ACTIVE_PROFILE_UNKNOWN`), because then it is
+    not known that the active profile is not.
     """
-    import os
+    return active_profile_hook_only_state(config_table_name) != HOOK_ONLY_OFF
 
-    from .active_profile import ActiveProfileValue
 
-    table = config_table_name or os.environ.get("CONFIGURATION_TABLE_NAME", "")
-    if not table:
-        # A process with no configuration table (a local agent, a test) has no
-        # active profile to read; answer without a provider so nothing is logged
-        # on every agent it builds.
-        return False
-    with _providers_lock:
-        provider = _providers.get(table)
-        if provider is None:
-            provider = ActiveProfileValue(
-                requires_lambda_hook,
-                lambda: False,
-                name=REQUIRE_LAMBDA_HOOK_SETTING,
-                config_table_name=table or None,
-                ttl_seconds=ACTIVE_PROFILE_TTL_SECONDS,
-            )
-            _providers[table] = provider
-    return bool(provider())
+def _feature_name(feature_key: Optional[str]) -> str:
+    if not feature_key:
+        return "This agent"
+    name = REFUSED_FEATURES[feature_key].name
+    return name[0].upper() + name[1:]
 
 
 def refuse_if_active_profile_is_hook_only(
     feature_key: str, config_table_name: Optional[str] = None
 ) -> None:
-    """Raise :class:`HookOnlyFeatureRefused` when the active profile is hook-only."""
+    """Raise :class:`HookOnlyFeatureRefused` when the active profile is hook-only.
+
+    Also when the stack has no active-profile pointer, with a message naming the
+    remedy (activate a profile once).
+    """
     if feature_key not in REFUSED_FEATURES:
         raise KeyError(feature_key)
-    if active_profile_requires_lambda_hook(config_table_name):
-        logger.info(
-            "event=hook_only_feature_refused feature=%s setting=%s",
-            feature_key,
-            REQUIRE_LAMBDA_HOOK_SETTING,
-        )
-        raise HookOnlyFeatureRefused(feature_key)
+    if not active_profile_requires_lambda_hook(config_table_name):
+        return
+    # The same cached reading, for which message to give.
+    state = active_profile_hook_only_state(config_table_name)
+    logger.info(
+        "event=hook_only_feature_refused feature=%s state=%s", feature_key, state
+    )
+    raise HookOnlyFeatureRefused(
+        feature_key, pointer_missing=state == ACTIVE_PROFILE_UNKNOWN
+    )
 
 
 def refuse_direct_agent_if_active_profile_is_hook_only(
@@ -681,18 +764,17 @@ def refuse_direct_agent_if_active_profile_is_hook_only(
     route did not refuse (a new one, or one reached by a path the route checks do
     not cover) still makes no direct call while the active profile is hook-only.
     """
-    if active_profile_requires_lambda_hook(config_table_name):
-        logger.info(
-            "event=hook_only_feature_refused feature=agent setting=%s",
-            REQUIRE_LAMBDA_HOOK_SETTING,
-        )
-        raise HookOnlyFeatureRefused(None)
+    if not active_profile_requires_lambda_hook(config_table_name):
+        return
+    state = active_profile_hook_only_state(config_table_name)
+    logger.info("event=hook_only_feature_refused feature=agent state=%s", state)
+    raise HookOnlyFeatureRefused(None, pointer_missing=state == ACTIVE_PROFILE_UNKNOWN)
 
 
 def reset_cache() -> None:
     """Forget every cached reading (tests, and a process that just activated one)."""
-    with _providers_lock:
-        _providers.clear()
+    with _cache_lock:
+        _cache.clear()
 
 
 # ---------------------------------------------------------------------------
