@@ -1208,6 +1208,15 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // aggregation Lambda already omits excluded (no-op) docs, but this also
   // guards against any stray null/NaN in older cached payloads so the mean
   // isn't pulled down by a synthetic 0.0.
+  // How many documents have a usable weighted score. The two score panels key on
+  // this rather than on ``weightedOverallScores`` itself, which arrives as an
+  // AWSJSON string: ``Object.keys`` of the string ``"{}"`` (a run whose scores
+  // were not stored, #2687) has length 2, and the string is truthy, so both
+  // panels rendered empty beneath the notice saying they are not available.
+  const scoredDocumentCount = results.weightedOverallScores
+    ? Object.keys(parseWeightedOverallScoresFinite(results.weightedOverallScores as string)).length
+    : 0;
+
   // The resolver's own mean comes first: it is kept with the headline figures, so
   // it survives a run whose per-document scores were too large to store (#2687),
   // where recomputing from the empty map would show N/A under a notice saying the
@@ -1609,7 +1618,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         </ColumnLayout>
 
         {/* Weighted Overall Scores Distribution Chart */}
-        {results.weightedOverallScores && Object.keys(results.weightedOverallScores).length > 1 && (
+        {scoredDocumentCount > 0 && (
           <Container
             header={
               <Header
@@ -1630,9 +1639,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
                   // Total-only ("N documents") when nothing is excluded, so the
                   // subtitle still gives useful context on the happy path without
                   // shouting about an exclusion condition that doesn't exist.
-                  const scored = results.weightedOverallScores
-                    ? Object.keys(parseWeightedOverallScoresFinite(results.weightedOverallScores as string)).length
-                    : 0;
+                  const scored = scoredDocumentCount;
                   const excluded = Number(results.excludedDocumentCount ?? 0);
                   const total = scored + excluded;
                   if (total === 0) return undefined;
@@ -1809,7 +1816,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         {/* Lowest Scoring Documents Table. Suppressed for a draft-labeling run:
             nothing was scored, so the table rendered its headers over an empty
             body — directly under an alert explaining that there are no scores. */}
-        {results?.weightedOverallScores && !results.isDraftLabeling && (
+        {scoredDocumentCount > 0 && !results.isDraftLabeling && (
           <Container
             header={
               <Header
