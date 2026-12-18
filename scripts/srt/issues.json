@@ -385,7 +385,7 @@
     "isCustomResource": false,
     "firstDetectedAt": "2026-04-27T18:09:25.920Z",
     "assessmentCount": 22,
-    "suppressionReason": "Accepted: X-Ray tracing intentionally omitted on helper/custom-resource Lambdas; enabling tracing is a customer deployment choice for this sample solution."
+    "suppressionReason": "Accepted: StartIngestionJobFunction is the handler of two CloudFormation custom resources in this stack and of nothing else (the web data source's schedule calls the Bedrock StartIngestionJob API directly, not this function), so it runs only during stack operations. This stack has no tracing switch: it declares no EnableXRayTracing parameter, the root stack passes it none, and none of its functions declares a tracing mode, so none of them is traced. Tracing this one function would need unconditional Active tracing, the only form LAMBDA-004 accepts, which no deployer could turn off."
   },
   {
     "source": "security-matrix",
@@ -1188,6 +1188,6 @@
     "issue": "Lambda function lacks CloudWatch alarms for monitoring",
     "fix": "Create CloudWatch alarms for the following Lambda metrics: Errors,Throttles,Duration,Invocations,ConcurrentExecutions,DeadLetterErrors. Configure alarm actions (e.g., SNS notifications) to assign an owner who will monitor and respond to incidents.",
     "check_id": "LAMBDA-011",
-    "suppressionReason": "Accepted: ImageBootstrapFunction runs only as the handler of the ImageBootstrapPreflight and ImageBootstrap custom resources, during a stack create, update or delete. A failure, throttle or timeout fails that custom resource, which fails the stack operation and names the reason in its events, so whoever or whatever started the operation is told; there is no steady-state traffic for an Errors, Throttles or Duration alarm to watch between stack operations."
+    "suppressionReason": "Accepted: ImageBootstrapFunction runs only as the handler of the ImageBootstrapPreflight, ImageBootstrap and CustomerManagedKmsKeyCheck custom resources, during a stack create, update or delete, plus its own asynchronous continuation invocations of a long copy. There is no steady-state traffic for an Errors, Throttles or Duration alarm to watch between stack operations. How a failure surfaces depends on how it happens. An error the handler catches is answered FAILED, which fails the stack operation and names the reason in its events, except in two cases where it answers SUCCESS on purpose: a Delete always succeeds, and during any UPDATE_ROLLBACK* stack status a copy or verify error is logged and answered with SUCCESS so that the rollback completes (the previous generation's images are kept). A Lambda timeout, or a continuation invocation that is throttled or lost, sends no response at all, so it surfaces only as the custom resource's generic timeout once CloudFormation stops waiting (ServiceTimeout 3600 s on ImageBootstrap, CloudFormation's default on the other two), with the cause in the function's log group."
   }
 ]
