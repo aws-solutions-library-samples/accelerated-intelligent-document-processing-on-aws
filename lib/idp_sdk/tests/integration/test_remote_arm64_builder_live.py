@@ -136,6 +136,12 @@ def test_an_image_built_in_codebuild_lands_in_the_layout_byte_for_byte(
     images_json = json.loads((tmp_path / "oci" / "images.json").read_text())
     assert images_json["images"][0]["digest"] == result["manifestDigest"]
 
+    if builder.permissions_boundary:
+        role = builder._client("iam").get_role(RoleName=builder.role_name)["Role"]
+        assert role["PermissionsBoundary"]["PermissionsBoundaryArn"] == (
+            builder.permissions_boundary
+        )
+
     logged.clear()
     again = run("second")
     assert again.cached == ["live/remote"]
