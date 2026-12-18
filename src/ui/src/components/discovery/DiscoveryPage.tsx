@@ -9,9 +9,13 @@ import React, { useState } from 'react';
 import { Tabs } from '@cloudscape-design/components';
 import DiscoveryPanel from './DiscoveryPanel';
 import MultiDocDiscoveryPanel from './MultiDocDiscoveryPanel';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
+import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 
 const DiscoveryPage = () => {
   const [activeTab, setActiveTab] = useState('single-doc');
+  // startMultiDocDiscovery is refused while the active profile is hook-only: it has no hook path.
+  const hookOnly = useActiveProfileHookOnly();
 
   return (
     <Tabs
@@ -26,7 +30,7 @@ const DiscoveryPage = () => {
         {
           id: 'multi-doc',
           label: 'Multiple Documents',
-          content: <MultiDocDiscoveryPanel />,
+          content: hookOnly ? <HookOnlyFeatureAlert feature="multi_document_discovery" /> : <MultiDocDiscoveryPanel />,
         },
         {
           id: 'rules',

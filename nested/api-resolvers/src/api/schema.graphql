@@ -424,6 +424,10 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   # configuration reflects. Null on a profile saved before revision history.
   latestRevision: Int
   publishedRevision: Int
+  # True when the profile is hook-only (model_routing.require_lambda_hook): every
+  # model call must go through a LambdaHook. While the active profile is, the web
+  # UI turns off the features that cannot use a hook (their routes refuse too).
+  requireLambdaHook: Boolean
 }
 
 # One immutable snapshot of a Configuration Profile's configuration, cut on every

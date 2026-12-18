@@ -3340,6 +3340,9 @@ Resources:
           DATA_RETENTION_DAYS: !Ref DataRetentionInDays
           # Read to tell whether a cited document was submitted by a Test Studio run.
           TRACKING_TABLE: !Ref TrackingTableName
+          # Read to tell whether the active profile is hook-only, which turns the
+          # query off (model_routing.require_lambda_hook).
+          CONFIGURATION_TABLE_NAME: !Ref ConfigurationTableName
           GUARDRAIL_ID_AND_VERSION:
             !If [
               HasGuardrail,
@@ -3349,6 +3352,9 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref QueryKnowledgeBaseResolverFunctionLogGroup
       Policies:
+        # Read only: the active profile, for model_routing.require_lambda_hook.
+        - DynamoDBReadPolicy:
+            TableName: !Ref ConfigurationTableName
         - Statement:
             - Effect: Allow
               Action:

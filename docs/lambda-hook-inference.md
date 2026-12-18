@@ -159,6 +159,124 @@ A SEMANTIC field compared through a hook is also marked failed when the hook's
 reply does not follow [protocol version 2](#embedding-requests) or the hook has no
 valid `model_lambda_hook_arn`.
 
+## Hook-only profiles
+
+Hooking only some calls is a supported configuration. A deployment where every
+model call must go through the hook (for example, because a model gateway logs and
+approves each request and direct Bedrock calls are denied) can make that a rule of
+the configuration profile instead of something each editor has to remember:
+
+```yaml
+model_routing:
+  require_lambda_hook: true
+```
+
+In the web UI this is **Require the LambdaHook for every model call** in the
+**Model routing** section of the Configuration page. It is off by default, and with
+it off nothing on this page changes.
+
+### What a hook-only profile may not select
+
+Saving a hook-only profile is refused when it selects any of the following, and the
+refusal names each offending setting. The same check runs on every save path: the
+Configuration page, the `updateConfiguration` API, `idp-cli config-validate`, and
+`idp-cli config-upload` (with or without `--no-validate`).
+
+- **A hookable setting that is not `LambdaHook`**, for every setting in the
+  [Supported Steps](#supported-steps) table whose call the profile can make. A
+  setting is not checked when its call cannot be made: the OCR model unless
+  `ocr.backend` is `bedrock`; the combined or the split-then-classify models
+  according to `classification.strategy`; the section-embeddings model unless
+  `section_classification.method` is `embeddings`; the validation escalation model
+  unless `fail_action` is `escalate`; the confidence models when
+  `extraction.confidence.mode` is `off`; the chat model when `chat.enabled` is
+  false; `evaluation.semantic_method.model_id` when no `SEMANTIC` field relies on
+  it. An empty `extraction.validation.escalation_model` (escalate on
+  `extraction.model`) or `extraction.confidence.escalation_model` (no escalation)
+  is accepted. An empty value elsewhere means the step's default Bedrock model and
+  is refused. `rule_validation.z3_rule_translator.model` (YAML or JSON only) is
+  checked, because **Generate RuleJSON** otherwise uses its packaged Bedrock model.
+  `rule_validation.z3_value_extraction.model` is not, because only the notebook
+  or standalone Z3 engine reads it. Apart from chat and confidence, a step that is turned off
+  (summarization, evaluation, rule validation) is still checked: the check skips a
+  setting only where it is sure no call is made, and it does not try to prove that
+  for those steps. Set them to `LambdaHook` as well.
+- **`LambdaHook` with no hook ARN**: each `model_lambda_hook_arn` that a
+  `LambdaHook` setting reads must be set.
+- **A class-schema model override that is not `LambdaHook` or empty**: any of the
+  keys in the schema-key table above, on a class or on a property.
+- **An option whose model calls cannot use a hook**:
+
+| Setting | Refused value | Why |
+|---------|---------------|-----|
+| `use_aws_blueprints` | `true` | Blueprint mode runs OCR, classification and extraction on a managed service that calls its own models |
+| `ocr.backend` | `bda` | The Bedrock Data Automation OCR backend runs its own models on the document |
+
+Agentic extraction, SEMANTIC evaluation and classification by embeddings are
+accepted, as long as their models are `LambdaHook`: they all have hook paths.
+
+### Features turned off while the active profile is hook-only
+
+These features call Bedrock directly and have no hook path yet. While the **active**
+configuration profile is hook-only, the web UI does not offer them, and their routes
+refuse a request with a message saying the active profile is hook-only, before any
+model is called:
+
+| Feature | Where it is refused |
+|---------|---------------------|
+| Quick Start | The agent chat routes, for a Quick Start turn |
+| The agent companion chat | The agent chat routes, Agent Analysis jobs, and the MCP gateway's search tool |
+| The error analyzer (Troubleshoot) | Agent Analysis jobs for the error analyzer agent |
+| Multi-document discovery | Starting a multi-document discovery job (also refused when the target profile is hook-only) |
+| The Knowledge Base query | The Knowledge Base query |
+| Workflow agent steps | Each agent step of a workflow case, which refers the case |
+
+The settings that belong only to these features
+(`agents.chat_companion.model_id`, `agents.error_analyzer.model_id` and the
+`discovery.multi_document` models) are not checked when a hook-only profile is
+saved, because the features do not run; the Configuration page shows them disabled.
+As a last line of defence, building any Strands agent on Bedrock is refused while
+the active profile is hook-only, whichever route asked for it.
+
+The other entries of [the table above](#model-calls-that-cannot-use-a-hook-yet)
+need nothing from a hook-only profile: the review-agent settings are ignored, the
+decision and boundary models call your own Lambda function rather than Bedrock, and
+the remaining features (local SDK discovery, synthetic test-set generation, the
+SageMaker classifier and the feature-platform extensions) run outside the stack or
+are not selected by a profile.
+
+These rules are derived from the same inventory as the tables above,
+`lib/idp_common_pkg/idp_common/config/hook_only.py` reading
+`lambda_hook_coverage.py`, so a setting that gains a hook path moves out of these
+lists in the same change. `lib/idp_common_pkg/tests/unit/config/test_hook_only.py`
+fails when this section and that module disagree.
+
+### What a hook-only profile does not do
+
+- **It is not an IAM control.** It is a check when the profile is saved and a
+  refusal at the routes above. A deployment that must never reach Bedrock should
+  also deny it in IAM.
+- **The setting is not inherited from `default`.** A profile is hook-only only
+  when its own configuration says so. A profile saved before the setting existed
+  stays as it is when `default` is made hook-only, because it was never checked;
+  save it with the setting on to make it hook-only. A profile created from
+  `default` (Save as with a partial configuration) or reset to `default` takes
+  `default`'s setting, and the first of these is checked when it is saved.
+- **Reset to default and restoring a revision are not checked.** Both copy a
+  configuration that was checked when it was saved, and both are how an
+  administrator gets out of a bad profile.
+- **The routes read the active profile at most 15 seconds late, and by key
+  only.** Each check reads the active-profile record and then that profile with
+  `GetItem`, never a scan of the configuration table, so its cost does not grow
+  with the number of profiles. Every deployment writes the active-profile record
+  if it is missing. Should it still be missing, the features above are refused
+  with a message asking you to activate a configuration profile once, because
+  without it the check cannot tell that the active profile is not hook-only. If
+  a read fails (a throttle, for example), the features run as they would without
+  the setting.
+- **The web UI decides from the profile list.** A user whose profile scope does
+  not include the active profile still sees the features; their routes refuse.
+
 ## Configuration
 
 ### Web UI

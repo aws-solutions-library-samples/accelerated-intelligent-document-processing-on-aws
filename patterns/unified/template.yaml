@@ -430,6 +430,31 @@ Resources:
             order: 0
             type: string
             description: Notes
+          model_routing:
+            order: 0.5
+            type: object
+            collapsible: true
+            defaultExpanded: false
+            sectionLabel: Model routing
+            description: >-
+              Where this profile's model calls may go. A hook-only profile sends
+              every model call through a LambdaHook: model choices offer only
+              LambdaHook, options with no hook path are refused on save, and while
+              the profile is active Quick Start, the agent companion chat, the
+              error analyzer, multi-document discovery, the Knowledge Base query
+              and workflow agent steps are turned off. See the LambdaHook guide.
+            properties:
+              require_lambda_hook:
+                type: boolean
+                title: Require the LambdaHook for every model call (hook-only profile)
+                description: >-
+                  On: every model setting must be LambdaHook with its hook ARN set,
+                  class-schema model overrides must be LambdaHook or empty, Blueprint
+                  mode and the Bedrock Data Automation OCR backend are refused, and the
+                  features above are turned off while this profile is active. A
+                  save that breaks a rule is refused, naming each setting. Off
+                  (default): nothing changes.
+                default: false
           use_aws_blueprints:
             order: 1
             type: boolean

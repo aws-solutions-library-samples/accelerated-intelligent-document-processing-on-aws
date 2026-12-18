@@ -1129,6 +1129,15 @@ def handle_get_configuration(manager, version: str):
                 "Custom config is empty or not found - returning empty dict (expected behavior)"
             )
             version_dict = {}
+        elif version != "default":
+            # `model_routing.require_lambda_hook` is not inherited from Default
+            # (#2611): the runtime merge reads a profile without it as not
+            # hook-only, so the page must show it that way too, or it would
+            # restrict a profile the server treats as unrestricted and a save
+            # would leave the setting off without saying so.
+            from idp_common.config.hook_only import with_own_model_routing
+
+            with_own_model_routing(version_dict)
 
         # Return all configurations as dicts (GraphQL requires JSON-serializable)
         result = {
