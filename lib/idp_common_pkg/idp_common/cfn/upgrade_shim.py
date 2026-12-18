@@ -60,12 +60,12 @@ _ESCAPES = {"_": "__", ".": "_d", "/": "_s", "-": "_m"}
 _UNESCAPES = {"_": "_", "d": ".", "s": "/", "m": "-"}
 
 
-def encode(handler):
+def encode(handler: str) -> str:
     """``index.handler`` -> ``h_index_dhandler``: one identifier, reversibly."""
     return PREFIX + "".join(_ESCAPES.get(ch, ch) for ch in handler)
 
 
-def decode(name):
+def decode(name: str) -> str:
     """The inverse of :func:`encode`; raises ``ValueError`` on anything else."""
     if not name.startswith(PREFIX):
         raise ValueError(f"{name!r} is not an encoded handler")

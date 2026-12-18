@@ -134,7 +134,7 @@ class Lambda:
         }
 
     def handler_of(self, name: str) -> str:
-        return self.functions[name].get("Handler")
+        return str(self.functions[name].get("Handler"))
 
     def layers_of(self, name: str) -> List[str]:
         return [layer["Arn"] for layer in self.functions[name].get("Layers") or []]
@@ -161,12 +161,12 @@ class Lambda:
             return _Paginator(pages)
         if operation == "list_layer_versions":
 
-            def pages(**kwargs):
+            def layer_pages(**kwargs):
                 self._record("ListLayerVersions", kwargs)
                 versions = self.layers.get(kwargs["LayerName"], {})
                 yield {"LayerVersions": [{"Version": v} for v in sorted(versions)]}
 
-            return _Paginator(pages)
+            return _Paginator(layer_pages)
         raise AssertionError(f"unexpected paginator {operation}")
 
     def list_tags(self, **kwargs):

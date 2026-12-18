@@ -2067,7 +2067,9 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
             props.pop("OrderAfter", None)
             neutraliser["Properties"] = props
             template = dict(template)
-            template["Resources"] = dict(resources, **{UPGRADE_NEUTRALISER: neutraliser})
+            template["Resources"] = dict(
+                resources, **{UPGRADE_NEUTRALISER: neutraliser}
+            )
         return logical_id in yaml.dump(template, default_flow_style=False)
 
     def _prune_references_to(self, template: Dict[str, Any], removed: Set[str]) -> None:
