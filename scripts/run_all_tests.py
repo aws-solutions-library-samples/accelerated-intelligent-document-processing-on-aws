@@ -238,6 +238,7 @@ RUN_ROOTS = [
     "src/lambda/update_settings",
     "src/lambda/resolve_oidc_client_secret",
     "src/lambda/test_set_bucket_auto_delete",
+    "src/lambda/upgrade_neutraliser",
     "src/lambda/test_set_bucket_notification",
     "src/lambda/webui_client_oauth_urls",
     # The prebuilt web UI's deployer (WebUIDeployment).

@@ -1,0 +1,476 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The pre-flight for an in-place upgrade of a CloudFormation-deployed stack.
+
+An upgrade from a release whose functions were zip files is one ordinary stack
+update. What keeps it safe is in the template: the image bootstrap's preflight refuses
+while another stack imports an export the release changes, and ``UpgradeNeutraliser``
+shims the previous release's functions so that their custom-resource Deletes are
+answered without acting, and removes the shim again if the update rolls back. This
+module answers, before the update is submitted, the questions whose answer would
+otherwise arrive as a failed update minutes or an hour later:
+
+* is the stack in a state an update can start from;
+* is the deployed release one an upgrade is supported from (``SUPPORTED_FROM`` on);
+* does any stack import an export this release changes (the bootstrap would refuse);
+* does any function of the tree still carry the upgrade shim, which a rollback whose
+  undo failed would leave behind (``restore_shims`` removes it);
+* can every previous-release function the neutraliser will shim carry the shim (a
+  Python runtime, at most four layers, no code signing that enforces signatures).
+
+It reads the tree the way the neutraliser does: ``ListStackResources`` for the root
+and every nested stack (never ``DescribeStackResources``, which stops at 100), then
+``ListFunctions`` for the names that start with the root stack's name and
+``ListTags`` for each one's ``aws:cloudformation:stack-id`` and
+``aws:cloudformation:logical-id``. Nothing here changes the stack except
+``restore_shims``, which only removes the shim from functions that carry it.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+#: The oldest release an upgrade into this one is supported from.
+SUPPORTED_FROM = "0.5.16"
+SHIM_MODULE = "idp_upgrade_shim"
+SHIM_LAYER_SUFFIX = "-idp-upgrade-shim"
+LEGACY_NAME_PREFIX = "GENAIIDP-"
+MAX_LAYERS = 5
+#: Statuses an update can start from.
+STABLE_STATUSES = frozenset(
+    {
+        "CREATE_COMPLETE",
+        "UPDATE_COMPLETE",
+        "UPDATE_ROLLBACK_COMPLETE",
+        "IMPORT_COMPLETE",
+        "IMPORT_ROLLBACK_COMPLETE",
+    }
+)
+NEUTRALISER = "UpgradeNeutraliser"
+PREFLIGHT = "ImageBootstrapPreflight"
+_VERSION = re.compile(r"\(v(\d+)\.(\d+)\.(\d+)[^)]*\)\s*$")
+_STACK_NAME = "${AWS::StackName}"
+
+
+def parse_version(description: Optional[str]) -> Optional[Tuple[int, int, int]]:
+    """The release in a stack's description (``... (v0.6.18)``), or None."""
+    match = _VERSION.search(description or "")
+    return tuple(int(g) for g in match.groups()) if match else None  # type: ignore[return-value]
+
+
+def version_text(version: Optional[Tuple[int, ...]]) -> str:
+    return ".".join(str(p) for p in version) if version else "unknown"
+
+
+@dataclass
+class TemplateFacts:
+    """What the template being deployed says about the upgrade."""
+
+    version: Optional[Tuple[int, int, int]] = None
+    changing_exports: List[str] = field(default_factory=list)
+    targets: List[str] = field(default_factory=list)
+    pass_delete_logical_ids: List[str] = field(default_factory=list)
+    has_neutraliser: bool = False
+
+
+def _sub_text(value: Any) -> Optional[str]:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict) and len(value) == 1:
+        ((tag, arg),) = value.items()
+        if tag in ("!Sub", "Fn::Sub") and isinstance(arg, str):
+            return arg
+    return None
+
+
+def template_facts(text: str, stack_name: str) -> TemplateFacts:
+    """Read the version, the changing exports and the neutraliser's lists."""
+    from idp_sdk._core.cfn_yaml import load_cfn_yaml
+
+    document = load_cfn_yaml(text) or {}
+    facts = TemplateFacts(version=parse_version(str(document.get("Description", ""))))
+    resources = document.get("Resources") or {}
+    preflight = (resources.get(PREFLIGHT) or {}).get("Properties") or {}
+    for item in preflight.get("ExportsChangingThisRelease") or []:
+        name = _sub_text(item)
+        if name:
+            facts.changing_exports.append(name.replace(_STACK_NAME, stack_name))
+    neutraliser = resources.get(NEUTRALISER)
+    if isinstance(neutraliser, dict):
+        facts.has_neutraliser = True
+        props = neutraliser.get("Properties") or {}
+        facts.targets = [str(t) for t in props.get("Targets") or []]
+        facts.pass_delete_logical_ids = [
+            str(t) for t in props.get("PassDeleteLogicalIds") or []
+        ]
+    return facts
+
+
+def read_template(
+    s3: Any, template_path: Optional[str], template_url: Optional[str]
+) -> Optional[str]:
+    """The template text from a local path, an S3 URL or a public HTTPS URL."""
+    if template_path:
+        with open(template_path, encoding="utf-8") as handle:
+            return handle.read()
+    if not template_url:
+        return None
+    parsed = urllib.parse.urlparse(template_url)
+    if parsed.scheme != "https":
+        raise ValueError(f"template URL {template_url} is not https")
+    host = parsed.hostname or ""
+    path = parsed.path.lstrip("/")
+    bucket, key = None, None
+    if ".s3." in host or host.endswith(".s3.amazonaws.com"):
+        bucket, key = host.split(".s3", 1)[0], path
+    elif host.startswith("s3.") or host == "s3.amazonaws.com":
+        bucket, _, key = path.partition("/")
+    if bucket and key:
+        try:
+            body = s3.get_object(Bucket=bucket, Key=urllib.parse.unquote(key))["Body"]
+            return body.read().decode("utf-8")
+        except (ClientError, BotoCoreError):
+            pass  # a public object is still readable over HTTPS
+    with urllib.request.urlopen(template_url, timeout=60) as response:  # nosec B310 - https checked above
+        return response.read().decode("utf-8")
+
+
+# --- the tree --------------------------------------------------------------------------
+
+
+@dataclass
+class FunctionState:
+    identity: str
+    name: str
+    package: str
+    handler: str
+    runtime: str
+    layers: List[str]
+
+    @property
+    def shimmed(self) -> bool:
+        return self.handler.startswith(f"{SHIM_MODULE}.")
+
+
+def identity(path: str, logical_id: str) -> str:
+    return f"{path}/{logical_id}" if path else logical_id
+
+
+def walk(cfn: Any, stack: str) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
+    """``[(path, stack id, resources)]`` for the stack and every stack it nests."""
+    out = []
+    pending = [("", stack)]
+    while pending:
+        path, stack_id = pending.pop(0)
+        resources: List[Dict[str, Any]] = []
+        for page in cfn.get_paginator("list_stack_resources").paginate(StackName=stack_id):
+            resources.extend(page.get("StackResourceSummaries") or [])
+        out.append((path, stack_id, resources))
+        for resource in resources:
+            physical = str(resource.get("PhysicalResourceId") or "")
+            if (
+                resource.get("ResourceType") == "AWS::CloudFormation::Stack"
+                and physical.startswith("arn:")
+                and resource.get("ResourceStatus") not in ("DELETE_IN_PROGRESS", "DELETE_COMPLETE")
+            ):
+                pending.append((identity(path, resource["LogicalResourceId"]), physical))
+    return out
+
+
+def tree_functions(
+    lam: Any, tree: List[Tuple[str, str, List[Dict[str, Any]]]], stack_name: str
+) -> List[FunctionState]:
+    """Every function of the tree, current or previous-release, by its tags."""
+    paths = {stack_id: path for path, stack_id, _ in tree}
+    prefixes = (f"{stack_name}-", f"{LEGACY_NAME_PREFIX}{stack_name}-")
+    listed = []
+    for page in lam.get_paginator("list_functions").paginate():
+        for config in page.get("Functions") or []:
+            if str(config.get("FunctionName", "")).startswith(prefixes):
+                listed.append(config)
+
+    def tags(config: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str]]:
+        return config, lam.list_tags(Resource=config["FunctionArn"]).get("Tags") or {}
+
+    out = []
+    with ThreadPoolExecutor(8) as pool:
+        for config, found in pool.map(tags, listed):
+            path = paths.get(found.get("aws:cloudformation:stack-id", ""))
+            logical_id = found.get("aws:cloudformation:logical-id")
+            if path is None or not logical_id:
+                continue
+            out.append(
+                FunctionState(
+                    identity=identity(path, logical_id),
+                    name=config["FunctionName"],
+                    package=str(config.get("PackageType") or "Zip"),
+                    handler=str(config.get("Handler") or ""),
+                    runtime=str(config.get("Runtime") or ""),
+                    layers=[layer["Arn"] for layer in config.get("Layers") or []],
+                )
+            )
+    return sorted(out, key=lambda f: (f.identity, f.name))
+
+
+def importers(cfn: Any, exports: List[str]) -> Dict[str, List[str]]:
+    """``export -> importing stacks`` for every export that has an importer."""
+    found: Dict[str, List[str]] = {}
+    for export in exports:
+        names: List[str] = []
+        token = None
+        while True:
+            params = {"ExportName": export}
+            if token:
+                params["NextToken"] = token
+            try:
+                response = cfn.list_imports(**params)
+            except ClientError as error:
+                message = str(error.response.get("Error", {}).get("Message", ""))
+                if "not imported" in message or "does not exist" in message:
+                    break
+                raise
+            names.extend(response.get("Imports") or [])
+            token = response.get("NextToken")
+            if not token:
+                break
+        if names:
+            found[export] = sorted(set(names))
+    return found
+
+
+def code_signing_enforced(lam: Any, name: str) -> bool:
+    try:
+        arn = lam.get_function_code_signing_config(FunctionName=name).get(
+            "CodeSigningConfigArn"
+        )
+    except ClientError:
+        return False
+    if not arn:
+        return False
+    config = lam.get_code_signing_config(CodeSigningConfigArn=arn)["CodeSigningConfig"]
+    policies = config.get("CodeSigningPolicies") or {}
+    return policies.get("UntrustedArtifactOnDeployment") == "Enforce"
+
+
+# --- the plan ----------------------------------------------------------------------------
+
+
+@dataclass
+class UpgradePlan:
+    stack_name: str
+    status: str = ""
+    deployed_version: Optional[Tuple[int, int, int]] = None
+    target_version: Optional[Tuple[int, int, int]] = None
+    #: previous-release functions the neutraliser will shim during the update
+    to_shim: List[FunctionState] = field(default_factory=list)
+    #: functions that still carry the shim now
+    shimmed: List[FunctionState] = field(default_factory=list)
+    importers: Dict[str, List[str]] = field(default_factory=dict)
+    pass_delete_logical_ids: List[str] = field(default_factory=list)
+    refusals: List[str] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.refusals
+
+    @property
+    def is_upgrade(self) -> bool:
+        """Whether the update replaces previous-release zip functions."""
+        return bool(self.to_shim)
+
+    def lines(self) -> List[str]:
+        out = [
+            f"Stack {self.stack_name}: {self.status or 'not found'}, deployed release "
+            f"{version_text(self.deployed_version)}, template release "
+            f"{version_text(self.target_version)}."
+        ]
+        if self.to_shim:
+            out.append(
+                f"The update replaces {len(self.to_shim)} previous-release functions "
+                "that back custom resources. UpgradeNeutraliser shims them during the "
+                "update so that the old custom resources' Deletes are answered without "
+                "acting, and removes the shim if the update rolls back:"
+            )
+            out.extend(f"  {f.identity} ({f.name})" for f in self.to_shim)
+            if self.pass_delete_logical_ids:
+                out.append(
+                    "The old Deletes of these resources still run, because they are "
+                    "no-ops or are needed for cleanup: "
+                    + ", ".join(self.pass_delete_logical_ids)
+                )
+        out.extend(f"Note: {n}" for n in self.notes)
+        out.extend(f"Refused: {r}" for r in self.refusals)
+        return out
+
+
+def check(
+    cfn: Any,
+    lam: Any,
+    stack_name: str,
+    facts: Optional[TemplateFacts] = None,
+) -> UpgradePlan:
+    """Run every pre-flight check against the deployed stack. Changes nothing."""
+    plan = UpgradePlan(stack_name=stack_name)
+    try:
+        stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]
+    except ClientError as error:
+        plan.refusals.append(f"the stack cannot be read: {error}")
+        return plan
+    plan.status = str(stack.get("StackStatus"))
+    plan.deployed_version = parse_version(stack.get("Description"))
+    facts = facts or TemplateFacts()
+    plan.target_version = facts.version
+    plan.pass_delete_logical_ids = list(facts.pass_delete_logical_ids)
+    if plan.status not in STABLE_STATUSES:
+        plan.refusals.append(
+            f"the stack is in {plan.status}; an update can start only from "
+            f"{', '.join(sorted(STABLE_STATUSES))}. Resolve that first (for "
+            "UPDATE_ROLLBACK_FAILED, continue the rollback from the console)."
+        )
+    supported = tuple(int(p) for p in SUPPORTED_FROM.split("."))
+    if plan.deployed_version is None:
+        plan.notes.append(
+            "the deployed release cannot be read from the stack's description, so "
+            f"whether it is {SUPPORTED_FROM} or later is not checked"
+        )
+    elif plan.deployed_version < supported:
+        plan.refusals.append(
+            f"the deployed release {version_text(plan.deployed_version)} is older "
+            f"than {SUPPORTED_FROM}, the oldest an upgrade into this release is "
+            f"supported from. Upgrade to {SUPPORTED_FROM} or a later 0.6 release "
+            "first, then to this one."
+        )
+    if (
+        plan.deployed_version
+        and plan.target_version
+        and plan.target_version < plan.deployed_version
+    ):
+        plan.notes.append(
+            f"the template ({version_text(plan.target_version)}) is older than the "
+            f"deployed release ({version_text(plan.deployed_version)}); moving back "
+            "a release is not an upgrade and is not tested"
+        )
+    if facts.changing_exports:
+        try:
+            plan.importers = importers(cfn, facts.changing_exports)
+        except (ClientError, BotoCoreError) as error:
+            plan.notes.append(
+                f"the importers of the exports this release changes cannot be listed "
+                f"({error}); the stack's own preflight checks them at the start of "
+                "the update"
+            )
+    for export, names in sorted(plan.importers.items()):
+        plan.refusals.append(
+            f"{export} is imported by {', '.join(names)}. This release changes that "
+            "export's value, and CloudFormation cannot update an export while it "
+            "is imported, so the stack's preflight would refuse the update. Update "
+            "those stacks to this release first (an extension's own update), then "
+            "this stack. Upgrading a stack that has extensions installed needs "
+            "extensions of this release, which are not published yet."
+        )
+    try:
+        tree = walk(cfn, stack["StackId"])
+        functions = tree_functions(lam, tree, stack_name)
+    except (ClientError, BotoCoreError) as error:
+        plan.notes.append(
+            f"the stack's functions cannot be listed ({error}); the shim checks were "
+            "not run"
+        )
+        return plan
+    plan.shimmed = [f for f in functions if f.shimmed]
+    if plan.shimmed:
+        plan.refusals.append(
+            f"{len(plan.shimmed)} functions still carry the upgrade shim from an "
+            "earlier upgrade whose rollback did not remove it ("
+            + ", ".join(f.name for f in plan.shimmed)
+            + "), so their custom-resource Deletes are being skipped. Remove it first "
+            f"with `idp-cli upgrade restore-shims --stack-name {stack_name}`."
+        )
+    wanted = set(facts.targets)
+    for function in functions:
+        if function.identity not in wanted or function.package != "Zip":
+            continue
+        if function.shimmed:
+            continue
+        if not function.runtime.startswith("python3."):
+            plan.notes.append(
+                f"{function.name} runs {function.runtime or 'no runtime'}; the shim "
+                "cannot run there, so the neutraliser leaves it as it is"
+            )
+            continue
+        if len(function.layers) >= MAX_LAYERS:
+            plan.refusals.append(
+                f"{function.name} already has {len(function.layers)} layers, so the "
+                "neutraliser cannot attach its shim and the update would roll back. "
+                "Remove a layer you added to it, then upgrade."
+            )
+            continue
+        if code_signing_enforced(lam, function.name):
+            plan.refusals.append(
+                f"{function.name} has a code signing configuration that enforces "
+                "signatures, so the neutraliser's unsigned shim would be refused and "
+                "the update would roll back. Set its policy to Warn for the upgrade."
+            )
+            continue
+        plan.to_shim.append(function)
+    if wanted and not facts.has_neutraliser:
+        plan.notes.append("the template declares no upgrade neutraliser")
+    return plan
+
+
+def shimmed_functions(cfn: Any, lam: Any, stack_name: str) -> List[FunctionState]:
+    stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]
+    return [f for f in tree_functions(lam, walk(cfn, stack["StackId"]), stack_name) if f.shimmed]
+
+
+def restore_shims(
+    cfn: Any, lam: Any, stack_name: str, wait_seconds: int = 300
+) -> List[Dict[str, Any]]:
+    """Remove the upgrade shim from every function of the tree that carries it.
+
+    The original handler is read back from the shimmed handler string, and the shim
+    layer (``<stack>-idp-upgrade-shim``) is removed from the layer list, keeping the
+    others in their order. The function's code is never touched. Refuses while the
+    stack is being updated, because the neutraliser may be running.
+    """
+    from idp_common.cfn.upgrade_shim import decode
+
+    status = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]["StackStatus"]
+    if status not in STABLE_STATUSES:
+        raise RuntimeError(
+            f"the stack is in {status}; restore the shims once it is in a stable state"
+        )
+    marker = f":layer:{stack_name}{SHIM_LAYER_SUFFIX}:"
+    restored = []
+    for function in shimmed_functions(cfn, lam, stack_name):
+        original = decode(function.handler.split(".", 1)[1])
+        layers = [arn for arn in function.layers if marker not in arn]
+        lam.update_function_configuration(
+            FunctionName=function.name, Handler=original, Layers=layers
+        )
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            config = lam.get_function_configuration(FunctionName=function.name)
+            if config.get("LastUpdateStatus") in ("Successful", "Failed"):
+                break
+            if time.monotonic() > deadline:
+                break
+            time.sleep(2)
+        restored.append(
+            {
+                "name": function.name,
+                "identity": function.identity,
+                "handler": original,
+                "status": config.get("LastUpdateStatus"),
+            }
+        )
+    return restored

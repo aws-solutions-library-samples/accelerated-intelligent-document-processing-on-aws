@@ -519,6 +519,14 @@ The solution creates various IAM roles to run different components of the system
   * `kms:DescribeKey` on the supplied `CustomerManagedKmsKeyArn` only, and only when a key is supplied, for the key check; no other permission on either key: ECR encrypts what is pushed to a KMS-encrypted repository itself
   * `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
 
+* **Upgrade Neutraliser Role** (`UpgradeNeutraliserFunction`, the handler of `UpgradeNeutraliser`, which during an upgrade from a release whose functions were zip files shims the previous release's custom-resource functions so that their Deletes are answered without acting, and removes the shim on a rollback):
+  * `cloudformation:DescribeStacks` and `cloudformation:ListStackResources` on the stack and its nested stacks only, to read the status and walk the tree
+  * `lambda:ListFunctions` on `*` (the action has no resource-level permissions), and `lambda:ListTags` on the functions whose names start with the stack's name, to find the previous release's functions by the tags CloudFormation put on them
+  * `lambda:GetFunctionConfiguration`, `GetFunctionCodeSigningConfig`, `UpdateFunctionConfiguration` and `InvokeFunction` on those functions, only where the `aws:cloudformation:stack-id` tag names this stack or one it nests and the `aws:cloudformation:logical-id` tag is one of the `Targets` (the functions that back a custom resource in a supported release); a deny of `lambda:InvokeFunction` on every function tagged `idp:api-resolver`. These grants persist after the upgrade and reach this release's functions of the same logical ids too: the role can change their configuration and invoke them, though not their code, their role or anything outside this stack's tree
+  * `lambda:PublishLayerVersion`, `ListLayerVersions` and `DeleteLayerVersion` on the `<StackName>-idp-upgrade-shim` layer only; `lambda:GetLayerVersion` on `*`, because a configuration update that sets a layer list needs it on every layer in the list, AWS-owned ones included; `lambda:GetCodeSigningConfig`
+  * `s3:ListBucketVersions` and `s3:DeleteObjectVersion` on the engine artifact bucket an earlier release declared, which the upgrade removes (`LegacyCleanup`)
+  * no KMS permission: it never writes a function's environment. `ec2` network-interface actions only when `DeployInVPC` is true; its own log group, and a deny of `logs:CreateLogGroup` on it
+
 #### Build & Optional Feature Roles
 * **Web UI Deployer Role** (`WebUIDeployerFunction`, the handler of `WebUIDeployment`, which copies the release's prebuilt web UI into `WebUIBucket` and writes `runtime-config.json`):
   * `cloudformation:DescribeStacks` on the stack's own stack ARN only, to tell a rollback from a stack delete

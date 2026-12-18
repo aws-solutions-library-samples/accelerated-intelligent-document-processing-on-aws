@@ -270,7 +270,10 @@ def test_the_default_branch_is_the_template_without_the_feature(template):
     key["DependsOn"] = [d for d in deps if d != CHECK]
     text = json.dumps({"Resources": resources, "Outputs": outputs}, default=str)
     for name in (dk.PARAMETER, dk.USE_SUPPLIED, dk.CREATE_OWN, CHECK):
-        assert name not in text, (
+        # A whole identifier: the upgrade neutraliser names the previous releases'
+        # CustomerManagedKmsKeyCheckFunction, a different resource that this name is a
+        # prefix of.
+        assert not re.search(rf"\b{re.escape(name)}\b", text), (
             f"{name} survives in the default branch, so an existing stack updated "
             f"without CustomerManagedKmsKeyArn would see a changed resource"
         )

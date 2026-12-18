@@ -51,6 +51,7 @@ https://github.com/user-attachments/assets/3d448a74-ba5b-4a4a-96ad-ec03ac0b4d7d
   - [stop-workflows](#stop-workflows)
   - [load-test](#load-test)
   - [tenancy](#tenancy)
+  - [upgrade](#upgrade)
   - [Terraform deployments](#terraform-deployments-1)
   - [terraform migrate-from-genai-idp-terraform](#terraform-migrate-from-genai-idp-terraform)
   - [discover](#discover)
@@ -577,6 +578,10 @@ idp-cli deploy \
     --wait
 ```
 
+#### Updating an existing stack
+
+`deploy` on a stack that exists first runs the upgrade pre-flight that [`upgrade check`](#upgrade) prints, against the template it is about to deploy, and submits nothing when the pre-flight refuses: a stack in a state an update cannot start from, a deployed release older than 0.5.16, another stack importing an export the new template changes, a function still carrying the upgrade shim, or a previous-release function that cannot carry it. A pre-flight that cannot run (no permission, a template it cannot read) is printed as a warning and the update goes ahead, because the template checks the same conditions at its first step. After an upgrade that replaced the previous release's zip functions, with `--wait`, it reports whether any function still carries the shim. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
+
 #### Terraform deployments
 
 `deploy --terraform` deploys the experimental Terraform module instead of a CloudFormation stack. Its options, and how it writes and reuses the Terraform directory, are under [Terraform deployments](#terraform-deployments-1) below; parameters, the label stack and upgrading are in the [Terraform Deployment](./terraform.md) guide.
@@ -1027,6 +1032,24 @@ The command writes `main.tf` (the aws provider in the region, plus the awscc pro
 `delete --terraform` (options `--stack-name`, `--terraform-dir`, `--terraform-bin`, `--terraform-assume-role-arn`, `--region`, `--force`) needs the deployment directory's `.idp-module/`, the module `main.tf` names, and refuses before running anything if it is missing or is not the module `main.tf` records. It uses the role the deploy wrote into `main.tf`, or, with `--terraform-assume-role-arn`, rewrites the two provider blocks to assume that one first; then it runs `init`, empties every bucket in the state that `destroy` will delete except those with `force_destroy` (the custom-resource bridge buckets, which `destroy` empties itself, after the custom resources that read them are gone), removes the resources CloudFormation would retain (the module's `retainedAddresses`, under `module.idp.`) from the state so they stay, then runs `destroy -auto-approve`, and lists what was retained, plus the log groups AWS services created for the deployment's resources, which the destroy leaves (see [Deleting](./terraform.md#deleting)). `--force-delete-all` does not apply.
 
 Plain `deploy` and `delete` (without `--terraform`) refuse a Terraform deployment's label stack.
+
+---
+
+### `upgrade`
+
+Checks an in-place upgrade before it runs, and recovers from a rollback whose restore did not complete. Both commands read the stack tree with `ListStackResources` and its functions with `ListFunctions` and `ListTags`.
+
+```bash
+# The upgrade plan; exits 1 when the update would be refused.
+idp-cli upgrade check --stack-name my-idp --template-url <the new template URL>
+
+# Remove the upgrade shim from every function of the stack that still carries it.
+idp-cli upgrade restore-shims --stack-name my-idp
+```
+
+`upgrade check` options: `--stack-name` (required), `--template-url` or `--template-path` (the template the update will deploy; without one only the stack-side checks run), `--region`. It prints the deployed and target releases, each previous-release function the update will shim, the old Deletes that still run, and every refusal with its remedy.
+
+`upgrade restore-shims` options: `--stack-name` (required), `--yes` (do not ask), `--region`. It lists the functions that carry the shim, sets each one's handler back to the one encoded in the shimmed handler and removes the shim layer from its layer list, leaving the other layers in their order and the code untouched. It refuses while the stack is being updated.
 
 ---
 

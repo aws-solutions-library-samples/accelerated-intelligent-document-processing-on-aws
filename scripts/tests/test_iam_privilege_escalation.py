@@ -630,11 +630,20 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
 
     # Anything else naming the function or its role (an attached policy, a
     # SAM Connector) can grant what the function's own properties do not show.
-    # The custom resource it serves is the one expected reference.
+    # The custom resource it serves is the one expected reference. The upgrade
+    # neutraliser names it too, as a previous release's function to shim (its
+    # Targets, and its role's logical-id condition) and to wait for (OrderAfter);
+    # neither attaches anything to this function's role.
     attached = sorted(
         name
         for name, body in resources.items()
-        if name not in ("AgentCoreGatewayManagerFunction", "AgentCoreGateway")
+        if name
+        not in (
+            "AgentCoreGatewayManagerFunction",
+            "AgentCoreGateway",
+            "UpgradeNeutraliser",
+            "UpgradeNeutraliserFunction",
+        )
         and isinstance(body, dict)
         and "AgentCoreGatewayManagerFunction" in repr(body)
     )

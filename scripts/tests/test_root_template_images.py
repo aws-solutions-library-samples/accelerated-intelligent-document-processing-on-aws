@@ -110,9 +110,22 @@ def test_no_layer_is_declared_or_attached() -> None:
     assert attached == [], f"functions with Layers: {attached}"
 
 
+#: The one layer ARN the template spells: the upgrade neutraliser's grant on the shim
+#: layer it publishes and deletes at run time (``src/lambda/upgrade_neutraliser``). No
+#: function's ``Layers`` names it, and ``test_no_layer_is_declared_or_attached`` holds
+#: that; this is the IAM resource the neutraliser's role is scoped to.
+UPGRADE_SHIM_LAYER_ARN = re.compile(
+    r"arn:\$\{AWS::Partition\}:lambda:\$\{AWS::Region\}:\$\{AWS::AccountId\}:layer:"
+    r"\$\{AWS::StackName\}-idp-upgrade-shim(:\*)?\""
+)
+
+
 def test_no_layer_token_or_layer_arn_is_left() -> None:
     text = _text()
     assert not re.findall(r"<IDP_COMMON_[A-Z_]*LAYER_ZIP>", text)
+    shim_grants = UPGRADE_SHIM_LAYER_ARN.findall(text)
+    assert len(shim_grants) == 2, "the neutraliser grants on its shim layer moved"
+    text = UPGRADE_SHIM_LAYER_ARN.sub('"', text)
     assert ":layer:" not in text, "a layer ARN is still spelled in the template"
     assert "LambdaAdapterLayer" not in text
     for output in (_template().get("Outputs") or {}).values():

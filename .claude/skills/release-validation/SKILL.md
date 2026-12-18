@@ -251,7 +251,11 @@ is where upgrades deadlock. **Pull the S3 outputs before teardown** — an
 `UPDATE_COMPLETE` that silently broke extraction is still a regression, and you
 cannot prove otherwise once the bucket is gone.
 
-Skill: `test-upgrade.md` (including rollback-deadlock recovery).
+Skill: `test-upgrade.md` (including rollback-deadlock recovery). For an upgrade from a
+release whose functions were zip files, also run `idp-cli upgrade check` before the
+update and after it, record that `UpgradeNeutraliser` shimmed the previous release's
+functions and that none carries the shim afterwards, and compare the stack's state
+before and after (section 6b of that skill).
 
 Tiers K and J below ask this question of a Terraform customer, and unlike this tier
 both are scripted end to end: K is the same upgrade (an existing deployment of the
