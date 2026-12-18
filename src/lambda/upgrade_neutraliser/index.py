@@ -390,7 +390,9 @@ def delete_layer_versions(
 def work_deadline(context: Any) -> float:
     """The ``time.monotonic()`` by which the work must have stopped."""
     remaining = getattr(context, "get_remaining_time_in_millis", None)
-    seconds = remaining() / 1000.0 if callable(remaining) else DEFAULT_BUDGET_SECONDS
+    seconds = (
+        float(remaining()) / 1000.0 if callable(remaining) else DEFAULT_BUDGET_SECONDS
+    )
     return time.monotonic() + max(0.0, seconds - RESERVE_SECONDS)
 
 

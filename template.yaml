@@ -18879,7 +18879,7 @@ Resources:
   UpgradeNeutraliserFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   UpgradeNeutraliserFunction:
@@ -19067,8 +19067,8 @@ Resources:
                 - s3:ListBucketVersions
                 - s3:DeleteObjectVersion
               Resource:
-                - !Sub "arn:${AWS::Partition}:s3:::${GetLowercase.Lowercase}-engineartifactbucket-*"
-                - !Sub "arn:${AWS::Partition}:s3:::${GetLowercase.Lowercase}-engineartifactbucket-*/*"
+                - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*"
+                - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*/*"
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -19206,10 +19206,7 @@ Resources:
       - FinetuningStateMachineLogGroup
       - FinetuningStateMachineRole
       - GetDomainG2
-      - GetDomainLambda
-      - GetDomainLambdaLogGroup
       - GetDomainUserPoolReadPolicy
-      - GetLowercaseG2
       - HITLTable
       - IdHelperChatMemoryTable
       - IdentityPool

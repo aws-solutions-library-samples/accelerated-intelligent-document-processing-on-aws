@@ -437,3 +437,30 @@ def test_no_upgrade_code_calls_describe_stack_resources(path):
         and node.func.attr in ("describe_stack_resources", "describe_stack_resource")
     ]
     assert not calls, f"{path}:{calls} calls DescribeStackResources, which stops at 100"
+
+
+def test_every_name_the_neutraliser_resources_refer_to_is_declared():
+    """A rename elsewhere in the template (``GetLowercase`` to ``GetLowercaseG2``)
+    must reach the neutraliser's hand-written properties too: every ``Ref``,
+    ``GetAtt`` and ``Sub`` name in its three resources is a declared resource,
+    parameter or condition, or a pseudo-parameter."""
+    template = unt.image_inventory.load_template("template.yaml")
+    known = (
+        set(template["Resources"])
+        | set(template.get("Parameters") or {})
+        | set(template.get("Conditions") or {})
+    )
+    for lid in (
+        unt.NEUTRALISER,
+        unt.NEUTRALISER_FUNCTION,
+        "UpgradeNeutraliserFunctionLogGroup",
+    ):
+        body = template["Resources"][lid]
+        dangling = sorted(
+            n
+            for n in unt.references(body)
+            if n not in known and not n.startswith("AWS::")
+        )
+        assert not dangling, (
+            f"{lid} names what the template does not declare: {dangling}"
+        )
