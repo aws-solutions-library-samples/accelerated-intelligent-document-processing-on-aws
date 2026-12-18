@@ -13,9 +13,9 @@ around that rule, each property read from ``template.yaml`` itself:
   layer token or layer ARN is left for the publisher to fill;
 - every nested stack, and every image function, waits for ``ImageBootstrap``;
 - an image function carries none of a zip function's packaging keys (``CodeUri``,
-  ``InlineCode``, ``Handler``, ``Runtime``), and has a
-  requirements file that names ``idp_common`` by a path that resolves to
-  ``lib/idp_common_pkg`` whenever its code imports it;
+  ``InlineCode``, ``Handler``, ``Runtime``), and its requirements file names, by
+  path, every first-party package under ``lib/`` its code imports (the layers
+  carried ``idp_common`` and ``idp_sdk``);
 - an explicitly named function's name ends in ``-img``, and every IAM statement that
   spells such a name spells the new one;
 - the chat-stream image starts ``run.sh`` with the Lambda Web Adapter as an extension,
@@ -38,6 +38,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 
+import idp_common_carriers  # noqa: E402
 import image_inventory  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -154,36 +155,49 @@ def test_every_nested_stack_waits_for_the_bootstrap() -> None:
         assert "ImageBootstrap" in depends, lid
 
 
-def _imports_idp_common(directory: Path) -> bool:
+def _first_party_import_names() -> dict[str, str]:
+    """``{top-level import name: lib/<directory>}`` for every first-party package.
+
+    Derived, not listed: each ``lib/*/pyproject.toml`` distribution, and the
+    top-level packages (directories with an ``__init__.py``) beside it. The removed
+    layers carried two of them (``idp_common`` and ``idp_sdk``); any of them an image
+    imports has to be named by path in its requirements file now.
+    """
+    names: dict[str, str] = {}
+    for pyproject in sorted((REPO / "lib").glob("*/pyproject.toml")):
+        for package in sorted(pyproject.parent.glob("*/__init__.py")):
+            name = package.parent.name
+            if name not in ("tests", "test"):
+                names[name] = f"lib/{pyproject.parent.name}"
+    return names
+
+
+def _first_party_imports(directory: Path) -> set[str]:
+    """The first-party top-level packages a function's own code imports."""
+    first_party = _first_party_import_names()
+    found: set[str] = set()
     for path in directory.rglob("*.py"):
-        if any(part in ("tests", "test") for part in path.relative_to(directory).parts):
+        parts = path.relative_to(directory).parts
+        if any(part in ("tests", "test") for part in parts):
             continue
         if path.name.startswith("test_") or path.name == "conftest.py":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(
-                a.name.split(".")[0] == "idp_common" for a in node.names
-            ):
-                return True
-            if (
-                isinstance(node, ast.ImportFrom)
-                and (node.module or "").split(".")[0] == "idp_common"
-            ):
-                return True
-    return False
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                modules = [node.module or ""]
+            else:
+                continue
+            found |= {m.split(".")[0] for m in modules} & set(first_party)
+    return found
 
 
-def _first_party_lines(directory: Path) -> list[str]:
-    path = directory / "requirements.txt"
-    if not path.is_file():
-        return []
-    lines = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if line.startswith((".", "/")):
-            lines.append(line)
-    return lines
+def _installed_first_party(source: str) -> set[str]:
+    """The ``lib/`` directories the image build installs for ``source``, read with
+    the build's own parser, which refuses what it would refuse."""
+    return idp_common_carriers.first_party_directories(source)
 
 
 def _sources() -> dict[str, str]:
@@ -195,31 +209,43 @@ def _sources() -> dict[str, str]:
     return found
 
 
+def test_the_first_party_packages_are_derived() -> None:
+    names = _first_party_import_names()
+    assert names.get("idp_common") == "lib/idp_common_pkg", names
+    assert names.get("idp_sdk") == "lib/idp_sdk", names
+
+
 @pytest.mark.parametrize("lid", sorted(_image_functions()))
-def test_an_image_that_imports_idp_common_installs_it_by_path(lid: str) -> None:
-    """The layers delivered idp_common; now the image's requirements file must.
+def test_an_image_installs_every_first_party_package_its_code_imports(
+    lid: str,
+) -> None:
+    """The layers delivered idp_common and idp_sdk; now the requirements file must.
 
-    An image whose code imports it without the requirement builds and deploys, and
-    then fails at the import, often inside a broad ``except`` that hides it.
+    An image whose code imports a first-party package it does not install builds and
+    deploys, and then fails at the import, often inside a broad ``except`` that hides
+    it. ``read_requirements`` also refuses a path that is not a package under
+    ``lib/``, so a wrong depth fails here.
     """
-    directory = REPO / _sources()[lid]
-    lines = _first_party_lines(directory)
-    for line in lines:
-        target = (directory / re.sub(r"\[.*\]$", "", line)).resolve()
-        assert target.is_dir() and target.is_relative_to(REPO / "lib"), (
-            f"{lid}: {line!r} in {directory.relative_to(REPO)}/requirements.txt "
-            "does not resolve to a package under lib/"
-        )
-    if _imports_idp_common(directory):
-        assert any("idp_common_pkg" in line for line in lines), (
-            f"{lid}'s code imports idp_common and {directory.relative_to(REPO)}/"
-            "requirements.txt does not install it"
-        )
+    source = _sources()[lid]
+    installed = _installed_first_party(source)
+    names = _first_party_import_names()
+    missing = sorted(
+        f"{name} ({names[name]})"
+        for name in _first_party_imports(REPO / source)
+        if names[name] not in installed
+    )
+    assert not missing, (
+        f"{lid}'s code in {source} imports {missing}, and its requirements.txt does "
+        "not name them by path"
+    )
 
 
-def test_the_idp_common_check_can_fail() -> None:
-    """Non-vacuity: some converted image does import idp_common."""
-    assert any(_imports_idp_common(REPO / s) for s in _sources().values())
+def test_the_first_party_check_can_fail() -> None:
+    """Non-vacuity: converted images do import idp_common and idp_sdk."""
+    imported = set().union(
+        *(_first_party_imports(REPO / s) for s in _sources().values())
+    )
+    assert {"idp_common", "idp_sdk"} <= imported, imported
 
 
 def _names() -> dict[str, str]:

@@ -68,6 +68,15 @@ def function_code_dir(template: str, resource: dict) -> Path | None:
     return _inventory_module().function_code_dir(template, resource, REPO_ROOT)
 
 
+def first_party_directories(source: str, root: Path = REPO_ROOT) -> set[str]:
+    """The ``lib/<directory>`` packages an image built from ``source`` installs.
+
+    Read with the build's own parser, so a path the build would refuse raises here.
+    """
+    requirements = _requirements_module().read_requirements(root, source)
+    return {package.directory for package in requirements.first_party}
+
+
 def idp_common_extras(source: str, root: Path = REPO_ROOT) -> tuple[str, ...] | None:
     """The ``idp_common`` extras an image built from ``source`` installs, or None.
 

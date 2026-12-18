@@ -50,11 +50,12 @@ import boto3
 
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
-# pyarrow is bundled via IDPCommonReportingLayer. Import at module load time
-# rather than inside _infer_hour so a missing layer fails the handler on
-# initialization (fast, loud, actionable) instead of silently parking every
-# file at hour=00. If this import fails, the layer is misconfigured — DO
-# NOT swallow it as a per-file read failure.
+# pyarrow comes from idp_common's `reporting` extra, which this function's
+# requirements.txt names. Import at module load time rather than inside
+# _infer_hour so a missing dependency fails the handler on initialization
+# (fast, loud, actionable) instead of silently parking every file at
+# hour=00. If this import fails, the image was built without that extra —
+# DO NOT swallow it as a per-file read failure.
 try:
     import pyarrow.parquet as _pq
 except ImportError as _pyarrow_err:  # pragma: no cover
@@ -114,8 +115,8 @@ def handler(event, context):
         )
 
     if _PYARROW_IMPORT_ERROR is not None:
-        # Fail loudly — this is a template misconfiguration (wrong Lambda
-        # layer), not a data problem. Continuing would park every file at
+        # Fail loudly — this is a packaging problem (the image lacks the
+        # reporting extra), not a data problem. Continuing would park every file at
         # hour=00 and lose hour precision on all historical data.
         return _send(
             event,
@@ -123,9 +124,10 @@ def handler(event, context):
             "FAILED",
             reason=(
                 "pyarrow is not available in the Lambda's runtime — the "
-                "MeteringHourMigrationFunction must be wired to "
-                "IDPCommonReportingLayer (which bundles pyarrow), not "
-                "IDPCommonBaseLayer. Fix template.yaml and retry update-stack."
+                "MeteringHourMigrationFunction image must be built with "
+                "idp_common's reporting extra (which brings pyarrow), named "
+                "in src/lambda/metering_hour_migration/requirements.txt. Fix "
+                "it, publish, and retry update-stack."
             ),
         )
 

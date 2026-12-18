@@ -166,7 +166,9 @@ PENDING_IMAGE_CONVERSION: dict[str, frozenset[str]] = {
 IMAGE_BOOTSTRAP_EXEMPT: dict[str, str] = {
     "template.yaml#ImageBootstrapFunction": (
         "the root stack's image bootstrap: it copies the root's and the nested stacks' "
-        "images into ImageRepository, and runs the stack-name and export-import preflight"
+        "images into ImageRepository, and runs the stack-name and export-import "
+        "preflight and the CustomerManagedKmsKeyArn check, which cannot be an image "
+        "because ImageRepository is encrypted with the key it answers for"
     ),
 }
 
