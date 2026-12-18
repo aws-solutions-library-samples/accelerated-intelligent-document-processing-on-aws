@@ -694,6 +694,15 @@ def _detail_default(key):
     return None if key == "confidenceMetrics" else {}
 
 
+# Ceiling on the uncompressed size of the detail a compressed write stores.
+# The item limit bounds only the compressed bytes, and per-field metric JSON
+# compresses several times over, so without this ``get_test_results`` could
+# return a response past the 6 MB synchronous Lambda limit (which its answer
+# crosses twice, the dispatcher re-wrapping it as a string), and
+# ``compare_test_runs`` carries one such response per run compared. A detail
+# over this size is treated as not fitting and goes to the next omission step.
+_CACHE_DETAIL_MAX_BYTES = 1_000_000
+
 # What the compressed form drops, cumulatively and in this order, when even it
 # does not fit: the two maps with one entry per field first, since they are
 # what grows with the schema, and everything else last.
@@ -718,7 +727,11 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
        to the headline figures alone.
 
     A later form is tried only when DynamoDB refuses the earlier one for size,
-    which is deterministic; any other refusal is raised at once. Every form
+    which is deterministic, or when the detail is over
+    ``_CACHE_DETAIL_MAX_BYTES`` uncompressed; any other refusal is raised at
+    once. Compressed detail is serialised as JSON, so its numbers round-trip
+    through float rather than the exact ``Decimal`` the inline form stores; the
+    headline figures are always inline and keep their exact values. Every form
     yields every key of ``metrics_to_cache`` on read (a dropped key as its empty
     value), which keeps the staleness check in ``get_test_results`` from
     re-queuing the run. Each write also removes what an earlier write left in
@@ -728,8 +741,10 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
     because the sweeper reads it as *consecutive* failures when sizing its
     backoff. ``ADD`` only ever increments it, so left in place it becomes a
     lifetime total: a run that failed a few times, succeeded, and later needs
-    recomputing would be deferred by up to a day on the strength of failures
-    that are over.
+    recomputing — a release adding a key to these metrics, or a cache
+    invalidation — would be deferred by up to a day on the strength of failures
+    that are over. Clearing it here is what makes the counter mean what the
+    throttle reads.
     """
     key = {"PK": f"testrun#{test_run_id}", "SK": "metadata"}
     attempts = trs.CACHE_UPDATE_ATTEMPTS_ATTR
@@ -761,11 +776,17 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
         detail = {
             k: metrics_to_cache.get(k) for k in _CACHE_DETAIL_KEYS if k not in omitted
         }
-        blob = gzip.compress(
-            json.dumps(detail, cls=DecimalEncoder, separators=(",", ":")).encode(
-                "utf-8"
-            )
+        encoded = json.dumps(detail, cls=DecimalEncoder, separators=(",", ":")).encode(
+            "utf-8"
         )
+        if len(encoded) > _CACHE_DETAIL_MAX_BYTES:
+            logger.warning(
+                f"Cached metrics detail for test run {test_run_id} is "
+                f"{len(encoded)} bytes uncompressed omitting {list(omitted)}, over "
+                f"the {_CACHE_DETAIL_MAX_BYTES}-byte response budget"
+            )
+            continue
+        blob = gzip.compress(encoded)
         try:
             table.update_item(
                 Key=key,

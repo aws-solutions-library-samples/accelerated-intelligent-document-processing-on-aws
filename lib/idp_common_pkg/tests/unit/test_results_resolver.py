@@ -4102,7 +4102,9 @@ class _SizeLimitedTable:
                 {
                     "Error": {
                         "Code": "ValidationException",
-                        "Message": "Item size has exceeded the maximum allowed size",
+                        "Message": (
+                            "Item size to update has exceeded the maximum allowed size"
+                        ),
                     }
                 },
                 "UpdateItem",
@@ -4296,3 +4298,19 @@ def test_a_write_refused_for_another_reason_is_not_retried_in_a_smaller_form():
     with pytest.raises(ClientError):
         index._write_cached_metrics(table, "run-1", {"overallAccuracy": 0.5})
     assert table.update_item.call_count == 1
+
+
+@pytest.mark.unit
+def test_compressed_detail_is_bounded_by_the_response_budget():
+    """The item limit bounds only the compressed bytes. Detail that fits the
+    item compressed but is over the uncompressed budget is dropped like detail
+    that does not fit, so ``get_test_results`` stays under the Lambda response
+    limit."""
+    aggregation = _large_aggregation(3000)
+    with patch.object(index, "_CACHE_DETAIL_MAX_BYTES", 100_000):
+        table, result, _ = _cache_then_read(aggregation, 300_000)
+
+    detail = gzip.decompress(bytes(table.item[index._CACHE_DETAIL_ATTR]))
+    assert len(detail) <= 100_000
+    assert table.item["testRunResult"][index._CACHE_OMITTED_KEY]
+    assert float(result["overallAccuracy"]) == pytest.approx(0.81)
