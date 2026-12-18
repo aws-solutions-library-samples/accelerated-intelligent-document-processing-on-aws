@@ -22,6 +22,7 @@ os.environ["HUGGINGFACE_HUB_CACHE"] = "/tmp/huggingface/hub"  # nosec B108
 # Lightweight HuggingFace access
 import pyarrow.parquet as pq
 from huggingface_hub import hf_hub_download
+
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure logging

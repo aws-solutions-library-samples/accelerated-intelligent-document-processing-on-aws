@@ -257,7 +257,9 @@ def test_the_control_client_is_made_in_the_property_region(monkeypatch):
     spec.loader.exec_module(module)
     made = []
     monkeypatch.setattr(
-        module.boto3, "client", lambda service, region_name=None, **k: made.append((service, region_name))
+        module.boto3,
+        "client",
+        lambda service, region_name=None, **k: made.append((service, region_name)),
     )
     module._control({"Region": "eu-central-1"})
     monkeypatch.setenv("AWS_REGION", "us-west-2")

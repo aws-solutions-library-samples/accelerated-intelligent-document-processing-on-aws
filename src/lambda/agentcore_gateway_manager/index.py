@@ -27,9 +27,9 @@ import time
 
 import boto3
 from bedrock_agentcore_starter_toolkit.operations.gateway.client import GatewayClient
-from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))

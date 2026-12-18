@@ -554,7 +554,8 @@ def _gateway_manager_reads_stack_status() -> bool:
         ):
             for keyword in node.keywords:
                 if keyword.arg in ("destroy", "remove_created") and not (
-                    isinstance(keyword.value, ast.Constant) and keyword.value.value is None
+                    isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
                 ):
                     return True
     return False

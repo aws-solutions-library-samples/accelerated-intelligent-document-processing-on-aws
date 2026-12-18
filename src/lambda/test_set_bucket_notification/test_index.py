@@ -30,14 +30,14 @@ from pathlib import Path
 
 import pytest
 
+# Imported for real before _load_handler puts a fake boto3 in sys.modules: the
+# handler imports it, and the library behind it needs the real boto3.
+import idp_common.utils.log_sanitizer  # noqa: E402,F401
+
 # Imported before the fakes below replace boto3 and botocore in sys.modules, so the
 # contract keeps the real ones.
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing
-
-# Imported for real before _load_handler puts a fake boto3 in sys.modules: the
-# handler imports it, and the library behind it needs the real boto3.
-import idp_common.utils.log_sanitizer  # noqa: E402,F401
 
 pytestmark = pytest.mark.unit
 

@@ -14,15 +14,15 @@ Serves two custom resources in ``nested/bedrockkb/template.yaml``:
   vector bucket can have (``_`` is not allowed); one longer than 63 characters
   already is one. Either way the grant built from it matches no bucket.
 
-The physical id is the one CloudFormation sent, else one fixed per stack and
-resource: a new id on an Update reads as a replacement, and CloudFormation then
-sends a Delete for the old one.
+Answered through the custom-resource contract (``idp_common.cfn.custom_resource``):
+the physical id is the one CloudFormation sent, else one fixed per stack and resource,
+and a Delete removes nothing in any row, because nothing is created.
 """
 
 import logging
 import os
 
-import cfnresponse
+from idp_common.cfn import custom_resource
 
 logger = logging.getLogger()
 logger.setLevel(getattr(logging, os.environ.get("LOG_LEVEL", "INFO")))
@@ -39,13 +39,11 @@ def lowercase(properties: dict) -> str:
     return output
 
 
+def compute(request):
+    """Create and Update: the same pure computation."""
+    return custom_resource.Created(data={"OutputString": lowercase(request.properties)})
+
+
 def handler(event, context):
     logger.info("%s %s", event.get("RequestType"), event.get("LogicalResourceId"))
-    response_data = {"OutputString": lowercase(event["ResourceProperties"])}
-    cfnresponse.send(
-        event,
-        context,
-        cfnresponse.SUCCESS,
-        response_data,
-        physicalResourceId=cfnresponse.stable_physical_id(event),
-    )
+    return custom_resource.run(event, context, create=compute, remove_created=None)

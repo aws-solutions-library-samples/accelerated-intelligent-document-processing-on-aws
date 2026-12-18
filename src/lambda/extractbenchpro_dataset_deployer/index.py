@@ -27,10 +27,10 @@ from typing import Any, Callable, Dict, List, Optional
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from pypdf import PdfReader
 
 from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))

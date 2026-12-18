@@ -814,13 +814,11 @@ edges:
         - feature-platform/confbench-testset/ui-deployer/**
       decision-model-decider:
         - feature-platform/decision-model-decider/ui-deployer/**
-        - feature-platform/decision-model-decider/image-build/**
       my-feature:
         - feature-platform/feature-template/ui-deployer/**
       idp-data-generator:
         - feature-platform/idp-data-generator/ui-deployer/**
         - feature-platform/idp-data-generator/agentcore_runtime_lambda/**
-        - feature-platform/idp-data-generator/docker_build_lambda/**
       pii-anonymizer:
         - feature-platform/pii-anonymizer/ui-deployer/**
       docs-by-status:

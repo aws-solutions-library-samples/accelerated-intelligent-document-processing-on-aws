@@ -12,9 +12,9 @@ import logging
 import os
 
 import boto3
-from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Initialize logging
 logger = logging.getLogger()

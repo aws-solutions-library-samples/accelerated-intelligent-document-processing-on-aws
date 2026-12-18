@@ -18,9 +18,9 @@ import json
 import logging
 
 import boto3
-from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 from idp_common.cfn import custom_resource
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)

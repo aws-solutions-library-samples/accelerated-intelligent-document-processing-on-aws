@@ -11,14 +11,16 @@ Dataset structure (getomni-ai/ocr-benchmark):
 """
 
 import json
-import os
 import logging
-import boto3
-from botocore.exceptions import ClientError
+import os
 import re
 from datetime import datetime
-from typing import Dict, Any, List
 from io import BytesIO
+from typing import Any, Dict, List
+
+import boto3
+from botocore.exceptions import ClientError
+
 from idp_common.cfn import custom_resource
 
 # Set HuggingFace cache to /tmp (Lambda's writable directory)
@@ -27,8 +29,9 @@ os.environ['HUGGINGFACE_HUB_CACHE'] = '/tmp/huggingface/hub'  # nosec B108
 
 # Lightweight HuggingFace access
 from huggingface_hub import hf_hub_download, list_repo_files
-from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 from PIL import Image
+
+from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure logging
 logger = logging.getLogger()
