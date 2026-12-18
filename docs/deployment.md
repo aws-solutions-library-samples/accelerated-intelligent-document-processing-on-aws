@@ -282,7 +282,7 @@ When completed, the command displays:
 - The CloudFormation template's S3 URL
 - A 1-click URL for launching the stack creation in the CloudFormation console
 
-> **Note**: `idp-cli publish` requires Docker with buildx and Node.js 26 or later on your workstation (see [Dependencies](#dependencies)). AWS CodeBuild builds the Lambda container images in the cloud during the subsequent CloudFormation stack deployment.
+> **Note**: `idp-cli publish` requires Docker with buildx and Node.js 26 or later on your workstation (see [Dependencies](#dependencies)). The publish builds the Lambda container images (two optional ones possibly in an AWS CodeBuild build in your account, as described in [Images whose build runs arm64 code](#images-whose-build-runs-arm64-code-the-remote-arm64-builder)); the CloudFormation stack deployment builds nothing.
 
 **Troubleshooting Build Issues:**
 If the build fails, use the `--verbose` flag to see detailed error messages:
