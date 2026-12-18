@@ -40,6 +40,7 @@ import { formatConfigVersionLink } from './utils/configVersionUtils';
 import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/MetricInfo';
 import { accuracyIntervalForField, formatBounds, formatMargin, isLowEvidence } from './accuracyInterval';
 import ClassificationErrorsPanel from './ClassificationErrorsPanel';
+import OmittedDetailNotice from './OmittedDetailNotice';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
@@ -1516,6 +1517,10 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
             score against.
           </Alert>
         )}
+
+        {/* Detail too large to store for this run: the panels built from it are
+            empty, and this says why (#2687). */}
+        <OmittedDetailNotice omittedDetail={results.omittedDetail} />
 
         {/* Key Metrics */}
         <ColumnLayout columns={6} variant="text-grid">

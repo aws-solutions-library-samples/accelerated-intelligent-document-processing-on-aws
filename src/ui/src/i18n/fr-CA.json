@@ -15799,6 +15799,42 @@
     "message": "{sections,plural,one{# section plus ancienne non notée} other{# sections plus anciennes non notées}}",
     "sourceHash": "0ddaeae14d5da194"
   },
+  "testStudio.results.omittedDetail.body": {
+    "message": "{count, plural, one {Ce panneau est vide, car ses mesures n’ont pas pu être enregistrées dans la fiche de l’exécution, même compressées : {parts}.} other {Ces panneaux sont vides, car leurs mesures n’ont pas pu être enregistrées dans la fiche de l’exécution, même compressées : {parts}.}} Les chiffres de coût, de précision, de score pondéré et de confiance de l’exécution sont complets.",
+    "sourceHash": "8f6e833dc43d6c8d"
+  },
+  "testStudio.results.omittedDetail.classificationErrors": {
+    "message": "erreurs de classification",
+    "sourceHash": "b29641bab763b774"
+  },
+  "testStudio.results.omittedDetail.confidenceMetrics": {
+    "message": "étalonnage de la confiance",
+    "sourceHash": "5cc5cd3b641407a5"
+  },
+  "testStudio.results.omittedDetail.costBreakdown": {
+    "message": "ventilation des coûts",
+    "sourceHash": "dd7dd27f7e1e5111"
+  },
+  "testStudio.results.omittedDetail.fieldMetrics": {
+    "message": "mesures des champs",
+    "sourceHash": "4cc459e9760d5592"
+  },
+  "testStudio.results.omittedDetail.gradedPacketMetrics": {
+    "message": "mesures des paquets",
+    "sourceHash": "7c63678ea18e3ce6"
+  },
+  "testStudio.results.omittedDetail.header": {
+    "message": "Certaines mesures détaillées de cette exécution étaient trop volumineuses pour être enregistrées",
+    "sourceHash": "17d6cb6a7826c869"
+  },
+  "testStudio.results.omittedDetail.splitClassificationMetrics": {
+    "message": "mesures de fractionnement et de classification",
+    "sourceHash": "803fa8b01d72a7cc"
+  },
+  "testStudio.results.omittedDetail.weightedOverallScores": {
+    "message": "scores pondérés par document",
+    "sourceHash": "c371a680ccf1209f"
+  },
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",
     "sourceHash": "e62c00198c1f7a80"

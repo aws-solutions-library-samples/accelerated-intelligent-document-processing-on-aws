@@ -851,6 +851,18 @@ def _with_cached_detail(metadata, cached_metrics):
     return {**empty, **cached_metrics, **detail}
 
 
+def _omitted_detail(cached_metrics):
+    """The detail keys ``cached_metrics`` records as dropped, in storage order.
+
+    Only names from ``_CACHE_DETAIL_KEYS`` are returned, so the field carries a
+    closed vocabulary the UI can label, whatever the stored list holds.
+    """
+    stored = cached_metrics.get(_CACHE_OMITTED_KEY)
+    if not isinstance(stored, (list, tuple)):
+        return []
+    return [key for key in _CACHE_DETAIL_KEYS if key in stored]
+
+
 def _average_weighted_overall_score(doc_weighted_scores):
     """Mean of the per-document weighted overall scores, or None if there are none.
 
@@ -1611,6 +1623,10 @@ def get_test_results(test_run_id, *, unreadable_count_as_none=False):
             "gradedPacketMetrics": cached_metrics.get("gradedPacketMetrics", {}),
             "classificationErrors": cached_metrics.get("classificationErrors", {}),
             "excludedDocumentCount": cached_metrics.get("excludedDocumentCount", 0),
+            # The detail keys a cache write dropped because the run's record
+            # could not hold them even compressed (see _write_cached_metrics), so
+            # the results page can say why those panels are empty (#2687).
+            "omittedDetail": _omitted_detail(cached_metrics),
             "totalCost": cached_metrics.get("totalCost", 0),
             "costBreakdown": cached_metrics.get("costBreakdown", {}),
             "createdAt": _format_datetime(metadata.get("CreatedAt")),

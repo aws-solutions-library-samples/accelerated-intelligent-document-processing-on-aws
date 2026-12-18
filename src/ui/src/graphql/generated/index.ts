@@ -1866,6 +1866,7 @@ export const getTestRun = /* GraphQL */ `
       overallAccuracy
       weightedOverallScores
       excludedDocumentCount
+      omittedDetail
       averageConfidence
       confidenceMetrics
       accuracyBreakdown

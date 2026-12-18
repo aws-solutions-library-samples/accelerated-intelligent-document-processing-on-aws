@@ -10,6 +10,7 @@ query GetTestRun($testRunId: String!) {
     overallAccuracy
     weightedOverallScores
     excludedDocumentCount
+    omittedDetail
     averageConfidence
     confidenceMetrics
     accuracyBreakdown
