@@ -2134,7 +2134,7 @@ STDERR:
         (code samples, lambda hooks) are skipped. Called alongside
         write_catalog_file so it rides the same config_library sync to the
         ConfigurationBucket. Each entry's ``s3Key`` matches where
-        upload_samples() / CopySampleFiles land the binary in the stack's
+        upload_samples() / CopySampleFilesG2 land the binary in the stack's
         ConfigurationBucket (``samples/<file>``), and ``configId`` records the
         associated config_library/unified preset (or None), so the UI can offer
         to import + use the matching config when the sample is launched.
@@ -2243,7 +2243,7 @@ STDERR:
     def generate_sample_file_list(self):
         """List of sample document files (relative to samples/) for copying.
 
-        Consumed by the deploy-time CopySampleFiles custom resource
+        Consumed by the deploy-time CopySampleFilesG2 custom resource
         (<SAMPLE_FILES_LIST_TOKEN>) so ConfigurationCopyFunction copies each
         binary from the artifacts bucket into the stack's ConfigurationBucket
         under samples/.
@@ -2256,7 +2256,7 @@ STDERR:
         Mirrors upload_config_library, but uploads only the curated document
         files (see iter_sample_files) to
         s3://{bucket}/{prefix_and_version}/samples/. The deploy-time
-        CopySampleFiles custom resource then copies them into the stack's
+        CopySampleFilesG2 custom resource then copies them into the stack's
         ConfigurationBucket under samples/, where the samples-manifest s3Key
         values point and the upload_resolver reads them.
         """
@@ -2988,7 +2988,7 @@ STDERR:
                 config_files_json = json.dumps(config_files_list)
 
                 # Sample document file list + content hash for the deploy-time
-                # CopySampleFiles custom resource. Hash over the curated files'
+                # CopySampleFilesG2 custom resource. Hash over the curated files'
                 # contents so a changed sample (even without a rename)
                 # re-triggers the copy into the ConfigurationBucket.
                 sample_files_list = self.generate_sample_file_list()
@@ -3069,7 +3069,7 @@ STDERR:
                     ).hexdigest()[:16],
                     "<CONFIG_FILES_LIST_TOKEN>": config_files_json,
                     # Sample document binaries copied into the ConfigurationBucket
-                    # under samples/ at deploy time (CopySampleFiles).
+                    # under samples/ at deploy time (CopySampleFilesG2).
                     "<SAMPLES_HASH_TOKEN>": samples_hash,
                     "<SAMPLE_FILES_LIST_TOKEN>": sample_files_json,
                     "<WORKFORCE_URL_HASH_TOKEN>": workforce_url_hash,
@@ -5063,7 +5063,7 @@ STDERR:
             )
 
             # Upload the curated sample-document binaries to the artifacts
-            # bucket. The deploy-time CopySampleFiles custom resource copies
+            # bucket. The deploy-time CopySampleFilesG2 custom resource copies
             # them into the stack's ConfigurationBucket under samples/, matching
             # the samples-manifest s3Key values so the UI can launch them.
             step_start = time.time()

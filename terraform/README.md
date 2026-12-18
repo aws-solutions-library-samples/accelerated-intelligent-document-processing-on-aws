@@ -52,7 +52,7 @@ tier of the Terraform documentation; the user guide is
      schema.
    Resources whose `DeletionPolicy` is anything but `Delete` are recorded as retained.
    Before planning, `oauth_urls.custom_resource_writes_oauth_urls` rewrites the
-   translator's copy of a template holding the `WebUIClientOAuthUrls` custom
+   translator's copy of a template holding the `WebUIClientOAuthUrlsG2` custom
    resource, so that one writer owns the Cognito client's OAuth URL lists (see
    `LIFECYCLE_OVERRIDES` below). It fails the translation with `OAuthUrlsShapeError`
    when the template no longer has the shape it expects.
@@ -504,15 +504,14 @@ moves first, so a resource renamed inside a nested stack that is renamed later i
 still found. The old address is read from the previous manifest when it records
 the resource.
 
-One case is not covered. A release that only renames a nested stack, between a
-release that renamed a resource inside it with an ordinary move and the release
-that forgets that resource, drops the inner move from the manifest (`carry_history`
-drops a move whose destination is not live, and that destination still names the
-stack's old path), so a deployment that skips both releases holds the resource at
-an address nothing names, and destroys it. Until `carry_history` follows module
-moves, give such a resource a second `forget_old` entry from its original
-identity (for example `from: PATTERNSTACK/Original`, `to:` the same `…G2`
-resource), which forgets that address through the stack's move. A block naming an
+A move recorded inside a nested stack names the stack's path at that release at
+both ends, so when a later release renames or moves the stack, `carry_history`
+carries the move where the stack's move puts it (Terraform applies the module
+call's move first, then the move inside it). A release that only renames a nested
+stack, between a release that renamed a resource inside it and the release that
+forgets that resource, therefore keeps the inner move in its manifest, and a
+deployment that skips both releases still has the resource's first address
+forgotten. A block naming an
 address absent from state is a no-op (a fresh install, a second apply, or a
 resource whose condition was false). A carried address the tree declares again is
 dropped with a warning, because Terraform refuses a `removed` block for a resource
@@ -670,7 +669,7 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
   entry gives the attributes for `lifecycle { ignore_changes = [...] }` and the reason.
   `SettingsParameter` is one: the `UpdateSettings` custom resource rewrites its value
   at deploy time. `UserPoolClient` is another: under Terraform the
-  `WebUIClientOAuthUrls` custom resource writes its `callback_urls` and
+  `WebUIClientOAuthUrlsG2` custom resource writes its `callback_urls` and
   `logout_urls` in every hosting mode, adding the API Gateway Web UI's URL, which the
   client cannot reference because the API resolvers module waits for the feature
   platform module that uses the client (`idp_tf/oauth_urls.py`). An entry also makes

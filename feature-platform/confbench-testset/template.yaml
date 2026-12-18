@@ -892,7 +892,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref UiDeployerFunctionLogGroup
 
-  RegisterFeatureResource:
+  RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn

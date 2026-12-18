@@ -182,7 +182,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             # mode, and they reference removed resources (APIRESOLVERSTACK,
             # UserPool, UserPoolClient, WebUIBucket), so strip them.
             "WebUIProxyRole",
-            "WebUIClientOAuthUrls",
+            "WebUIClientOAuthUrlsG2",
             "WebUIClientOAuthUrlsFunction",
             "WebUIClientOAuthUrlsRole",
             "WebUIClientOAuthUrlsLogGroup",
@@ -203,7 +203,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "ReviewerGroup",
             "AnnotatorGroup",
             "AdminUserToGroupAttachment",
-            "GetDomain",
+            "GetDomainG2",
             "GetDomainUserPoolReadPolicy",
             "CognitoUserPoolEmailDomainVerifyFunction",
             "CognitoUserPoolEmailDomainVerifyFunctionLogGroup",
@@ -271,7 +271,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AgentCoreGatewayManagerFunction",
             "AgentCoreGatewayManagerLogGroup",
             "AgentCoreGatewayExecutionRole",
-            "AgentCoreGateway",
+            "AgentCoreGatewayG2",
             "ExternalAppClient",
             "AgentCoreMCPHandlerFunction",
             "AgentCoreMCPHandlerLogGroup",
@@ -280,19 +280,19 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "McpIdentityInterceptorFunction",
             "McpIdentityInterceptorLogGroup",
             "McpCallerSigningSecret",
-            "McpGatewayInterceptorAttachment",
+            "McpGatewayInterceptorAttachmentG2",
             "McpInterceptorAttachFunction",
             "McpInterceptorAttachLogGroup",
             "McpCredentialsTable",
             "McpConnectorClientSecret",
             "McpUserClientSecret",
-            "McpDefaultCredential",
+            "McpDefaultCredentialG2",
             "McpDefaultCredentialFunction",
             "McpDefaultCredentialLogGroup",
             "McpCredentialManagerFunction",
             "McpCredentialManagerLogGroup",
             "McpCredentialSweepSchedule",
-            "McpCredentialsCleanup",
+            "McpCredentialsCleanupG2",
             "McpCredentialSweepPermission",
         }
 
@@ -860,7 +860,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
           functions (e.g. ExternalMCPAgentsSecret policy statements)
         - Clean nested stack parameters
         - Fix Knowledge Base condition references
-        - Clean UpdateSettingsValues custom resource
+        - Clean UpdateSettingsValuesG2 custom resource
         - Clean outputs referencing removed resources
         """
         logger.info("Cleaning template for headless deployment")
@@ -928,7 +928,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # Clean outputs referencing removed resources
         self._clean_orphaned_outputs(template)
 
-        # Fix UpdateSettingsValues custom resource
+        # Fix UpdateSettingsValuesG2 custom resource
         self._clean_update_settings_values(template)
 
         return template
@@ -1253,12 +1253,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
                 )
 
     def _clean_update_settings_values(self, template: Dict[str, Any]) -> None:
-        """Fix UpdateSettingsValues custom resource — remove references to removed resources."""
+        """Fix UpdateSettingsValuesG2 custom resource — remove references to removed resources."""
         resources = template.get("Resources", {})
-        if "UpdateSettingsValues" not in resources:
+        if "UpdateSettingsValuesG2" not in resources:
             return
 
-        update_settings = resources["UpdateSettingsValues"]
+        update_settings = resources["UpdateSettingsValuesG2"]
         settings_kvp = update_settings.get("Properties", {}).get(
             "SettingsKeyValuePairs", {}
         )
@@ -1279,7 +1279,9 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
 
         if "AllowedSignUpEmailDomains" in settings_kvp:
             del settings_kvp["AllowedSignUpEmailDomains"]
-            logger.debug("Removed AllowedSignUpEmailDomains from UpdateSettingsValues")
+            logger.debug(
+                "Removed AllowedSignUpEmailDomains from UpdateSettingsValuesG2"
+            )
 
         # Remove Discovery-related settings (resources removed in headless)
         # plus the public-template version-check settings (UI-only feature
@@ -1291,7 +1293,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         ]:
             if key in settings_kvp:
                 del settings_kvp[key]
-                logger.debug(f"Removed {key} from UpdateSettingsValues")
+                logger.debug(f"Removed {key} from UpdateSettingsValuesG2")
 
     def _clean_cloudfront_policy_statements(
         self, template: Dict[str, Any]

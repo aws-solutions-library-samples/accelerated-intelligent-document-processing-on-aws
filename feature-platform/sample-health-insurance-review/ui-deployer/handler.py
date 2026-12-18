@@ -97,7 +97,7 @@ _CONFIG_PRESET_RELATIVE_KEY = os.environ.get(
 # carries the placeholder. Without this check, we'd build a CopyObject source
 # path of `features/<id>/v<FEATURE_VERSION_TOKEN>/ui-bundle.js`, which doesn't
 # exist, and surface as an opaque `NoSuchKey` in the
-# RegisterFeatureResource UPDATE_FAILED event.
+# RegisterFeatureResourceG2 UPDATE_FAILED event.
 for _var, _val in (
     ("FEATURE_VERSION", _FEATURE_VERSION),
     ("FEATURE_ARTIFACT_PREFIX", _FEATURE_ARTIFACT_PREFIX),

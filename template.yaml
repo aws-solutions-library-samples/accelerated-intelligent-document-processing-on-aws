@@ -893,7 +893,7 @@ Parameters:
     AllowedPattern: "^(|arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+)$"
     ConstraintDescription: Must be empty or a valid KMS key ARN
 
-  # Fixed when the stack is created: CustomerManagedKmsKeyCheck (the bootstrap's
+  # Fixed when the stack is created: CustomerManagedKmsKeyCheckG2 (the bootstrap's
   # kms-key-check mode) refuses any later change, in either direction. See
   # docs/customer-managed-kms-key.md.
   CustomerManagedKmsKeyArn:
@@ -2104,7 +2104,7 @@ Resources:
   #   and its log group exist before the key, and the log group is not
   #   encrypted with it (it logs image digests, counts, stack names and the
   #   supplied key's ARN only).
-  # - CustomerManagedKmsKeyCheck keeps CustomerManagedKmsKeyArn a creation-time
+  # - CustomerManagedKmsKeyCheckG2 keeps CustomerManagedKmsKeyArn a creation-time
   #   choice; see the resource. Both keys wait for it.
   # - ImageBootstrap copies the release's images from the artifacts bucket into
   #   ImageRepository (or, with ExternalImageRepositoryUri, checks that they are
@@ -2181,7 +2181,7 @@ Resources:
                   Action: kms:Decrypt
                   Resource: !Ref ArtifactsBucketKmsKeyArn
                 - !Ref AWS::NoValue
-              # CustomerManagedKmsKeyCheck reads a supplied key's metadata before
+              # CustomerManagedKmsKeyCheckG2 reads a supplied key's metadata before
               # anything uses the key. Metadata only: no encrypt or decrypt.
               - !If
                 - UseSuppliedKmsKey
@@ -2336,7 +2336,7 @@ Resources:
         ScanOnPush: !If [IsECRImageScanningEnabled, true, false]
       EncryptionConfiguration:
         EncryptionType: KMS
-        KmsKey: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        KmsKey: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       # The bootstrap tags every image it writes and deletes old generations
       # itself, so this collects only strays pushed without a tag.
       LifecyclePolicy:
@@ -2400,7 +2400,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: DeployApiGateway
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # API Authentication - Cognito User Pool for M2M (client credentials)
@@ -2573,7 +2573,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   BatchPreProcessorFunction:
     Type: AWS::Serverless::Function
@@ -2650,7 +2650,7 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       LoggingConfig:
         LogGroup: !Ref BatchPreProcessorFunctionLogGroup
 
@@ -2664,7 +2664,7 @@ Resources:
     Properties:
       LogGroupName: !Sub "/${AWS::StackName}/lambda/BatchPreProcessorFunction"
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   ##########################################################################
   # Bastion Host (optional - for testing Private API Gateway)
@@ -2833,7 +2833,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # Grant kms:Decrypt on the artifacts bucket KMS key when provided
             # This allows ConfigurationCopyFunction to read config files from a KMS-encrypted artifact bucket
             - !If
@@ -2858,9 +2858,9 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
-  CopyConfigurationFiles:
+  CopyConfigurationFilesG2:
     Type: Custom::ConfigurationCopy
     Properties:
       ServiceToken: !GetAtt ConfigurationCopyFunction.Arn
@@ -2876,7 +2876,7 @@ Resources:
   # ConfigurationCopyFunction. The target keys (samples/<file>) match the
   # s3Key values in config_library/samples-manifest.json, so the UI can list
   # and launch bundled samples without a local download.
-  CopySampleFiles:
+  CopySampleFilesG2:
     Type: Custom::ConfigurationCopy
     Properties:
       ServiceToken: !GetAtt ConfigurationCopyFunction.Arn
@@ -2904,7 +2904,7 @@ Resources:
         pKnowledgeBaseBucketName: !Ref OutputBucket
         pInputDocumentUploadFolderPrefix: ""
         pS3SyncScheduleExpression: "cron(0/30 * ? * * *)" # default is to sync documents every 30 minutes
-        pCustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        pCustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         pChunkingStrategy: "Fixed-size chunking"
         pMaxTokens: 8192
         # The repository the nested stack's function images are pulled from,
@@ -2928,7 +2928,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: CreateAgentCoreLambda
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   AgentCoreMCPHandlerFunction:
@@ -3144,7 +3144,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - bedrock-agentcore:StartCodeInterpreterSession
@@ -3369,7 +3369,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -3383,7 +3383,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: CreateAgentCoreLambda
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   AgentCoreGatewayExecutionRole:
@@ -3421,7 +3421,7 @@ Resources:
         - Key: Name
           Value: !Sub "${AWS::StackName}-AgentCoreGatewayExecutionRole"
 
-  AgentCoreGateway:
+  AgentCoreGatewayG2:
     Type: Custom::AgentCoreGateway
     Condition: CreateAgentCoreLambda
     Properties:
@@ -3444,13 +3444,13 @@ Resources:
   # Its own resource and function, so a rollback or downgrade, which runs the
   # previous template's handlers, still detaches it before the interceptor
   # function is deleted. See src/lambda/mcp_interceptor_attach/index.py.
-  McpGatewayInterceptorAttachment:
+  McpGatewayInterceptorAttachmentG2:
     Type: Custom::McpGatewayInterceptor
     Condition: CreateAgentCoreLambda
     Properties:
       ServiceToken: !GetAtt McpInterceptorAttachFunction.Arn
       Region: !Ref AWS::Region
-      GatewayId: !GetAtt AgentCoreGateway.GatewayId
+      GatewayId: !GetAtt AgentCoreGatewayG2.GatewayId
       InterceptorArn: !GetAtt McpIdentityInterceptorFunction.Arn
       # Changes whenever lib/ does, so each release re-runs the attachment and
       # restores an interceptor removed out of band.
@@ -3460,7 +3460,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: CreateAgentCoreLambda
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   McpInterceptorAttachFunction:
@@ -3536,7 +3536,7 @@ Resources:
     Properties:
       Name: !Sub "${AWS::StackName}/mcp/caller-signing-key"
       Description: "Key the MCP gateway interceptor signs caller identities with; read only by the interceptor and the MCP handler"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       GenerateSecretString:
         PasswordLength: 64
         ExcludePunctuation: true
@@ -3545,7 +3545,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: CreateAgentCoreLambda
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # AgentCore Gateway request/response interceptor. Resolves the caller from the
@@ -3559,7 +3559,7 @@ Resources:
     # registry row; updating this function only after the row is written means the
     # connector is never refused in between.
     DependsOn:
-      - McpDefaultCredential
+      - McpDefaultCredentialG2
       - ImageBootstrap
     Metadata:
       IdpImage:
@@ -3625,7 +3625,7 @@ Resources:
             - Effect: Allow
               Action:
                 - kms:Decrypt
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # The stack-created clients' secrets, in Secrets Manager under the stack key,
   # in place of the stack outputs that used to print them. The connector client's
@@ -3637,12 +3637,12 @@ Resources:
     Properties:
       Name: !Sub "${AWS::StackName}/mcp/credentials/${MCPConnectorClient}"
       Description: "Client ID and secret of the stack-created MCP client-credentials client (MCP Configuration: Default (stack-created))"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       SecretString: !Sub
         - '{"clientId": "${Id}", "clientSecret": "${Secret}", "tokenUrl": "https://${Domain}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"}'
         - Id: !Ref MCPConnectorClient
           Secret: !GetAtt MCPConnectorClient.ClientSecret
-          Domain: !GetAtt GetDomain.OutputString
+          Domain: !GetAtt GetDomainG2.OutputString
 
   McpUserClientSecret:
     Type: AWS::SecretsManager::Secret
@@ -3650,17 +3650,17 @@ Resources:
     Properties:
       Name: !Sub "${AWS::StackName}/mcp/user-client"
       Description: "Client ID and secret of the MCP user-authentication client (authorization code flow, e.g. Amazon Quick user authentication)"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       SecretString: !Sub
         - '{"clientId": "${Id}", "clientSecret": "${Secret}", "tokenUrl": "https://${Domain}.auth.${AWS::Region}.amazoncognito.com/oauth2/token", "authorizationUrl": "https://${Domain}.auth.${AWS::Region}.amazoncognito.com/oauth2/authorize"}'
         - Id: !Ref ExternalAppClient
           Secret: !GetAtt ExternalAppClient.ClientSecret
-          Domain: !GetAtt GetDomain.OutputString
+          Domain: !GetAtt GetDomainG2.OutputString
 
   # Records the stack-created client in the credential registry as "Default
   # (stack-created)". Its own function, so a rollback or downgrade deletes the
   # row with this code. See src/lambda/mcp_default_credential/index.py.
-  McpDefaultCredential:
+  McpDefaultCredentialG2:
     Type: Custom::McpDefaultCredential
     Condition: CreateAgentCoreLambda
     Properties:
@@ -3675,7 +3675,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: CreateAgentCoreLambda
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   McpDefaultCredentialFunction:
@@ -3734,7 +3734,7 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # Its last log lines can arrive after a stack delete removed the log
             # group; without this they would recreate it with no retention or key.
             - Effect: Deny
@@ -3762,13 +3762,13 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   McpCredentialManagerLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: CreateAgentCoreLambda
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # The MCP Configuration page's operations (list, create, update, rotate, revoke,
@@ -3817,11 +3817,11 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
           NOTIFICATIONS_TABLE_NAME: !Ref NotificationsTable
           MCP_CREDENTIALS_TABLE: !Ref McpCredentialsTable
-          GATEWAY_ID: !GetAtt AgentCoreGateway.GatewayId
-          GATEWAY_URL: !GetAtt AgentCoreGateway.GatewayUrl
-          TOKEN_URL: !Sub "https://${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"
+          GATEWAY_ID: !GetAtt AgentCoreGatewayG2.GatewayId
+          GATEWAY_URL: !GetAtt AgentCoreGatewayG2.GatewayUrl
+          TOKEN_URL: !Sub "https://${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"
           OAUTH_SCOPES: idp-mcp-connector/access
-          KMS_KEY_ID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          KMS_KEY_ID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
           TENANT_GRANT_SOURCE: !Ref TenantGrantSource
       LoggingConfig:
@@ -3853,7 +3853,7 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - dynamodb:GetItem
@@ -3912,12 +3912,12 @@ Resources:
   # app clients, secrets and gateway entries are made at run time, so nothing else
   # removes them. Create and Update do nothing. It references the manager, which
   # references the table, pool and gateway, so CloudFormation deletes it first.
-  McpCredentialsCleanup:
+  McpCredentialsCleanupG2:
     Type: Custom::McpCredentialsCleanup
     Condition: CreateAgentCoreLambda
     # Deleted before the interceptor is detached: both rewrite the gateway's whole
     # configuration, so run together the later write would undo the earlier one.
-    DependsOn: McpGatewayInterceptorAttachment
+    DependsOn: McpGatewayInterceptorAttachmentG2
     Properties:
       ServiceToken: !GetAtt McpCredentialManagerFunction.Arn
       # The handler answers within the function's 300-second timeout; this bounds
@@ -4013,7 +4013,7 @@ Resources:
     Properties:
       RetentionInDays: !Ref LogRetentionDays
 
-  PreviousIDPPatternValue:
+  PreviousIDPPatternValueG2:
     Type: Custom::ReadPreviousIDPPattern
     Properties:
       ServiceToken: !GetAtt ReadPreviousIDPPatternFunction.Arn
@@ -4028,7 +4028,7 @@ Resources:
       - ImageBootstrapPreflight
       # Every function in it pulls an image the bootstrap copies.
       - ImageBootstrap
-      - CopyConfigurationFiles
+      - CopyConfigurationFilesG2
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./patterns/unified/.aws-sam/packaged.yaml
@@ -4042,7 +4042,7 @@ Resources:
         OutputBucket: !Ref OutputBucket
         TrackingTable: !Ref TrackingTable
         HITLTableName: !Ref HITLTable
-        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         LogRetentionDays: !Ref LogRetentionDays
         LogLevel: !Ref LogLevel
         ExecutionTimeThresholdMs: !Ref ExecutionTimeThresholdMs
@@ -4097,7 +4097,7 @@ Resources:
           - !GetAtt ImageRepository.RepositoryUri
         CustomClassificationModelARN: !Ref Pattern2CustomClassificationModelARN
         CustomExtractionModelARN: !Ref Pattern2CustomExtractionModelARN
-        PreviousIDPPattern: !GetAtt PreviousIDPPatternValue.IDPPattern
+        PreviousIDPPattern: !GetAtt PreviousIDPPatternValueG2.IDPPattern
 
         # Private REST API VPC config (req #2) - puts processing Lambdas in VPC
         UsePrivateApi: !If [UsePrivateApi, "true", "false"]
@@ -4204,7 +4204,7 @@ Resources:
         TestResultCacheUpdateQueueName: !GetAtt TestResultCacheUpdateQueue.QueueName
         
         # Other resources
-        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         ReportingDatabaseName: !Ref ReportingDatabase
         LookupFunctionName: !Ref LookupFunction
         SaveReportingFunctionName: !Ref SaveReportingDataFunctionV2
@@ -4400,7 +4400,7 @@ Resources:
         # key that encrypts TrackingTable. Without it, a feature Lambda
         # querying the table gets `AccessDeniedException: KMS key access
         # denied`.
-        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         WebUIBucketName: !Ref WebUIBucket
         WebUIBucketArn: !GetAtt WebUIBucket.Arn
         # Output + Working bucket names re-exported for feature stacks:
@@ -4502,7 +4502,7 @@ Resources:
   # answers for, so an image function here would wait for the repository, which
   # waits for the check. The bootstrap function, its role and its log group exist
   # before either key, which is what the check needs.
-  CustomerManagedKmsKeyCheck:
+  CustomerManagedKmsKeyCheckG2:
     Type: Custom::IdpImageBootstrap
     Properties:
       ServiceToken: !GetAtt ImageBootstrapFunction.Arn
@@ -4524,11 +4524,11 @@ Resources:
   #
   # Not created when CustomerManagedKmsKeyArn supplies a key: every reference to
   # this key is then the supplied ARN instead, read from
-  # CustomerManagedKmsKeyCheck.KeyArn (the UseSuppliedKmsKey branch).
+  # CustomerManagedKmsKeyCheckG2.KeyArn (the UseSuppliedKmsKey branch).
   CustomerManagedEncryptionKey:
     DependsOn:
       - ImageBootstrapPreflight
-      - CustomerManagedKmsKeyCheck
+      - CustomerManagedKmsKeyCheckG2
     Type: AWS::KMS::Key
     Condition: CreateStackKmsKey
     DeletionPolicy: Retain
@@ -4646,7 +4646,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -4826,7 +4826,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -4918,7 +4918,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -5004,7 +5004,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -5099,7 +5099,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -5209,7 +5209,7 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -5222,10 +5222,10 @@ Resources:
   TestSetBucketAutoDeleteFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
-  TestSetBucketAutoDelete:
+  TestSetBucketAutoDeleteG2:
     Type: Custom::S3AutoDelete
     Properties:
       ServiceToken: !GetAtt TestSetBucketAutoDeleteFunction.Arn
@@ -5239,7 +5239,7 @@ Resources:
     Condition: DeployTestSetRealKieFccVerified
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FccDatasetDeployerFunction:
@@ -5319,7 +5319,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -5329,7 +5329,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FccDatasetDeployerLogGroup}"
                 - !GetAtt FccDatasetDeployerLogGroup.Arn
 
-  FccDatasetDeployment:
+  FccDatasetDeploymentG2:
     Condition: DeployTestSetRealKieFccVerified
     Type: Custom::FccDatasetDeployer
     DependsOn:
@@ -5350,7 +5350,7 @@ Resources:
     Condition: DeployTestSetOcrBenchmark
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   OcrBenchmarkDeployerFunction:
@@ -5420,7 +5420,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -5430,7 +5430,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${OcrBenchmarkDeployerLogGroup}"
                 - !GetAtt OcrBenchmarkDeployerLogGroup.Arn
 
-  OcrBenchmarkDeployment:
+  OcrBenchmarkDeploymentG2:
     Condition: DeployTestSetOcrBenchmark
     Type: Custom::OcrBenchmarkDeployer
     DependsOn:
@@ -5451,7 +5451,7 @@ Resources:
     Condition: DeployTestSetDocSplit
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   RvlCdipNmpDeployerFunction:
@@ -5523,7 +5523,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -5533,7 +5533,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${RvlCdipNmpDeployerLogGroup}"
                 - !GetAtt RvlCdipNmpDeployerLogGroup.Arn
 
-  RvlCdipNmpDeployment:
+  RvlCdipNmpDeploymentG2:
     Condition: DeployTestSetDocSplit
     Type: Custom::RvlCdipNmpDeployer
     DependsOn:
@@ -5554,7 +5554,7 @@ Resources:
     Condition: DeployTestSetFakeW2
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   W2DatasetDeployerFunction:
@@ -5619,7 +5619,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -5629,7 +5629,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${W2DatasetDeployerLogGroup}"
                 - !GetAtt W2DatasetDeployerLogGroup.Arn
 
-  W2DatasetDeployment:
+  W2DatasetDeploymentG2:
     Condition: DeployTestSetFakeW2
     Type: Custom::W2DatasetDeployer
     DependsOn:
@@ -5650,7 +5650,7 @@ Resources:
     Condition: DeployTestSetExtractBenchPro
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ExtractBenchProDeployerFunction:
@@ -5732,7 +5732,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -5742,7 +5742,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ExtractBenchProDeployerLogGroup}"
                 - !GetAtt ExtractBenchProDeployerLogGroup.Arn
 
-  ExtractBenchProDeployment:
+  ExtractBenchProDeploymentG2:
     Condition: DeployTestSetExtractBenchPro
     Type: Custom::ExtractBenchProDeployer
     DependsOn:
@@ -5798,7 +5798,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -5851,7 +5851,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -5945,7 +5945,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -6060,7 +6060,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -6162,7 +6162,7 @@ Resources:
               Bool:
                 "aws:SecureTransport": false
 
-  GetLowercase:
+  GetLowercaseG2:
     Type: Custom::GetLowercase
     Properties:
       ServiceToken: !GetAtt GetDomainLambda.Arn
@@ -6173,7 +6173,7 @@ Resources:
     Properties:
       CatalogId: !Ref AWS::AccountId
       DatabaseInput:
-        Name: !Sub "${GetLowercase.Lowercase}-reporting-db"
+        Name: !Sub "${GetLowercaseG2.Lowercase}-reporting-db"
         Description: "Database for evaluation results"
 
   DocumentEvaluationsTable:
@@ -6557,7 +6557,7 @@ Resources:
     # "IsFreshInstall") would need an operator-supplied parameter
     # since CFN can't infer bucket contents at template time. The
     # cost/benefit doesn't justify the parameter's UX friction.
-    DependsOn: MeteringHourMigrationCustomResource
+    DependsOn: MeteringHourMigrationCustomResourceG2
     Properties:
       CatalogId: !Ref AWS::AccountId
       DatabaseName: !Ref ReportingDatabase
@@ -7238,7 +7238,7 @@ Resources:
               # cleanly, so we use ``AWS::NoValue`` - the resulting
               # Resource list drops the extra ARN when it's empty.
               Resource:
-                - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
                 - !If
                   - HasReportingBucketKmsKey
                   - !Ref ReportingBucketKmsKeyArn
@@ -7255,10 +7255,10 @@ Resources:
   MeteringHourMigrationFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
-  MeteringHourMigrationCustomResource:
+  MeteringHourMigrationCustomResourceG2:
     Type: Custom::MeteringHourMigration
     # DependsOn the metering WRITER, not just the reader. The migration takes a
     # one-shot snapshot of the old-layout key list; any metering row written
@@ -7667,7 +7667,7 @@ Resources:
               # output. AWS::NoValue drops the extra Resource entry
               # when no BYO key is supplied.
               Resource:
-                - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                - !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
                 - !If
                   - HasReportingBucketKmsKey
                   - !Ref ReportingBucketKmsKeyArn
@@ -7681,7 +7681,7 @@ Resources:
   DataMartRollupFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Dead-letter queue for the rollup Lambda's async invocations. Async
@@ -7695,7 +7695,7 @@ Resources:
     Properties:
       QueueName: !Sub "${AWS::StackName}-data-mart-rollup-dlq"
       MessageRetentionPeriod: 1209600  # 14 days (SQS max)
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   DataMartRollupDLQPolicy:
     Type: AWS::SQS::QueuePolicy
@@ -7760,7 +7760,7 @@ Resources:
   # (inline code) which async-invokes the rollup Lambda so the CFN response
   # returns immediately - the actual migration takes ~30-45 min at typical
   # data volumes and would blow CFN's 60-min ServiceTimeout on wider windows.
-  DataMartRollupMigrationCustomResource:
+  DataMartRollupMigrationCustomResourceG2:
     Type: Custom::DataMartRollupMigration
     # Runs AFTER (a) the four widened rollup Glue tables exist (schema
     # must be in place before we purge + repopulate), (b) the writer
@@ -7771,7 +7771,7 @@ Resources:
     # can roll up a partially-copied metering lake and the resulting
     # rollup partitions get HeadObject-skip-locked at the wrong grain.
     # The three scheduled crons and the reconciler already carry this
-    # same DependsOn on ``MeteringHourMigrationCustomResource`` - the
+    # same DependsOn on ``MeteringHourMigrationCustomResourceG2`` - the
     # migration state machine had been the only rollup-touching
     # resource missing it.
     DependsOn:
@@ -7781,7 +7781,7 @@ Resources:
       - MeteringDailyTable
       - MeteringDocsHourlyTable
       - MeteringDocsDailyTable
-      - MeteringHourMigrationCustomResource
+      - MeteringHourMigrationCustomResourceG2
     Properties:
       ServiceToken: !GetAtt DataMartMigrationDispatcherFunction.Arn
       # CFN sends an Update event when any property here changes. Bump
@@ -7976,7 +7976,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/vendedlogs/states/${AWS::StackName}-data-mart-migration"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Alarm on ANY failed / aborted / timed-out state-machine execution.
@@ -8111,7 +8111,7 @@ Resources:
   DataMartMigrationDispatcherFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Hourly rollup: writes metering_hourly and control_plane_hourly for the
@@ -8129,7 +8129,7 @@ Resources:
     # then fail with TABLE_NOT_FOUND which fail-open masks, then re-INSERT
     # against the freshly-created table on the retry).
     DependsOn:
-      - MeteringHourMigrationCustomResource
+      - MeteringHourMigrationCustomResourceG2
       - MeteringTable
       - MeteringHourlyTable
       - MeteringDailyTable
@@ -8177,7 +8177,7 @@ Resources:
     Type: AWS::Events::Rule
     # See the hourly schedule above for the DependsOn rationale.
     DependsOn:
-      - MeteringHourMigrationCustomResource
+      - MeteringHourMigrationCustomResourceG2
       - MeteringTable
       - MeteringHourlyTable
       - MeteringDailyTable
@@ -8217,7 +8217,7 @@ Resources:
     # Same DependsOn set as the sibling schedules - reconciler reads the
     # same rollup tables and must not fire before they exist.
     DependsOn:
-      - MeteringHourMigrationCustomResource
+      - MeteringHourMigrationCustomResourceG2
       - MeteringTable
       - MeteringHourlyTable
       - MeteringDailyTable
@@ -8314,7 +8314,7 @@ Resources:
       EncryptionConfiguration:
         S3Encryptions:
           - S3EncryptionMode: SSE-KMS
-            KmsKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            KmsKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   DocumentSectionsCrawler:
     Type: AWS::Glue::Crawler
@@ -8400,7 +8400,7 @@ Resources:
                 Action:
                   - kms:Decrypt
                   - kms:DescribeKey
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   EvaluationBaselineBucket:
     Type: AWS::S3::Bucket
@@ -8448,7 +8448,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -8699,7 +8699,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   ##########################################################################
   # GSI Attribute Backfill - Step Functions + Lambda for populating
@@ -8709,7 +8709,7 @@ Resources:
   BackfillWorkerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   BackfillWorkerFunction:
@@ -8760,7 +8760,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   BackfillStateMachineRole:
     Type: AWS::IAM::Role
@@ -8795,7 +8795,7 @@ Resources:
   BackfillTriggerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   BackfillTriggerFunction:
@@ -8852,7 +8852,7 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -8862,7 +8862,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BackfillTriggerFunctionLogGroup}"
                 - !GetAtt BackfillTriggerFunctionLogGroup.Arn
 
-  BackfillCustomResource:
+  BackfillCustomResourceG2:
     Type: Custom::GSIBackfill
     Properties:
       ServiceToken: !GetAtt BackfillTriggerFunction.Arn
@@ -8907,7 +8907,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   InitializeConcurrencyTableLambda:
     Type: AWS::Serverless::Function
@@ -8968,9 +8968,9 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
-  InitializeConcurrencyTableCustomResource:
+  InitializeConcurrencyTableCustomResourceG2:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt InitializeConcurrencyTableLambda.Arn
@@ -8999,7 +8999,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
   ##########################################################################
   # Discovery tracking table for discovery jobs
   ##########################################################################
@@ -9023,7 +9023,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   ##########################################################################
   # Discovery SQS queue for processing discovery jobs
@@ -9034,7 +9034,7 @@ Resources:
     Properties:
       VisibilityTimeout: 900
       MessageRetentionPeriod: 86400 # 1 day
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt DiscoveryDLQ.Arn
         maxReceiveCount: 1000
@@ -9044,7 +9044,7 @@ Resources:
     Properties:
       VisibilityTimeout: 900
       MessageRetentionPeriod: 345600 # 4 days
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   DiscoveryQueuePolicy:
     Type: AWS::SQS::QueuePolicy
@@ -9102,7 +9102,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   UpdateConfigurationFunction:
     Type: AWS::Serverless::Function
@@ -9179,7 +9179,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - "s3:GetObject"
@@ -9229,7 +9229,7 @@ Resources:
   UpdateConfigurationFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Pattern stacks can update the Configuration table with a CustomResource, using the
@@ -9317,10 +9317,10 @@ Resources:
   UpdateSettingsFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
-  UpdateSettingsValues:
+  UpdateSettingsValuesG2:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt UpdateSettingsFunction.Arn
@@ -9387,11 +9387,11 @@ Resources:
         # The MCP Configuration page: shown only when these are set.
         McpServerEndpoint: !If
           - CreateAgentCoreLambda
-          - !GetAtt AgentCoreGateway.GatewayUrl
+          - !GetAtt AgentCoreGatewayG2.GatewayUrl
           - ""
         McpTokenUrl: !If
           - CreateAgentCoreLambda
-          - !Sub "https://${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"
+          - !Sub "https://${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"
           - ""
     UpdateReplacePolicy: Delete
     DeletionPolicy: Delete
@@ -9403,7 +9403,7 @@ Resources:
   DocumentQueueDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 30
       MessageRetentionPeriod: 345600 # 4 days
 
@@ -9427,7 +9427,7 @@ Resources:
   DocumentQueue:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       # Must be at least the QueueProcessor Timeout (Lambda rejects the event
       # source mapping otherwise). It is also how long a message refused at the
       # concurrency gate waits before its next attempt, so it stays close to the
@@ -9464,7 +9464,7 @@ Resources:
   QueueSenderDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 30
       MessageRetentionPeriod: 345600 # 4 days
 
@@ -9674,7 +9674,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         # Hand a /Jobs batch this gate completed to JobTracker for zipping. One
         # function, one action - deliberately NOT the output-bucket get/put that
         # would let this function build the zip itself, which is the grant that
@@ -9703,7 +9703,7 @@ Resources:
   QueueSenderLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -9819,7 +9819,7 @@ Resources:
                 Action:
                   - kms:GenerateDataKey
                   - kms:Decrypt
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
                 Condition:
                   StringLike:
                     "kms:ViaService": !Sub "s3.${AWS::Region}.${AWS::URLSuffix}"
@@ -9851,7 +9851,7 @@ Resources:
     Condition: MalwareScanningEnabled
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 30
       # Longer than the other DLQs here (4 days). A dropped verdict is the only
       # record that a document was ever scanned, and the document itself sits in
@@ -10319,7 +10319,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         # Concurrency-counter reconciliation: compare the counter against the
         # executions that are really RUNNING, so a leaked counter cannot stop the
         # stack admitting documents forever. Scoped to this stack's own state
@@ -10381,7 +10381,7 @@ Resources:
   QueueProcessorLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -10391,7 +10391,7 @@ Resources:
   WorkflowTrackerDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 30
       MessageRetentionPeriod: 345600 # 4 days
 
@@ -10619,7 +10619,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - !If
           - CircuitBreakerEnabledCondition
           - SNSPublishMessagePolicy:
@@ -10637,7 +10637,7 @@ Resources:
   WorkflowTrackerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   WorkflowStateChangeRule:
@@ -10686,7 +10686,7 @@ Resources:
     Type: AWS::SQS::Queue
     Condition: DeployApiGateway
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   # Condition must match JobTrackerDLQ's: a policy that deployed without its
   # queue would fail the stack update.
@@ -10712,7 +10712,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: DeployApiGateway
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   JobTracker:
@@ -10766,7 +10766,7 @@ Resources:
                 - kms:Encrypt
                 - kms:Decrypt
                 - kms:GenerateDataKey*
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   JobTrackerPermission:
     Type: AWS::Lambda::Permission
@@ -10786,7 +10786,7 @@ Resources:
     Type: AWS::SQS::Queue
     Condition: ShouldEnablePostProcessingLambdaHook
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 30
       MessageRetentionPeriod: 345600 # 4 days
 
@@ -10887,13 +10887,13 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   PostProcessingDecompressorLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: ShouldEnablePostProcessingLambdaHook
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   PostProcessingLambdaHookRule:
@@ -11028,7 +11028,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - glue:CreateTable
@@ -11037,13 +11037,13 @@ Resources:
                 - glue:GetDatabase
               Resource:
                 - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:catalog"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${GetLowercase.Lowercase}-reporting-db"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercase.Lowercase}-reporting-db/document_sections_*"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercase.Lowercase}-reporting-db/metering"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercase.Lowercase}-reporting-db/document_evaluations"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercase.Lowercase}-reporting-db/section_evaluations"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercase.Lowercase}-reporting-db/attribute_evaluations"
-                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercase.Lowercase}-reporting-db/rule_validation_*"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:database/${GetLowercaseG2.Lowercase}-reporting-db"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercaseG2.Lowercase}-reporting-db/document_sections_*"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercaseG2.Lowercase}-reporting-db/metering"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercaseG2.Lowercase}-reporting-db/document_evaluations"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercaseG2.Lowercase}-reporting-db/section_evaluations"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercaseG2.Lowercase}-reporting-db/attribute_evaluations"
+                - !Sub "arn:${AWS::Partition}:glue:${AWS::Region}:${AWS::AccountId}:table/${GetLowercaseG2.Lowercase}-reporting-db/rule_validation_*"
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -11056,7 +11056,7 @@ Resources:
   SaveReportingDataFunctionV2LogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -11067,7 +11067,7 @@ Resources:
     Type: AWS::SNS::Topic
     Properties:
       DisplayName: Workflow Alerts
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   # Thirteen of the fourteen alarms in this template publish to AlertsTopic
   # directly; the fourteenth, BedrockServiceOutageAlarm, publishes to CircuitBreakerTopic and
@@ -11777,7 +11777,7 @@ Resources:
     Condition: CircuitBreakerEnabledCondition
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-CircuitBreakerManager"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   CircuitBreakerManagerFunction:
@@ -11853,7 +11853,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - !If
           - HasCircuitBreakerErrorHandler
           - Statement:
@@ -11867,7 +11867,7 @@ Resources:
     Condition: CircuitBreakerEnabledCondition
     Properties:
       DisplayName: Circuit Breaker State Changes
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   BedrockServiceOutageAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -11968,7 +11968,7 @@ Resources:
   ReviewQueueSweeperFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ReviewQueueSweeperFunction:
@@ -12116,7 +12116,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - cloudwatch:PutMetricData
@@ -12147,7 +12147,7 @@ Resources:
   TestRunSweeperFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # The server-side driver for Test Studio run records. Before this existed, a
@@ -12247,7 +12247,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - cloudwatch:PutMetricData
@@ -13195,7 +13195,7 @@ Resources:
                 - cloudwatch:DeleteDashboards
               Resource: "*"
 
-  MergedDashboard:
+  MergedDashboardG2:
     Type: Custom::DashboardMerger
     Properties:
       ServiceToken: !GetAtt DashboardMergerFunction.Arn
@@ -13270,12 +13270,12 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   LookupFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
       RetentionInDays: !Ref LogRetentionDays
 
@@ -13305,7 +13305,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   # DynamoDB table for HITL user management
   UsersTable:
@@ -13338,7 +13338,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   # Secrets Manager secret for External MCP Agent credentials
   ExternalMCPAgentsSecret:
@@ -13347,7 +13347,7 @@ Resources:
       Name: !Sub "${AWS::StackName}/external-mcp-agents/credentials"
       Description: "Credentials for External MCP Agents - JSON array with required fields: mcp_url, cognito_user_pool_id, cognito_client_id, cognito_username, cognito_password. Optional fields: agent_name, agent_description"
       SecretString: "[]"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   # ChatWithDocumentProcessor - long-running Lambda invoked async by the
   # send_chat_document_message_resolver. Does the heavy lifting (load doc,
@@ -13356,7 +13356,7 @@ Resources:
   ChatWithDocumentProcessorLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ChatWithDocumentProcessorFunction:
@@ -13476,7 +13476,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - !If
               - HasGuardrailConfig
               - Effect: Allow
@@ -13668,7 +13668,7 @@ Resources:
               Action:
                 - kms:GenerateDataKey
                 - kms:Decrypt
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         - DynamoDBCrudPolicy:
             TableName: !Ref ChatMessagesTable
         - DynamoDBCrudPolicy:
@@ -13796,7 +13796,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - bedrock-agentcore:StartCodeInterpreterSession
@@ -13884,7 +13884,7 @@ Resources:
   AgentChatProcessorLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -13906,7 +13906,7 @@ Resources:
   ChatStreamProcessorLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ChatStreamProcessorFunction:
@@ -14179,7 +14179,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - secretsmanager:GetSecretValue  # pragma: allowlist secret - IAM action name, not a secret value
@@ -14308,7 +14308,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   ##########################################################################
   # DynamoDB Table recording which user each chat session id belongs to
@@ -14339,7 +14339,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   ##########################################################################
   # DynamoDB Table for each user's Inbox messages and preferences
@@ -14385,7 +14385,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   # HITL review queues (idp_common.review_queues): one queue item per document in
   # review, its drafts and history, per-reviewer claim counters and the queue
@@ -14465,7 +14465,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   ##########################################################################
   # Lambda Functions for Agent Chat Session Management
@@ -14494,7 +14494,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   IdHelperChatMemoryTable:
     Type: AWS::DynamoDB::Table
@@ -14518,7 +14518,7 @@ Resources:
       SSESpecification:
         SSEEnabled: true
         SSEType: KMS
-        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+        KMSMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   ##########################################################################
   # Capacity Planning Lambda Functions
@@ -14677,13 +14677,13 @@ Resources:
             - Effect: Allow
               Action:
                 - kms:Decrypt
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   CalculateCapacityFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-CalculateCapacity"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   CalculateCapacityResolverFunction:
@@ -14740,7 +14740,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-CalculateCapacityResolver"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
 
@@ -14750,7 +14750,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-VersionCheckResolver"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   VersionCheckResolverFunction:
@@ -14830,7 +14830,7 @@ Resources:
     Properties:
       LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-AgentProcessor"
       RetentionInDays: !Ref LogRetentionDays
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Lambda function for agent request handler
   AgentProcessorFunction:
@@ -15073,7 +15073,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             - Effect: Allow
               Action:
                 - bedrock-agentcore:StartCodeInterpreterSession
@@ -15179,7 +15179,7 @@ Resources:
         - email
         - profile
       CallbackURLs:
-        - !Sub "https://${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com"
+        - !Sub "https://${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com"
         - !If
           - UseCloudFrontHosting
           - !Sub "https://${CloudFrontDistribution.DomainName}/"
@@ -15196,7 +15196,7 @@ Resources:
         - https://eu-west-1.quicksight.aws.amazon.com/sn/oauthcallback
         - https://ap-southeast-2.quicksight.aws.amazon.com/sn/oauthcallback
       LogoutURLs:
-        - !Sub "https://${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com"
+        - !Sub "https://${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com"
         - !If
           - UseCloudFrontHosting
           - !Sub "https://${CloudFrontDistribution.DomainName}/"
@@ -15355,7 +15355,7 @@ Resources:
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     DependsOn: ExternalIdentityProviderReady
-    # MAINTENANCE NOTE: In APIGateway hosting mode the WebUIClientOAuthUrls custom
+    # MAINTENANCE NOTE: In APIGateway hosting mode the WebUIClientOAuthUrlsG2 custom
     # resource does a read-modify-write of this client (to add the execute-api
     # CallbackURLs/LogoutURLs post-deploy - see that resource). Its Lambda sends
     # back every field DescribeUserPoolClient returns that the SDK's
@@ -15376,7 +15376,7 @@ Resources:
       # that mode is an output of APIRESOLVERSTACK, which (transitively, via
       # FeaturePlatformStack's UserPoolClient dependency) is created AFTER this
       # client - referencing it here would be a circular dependency. Instead the
-      # WebUIClientOAuthUrls custom resource appends the API Gateway callback /
+      # WebUIClientOAuthUrlsG2 custom resource appends the API Gateway callback /
       # logout URLs to this client after both stacks exist. CloudFront hosting
       # has no such ordering constraint, so its URLs are declared inline.
       CallbackURLs:
@@ -15394,7 +15394,7 @@ Resources:
         - !If [HasCustomDomain, !Sub "${CustomDomainUrl}/", !Ref "AWS::NoValue"]
         # Placeholder so the list is never empty in APIGateway mode without a
         # custom domain (Cognito requires >=1 callback URL when OAuth flows are
-        # enabled); the real URL is added by WebUIClientOAuthUrls post-deploy.
+        # enabled); the real URL is added by WebUIClientOAuthUrlsG2 post-deploy.
         - !If
           - UseApiGatewayHosting
           - !If [HasCustomDomain, !Ref "AWS::NoValue", "https://localhost/apigw-placeholder"]
@@ -15571,10 +15571,10 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: UseApiGatewayHosting
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
-  WebUIClientOAuthUrls:
+  WebUIClientOAuthUrlsG2:
     Type: Custom::WebUIClientOAuthUrls
     Condition: UseApiGatewayHosting
     Properties:
@@ -15660,10 +15660,10 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: IsExternalIdPOIDC
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
-  ResolveOIDCClientSecret:
+  ResolveOIDCClientSecretG2:
     Type: Custom::ResolveSecret
     Condition: IsExternalIdPOIDC
     Properties:
@@ -15692,7 +15692,7 @@ Resources:
         - IsExternalIdPSAML
         - MetadataURL: !Ref ExternalIdPMetadataURL
         - client_id: !Ref ExternalIdPOIDCClientId
-          client_secret: !GetAtt ResolveOIDCClientSecret.SecretValue
+          client_secret: !GetAtt ResolveOIDCClientSecretG2.SecretValue
           oidc_issuer: !Ref ExternalIdPOIDCIssuer
           attributes_request_method: GET
           authorize_scopes: "openid email profile"
@@ -15809,14 +15809,14 @@ Resources:
                   - kms:Encrypt
                   - kms:GenerateDataKey*
                   - kms:DescribeKey
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
           - !Ref AWS::NoValue
 
   ExternalIdPGroupMappingFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Condition: ShouldMapExternalIdPGroups
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Separate IAM policy scoped to the specific UserPool.
@@ -15908,25 +15908,25 @@ Resources:
   GetDomainLambdaLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Preserve CR name - avoid forcing UserPoolDomain update.
-  GetDomain:
+  GetDomainG2:
     Type: Custom::GetDomain
     Properties:
       ServiceToken: !GetAtt GetDomainLambda.Arn
       InputString: !Ref AWS::StackName
       # A pool that already has a domain keeps its prefix, so a replaced or renamed
-      # GetDomain does not change the hosted-UI and token URLs.
+      # GetDomainG2 does not change the hosted-UI and token URLs.
       UserPoolId: !Ref UserPool
     DependsOn:
       - GetDomainUserPoolReadPolicy
 
-  # The pool's existing domain prefix (GetDomain's adopt-on-create). A policy of its
+  # The pool's existing domain prefix (GetDomainG2's adopt-on-create). A policy of its
   # own rather than a statement in GetDomainLambda's, because GetDomainLambda also
-  # serves GetLowercase and stays in a headless stack, which has no UserPool; this
-  # policy is removed with GetDomain there.
+  # serves GetLowercaseG2 and stays in a headless stack, which has no UserPool; this
+  # policy is removed with GetDomainG2 there.
   GetDomainUserPoolReadPolicy:
     Type: AWS::IAM::Policy
     Properties:
@@ -15943,7 +15943,7 @@ Resources:
   UserPoolDomain:
     Type: "AWS::Cognito::UserPoolDomain"
     Properties:
-      Domain: !GetAtt GetDomain.OutputString
+      Domain: !GetAtt GetDomainG2.OutputString
       UserPoolId: !Ref UserPool
 
   IdentityPool:
@@ -16281,7 +16281,7 @@ Resources:
     # scripts/tests/test_lambda_log_groups.py.
     Condition: ShouldAllowSignUpEmailDomain
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   CognitoUserPoolEmailDomainVerifyPermission:
@@ -16330,7 +16330,7 @@ Resources:
   TestFileCopyQueueDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       MessageRetentionPeriod: 1209600 # 14 days
       VisibilityTimeout: 900
 
@@ -16353,7 +16353,7 @@ Resources:
   TestFileCopyQueue:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 900
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt TestFileCopyQueueDLQ.Arn
@@ -16382,7 +16382,7 @@ Resources:
   TestSetFileCopyQueueDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       MessageRetentionPeriod: 1209600 # 14 days
       VisibilityTimeout: 900
 
@@ -16405,7 +16405,7 @@ Resources:
   TestSetFileCopyQueue:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       VisibilityTimeout: 900
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt TestSetFileCopyQueueDLQ.Arn
@@ -16434,7 +16434,7 @@ Resources:
   TestSetFileCopierFunctionDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   TestSetFileCopierFunctionDLQPolicy:
     Type: AWS::SQS::QueuePolicy
@@ -16532,7 +16532,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       Events:
         SQSEvent:
           Type: SQS
@@ -16543,7 +16543,7 @@ Resources:
   TestSetFileCopierFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -16608,7 +16608,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   TestSetZipExtractorFunctionInvokePermission:
     Type: AWS::Lambda::Permission
@@ -16622,7 +16622,7 @@ Resources:
   TestSetZipExtractorFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Separate policies to break circular dependency
@@ -16703,7 +16703,7 @@ Resources:
                 - s3:GetBucketNotification
               Resource: !GetAtt TestSetBucket.Arn
 
-  TestSetBucketNotificationConfiguration:
+  TestSetBucketNotificationConfigurationG2:
     Type: Custom::S3BucketNotification
     DependsOn:
       - TestSetZipExtractorFunctionInvokePermission
@@ -16728,7 +16728,7 @@ Resources:
   TestFileCopierFunctionDLQ:
     Type: AWS::SQS::Queue
     Properties:
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   TestFileCopierFunctionDLQPolicy:
     Type: AWS::SQS::QueuePolicy
@@ -16814,7 +16814,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       Events:
         SQSEvent:
           Type: SQS
@@ -16825,7 +16825,7 @@ Resources:
   TestFileCopierFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   TestResultCacheUpdateQueue:
@@ -16834,7 +16834,7 @@ Resources:
       QueueName: !Sub "${AWS::StackName}-test-result-cache-update"
       VisibilityTimeout: 900
       MessageRetentionPeriod: 1209600
-      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+      KmsMasterKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
 
   TestResultCacheUpdateQueuePolicy:
     Type: AWS::SQS::QueuePolicy
@@ -16979,7 +16979,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # OpenAI GPT-5.x models are served via the bedrock-mantle endpoint
             # (OpenAI Responses API) and use a separate IAM action namespace.
             - Effect: Allow
@@ -17018,7 +17018,7 @@ Resources:
   DiscoveryProcessorFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -17077,11 +17077,11 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
   MultiDocDiscoveryPrepareFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # --- Nested Stack for container-based multi-doc discovery Lambdas ---
@@ -17106,7 +17106,7 @@ Resources:
         ConfigurationTableName: !Ref ConfigurationTable
         ConfigurationBucketName: !Ref ConfigurationBucket
         ConfigurationTableArn: !GetAtt ConfigurationTable.Arn
-        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         LogLevel: !Ref LogLevel
         LogRetentionDays: !Ref LogRetentionDays
@@ -17143,7 +17143,7 @@ Resources:
       TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
       Parameters:
         StackName: !Ref AWS::StackName
-        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        CustomerManagedEncryptionKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
         LogLevel: !Ref LogLevel
         LogRetentionDays: !Ref LogRetentionDays
@@ -17220,7 +17220,7 @@ Resources:
                   - kms:Encrypt
                   - kms:Decrypt
                   - kms:GenerateDataKey*
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   MultiDocDiscoveryStateMachine:
     Type: AWS::Serverless::StateMachine
@@ -17347,7 +17347,7 @@ Resources:
                 - kms:ReEncrypt*
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # BDA permissions for blueprint optimization
             - Effect: Allow
               Action:
@@ -17373,7 +17373,7 @@ Resources:
   BlueprintOptimizationFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   ##########################################################################
@@ -17730,7 +17730,7 @@ Resources:
                 Action:
                   - kms:GenerateDataKey
                   - kms:Decrypt
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
               - !If
                 - UseCloudFrontHosting
                 - Effect: Allow
@@ -17755,7 +17755,7 @@ Resources:
   WebUIDeployerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   WebUIDeployerFunction:
@@ -17822,7 +17822,7 @@ Resources:
       # this branch, so objects take the bucket's default. When the change that
       # moves WebUIBucket to the deployment's key (KMSMasterKeyID below in that
       # change) is merged here, this becomes
-      #   !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      #   !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       # and the handler then writes every object under the key and re-encrypts
       # what earlier builds left, once per key.
       KmsKeyArn: ""
@@ -17864,7 +17864,7 @@ Resources:
           - !GetAtt ChatStreamProcessorUrl.FunctionUrl
         cognitoDomain: !If
           - HasExternalIdP
-          - !Sub "${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com"
+          - !Sub "${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com"
           - ""
         externalIdpName: !If
           - HasExternalIdP
@@ -17899,7 +17899,7 @@ Resources:
   UserManagementFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   UserManagementFunction:
@@ -17979,12 +17979,12 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   UserSyncFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   UserSyncFunction:
@@ -18041,7 +18041,7 @@ Resources:
             - Effect: Allow
               Action:
                 - kms:Decrypt
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       Events:
         DynamoDBStream:
           Type: DynamoDB
@@ -18054,7 +18054,7 @@ Resources:
   CompleteSectionReviewFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   CompleteSectionReviewFunction:
@@ -18155,7 +18155,7 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:GenerateDataKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
 
 
@@ -18170,7 +18170,7 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: aws:kms
-              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !Ref CustomerManagedEncryptionKey]
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -18270,13 +18270,13 @@ Resources:
                 Action:
                   - kms:Decrypt
                   - kms:GenerateDataKey
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning List Documents Lambda (for Distributed Map)
   FinetuningListDocumentsLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningListDocumentsFunction:
@@ -18329,13 +18329,13 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning Process Document Lambda (for Distributed Map parallel processing)
   FinetuningProcessDocumentLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningProcessDocumentFunction:
@@ -18387,13 +18387,13 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning Merge Data Lambda (combines parallel results)
   FinetuningMergeDataLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningMergeDataFunction:
@@ -18445,13 +18445,13 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning Job Creator Lambda
   FinetuningJobCreatorLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningJobCreatorFunction:
@@ -18513,13 +18513,13 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning Job Status Checker Lambda
   FinetuningJobStatusCheckerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningJobStatusCheckerFunction:
@@ -18575,13 +18575,13 @@ Resources:
               Action:
                 - kms:Decrypt
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning Deployment Handler Lambda
   FinetuningDeploymentHandlerLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningDeploymentHandlerFunction:
@@ -18642,7 +18642,7 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # Fine-Tuning State Machine IAM Role
   FinetuningStateMachineRole:
@@ -18696,7 +18696,7 @@ Resources:
                   - kms:Encrypt
                   - kms:Decrypt
                   - kms:GenerateDataKey*
-                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
               - Effect: Allow
                 Action:
                   - s3:PutObject
@@ -18725,7 +18725,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/vendedlogs/states/${AWS::StackName}-FinetuningStateMachine"
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   # Fine-Tuning State Machine
@@ -18763,7 +18763,7 @@ Resources:
   FinetuningJobsResolverLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   FinetuningJobsResolverFunction:
@@ -18815,7 +18815,7 @@ Resources:
           FINETUNING_STATE_MACHINE_ARN: !Ref FinetuningStateMachine
           FINETUNING_DATA_BUCKET: !Ref FinetuningDataBucket
           # Seals and opens listFinetuningJobs page tokens (idp_common.page_tokens).
-          PAGE_TOKEN_KMS_KEY_ARN: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+          PAGE_TOKEN_KMS_KEY_ARN: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       LoggingConfig:
         LogGroup: !Ref FinetuningJobsResolverLogGroup
       Policies:
@@ -18845,13 +18845,13 @@ Resources:
                 - kms:Decrypt
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # Seals listFinetuningJobs page tokens; the context condition limits
             # Encrypt to page tokens (idp_common.page_tokens.CONTEXT_PURPOSE).
             - Effect: Allow
               Action:
                 - kms:Encrypt
-              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
               Condition:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
@@ -18884,7 +18884,7 @@ Outputs:
     Value: !GetAtt WORKFLOWSSTACK.Outputs.DmnEngineFunctionArn
   CustomerManagedEncryptionKeyArn:
     Description: ARN of the customer-managed KMS encryption key used for S3 buckets. Needed when deploying Lambda Hook functions that read from the working bucket.
-    Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheck.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+    Value: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
   ApplicationWebURL:
     Description: Application Web URL
     Value: !If
@@ -18995,11 +18995,11 @@ Outputs:
 
   CWDashboardConsoleName:
     Description: Name of the merged CloudWatch dashboard
-    Value: !GetAtt MergedDashboard.DashboardName
+    Value: !GetAtt MergedDashboardG2.DashboardName
   CWDashboardConsoleURL:
     Description: URL of the merged CloudWatch dashboard
     Value: !Sub
-      - "https://${AWS::Region}.${ConsoleDomain}/cloudwatch/home?region=${AWS::Region}#dashboards:name=${MergedDashboard.DashboardName}"
+      - "https://${AWS::Region}.${ConsoleDomain}/cloudwatch/home?region=${AWS::Region}#dashboards:name=${MergedDashboardG2.DashboardName}"
       - ConsoleDomain: !FindInMap [ConsoleDomainMap, !Ref "AWS::Partition", Domain]
   SNSAlertsTopicARN:
     Description: SNS Topic ARN for alerts
@@ -19068,7 +19068,7 @@ Outputs:
         - !Sub "VITE_SETTINGS_PARAMETER=${SettingsParameter}"
         - !If
           - HasExternalIdP
-          - !Sub "VITE_COGNITO_DOMAIN=${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com"
+          - !Sub "VITE_COGNITO_DOMAIN=${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com"
           - ""
         - !If
           - HasExternalIdP
@@ -19093,7 +19093,7 @@ Outputs:
   MCPServerEndpoint:
     Condition: CreateAgentCoreLambda
     Description: MCP Server Endpoint
-    Value: !GetAtt AgentCoreGateway.GatewayUrl
+    Value: !GetAtt AgentCoreGatewayG2.GatewayUrl
   MCPClientId:
     Condition: CreateAgentCoreLambda
     Description: Cognito client ID for user-based authentication with the IDP MCP server. Used by external applications like Amazon QuickSight that require user password authentication.
@@ -19109,11 +19109,11 @@ Outputs:
   MCPTokenURL:
     Condition: CreateAgentCoreLambda
     Description: MCP Token URL
-    Value: !Sub "https://${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"
+    Value: !Sub "https://${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/token"
   MCPAuthorizationURL:
     Condition: CreateAgentCoreLambda
     Description: MCP Authorization URL
-    Value: !Sub "https://${GetDomain.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/authorize"
+    Value: !Sub "https://${GetDomainG2.OutputString}.auth.${AWS::Region}.amazoncognito.com/oauth2/authorize"
   ApiGatewayEndpoint:
     Condition: DeployApiGateway
     Description: Jobs API endpoint URL

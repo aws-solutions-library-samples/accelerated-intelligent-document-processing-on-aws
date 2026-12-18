@@ -40,7 +40,192 @@
 # manifest's `forgottenAddresses` and written again by every later release, and
 # idp-cli refuses a plan that deletes it. OpenTofu needs 1.10 or later for the
 # block; idp-cli refuses an older one.
-renames: []
+renames:
+  - from: DOCUMENTKB/AdjustedStackName
+    to: DOCUMENTKB/AdjustedStackNameG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/GetSeedUrls
+    to: DOCUMENTKB/GetSeedUrlsG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/InvokeCreateOSSIndexLambdaFunction
+    to: DOCUMENTKB/InvokeCreateOSSIndexLambdaFunctionG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/KnowledgeBaseS3VectorsCustom
+    to: DOCUMENTKB/KnowledgeBaseS3VectorsCustomG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/S3VectorBucketAndIndex
+    to: DOCUMENTKB/S3VectorBucketAndIndexG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/S3VectorBucketNameLowercase
+    to: DOCUMENTKB/S3VectorBucketNameLowercaseG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/StartS3IngestionJob
+    to: DOCUMENTKB/StartS3IngestionJobG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DOCUMENTKB/StartWebIngestionJob
+    to: DOCUMENTKB/StartWebIngestionJobG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: PATTERNSTACK/BDAOCRProject
+    to: PATTERNSTACK/BDAOCRProjectG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: PATTERNSTACK/TextractInsightsOCRProject
+    to: PATTERNSTACK/TextractInsightsOCRProjectG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: PATTERNSTACK/UpdateDefaultConfig
+    to: PATTERNSTACK/UpdateDefaultConfigG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: PATTERNSTACK/UpdateSchemaConfig
+    to: PATTERNSTACK/UpdateSchemaConfigG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: AgentCoreGateway
+    to: AgentCoreGatewayG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: BackfillCustomResource
+    to: BackfillCustomResourceG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: CopyConfigurationFiles
+    to: CopyConfigurationFilesG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: CopySampleFiles
+    to: CopySampleFilesG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: CustomerManagedKmsKeyCheck
+    to: CustomerManagedKmsKeyCheckG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: DataMartRollupMigrationCustomResource
+    to: DataMartRollupMigrationCustomResourceG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: ExtractBenchProDeployment
+    to: ExtractBenchProDeploymentG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: FccDatasetDeployment
+    to: FccDatasetDeploymentG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: GetDomain
+    to: GetDomainG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: GetLowercase
+    to: GetLowercaseG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: InitializeConcurrencyTableCustomResource
+    to: InitializeConcurrencyTableCustomResourceG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: McpCredentialsCleanup
+    to: McpCredentialsCleanupG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: McpDefaultCredential
+    to: McpDefaultCredentialG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: McpGatewayInterceptorAttachment
+    to: McpGatewayInterceptorAttachmentG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: MergedDashboard
+    to: MergedDashboardG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: MeteringHourMigrationCustomResource
+    to: MeteringHourMigrationCustomResourceG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: OcrBenchmarkDeployment
+    to: OcrBenchmarkDeploymentG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: PreviousIDPPatternValue
+    to: PreviousIDPPatternValueG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: ResolveOIDCClientSecret
+    to: ResolveOIDCClientSecretG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: RvlCdipNmpDeployment
+    to: RvlCdipNmpDeploymentG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: TestSetBucketAutoDelete
+    to: TestSetBucketAutoDeleteG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: TestSetBucketNotificationConfiguration
+    to: TestSetBucketNotificationConfigurationG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: UpdateSettingsValues
+    to: UpdateSettingsValuesG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: W2DatasetDeployment
+    to: W2DatasetDeploymentG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
+  - from: WebUIClientOAuthUrls
+    to: WebUIClientOAuthUrlsG2
+    since: "0.7.0"
+    forget_old: true
+    reason: its function becomes an image, so its ServiceToken changes (G2)
 
 # The custom resources that get a new logical id because their ServiceToken
 # changes (the `…G2` renames), in every template, including the feature stacks,

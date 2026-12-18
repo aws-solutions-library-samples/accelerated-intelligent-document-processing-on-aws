@@ -240,6 +240,35 @@ def _renamed(old_id: str, renames: dict[str, dict[str, str]]) -> str | None:
     return None
 
 
+def original_identity(ident: str, renames: dict[str, dict[str, str]]) -> str:
+    """The identity ``ident`` had before every rename in the table: each entry,
+    ``forget_old`` ones included, followed back from its ``to``, and a renamed
+    nested-stack path followed back as a prefix. ``ident`` itself when no entry
+    leads to it.
+
+    A value the module keeps in state and compares across releases must name a
+    resource by this, not by its current logical id, or a rename changes the
+    value: the replacement keys of ``translate.STABLE_CUSTOM_OUTPUTS`` hold a
+    custom resource's name, and a changed key replaces the stateful resource that
+    reads it."""
+    back = {entry["to"]: old for old, entry in renames.items()}
+    seen: set[str] = set()
+    while ident not in seen:
+        seen.add(ident)
+        if ident in back:
+            ident = back[ident]
+            continue
+        parts = ident.split("/")
+        for n in range(len(parts) - 1, 0, -1):
+            stack = "/".join(parts[:n])
+            if stack in back:
+                ident = "/".join([back[stack], *parts[n:]])
+                break
+        else:
+            break
+    return ident
+
+
 def _counterpart(old: str, old_entry: dict, new_entry: dict) -> str | None:
     """The current address a previous companion address maps to."""
     o_prefix, o_type, o_label = _split(old)
@@ -339,6 +368,16 @@ def plan_moves(
     cur_by_id = {identity(e): e for e in current}
     live = {a for e in current for a in e["addresses"]}
     for old_id, entry in renames.items():
+        if entry["to"] not in cur_by_id and old_id not in cur_by_id:
+            # Neither end: a variant of the main template without the resource
+            # (the headless one drops the knowledge base and the MCP resources),
+            # which has nothing to move or forget. The main templates are held to
+            # every `to` by scripts/tests/test_custom_resource_renames.py.
+            result.warnings.append(
+                f"renames.yaml: {old_id} -> {entry['to']}: the template has "
+                "neither, so the entry does not apply to it"
+            )
+            continue
         if entry["to"] not in cur_by_id:
             result.errors.append(
                 f"renames.yaml: {old_id} -> {entry['to']}, but the template has no "
@@ -436,14 +475,37 @@ def carry_history(
     previous: dict[str, Any], new_moves: list[tuple[str, str]], live: set[str]
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Every earlier release's moves plus this one's, without any whose source is
-    a live address again (Terraform refuses those) or whose chain ends nowhere."""
+    a live address again (Terraform refuses those) or whose chain ends nowhere.
+
+    A move recorded inside a nested stack names the stack's path at that
+    release at both ends. When a later release renames or moves the stack, the
+    move is carried where the module-call moves put it, the same rewriting
+    :func:`plan_moves` gives a move inside a stack renamed in the same release:
+    Terraform applies the call's move first and then the move inside it.
+    Without that the move's destination names the old path, which is never
+    live, so the move was dropped, and a deployment that skipped the releases
+    since held the resource at an address nothing named and destroyed it; for a
+    ``forget_old`` resource that sent the old handler its Delete."""
     warnings = []
+
+    def exists(address: str) -> bool:
+        return address in live or any(a.startswith(address + ".") for a in live)
+
     history = [(m["from"], m["to"]) for m in previous.get("moves") or []]
+    calls = [
+        (src, dst)
+        for src, dst in history + new_moves
+        if _is_call(src) and _is_call(dst) and not exists(src)
+    ]
     out: list[tuple[str, str]] = []
-    for move in history + new_moves:
-        if move in out:
+    for src, dst in history + new_moves:
+        if not (_is_call(src) and _is_call(dst)):
+            src, dst = after_call_moves(src, calls), after_call_moves(dst, calls)
+            if src == dst:
+                continue
+        if (src, dst) in out:
             continue
-        out.append(move)
+        out.append((src, dst))
     targets = {src: dst for src, dst in out}
 
     def end(address: str) -> str:
@@ -452,9 +514,6 @@ def carry_history(
             seen.add(address)
             address = targets[address]
         return address
-
-    def exists(address: str) -> bool:
-        return address in live or any(a.startswith(address + ".") for a in live)
 
     kept = []
     for src, dst in out:

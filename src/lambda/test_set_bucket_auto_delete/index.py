@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""TestSetBucketAutoDeleteFunction: empties the test-set bucket when the stack is deleted (TestSetBucketAutoDelete).
+"""TestSetBucketAutoDeleteFunction: empties the test-set bucket when the stack is deleted (TestSetBucketAutoDeleteG2).
 
 Under the custom-resource contract (``idp_common.cfn.custom_resource``):
 

@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import create_only, hcl, oauth_urls, suppressions
+from . import create_only, hcl, moved, oauth_urls, suppressions
 from .awscc_schema import ANY, AwsccSchema, Hint, awscc_type_name
 
 NO_VALUE = {"Ref": "AWS::NoValue"}
@@ -151,7 +151,7 @@ LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
     ),
     ("AWS::Cognito::UserPoolClient", "UserPoolClient"): (
         ["callback_urls", "logout_urls"],
-        "WebUIClientOAuthUrlsFunction (custom resource WebUIClientOAuthUrls) writes "
+        "WebUIClientOAuthUrlsFunction (custom resource WebUIClientOAuthUrlsG2) writes "
         "the client's OAuth URL lists, adding the API Gateway Web UI's URL, which "
         "the client cannot reference (idp_tf.oauth_urls)",
     ),
@@ -165,22 +165,25 @@ LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
 # `ignore_changes`, plus `replace_triggered_by` a `terraform_data` holding the
 # value with every custom-resource output replaced by that resource's name, so
 # a change in anything else the value is made of still replaces the resource,
-# as it would under CloudFormation. idp_tf.safety finds the edges; a stateful
+# as it would under CloudFormation. The name is the resource's logical id before
+# any rename in renames.yaml (moved.original_identity), so renaming the custom
+# resource (the G2 renames) does not change the key and replace the resource that
+# reads it. idp_tf.safety finds the edges; a stateful
 # edge with no entry here fails the translation, and an entry naming nothing
 # fails it too.
 STABLE_CUSTOM_OUTPUTS: dict[tuple[str, str, str], str] = {
     ("AWS::Bedrock::DataSource", "S3DataSource", "KnowledgeBaseId"): (
-        "KnowledgeBaseS3VectorsCustom's handler (s3_vectors_manager) returns the "
+        "KnowledgeBaseS3VectorsCustomG2's handler (s3_vectors_manager) returns the "
         "knowledge base id held in its PhysicalResourceId on every Update; only a "
         "Create makes a new one"
     ),
     ("AWS::Bedrock::DataSource", "WebDataSource", "KnowledgeBaseId"): (
-        "KnowledgeBaseS3VectorsCustom's handler (s3_vectors_manager) returns the "
+        "KnowledgeBaseS3VectorsCustomG2's handler (s3_vectors_manager) returns the "
         "knowledge base id held in its PhysicalResourceId on every Update; only a "
         "Create makes a new one"
     ),
     ("AWS::OpenSearchServerless::Collection", "OSSCollection", "Name"): (
-        "AdjustedStackName (Custom::GetLowercase) lowercases the stack name, which "
+        "AdjustedStackNameG2 (Custom::GetLowercase) lowercases the stack name, which "
         "a deployment cannot change"
     ),
 }
@@ -354,6 +357,8 @@ class Translator:
         aws_mapped: frozenset[str] | None = None,
         survey: bool = False,
         nested_loader: Callable[[str], dict[str, Any]] | None = None,
+        renames: dict[str, dict[str, str]] | None = None,
+        stack_path: str = "",
     ):
         from . import aws_mappers, mapper_registry
 
@@ -404,6 +409,11 @@ class Translator:
         self._opaque = False
         # True while rendering a STABLE_CUSTOM_OUTPUTS replacement key.
         self._stable = False
+        # The rename table (moved.load_renames) and this template's nested-stack
+        # path from the main template, which name a custom resource in a
+        # replacement key by its logical id before any rename (_stable_name).
+        self.renames = renames or {}
+        self.stack_path = stack_path
         # Only the root reads the pseudo-parameters from data sources. A data
         # source inside a module that has depends_on is deferred to apply, which
         # would make every condition reading it unknown at plan time.
@@ -605,6 +615,12 @@ class Translator:
             aws_mapped=self.aws_mapped,
             survey=self.survey,
             nested_loader=self.nested_loader,
+            renames=self.renames,
+            stack_path=(
+                f"{self.stack_path}/{plan.logical_id}"
+                if self.stack_path
+                else plan.logical_id
+            ),
         )
         child.is_root = False
         child.parent = self
@@ -618,6 +634,13 @@ class Translator:
             self.errors.extend(f"{plan.logical_id}/{e}" for e in child.errors)
 
     # ----------------------------------------------------------- references
+    def _stable_name(self, name: str) -> str:
+        """The logical id a replacement key names custom resource ``name`` by:
+        the one it had before every rename in the table, so a rename leaves the
+        key, and the resource the key guards, unchanged."""
+        ident = f"{self.stack_path}/{name}" if self.stack_path else name
+        return moved.original_identity(ident, self.renames).split("/")[-1]
+
     def cond_ref(self, name: str) -> str:
         if name not in self.conditions:
             raise TranslationError(f"unknown condition {name}")
@@ -661,7 +684,7 @@ class Translator:
         if plan is None:
             raise TranslationError(f"{self._current}: Ref to unknown name {name}")
         if plan.kind == "custom" and self._stable:
-            return hcl.string(f"custom-resource:{name}")
+            return hcl.string(f"custom-resource:{self._stable_name(name)}")
         if plan.kind == "custom":
             self._refs.add(name)
             inner = f"jsondecode({plan.address}{'[0]' if plan.condition else ''}"
@@ -690,7 +713,7 @@ class Translator:
         if plan is None:
             raise TranslationError(f"{self._current}: GetAtt on unknown {name}")
         if plan.kind == "custom" and self._stable:
-            return hcl.string(f"custom-resource:{name}.{attr}")
+            return hcl.string(f"custom-resource:{self._stable_name(name)}.{attr}")
         if plan.kind == "custom":
             self._refs.add(name)
             idx = "[0]" if plan.condition else ""

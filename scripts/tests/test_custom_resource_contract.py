@@ -784,9 +784,9 @@ def test_the_derivation_finds_the_handlers_it_must():
     derivation would pass it silently."""
     lids = {lid for _t, lid, _ft, _f in custom_resources()}
     assert {
-        "TestSetBucketAutoDelete",
-        "InitializeConcurrencyTableCustomResource",
-        "UpdateDefaultConfig",
+        "TestSetBucketAutoDeleteG2",
+        "InitializeConcurrencyTableCustomResourceG2",
+        "UpdateDefaultConfigG2",
         "WebUIDeployment",
         "ImageBootstrap",
     } <= lids
@@ -1320,9 +1320,9 @@ def test_every_rename_of_a_generic_custom_resource_keeps_the_old_name_as_a_prefi
 
 
 def test_the_rename_convention_rule_fails_a_rename_that_drops_the_prefix():
-    """The real templates, a synthetic entry: StartWebIngestionJob is generic-typed and
+    """The real templates, a synthetic entry: StartWebIngestionJobG2 is generic-typed and
     its handler destroys under the default cleanup."""
-    lid = "StartWebIngestionJob"
+    lid = "StartWebIngestionJobG2"
     assert _template_of_identity(f"DOCUMENTKB/{lid}") == (
         "nested/bedrockkb/template.yaml",
         lid,
@@ -1332,5 +1332,5 @@ def test_the_rename_convention_rule_fails_a_rename_that_drops_the_prefix():
     assert rename_convention_breaks(ok) == []
     assert rename_convention_breaks(bad), "a rename dropping the prefix must fail"
     # A typed custom resource is recognised by its type, so any name passes.
-    typed = [{"from": "OldDashboard", "to": "MergedDashboard"}]
+    typed = [{"from": "OldDashboard", "to": "MergedDashboardG2"}]
     assert rename_convention_breaks(typed) == []

@@ -200,7 +200,7 @@ available in `us-gov-west-1`, but that specific project shape is not — the API
 rejects it with `ValidationException: Sync project does not support
 video/audio/document modality in Standard Output Configuration`.
 
-`BDAOCRProject` is therefore created only in the commercial partition
+`BDAOCRProjectG2` is therefore created only in the commercial partition
 (condition `ShouldCreateBDAOCRProject`). In GovCloud the project isn't created
 and `BDA_OCR_PROJECT_ARN` is empty; the OCR service raises a clear error *only
 if* `ocr.backend` is actually set to `bda`. Use `ocr.backend: textract` — the

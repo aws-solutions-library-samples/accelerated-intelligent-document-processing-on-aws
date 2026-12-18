@@ -291,6 +291,34 @@ custom-resource Lambdas introduced by an upgrade, where that is exactly the
 scenario (this is why `MeteringHourMigrationFunctionLogGroup` in the parent
 template is deliberately unnamed).
 
+## Custom resources: a replaced function means a renamed resource
+
+CloudFormation refuses to change a custom resource's `ServiceToken` ("Modifying
+service token is not allowed"), and the token changes whenever the function behind
+it is replaced: a new `PackageType`, a new `FunctionName`, or another function. So
+a change that replaces a custom resource's function also renames the custom
+resource, in the same change:
+
+- **Append `G2` to the logical id** (`MergedDashboard` to `MergedDashboardG2`; the
+  next generation `G3`), and update every `Ref`, `GetAtt`, `DependsOn` and
+  `${...}` that names it. For a resource of the generic type
+  `AWS::CloudFormation::CustomResource` the old id must stay a prefix of the new
+  one, because that is how the handler contract recognises the rename
+  (`lib/idp_common_pkg/idp_common/cfn/README.md`).
+- **List it in `terraform/translator/renames.yaml`**: under `neutralise`, in every
+  template including the feature stacks, because the update sends the old
+  resource's Delete to the old function, which runs the previous release's code,
+  and the upgrade neutraliser is what stops it; and, in the main template's tree,
+  under `renames` with `forget_old: true`, so Terraform forgets the old invocation
+  rather than destroying it.
+- **The new handler adopts.** Its Create finds the state the old resource managed
+  and adopts it (`Created(adopted=True)`), so a rollback of the upgrade keeps it.
+- **Never rename a nested stack.** Its parent's update removes the old stack, whose
+  handlers then read their Deletes as a stack delete. The contract does not tell
+  that apart, so `scripts/tests/test_custom_resource_renames.py` fails on a renamed
+  nested stack, and on any custom resource that is neither renamed and listed nor
+  new in the release.
+
 ## Build & Deploy
 ```bash
 # Build and publish artifacts to S3

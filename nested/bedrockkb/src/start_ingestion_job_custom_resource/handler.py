@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""StartIngestionJobFunction: StartWebIngestionJob and StartS3IngestionJob.
+"""StartIngestionJobFunction: StartWebIngestionJobG2 and StartS3IngestionJobG2.
 
 Each resource starts an ingestion job for its knowledge base and data source. Under
 the custom-resource contract (``idp_common.cfn.custom_resource``):

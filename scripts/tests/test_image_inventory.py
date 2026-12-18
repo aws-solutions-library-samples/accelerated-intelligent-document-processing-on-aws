@@ -781,7 +781,7 @@ def test_the_decider_names_its_digest_where_a_new_image_must_change_things() -> 
 
 def test_the_tree_reads_the_data_generator_runtime_as_an_image_user() -> None:
     """Non-vacuity of the container reader against the real tree."""
-    member = "feature-platform/idp-data-generator/template.yaml#GeneratorAgentRuntime"
+    member = "feature-platform/idp-data-generator/template.yaml#GeneratorAgentRuntimeG2"
     users = {
         u for i in _inventory().images if i.recipe == "dockerfile" for u in i.users
     }

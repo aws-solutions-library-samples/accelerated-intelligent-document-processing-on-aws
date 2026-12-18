@@ -91,7 +91,7 @@ Cross-check against the file map below.
 - [ ] `config/system_defaults/*.yaml` — only if changing a default model.
 
 ### C. Templates (CloudFormation enums / ConfigSchema picklists) — the high-miss-count area
-- [ ] `patterns/unified/template.yaml` — the `UpdateSchemaConfig` custom
+- [ ] `patterns/unified/template.yaml` — the `UpdateSchemaConfigG2` custom
       resource's `Schema:` block IS the **ConfigSchema** that drives every
       model picklist in the configuration UI. Add the ID to **every** service
       `model` / `model_id` enum in it: extraction, per-class

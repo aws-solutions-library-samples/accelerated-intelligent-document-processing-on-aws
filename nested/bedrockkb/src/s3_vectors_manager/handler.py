@@ -5,7 +5,7 @@
 One function serves two custom resources, told apart by ``ResourceType``, both under
 the custom-resource contract (``idp_common.cfn.custom_resource``):
 
-* ``S3VectorBucketAndIndex``: Create adopts a bucket and index that already exist
+* ``S3VectorBucketAndIndexG2``: Create adopts a bucket and index that already exist
   (their names are fixed per stack, so the resource this one replaces may have made
   them). Delete removes every index and then the bucket on a stack delete, and on a
   rollback only when this resource's own Create made the bucket, because the

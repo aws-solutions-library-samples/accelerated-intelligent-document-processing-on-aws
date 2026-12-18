@@ -60,7 +60,7 @@ _FEATURE_API_ENDPOINT = os.environ.get("FEATURE_API_ENDPOINT", "")
 # unsubstituted/empty. Both FEATURE_VERSION and FEATURE_ARTIFACT_PREFIX are
 # baked into template.yaml at publish time; without this guard an empty value
 # would build a bad CopyObject source key (e.g. `s3://bucket//<ver>/...`) and
-# surface as an opaque AccessDenied/NoSuchKey in the RegisterFeatureResource
+# surface as an opaque AccessDenied/NoSuchKey in the RegisterFeatureResourceG2
 # UPDATE_FAILED event.
 for _var, _val in (
     ("FEATURE_VERSION", _FEATURE_VERSION),

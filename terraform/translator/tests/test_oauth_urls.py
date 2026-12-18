@@ -3,7 +3,7 @@
 """The Cognito client's OAuth URL lists have one writer under Terraform.
 
 Without it, in API Gateway hosting the next ``terraform apply`` after a deploy
-reverts the URLs ``WebUIClientOAuthUrls`` added, and Hosted UI sign-in fails
+reverts the URLs ``WebUIClientOAuthUrlsG2`` added, and Hosted UI sign-in fails
 until the next release (idp_tf/oauth_urls.py)."""
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def template() -> dict[str, Any]:
 
 def test_the_custom_resource_writes_the_clients_declared_lists(template):
     out = oauth_urls.custom_resource_writes_oauth_urls(template)
-    props = out["Resources"]["WebUIClientOAuthUrls"]["Properties"]
+    props = out["Resources"][oauth_urls.CUSTOM_RESOURCE]["Properties"]
     client = template["Resources"]["UserPoolClient"]["Properties"]
     assert props["DeclaredOAuthUrls"] == {
         "CallbackURLs": client["CallbackURLs"],
@@ -47,6 +47,25 @@ def test_the_custom_resource_writes_the_clients_declared_lists(template):
             "",
         ]
     }
+
+
+def test_a_release_before_the_g2_rename_is_rewritten_under_its_old_id(template):
+    """Releases before 0.7.0 call the custom resource ``WebUIClientOAuthUrls``,
+    and the release replay translates them with this translator: the rewrite must
+    still apply, or their module brings the drift back."""
+    old = copy.deepcopy(template)
+    res = old["Resources"]
+    res["WebUIClientOAuthUrls"] = res.pop(oauth_urls.CUSTOM_RESOURCE)
+    out = oauth_urls.custom_resource_writes_oauth_urls(old)
+    props = out["Resources"]["WebUIClientOAuthUrls"]["Properties"]
+    assert "DeclaredOAuthUrls" in props
+    assert out["Resources"]["WebUIClientOAuthUrls"]["Condition"] == oauth_urls.ALWAYS
+    both = copy.deepcopy(template)
+    both["Resources"]["WebUIClientOAuthUrls"] = copy.deepcopy(
+        both["Resources"][oauth_urls.CUSTOM_RESOURCE]
+    )
+    with pytest.raises(oauth_urls.OAuthUrlsShapeError, match="both"):
+        oauth_urls.custom_resource_writes_oauth_urls(both)
 
 
 def test_the_post_deploy_resources_run_in_every_hosting_mode(template):
@@ -87,16 +106,16 @@ def test_a_template_without_the_custom_resource_is_returned_unchanged():
         lambda t: t["Resources"]["WebUIClientOAuthUrlsRole"].pop("Condition"),
         lambda t: t["Resources"].pop("WebUIClientOAuthUrlsLogGroup"),
         lambda t: t["Resources"]["UserPoolClient"]["Properties"].pop("CallbackURLs"),
-        lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
+        lambda t: t["Resources"][oauth_urls.CUSTOM_RESOURCE]["Properties"].update(
             WebUIBaseUrl="https://example.com"
         ),
-        lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
+        lambda t: t["Resources"][oauth_urls.CUSTOM_RESOURCE]["Properties"].update(
             UserPoolClientId="someone-else"
         ),
         lambda t: t["Conditions"].update(
             {oauth_urls.ALWAYS: {"Fn::Equals": ["a", "a"]}}
         ),
-        lambda t: t["Resources"]["WebUIClientOAuthUrls"]["Properties"].update(
+        lambda t: t["Resources"][oauth_urls.CUSTOM_RESOURCE]["Properties"].update(
             DeclaredOAuthUrls={}
         ),
         lambda t: t["Resources"]["UserPoolClient"].update(Type="AWS::SQS::Queue"),

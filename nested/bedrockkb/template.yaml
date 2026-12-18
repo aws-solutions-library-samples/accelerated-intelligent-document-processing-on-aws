@@ -327,7 +327,7 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
 
-  AdjustedStackName:
+  AdjustedStackNameG2:
     Type: Custom::GetLowercase
     Properties:
       ServiceToken: !GetAtt GetAdjustedStackNameFunction.Arn
@@ -342,7 +342,7 @@ Resources:
   # stack name with "--", or a standalone deploy whose name is too long), the
   # function returns a name no bucket can have, so that grant matches nothing
   # and the role can delete only the index named by pS3VectorIndexName.
-  S3VectorBucketNameLowercase:
+  S3VectorBucketNameLowercaseG2:
     Type: Custom::GetLowercase
     Condition: UseDefaultS3VectorBucketName
     Properties:
@@ -385,7 +385,7 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
 
-  GetSeedUrls:
+  GetSeedUrlsG2:
     Type: Custom::GetSeedUrls
     Properties:
       ServiceToken: !GetAtt GetSeedUrlsFunction.Arn
@@ -404,7 +404,7 @@ Resources:
               The s3vectors bucket statements are scoped to this account and
               Region with the bucket segment left as a wildcard (bucket/*): the
               handler sanitizes the bucket name it derives from the stack name, and
-              a template-side copy of that name (S3VectorBucketNameLowercase)
+              a template-side copy of that name (S3VectorBucketNameLowercaseG2)
               matches it only for stack names the parent stack produces, so
               narrowing the create grant to it would make Create fail for any other
               name. The index name is exact. ListIndexes, and DeleteIndex on any
@@ -439,8 +439,8 @@ Resources:
               # name always carries uppercase (e.g. IDP1-DOCUMENTKB-1LSEGJJKD4T8Y),
               # so the real bucket name never equals the template expression.
               # CloudFormation has no lowercase intrinsic, !GetAtt on
-              # S3VectorBucketAndIndex would be circular (this role backs the very
-              # Lambda that creates it), and S3VectorBucketNameLowercase matches
+              # S3VectorBucketAndIndexG2 would be circular (this role backs the very
+              # Lambda that creates it), and S3VectorBucketNameLowercaseG2 matches
               # the sanitized name only for the stack names the parent produces, so
               # account + Region is the tightest scope that cannot break Create.
               # tests/test_iam_scope.py ties this pattern to the handler's
@@ -464,7 +464,7 @@ Resources:
               # bucket's indexes and deletes each one before the bucket, because S3
               # Vectors refuses to delete a bucket that holds any index (one left
               # under an earlier pS3VectorIndexName, for example). The bucket is
-              # named exactly (see S3VectorBucketNameLowercase). Only granted for
+              # named exactly (see S3VectorBucketNameLowercaseG2). Only granted for
               # the stack-derived bucket name: a pS3VectorBucketName may name a
               # bucket that existed before the stack, whose other indexes are not
               # this stack's to delete.
@@ -476,8 +476,8 @@ Resources:
                     - s3vectors:ListIndexes
                     - s3vectors:DeleteIndex
                   Resource:
-                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercase.OutputString}"
-                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercase.OutputString}/index/*"
+                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercaseG2.OutputString}"
+                    - !Sub "arn:${AWS::Partition}:s3vectors:${AWS::Region}:${AWS::AccountId}:bucket/${S3VectorBucketNameLowercaseG2.OutputString}/index/*"
                 - !Ref AWS::NoValue
         - PolicyName: BedrockAgentAccess
           PolicyDocument:
@@ -554,7 +554,7 @@ Resources:
   # rather than a statement in S3VectorManagerRole, because naming the role there
   # would be circular: KnowledgeBaseServiceRole's policy names the vector index,
   # the index is created by S3VectorManagerFunction, and the function runs as
-  # S3VectorManagerRole. KnowledgeBaseS3VectorsCustom depends on this policy so
+  # S3VectorManagerRole. KnowledgeBaseS3VectorsCustomG2 depends on this policy so
   # the grant exists before the knowledge base is created and is removed only
   # after it is deleted.
   S3VectorManagerPassRolePolicy:
@@ -574,7 +574,7 @@ Resources:
               StringEquals:
                 iam:PassedToService: !Sub "bedrock.${AWS::URLSuffix}"
 
-  S3VectorBucketAndIndex:
+  S3VectorBucketAndIndexG2:
     Type: Custom::S3VectorBucketAndIndex
     Condition: UseS3Vectors
     Properties:
@@ -601,7 +601,7 @@ Resources:
     Type: AWS::OpenSearchServerless::Collection
     Condition: UseOpenSearchServerless
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: VECTORSEARCH
       Description: Bedrock Knowledge Base collection
     DependsOn: OSSEncryptionPolicy
@@ -610,12 +610,12 @@ Resources:
     Type: AWS::OpenSearchServerless::SecurityPolicy
     Condition: UseOpenSearchServerless
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: encryption
       Description: Encryption policy for Bedrock Knowledge Base collection
       Policy: !Sub
         - '{"Rules":[{"ResourceType":"collection","Resource":["collection/${CollName}"]}],"AWSOwnedKey":true}'
-        - CollName: !Sub "${AdjustedStackName.OutputString}"
+        - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
 
   OSSNetworkPolicy:
     Type: AWS::OpenSearchServerless::SecurityPolicy
@@ -623,14 +623,14 @@ Resources:
     DependsOn:
       - OSSEncryptionPolicy
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: network
       Policy: !Sub
         - '[{"Description": "Public access for Bedrock Knowledge Base collection",
           "Rules": [{"ResourceType": "dashboard", "Resource": ["collection/${CollName}"]},
           {"ResourceType": "collection", "Resource": ["collection/${CollName}"]}],
           "AllowFromPublic": true}]'
-        - CollName: !Sub "${AdjustedStackName.OutputString}"
+        - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
 
   OSSDataAccessPolicy:
     Type: AWS::OpenSearchServerless::AccessPolicy
@@ -638,7 +638,7 @@ Resources:
     DependsOn:
       - OSSNetworkPolicy
     Properties:
-      Name: !Sub "${AdjustedStackName.OutputString}"
+      Name: !Sub "${AdjustedStackNameG2.OutputString}"
       Type: data
       Policy: !Sub
         - '[{"Rules": [{"Resource": ["collection/${CollName}"], "Permission":
@@ -647,7 +647,7 @@ Resources:
           "Permission": ["aoss:CreateIndex", "aoss:DescribeIndex", "aoss:ReadDocument",
           "aoss:WriteDocument", "aoss:UpdateIndex", "aoss:DeleteIndex"]}],
           "Principal": ["${ServiceRoleArn}"]}]'
-        - CollName: !Sub "${AdjustedStackName.OutputString}"
+        - CollName: !Sub "${AdjustedStackNameG2.OutputString}"
           ServiceRoleArn: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${KnowledgeBaseServiceRole}"
 
   OpenSearchLambdaExecutionRole:
@@ -769,7 +769,7 @@ Resources:
           POWERTOOLS_METRICS_NAMESPACE: InfraSetupLambda-NameSpace
           POWERTOOLS_LOG_LEVEL: !Ref LogLevel
 
-  InvokeCreateOSSIndexLambdaFunction:
+  InvokeCreateOSSIndexLambdaFunctionG2:
     Type: Custom::InvokeCreateOSSIndexLambdaFunction
     Condition: UseOpenSearchServerless
     DependsOn:
@@ -778,7 +778,7 @@ Resources:
     Properties:
       ServiceToken: !GetAtt CreateOSSIndexLambdaFunction.Arn
       collection_endpoint: !GetAtt OSSCollection.CollectionEndpoint
-      data_access_policy_name: !Sub "${AdjustedStackName.OutputString}"
+      data_access_policy_name: !Sub "${AdjustedStackNameG2.OutputString}"
       index_name:
         Ref: pIndexName
       embedding_model_id:
@@ -854,7 +854,7 @@ Resources:
                     - s3vectors:PutVectors
                     - s3vectors:GetVectors
                     - s3vectors:DeleteVectors
-                  Resource: !GetAtt S3VectorBucketAndIndex.IndexArn
+                  Resource: !GetAtt S3VectorBucketAndIndexG2.IndexArn
           - !Ref "AWS::NoValue"
         - !If
           - IsS3DataSource
@@ -869,7 +869,7 @@ Resources:
                   Resource: !If
                     - UseS3Vectors
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}"
-                      - !GetAtt S3VectorBucketAndIndex.BucketArn
+                      - !GetAtt S3VectorBucketAndIndexG2.BucketArn
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}"
                 - Sid: S3GetObject
                   Effect: Allow
@@ -878,7 +878,7 @@ Resources:
                   Resource: !If
                     - UseS3Vectors
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}/*"
-                      - !GetAtt S3VectorBucketAndIndex.BucketArn
+                      - !GetAtt S3VectorBucketAndIndexG2.BucketArn
                     - - !Sub "arn:${AWS::Partition}:s3:::${pKnowledgeBaseBucketName}/*"
           - !Ref "AWS::NoValue"
         - !If
@@ -904,7 +904,7 @@ Resources:
     Type: AWS::Bedrock::KnowledgeBase
     Condition: UseOpenSearchServerless
     DependsOn:
-      - InvokeCreateOSSIndexLambdaFunction
+      - InvokeCreateOSSIndexLambdaFunctionG2
     Properties:
       Description: Bedrock Knowledge Base with OpenSearch Serverless
       KnowledgeBaseConfiguration:
@@ -928,7 +928,7 @@ Resources:
           VectorIndexName:
             Ref: pIndexName
 
-  KnowledgeBaseS3VectorsCustom:
+  KnowledgeBaseS3VectorsCustomG2:
     Type: Custom::S3VectorsKnowledgeBase
     Condition: UseS3Vectors
     DependsOn: S3VectorManagerPassRolePolicy
@@ -939,7 +939,7 @@ Resources:
       Description: "Bedrock Knowledge Base with S3 Vectors"
       RoleArn: !GetAtt KnowledgeBaseServiceRole.Arn
       EmbeddingModelArn: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${pEmbedModel}"
-      IndexArn: !GetAtt S3VectorBucketAndIndex.IndexArn
+      IndexArn: !GetAtt S3VectorBucketAndIndexG2.IndexArn
       Region: !Ref AWS::Region
       KmsKeyArn: !If [IsCustomerManagedKey, !Ref pCustomerManagedEncryptionKeyArn, !Ref "AWS::NoValue"]
 
@@ -951,7 +951,7 @@ Resources:
       Type: String
       Value: !If
         - UseS3Vectors
-        - !GetAtt KnowledgeBaseS3VectorsCustom.KnowledgeBaseId
+        - !GetAtt KnowledgeBaseS3VectorsCustomG2.KnowledgeBaseId
         - !Ref KnowledgeBaseOpenSearchNative
       Description: Unified Knowledge Base ID for resource references
 
@@ -1018,7 +1018,7 @@ Resources:
               - Ref: AWS::NoValue
           SourceConfiguration:
             UrlConfiguration:
-              SeedUrls: !GetAtt GetSeedUrls.SeedUrls
+              SeedUrls: !GetAtt GetSeedUrlsG2.SeedUrls
       Description: Web Knowledge Base Data Source
       KnowledgeBaseId: !GetAtt KnowledgeBase.Value
       Name: !Sub "WebKBDataSource-${AWS::StackName}"
@@ -1130,7 +1130,7 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
 
-  StartWebIngestionJob:
+  StartWebIngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsWebDataSource
     # DependsOn is the delete-order lever: CFN deletes in reverse, so this
@@ -1144,7 +1144,7 @@ Resources:
       knowledgeBaseId: !GetAtt KnowledgeBase.Value
       dataSourceId: !GetAtt WebDataSource.DataSourceId
 
-  StartS3IngestionJob:
+  StartS3IngestionJobG2:
     Type: AWS::CloudFormation::CustomResource
     Condition: IsS3DataSource
     DependsOn:
@@ -1251,7 +1251,7 @@ Outputs:
     Condition: UseS3Vectors
     Value: !If
       - UseS3Vectors
-      - !GetAtt S3VectorBucketAndIndex.BucketArn
+      - !GetAtt S3VectorBucketAndIndexG2.BucketArn
       - ""
     Description: S3 Vector bucket ARN (S3 Vectors only)
   OpenSearchCollectionName:

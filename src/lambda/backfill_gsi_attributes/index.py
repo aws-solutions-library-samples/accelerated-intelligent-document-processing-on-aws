@@ -20,7 +20,7 @@ Item Type Mapping (from PK prefix):
 - list#    → skip (shard index entries, not needed in GSI)
 - agent#   → skip (agent job entries)
 
-The custom resource (``handler``, ``BackfillCustomResource``) follows the
+The custom resource (``handler``, ``BackfillCustomResourceG2``) follows the
 custom-resource contract (``idp_common.cfn.custom_resource``). A Delete removes
 nothing in any stack status: the attributes it backfilled belong to the table's
 rows. Its Create is adopt-or-create: the backfill keeps no completion marker of its

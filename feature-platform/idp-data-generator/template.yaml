@@ -109,7 +109,7 @@ Resources:
   # and the four functions'. All are built at publish time and pinned by
   # digest. They are copied here at deploy time by the feature's own image
   # bootstrap, which the feature-platform image work adds together with a
-  # DependsOn on it from each function and from GeneratorAgentRuntime; until
+  # DependsOn on it from each function and from GeneratorAgentRuntimeG2; until
   # then nothing fills this repository. The logical id is kept from the
   # in-account build, so an update keeps the repository.
   ###########################################################################
@@ -399,7 +399,7 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
-  GeneratorAgentRuntime:
+  GeneratorAgentRuntimeG2:
     Type: Custom::AgentCoreRuntime
     # The container is built at publish from agent-source/Dockerfile (the
     # dockerfile recipe, image.json beside it) and pinned by digest, so a new
@@ -549,7 +549,7 @@ Resources:
           CONFIGURATION_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-ConfigurationBucketName' }
           TEST_SET_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-TestSetBucketName' }
           WORKING_BUCKET: { 'Fn::ImportValue': !Sub '${MainStackName}-WorkingBucketName' }
-          SYNTHESIS_RUNTIME_ARN: !GetAtt GeneratorAgentRuntime.AgentRuntimeArn
+          SYNTHESIS_RUNTIME_ARN: !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
       Events:
         SQSEvent:
           Type: SQS
@@ -611,8 +611,8 @@ Resources:
             - Effect: Allow
               Action: bedrock-agentcore:InvokeAgentRuntime
               Resource:
-                - !GetAtt GeneratorAgentRuntime.AgentRuntimeArn
-                - !Sub "${GeneratorAgentRuntime.AgentRuntimeArn}/*"
+                - !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
+                - !Sub "${GeneratorAgentRuntimeG2.AgentRuntimeArn}/*"
             - Effect: Allow
               Action: [kms:Encrypt, kms:Decrypt, kms:ReEncrypt*, kms:GenerateDataKey*, kms:DescribeKey]
               Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
@@ -853,7 +853,7 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
       KmsKeyId: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
 
-  RegisterFeatureResource:
+  RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
@@ -864,7 +864,7 @@ Outputs:
   FeatureApiEndpoint:
     Value: !GetAtt FeatureApi.ApiEndpoint
   GeneratorRuntimeArn:
-    Value: !GetAtt GeneratorAgentRuntime.AgentRuntimeArn
+    Value: !GetAtt GeneratorAgentRuntimeG2.AgentRuntimeArn
   ECRRepositoryUri:
     Value: !GetAtt ECRRepository.RepositoryUri
   InstalledVersion:

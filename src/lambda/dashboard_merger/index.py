@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""DashboardMergerFunction: merges two CloudWatch dashboards into the fixed-name one (MergedDashboard).
+"""DashboardMergerFunction: merges two CloudWatch dashboards into the fixed-name one (MergedDashboardG2).
 
 Under the custom-resource contract (``idp_common.cfn.custom_resource``):
 

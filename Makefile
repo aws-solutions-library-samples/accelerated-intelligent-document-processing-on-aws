@@ -1698,7 +1698,7 @@ stacktest-benchmark: benchmark-release ## Release benchmark audit (alias: benchm
 stacktest-upgrade: ## Show how to run the in-place upgrade test (see test-upgrade skill)
 	@echo "Upgrade testing is documented in .claude/skills/test-upgrade/SKILL.md"
 	@echo "It deploys a FROM release, update-stacks to a TO release, and watches"
-	@echo "the UpdateDefaultConfig custom resource. Follow that skill's steps."
+	@echo "the UpdateDefaultConfigG2 custom resource. Follow that skill's steps."
 
 # In-place migration of an awslabs/genai-idp-terraform deployment onto this
 # repository's Terraform module: deploys the pinned upstream tag as OLD_NAME, seeds

@@ -3691,7 +3691,7 @@ def test_step15_config_prefix_mappings(stack_name):
 # exist on a real stack:
 #
 #   * the real dispatcher Lambda reading a hook out of a real config version,
-#   * `UpdateSchemaConfig` actually publishing the hook config sections, so the
+#   * `UpdateSchemaConfigG2` actually publishing the hook config sections, so the
 #     fields an admin edits exist in the deployed schema,
 #   * a hook Lambda cleared by the dispatcher's tag/name IAM condition,
 #   * a hook's `updatedDocument` surviving into the PERSISTED document (the
@@ -11731,9 +11731,9 @@ def validate_ocr_projects_disabled(stack_name):
 
 #: The pattern-stack resources the two OCR project switches leave out.
 OCR_PROJECT_RESOURCES = (
-    "BDAOCRProject",
+    "BDAOCRProjectG2",
     "BDAOCRProjectFunction",
-    "TextractInsightsOCRProject",
+    "TextractInsightsOCRProjectG2",
     "TextractInsightsOCRProjectFunction",
 )
 OCR_PROJECT_ARN_VARIABLES = ("BDA_OCR_PROJECT_ARN", "TEXTRACT_INSIGHTS_OCR_PROJECT_ARN")

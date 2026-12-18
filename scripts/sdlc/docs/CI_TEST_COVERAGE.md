@@ -2641,7 +2641,7 @@ a post-step point (`ocr.postHook`).
 - **Why it exists**: before this step, **none of the seven hook points had any
   end-to-end coverage.** Unit tests exercise the dispatcher with fakes, but four
   things only exist on a real stack: the dispatcher reading a hook out of a real
-  config version, `UpdateSchemaConfig` publishing the hook config sections (so
+  config version, `UpdateSchemaConfigG2` publishing the hook config sections (so
   the fields an admin edits exist on the deployed stack), a hook Lambda clearing
   the dispatcher's tag/name IAM condition, and a hook's `updatedDocument`
   surviving into the **persisted** document. The gap mattered because a hook that

@@ -1,6 +1,6 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
-"""WebUIClientOAuthUrlsFunction: sets the web UI app client's OAuth callback and sign-out URLs (WebUIClientOAuthUrls).
+"""WebUIClientOAuthUrlsFunction: sets the web UI app client's OAuth callback and sign-out URLs (WebUIClientOAuthUrlsG2).
 
 The app client's URL lists are shared: the template declares some, and this resource
 adds the API Gateway ``/api`` URLs to them. Under the custom-resource contract

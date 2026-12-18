@@ -153,7 +153,7 @@ docs/configs. Recipe (as run for v0.5.16 → v0.6):
 - **`--source-dir` must be ABSOLUTE.** Background tasks reset cwd; a relative
   `.` fails with `VERSION file not found`.
 - **Empty `units:` in `pricing.yaml` deadlocks stack update AND rollback.** The
-  `UpdateDefaultConfig` custom resource re-validates `pricing.yaml` (read from
+  `UpdateDefaultConfigG2` custom resource re-validates `pricing.yaml` (read from
   `s3://<config-bucket>/config_library/pricing.yaml`) in both directions; a
   Pydantic failure (`units: Input should be a valid list`) can leave the nested
   PATTERNSTACK in `UPDATE_ROLLBACK_FAILED`. Recovery: upload a corrected

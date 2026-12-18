@@ -137,7 +137,7 @@ def test_the_template_hands_the_alias_arn_to_the_handler():
     assert env["DECIDER_ENDPOINT"] == {"!Ref": "DeciderFunctionAlias"}
     assert resources["DeciderFunctionAlias"]["Type"] == "AWS::Lambda::Alias"
     # A change of endpoint re-runs the custom resource, which re-applies the preset.
-    props = resources["RegisterFeatureResource"]["Properties"]
+    props = resources["RegisterFeatureResourceG2"]["Properties"]
     assert props["DeciderEndpoint"] == {"!Ref": "DeciderFunctionAlias"}
 
 

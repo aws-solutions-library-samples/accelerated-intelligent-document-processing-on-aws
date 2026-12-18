@@ -4664,7 +4664,7 @@ _COMPONENT_RULES: List[Tuple[re.Pattern, str]] = [
     #
     # An explicit list fixes both without a boundary guard, and can't
     # false-positive on a CFN random suffix that happens to contain ``bda``.
-    # The first three are data plane; BDAOCRProject is a control-plane CFN
+    # The first three are data plane; BDAOCRProjectG2 is a control-plane CFN
     # custom resource that still belongs in the ``bda`` bucket. (One more
     # BDA-ish Lambda exists — ``SyncBdaIdpResolverFunction`` in
     # nested/api-resolvers — but it is a UI resolver for BDA *blueprint sync*,

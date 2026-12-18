@@ -48,8 +48,11 @@ and companion a success would have reported.
 
 A nested stack that its parent's update removes reports ``DELETE_IN_PROGRESS``, so its
 handlers read that Delete as a stack delete. That is right when the update removes the
-nested stack's resources for good, and wrong if a release renames the nested stack
-itself, which none does yet; the rename work owns that case.
+nested stack's resources for good, and would be wrong for a nested stack renamed by
+its parent, whose successor adopts the state. No release renames one: the ``…G2``
+renames are of custom resources only, and
+``scripts/tests/test_custom_resource_renames.py`` fails if a nested stack of the main
+template is renamed, or a ``renames.yaml`` entry names one.
 
 The last row matters as much as the first. A rollback reverts a role the update
 changed in place before CloudFormation sends the rollback Delete, so a permission the
