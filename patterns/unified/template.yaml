@@ -5716,7 +5716,17 @@ Resources:
               - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:project/*"
               - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:job/*"
               - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
-  
+          # Read-only status of the job this function started, for its
+          # callback_timed_out branch: when InvokeDataAutomationStep's wait ends,
+          # DescribeDataAutomationTimeoutStep asks the service whether the job is
+          # still running or failed, and the step fails naming that reason.
+          - Effect: Allow
+            Action: textract:GetDocumentInsights
+            Resource: !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:job/*"
+          - Effect: Allow
+            Action: bedrock:GetDataAutomationStatus
+            Resource: !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:data-automation-invocation/*"
+
   InvokeBDAFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:

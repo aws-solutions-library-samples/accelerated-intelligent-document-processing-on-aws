@@ -263,6 +263,7 @@ The solution creates various IAM roles to run different components of the system
 * **BDA Integration Role** (Blueprint mode, `use_aws_blueprints: true`):
   * `bedrock:InvokeDataAutomationAsync`
   * `textract:StartDocumentInsights` on the stack's own account and Region's Textract `project/*`, `job/*` and `blueprint/*` (a profile with `blueprint_service: textract-insights`; Textract reads the input and writes the results with this role's S3 and KMS grants)
+  * `textract:GetDocumentInsights` on the account and Region's Textract `job/*`, and `bedrock:GetDataAutomationStatus` on the account's `data-automation-invocation/*` (read-only: when the wait for a job's result ends, `DescribeDataAutomationTimeoutStep` asks the service for the job's status so the step can name it)
   * `bedrock:GetDataAutomationProject`, `bedrock:ListDataAutomationProjects`, `bedrock:GetBlueprint`, `bedrock:GetBlueprintRecommendation`
   * `s3:GetObject`, `s3:PutObject`
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`
