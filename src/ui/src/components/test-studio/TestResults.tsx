@@ -46,6 +46,7 @@ import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
 import {
   parseCostBreakdown,
+  averageWeightedScoreOf,
   calculateAvgCostPerPage,
   parseAccuracyBreakdown,
   parseSplitClassificationMetrics,
@@ -1203,31 +1204,19 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
 
   const hasAccuracyData = results.overallAccuracy !== null && results.overallAccuracy !== undefined;
 
-  // Calculate average weighted overall score. ``parseWeightedOverallScoresFinite``
-  // drops documents whose weighted score isn't a finite number — the
-  // aggregation Lambda already omits excluded (no-op) docs, but this also
-  // guards against any stray null/NaN in older cached payloads so the mean
-  // isn't pulled down by a synthetic 0.0.
   // How many documents have a usable weighted score. The two score panels key on
   // this rather than on ``weightedOverallScores`` itself, which arrives as an
-  // AWSJSON string: ``Object.keys`` of the string ``"{}"`` (a run whose scores
-  // were not stored, #2687) has length 2, and the string is truthy, so both
-  // panels rendered empty beneath the notice saying they are not available.
+  // AWSJSON string: the string ``"{}"`` of a run whose scores were not stored
+  // (#2687) is truthy and ``Object.keys`` of it has length 2, so both panels
+  // rendered empty for such a run, and would now do so beneath the notice saying
+  // they are not available.
   const scoredDocumentCount = results.weightedOverallScores
     ? Object.keys(parseWeightedOverallScoresFinite(results.weightedOverallScores as string)).length
     : 0;
 
-  // The resolver's own mean comes first: it is kept with the headline figures, so
-  // it survives a run whose per-document scores were too large to store (#2687),
-  // where recomputing from the empty map would show N/A under a notice saying the
-  // figure is complete. Recomputed only for a response without it.
-  const averageWeightedScore = (() => {
-    const supplied = results.avgWeightedOverallScore;
-    if (typeof supplied === 'number' && Number.isFinite(supplied)) return supplied;
-    if (!results.weightedOverallScores) return null;
-    const values = Object.values(parseWeightedOverallScoresFinite(results.weightedOverallScores as string));
-    return values.length > 0 ? values.reduce((sum, score) => sum + score, 0) / values.length : null;
-  })();
+  // Average weighted overall score: the resolver's mean, or the mean of the finite
+  // per-document scores when the response has none (see averageWeightedScoreOf).
+  const averageWeightedScore = averageWeightedScoreOf(results);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const costBreakdown: any = results.costBreakdown ? parseCostBreakdown(results.costBreakdown as string) : null;

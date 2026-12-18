@@ -775,8 +775,13 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
     }
     for omitted in _CACHE_OMISSION_STEPS:
         cached = dict(headline)
-        if omitted:
-            cached[_CACHE_OMITTED_KEY] = list(omitted)
+        # Only the parts that held data are recorded as dropped: a run with no
+        # packets or no classification step has those keys as empty maps, and
+        # the results page would otherwise say they "could not be stored" when
+        # there was nothing to store (#2687).
+        dropped = [k for k in omitted if metrics_to_cache.get(k)]
+        if dropped:
+            cached[_CACHE_OMITTED_KEY] = dropped
         detail = {
             k: metrics_to_cache.get(k) for k in _CACHE_DETAIL_KEYS if k not in omitted
         }
@@ -814,7 +819,8 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
             continue
         if omitted:
             logger.warning(
-                f"Test run {test_run_id}: cached without {list(omitted)}, which "
+                f"Test run {test_run_id}: cached without "
+                f"{dropped or list(omitted)}, which "
                 "do not fit the DynamoDB item even compressed; headline figures "
                 "are kept"
             )

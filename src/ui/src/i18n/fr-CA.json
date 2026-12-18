@@ -15804,7 +15804,7 @@
     "sourceHash": "9a2ea05b2763b26f"
   },
   "testStudio.results.omittedDetail.classificationErrors": {
-    "message": "Erreurs de classification",
+    "message": "« Classification errors »",
     "sourceHash": "35046381d4bb898f"
   },
   "testStudio.results.omittedDetail.confidenceMetrics": {
@@ -15812,11 +15812,11 @@
     "sourceHash": "bd84f65d7027356b"
   },
   "testStudio.results.omittedDetail.costBreakdown": {
-    "message": "Coût estimé",
+    "message": "« Estimated Cost »",
     "sourceHash": "9fe72bd10b6ce479"
   },
   "testStudio.results.omittedDetail.fieldMetrics": {
-    "message": "Mesures au niveau des champs",
+    "message": "« Field Level Metrics »",
     "sourceHash": "e00beeec258fcd2c"
   },
   "testStudio.results.omittedDetail.gradedPacketMetrics": {
@@ -15832,7 +15832,7 @@
     "sourceHash": "a322b0a68dea07e2"
   },
   "testStudio.results.omittedDetail.weightedOverallScores": {
-    "message": "Distribution du score global pondéré",
+    "message": "« Weighted Overall Score Distribution »",
     "sourceHash": "5f768436f6995664"
   },
   "testStudio.resultsList.ceilingReached": {

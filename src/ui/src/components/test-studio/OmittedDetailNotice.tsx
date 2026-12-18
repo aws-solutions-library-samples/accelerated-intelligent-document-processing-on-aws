@@ -39,7 +39,7 @@ const messages = defineMessages<{
     id: 'testStudio.results.omittedDetail.weightedOverallScores',
     defaultMessage: 'Weighted Overall Score Distribution',
     description:
-      'Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored.',
+      'Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears.',
   },
   confidenceMetrics: {
     id: 'testStudio.results.omittedDetail.confidenceMetrics',
@@ -51,7 +51,7 @@ const messages = defineMessages<{
     id: 'testStudio.results.omittedDetail.fieldMetrics',
     defaultMessage: 'Field Level Metrics',
     description:
-      'Heading of the results panel of accuracy per extracted field, as listed in the notice about metrics that were not stored.',
+      'Heading of the results panel of accuracy per extracted field, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears.',
   },
   splitClassificationMetrics: {
     id: 'testStudio.results.omittedDetail.splitClassificationMetrics',
@@ -67,12 +67,14 @@ const messages = defineMessages<{
   classificationErrors: {
     id: 'testStudio.results.omittedDetail.classificationErrors',
     defaultMessage: 'Classification errors',
-    description: 'Heading of the results panel listing misclassified sections, as listed in the notice about metrics that were not stored.',
+    description:
+      'Heading of the results panel listing misclassified sections, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears.',
   },
   costBreakdown: {
     id: 'testStudio.results.omittedDetail.costBreakdown',
     defaultMessage: 'Estimated Cost',
-    description: 'Heading of the results panel of cost per service and step, as listed in the notice about metrics that were not stored.',
+    description:
+      'Heading of the results panel of cost per service and step, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears.',
   },
 });
 
