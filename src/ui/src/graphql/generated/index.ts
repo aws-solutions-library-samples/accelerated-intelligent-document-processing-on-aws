@@ -1865,6 +1865,7 @@ export const getTestRun = /* GraphQL */ `
       failedFiles
       overallAccuracy
       weightedOverallScores
+      avgWeightedOverallScore
       excludedDocumentCount
       omittedDetail
       averageConfidence

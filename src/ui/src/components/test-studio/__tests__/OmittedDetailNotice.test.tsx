@@ -18,7 +18,7 @@ import OmittedDetailNotice from '../OmittedDetailNotice';
 
 describe('OmittedDetailNotice', () => {
   it('renders nothing for a run whose metrics were all stored', () => {
-    for (const omittedDetail of [undefined, null, [], ['notADetailKey'], 'fieldMetrics']) {
+    for (const omittedDetail of [undefined, null, [], ['notADetailKey'], ['toString'], 'fieldMetrics']) {
       const { container, unmount } = renderWithIntl(<OmittedDetailNotice omittedDetail={omittedDetail} />);
       expect(container).toBeEmptyDOMElement();
       unmount();
@@ -28,14 +28,16 @@ describe('OmittedDetailNotice', () => {
   it('names the one panel whose metrics were not stored', () => {
     renderWithIntl(<OmittedDetailNotice omittedDetail={['fieldMetrics']} />);
     expect(screen.getByText('Some detailed metrics for this run were too large to store')).toBeInTheDocument();
-    expect(screen.getByText(/^The field metrics panel is empty because its metrics/)).toBeInTheDocument();
-    expect(screen.getByText(/cost, accuracy, weighted score and confidence figures are complete/)).toBeInTheDocument();
+    expect(screen.getByText(/^This run’s Field Level Metrics is not available because its data/)).toBeInTheDocument();
+    expect(screen.getByText(/Its accuracy, average confidence, average weighted score and total cost are complete/)).toBeInTheDocument();
   });
 
   it('lists several panels in the order given, and leaves out a name it has no label for', () => {
     renderWithIntl(<OmittedDetailNotice omittedDetail={['confidenceMetrics', 'somethingNew', 'fieldMetrics', 'costBreakdown']} />);
     expect(
-      screen.getByText(/^The confidence calibration, field metrics, and cost breakdown panels are empty because their metrics/),
+      screen.getByText(
+        /^This run’s confidence calibration metrics, Field Level Metrics, and Estimated Cost are not available because their data/,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/somethingNew/)).not.toBeInTheDocument();
   });

@@ -1208,7 +1208,13 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // aggregation Lambda already omits excluded (no-op) docs, but this also
   // guards against any stray null/NaN in older cached payloads so the mean
   // isn't pulled down by a synthetic 0.0.
+  // The resolver's own mean comes first: it is kept with the headline figures, so
+  // it survives a run whose per-document scores were too large to store (#2687),
+  // where recomputing from the empty map would show N/A under a notice saying the
+  // figure is complete. Recomputed only for a response without it.
   const averageWeightedScore = (() => {
+    const supplied = results.avgWeightedOverallScore;
+    if (typeof supplied === 'number' && Number.isFinite(supplied)) return supplied;
     if (!results.weightedOverallScores) return null;
     const values = Object.values(parseWeightedOverallScoresFinite(results.weightedOverallScores as string));
     return values.length > 0 ? values.reduce((sum, score) => sum + score, 0) / values.length : null;

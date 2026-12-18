@@ -15800,40 +15800,40 @@
     "sourceHash": "0ddaeae14d5da194"
   },
   "testStudio.results.omittedDetail.body": {
-    "message": "{count, plural, one {Ce panneau est vide, car ses mesures n’ont pas pu être enregistrées dans la fiche de l’exécution, même compressées : {parts}.} other {Ces panneaux sont vides, car leurs mesures n’ont pas pu être enregistrées dans la fiche de l’exécution, même compressées : {parts}.}} Les chiffres de coût, de précision, de score pondéré et de confiance de l’exécution sont complets.",
-    "sourceHash": "8f6e833dc43d6c8d"
+    "message": "{count, plural, one {L’élément suivant de cette exécution n’est pas disponible, car ses données n’ont pas pu être enregistrées dans la fiche de l’exécution, même compressées : {parts}.} other {Les éléments suivants de cette exécution ne sont pas disponibles, car leurs données n’ont pas pu être enregistrées dans la fiche de l’exécution, même compressées : {parts}.}} Sa précision, sa confiance moyenne, son score pondéré moyen et son coût total sont complets.",
+    "sourceHash": "9a2ea05b2763b26f"
   },
   "testStudio.results.omittedDetail.classificationErrors": {
-    "message": "erreurs de classification",
-    "sourceHash": "b29641bab763b774"
+    "message": "Erreurs de classification",
+    "sourceHash": "35046381d4bb898f"
   },
   "testStudio.results.omittedDetail.confidenceMetrics": {
-    "message": "étalonnage de la confiance",
-    "sourceHash": "5cc5cd3b641407a5"
+    "message": "mesures d’étalonnage de la confiance",
+    "sourceHash": "bd84f65d7027356b"
   },
   "testStudio.results.omittedDetail.costBreakdown": {
-    "message": "ventilation des coûts",
-    "sourceHash": "dd7dd27f7e1e5111"
+    "message": "Coût estimé",
+    "sourceHash": "9fe72bd10b6ce479"
   },
   "testStudio.results.omittedDetail.fieldMetrics": {
-    "message": "mesures des champs",
-    "sourceHash": "4cc459e9760d5592"
+    "message": "Mesures au niveau des champs",
+    "sourceHash": "e00beeec258fcd2c"
   },
   "testStudio.results.omittedDetail.gradedPacketMetrics": {
-    "message": "mesures des paquets",
-    "sourceHash": "7c63678ea18e3ce6"
+    "message": "mesures graduées des paquets",
+    "sourceHash": "9bd0b225783627b7"
   },
   "testStudio.results.omittedDetail.header": {
     "message": "Certaines mesures détaillées de cette exécution étaient trop volumineuses pour être enregistrées",
     "sourceHash": "17d6cb6a7826c869"
   },
   "testStudio.results.omittedDetail.splitClassificationMetrics": {
-    "message": "mesures de fractionnement et de classification",
-    "sourceHash": "803fa8b01d72a7cc"
+    "message": "mesures de découpage",
+    "sourceHash": "a322b0a68dea07e2"
   },
   "testStudio.results.omittedDetail.weightedOverallScores": {
-    "message": "scores pondérés par document",
-    "sourceHash": "c371a680ccf1209f"
+    "message": "Distribution du score global pondéré",
+    "sourceHash": "5f768436f6995664"
   },
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",

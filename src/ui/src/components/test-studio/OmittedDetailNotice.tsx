@@ -31,46 +31,48 @@ const messages = defineMessages<{
   body: {
     id: 'testStudio.results.omittedDetail.body',
     defaultMessage:
-      '{count, plural, one {The {parts} panel is empty because its metrics could not be stored in the run’s record, even compressed.} other {The {parts} panels are empty because their metrics could not be stored in the run’s record, even compressed.}} The run’s cost, accuracy, weighted score and confidence figures are complete.',
+      '{count, plural, one {This run’s {parts} is not available because its data could not be stored in the run’s record, even compressed.} other {This run’s {parts} are not available because their data could not be stored in the run’s record, even compressed.}} Its accuracy, average confidence, average weighted score and total cost are complete.',
     description:
-      'Body of the notice on a test run results page. {parts} is a list of the names of the results panels whose metrics were not stored, joined with "and"; {count} is how many there are.',
+      'Body of the notice on a test run results page. {parts} is a list of the names of the results panels and metrics that were not stored, joined with "and"; {count} is how many there are. Average cost per page is deliberately not in the closing list: it needs the cost breakdown, which can be one of the parts not stored.',
   },
   weightedOverallScores: {
     id: 'testStudio.results.omittedDetail.weightedOverallScores',
-    defaultMessage: 'per-document weighted scores',
-    description: 'Name of a results panel in the notice about metrics that were not stored: the weighted score of each document.',
+    defaultMessage: 'Weighted Overall Score Distribution',
+    description:
+      'Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored.',
   },
   confidenceMetrics: {
     id: 'testStudio.results.omittedDetail.confidenceMetrics',
-    defaultMessage: 'confidence calibration',
+    defaultMessage: 'confidence calibration metrics',
     description:
-      'Name of a results panel in the notice about metrics that were not stored: how well confidence scores predicted correctness.',
+      'Name of a group of results metrics (AUROC, ECE, Brier score) in the notice about metrics that were not stored: how well confidence scores predicted correctness.',
   },
   fieldMetrics: {
     id: 'testStudio.results.omittedDetail.fieldMetrics',
-    defaultMessage: 'field metrics',
-    description: 'Name of a results panel in the notice about metrics that were not stored: accuracy per extracted field.',
+    defaultMessage: 'Field Level Metrics',
+    description:
+      'Heading of the results panel of accuracy per extracted field, as listed in the notice about metrics that were not stored.',
   },
   splitClassificationMetrics: {
     id: 'testStudio.results.omittedDetail.splitClassificationMetrics',
-    defaultMessage: 'split and classification metrics',
+    defaultMessage: 'split metrics',
     description:
-      'Name of a results panel in the notice about metrics that were not stored: page classification and document splitting accuracy.',
+      'Name of a group of results metrics in the notice about metrics that were not stored: page classification and document splitting accuracy.',
   },
   gradedPacketMetrics: {
     id: 'testStudio.results.omittedDetail.gradedPacketMetrics',
-    defaultMessage: 'packet metrics',
-    description: 'Name of a results panel in the notice about metrics that were not stored: scores for multi-document packets.',
+    defaultMessage: 'graded packet metrics',
+    description: 'Name of a group of results metrics in the notice about metrics that were not stored: scores for multi-document packets.',
   },
   classificationErrors: {
     id: 'testStudio.results.omittedDetail.classificationErrors',
-    defaultMessage: 'classification errors',
-    description: 'Name of a results panel in the notice about metrics that were not stored: the list of misclassified sections.',
+    defaultMessage: 'Classification errors',
+    description: 'Heading of the results panel listing misclassified sections, as listed in the notice about metrics that were not stored.',
   },
   costBreakdown: {
     id: 'testStudio.results.omittedDetail.costBreakdown',
-    defaultMessage: 'cost breakdown',
-    description: 'Name of a results panel in the notice about metrics that were not stored: cost per service and step.',
+    defaultMessage: 'Estimated Cost',
+    description: 'Heading of the results panel of cost per service and step, as listed in the notice about metrics that were not stored.',
   },
 });
 
@@ -92,7 +94,7 @@ const OmittedDetailNotice = ({ omittedDetail }: OmittedDetailNoticeProps): React
   const intl = useIntl();
   if (!Array.isArray(omittedDetail)) return null;
   const labels = omittedDetail
-    .filter((name): name is string => typeof name === 'string' && name in PART_LABELS)
+    .filter((name): name is string => typeof name === 'string' && Object.prototype.hasOwnProperty.call(PART_LABELS, name))
     .map((name) => intl.formatMessage(PART_LABELS[name]));
   if (labels.length === 0) return null;
   return (
