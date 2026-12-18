@@ -15,7 +15,8 @@ Both halves are asserted structurally over ``template.yaml``:
   resolves to the reference the template always had, and a supplied key is only
   used once the check has accepted it;
 - collapsing every such ``Fn::If`` to its default branch and removing the check
-  (``CustomerManagedKmsKeyCheck``, its function and log group) leaves a template
+  (``CustomerManagedKmsKeyCheck``, a mode of the image bootstrap function, whose
+  role's one ``UseSuppliedKmsKey`` statement collapses away) leaves a template
   that names neither the parameter, its conditions nor the check anywhere — which
   is the statement "the default render is the template without the feature";
 - collapsing to the supplied branch leaves nothing naming the stack's key or alias.
@@ -40,10 +41,12 @@ pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECK = "CustomerManagedKmsKeyCheck"
-CHECK_FUNCTION = "CustomerManagedKmsKeyCheckFunction"
-CHECK_LOG_GROUP = "CustomerManagedKmsKeyCheckFunctionLogGroup"
+# The check is a mode of the image bootstrap function: ImageRepository is encrypted
+# with the key it answers for, so it cannot be an image of its own.
+CHECK_FUNCTION = "ImageBootstrapFunction"
+CHECK_ROLE = "ImageBootstrapRole"
+CHECK_LOG_GROUP = "ImageBootstrapLogGroup"
 ALIAS = "CustomerManagedEncryptionKeyAlias"
-CHECK_TRIO = {CHECK, CHECK_FUNCTION, CHECK_LOG_GROUP}
 
 
 @pytest.fixture(scope="module")
@@ -66,7 +69,7 @@ def _walk(node: Any, path: str, out: list[tuple[str, Any]]) -> None:
         out.append(("ok", path))
         return
     if dk.branches(node) is not None and not path.startswith(
-        f"Resources/{CHECK_FUNCTION}/"
+        f"Resources/{CHECK_ROLE}/"
     ):
         # Any other UseSuppliedKmsKey choice would change what the default
         # branch deploys, or what a supplied key replaces.
@@ -257,9 +260,8 @@ def test_the_default_branch_is_the_template_without_the_feature(template):
     t = copy.deepcopy(template)
     resources = _collapse(t["Resources"], 2)
     outputs = _collapse(t.get("Outputs") or {}, 2)
-    for lid in CHECK_TRIO:
-        assert lid in resources, f"{lid} is gone; revisit this test"
-        del resources[lid]
+    assert CHECK in resources, f"{CHECK} is gone; revisit this test"
+    del resources[CHECK]
     key = resources[dk.KEY]
     assert key.pop("Condition") == dk.CREATE_OWN
     assert resources[ALIAS].pop("Condition") == dk.CREATE_OWN
@@ -302,34 +304,37 @@ def test_the_check_runs_first_and_is_unconditional(template):
         {"Ref": dk.PARAMETER},
     )
     assert CHECK in resources[dk.KEY]["DependsOn"]
+    token = check["Properties"]["ServiceToken"]
+    assert CHECK_FUNCTION in str(token), token
     # The check's log group cannot use the key the check orders.
     assert "KmsKeyId" not in resources[CHECK_LOG_GROUP]["Properties"]
 
 
 def test_the_check_is_granted_only_what_it_calls(template):
-    policies = template["Resources"][CHECK_FUNCTION]["Properties"]["Policies"]
-    allows: list[tuple[Any, Any, bool]] = []
-    for p in policies:
-        inner = p.get("!If") or p.get("Fn::If")
-        if inner is not None:
-            assert inner[0] == dk.USE_SUPPLIED and inner[2] in (
-                {"!Ref": "AWS::NoValue"},
-                {"Ref": "AWS::NoValue"},
-            )
-            statements, guarded = inner[1]["Statement"], True
-        else:
-            statements, guarded = p["Statement"], False
-        for s in statements:
-            if s["Effect"] == "Allow":
-                allows.append((s["Action"], s["Resource"], guarded))
-    assert sorted(map(str, allows)) == sorted(
-        map(
-            str,
-            [
-                ("cloudformation:DescribeStacks", {"!Ref": "AWS::StackId"}, False),
-                ("kms:DescribeKey", {"!Ref": dk.PARAMETER}, True),
-            ],
-        )
+    """The bootstrap role's one statement conditioned on a supplied key is the
+    check's metadata read of that key. Its other permissions are the bootstrap's,
+    asserted in test_image_bootstrap_template.py, and include
+    cloudformation:DescribeStacks on the stack, which the check also uses."""
+    policies = template["Resources"][CHECK_ROLE]["Properties"]["Policies"]
+    guarded: list[tuple[Any, Any]] = []
+    describes_stack = False
+    for policy in policies:
+        for s in policy["PolicyDocument"]["Statement"]:
+            inner = s.get("!If") or s.get("Fn::If") if isinstance(s, dict) else None
+            if inner is not None and inner[0] == dk.USE_SUPPLIED:
+                assert inner[2] in ({"!Ref": "AWS::NoValue"}, {"Ref": "AWS::NoValue"})
+                guarded.append((inner[1]["Action"], inner[1]["Resource"]))
+            elif (
+                isinstance(s, dict)
+                and s.get("Action") == "cloudformation:DescribeStacks"
+            ):
+                describes_stack = s.get("Resource") in (
+                    {"!Ref": "AWS::StackId"},
+                    {"Ref": "AWS::StackId"},
+                )
+    assert guarded == [("kms:DescribeKey", {"!Ref": dk.PARAMETER})], guarded
+    assert describes_stack, (
+        "the check reads the stack status to tell create from update"
     )
 
 

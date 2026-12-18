@@ -2,24 +2,29 @@
 # SPDX-License-Identifier: MIT-0
 
 """
-Unit tests for the WebUIClientOAuthUrls custom-resource inline Lambda.
+Unit tests for the WebUIClientOAuthUrls custom-resource Lambda.
 
-That handler (embedded in template.yaml as InlineCode) does a read-modify-write
+That handler (index.py beside this file) does a read-modify-write
 of the Cognito user-pool client's CallbackURLs/LogoutURLs to add the API Gateway
 ``/api`` URLs post-deploy (WebUIHosting=APIGateway). This is the most bug-prone
-new code in the API Gateway hosting change, so this test extracts the inline
-source straight from the template and exercises it with a fake Cognito client:
+new code in the API Gateway hosting change, so this test runs the handler's
+source with a fake Cognito client:
 add-on-create, remove-on-delete, placeholder removal, and field preservation.
 """
 
 import sys
 import types
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 pytestmark = pytest.mark.unit
+
+# The handler's own directory: index.py imports its vendored siblings
+# (log_sanitizer) by name, as the Lambda runtime's task root provides them.
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
 
 PLACEHOLDER = "https://localhost/apigw-placeholder"
 BASE_URL = "https://abc123.execute-api.us-gov-west-1.amazonaws.com/api"
@@ -33,33 +38,16 @@ def _repo_root() -> Path:
 
 
 def _load_handler_module(fake_cognito):
-    """Extract the inline handler source from template.yaml and exec it.
+    """Exec the handler's source with fakes injected.
 
     Injects a fake ``boto3`` (returning fake_cognito) and a no-op ``cfnresponse``
     so the module imports cleanly outside Lambda.
     """
 
-    cfnlint_decode = pytest.importorskip("cfnlint.decode.cfn_yaml")
-
-    # Annotated `-> Any` on purpose: the recursive branches make the inferred
-    # return a `dict | list | str | ...` union, and subscripting that union is
-    # a reportCallIssue on an assertion that is correct at runtime.
-    def _plain(node) -> Any:
-        if isinstance(node, dict):
-            return {str(k): _plain(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [_plain(x) for x in node]
-        if isinstance(node, str):
-            return str(node)
-        return node
-
-    template = _plain(cfnlint_decode.load(str(_repo_root() / "template.yaml")))
-    code = template["Resources"]["WebUIClientOAuthUrlsFunction"]["Properties"][
-        "InlineCode"
-    ]
+    code = (_HERE / "index.py").read_text(encoding="utf-8")
     assert isinstance(code, str) and "def handler" in code
 
-    # Fake boto3 + cfnresponse so the inline module runs outside Lambda.
+    # Fake boto3 + cfnresponse so the handler module runs outside Lambda.
     fake_boto3 = types.ModuleType("boto3")
     fake_boto3.client = lambda name, *a, **k: fake_cognito  # noqa: ARG005
 
@@ -74,14 +62,14 @@ def _load_handler_module(fake_cognito):
 
     fake_cfnresponse.send = _send
 
-    # The inline module binds both names when it runs, so the real modules are
+    # The handler module binds both names when it runs, so the real modules are
     # put back straight afterwards rather than leaking the fakes into later tests.
     saved = {name: sys.modules.get(name) for name in ("boto3", "cfnresponse")}
     sys.modules["boto3"] = fake_boto3
     sys.modules["cfnresponse"] = fake_cfnresponse
     try:
         mod = types.ModuleType("webui_oauth_handler")
-        exec(compile(code, "<WebUIClientOAuthUrlsFunction>", "exec"), mod.__dict__)  # nosec B102 - executes this repo's own shipped handler source under test
+        exec(compile(code, str(_HERE / "index.py"), "exec"), mod.__dict__)  # nosec B102 - executes this repo's own shipped handler source under test
     finally:
         for name, module in saved.items():
             if module is None:

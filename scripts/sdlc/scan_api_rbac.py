@@ -716,9 +716,17 @@ def lambda_url_resources(template_text: str) -> dict[str, dict[str, str]]:
 
 
 def function_code_uri(template_text: str, logical_id: str) -> str:
-    """CodeUri of a serverless function resource ('' if not found)."""
+    """CodeUri of a serverless function resource ('' if not found).
+
+    An image function has no CodeUri; its code directory is
+    ``Metadata.IdpImage.source``, which is relative to the repository root, as the
+    root template's CodeUri values are.
+    """
     block = _resource_block(template_text, logical_id)
     m = re.search(r"^      CodeUri:\s*(\S+)", block, re.M)
+    if m:
+        return m.group(1)
+    m = re.search(r"^      IdpImage:\n        source:\s*(\S+)", block, re.M)
     return m.group(1) if m else ""
 
 

@@ -29,6 +29,7 @@ import ast
 from pathlib import Path
 from typing import Any, Iterator
 
+import function_source
 import gate_premises
 import pytest
 from repo_files import tracked_paths
@@ -141,10 +142,11 @@ def _functions_with_the_queue() -> list[tuple[str, str, str, frozenset[str]]]:
             if not holding:
                 continue
             code_uri = properties.get("CodeUri")
+            image_source = function_source.image_source(resource)
             code_dir = (
                 str((Path(template).parent / code_uri).as_posix())
                 if isinstance(code_uri, str)
-                else ""
+                else (image_source or "")
             )
             found.append((template, logical_id, code_dir, holding))
     return found

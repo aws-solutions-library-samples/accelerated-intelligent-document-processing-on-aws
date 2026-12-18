@@ -1,0 +1,297 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The root template's functions are arm64 images, and the template has no layers.
+
+``test_image_inventory.py`` holds the rule that every function is an image (or the
+registered bootstrap). This module holds what the root template's conversion adds
+around that rule, each property read from ``template.yaml`` itself:
+
+- every function, the bootstrap included, declares ``Architectures: [arm64]``, and
+  nothing in the template is built or run for x86_64;
+- no ``AWS::Lambda::LayerVersion`` is declared, no function has ``Layers``, and no
+  layer token or layer ARN is left for the publisher to fill;
+- every nested stack, and every image function, waits for ``ImageBootstrap``;
+- an image function carries none of a zip function's packaging keys (``CodeUri``,
+  ``InlineCode``, ``Handler``, ``Runtime``), and has a
+  requirements file that names ``idp_common`` by a path that resolves to
+  ``lib/idp_common_pkg`` whenever its code imports it;
+- an explicitly named function's name ends in ``-img``, and every IAM statement that
+  spells such a name spells the new one;
+- the chat-stream image starts ``run.sh`` with the Lambda Web Adapter as an extension,
+  so the template sets no ``AWS_LAMBDA_EXEC_WRAPPER`` and ``run.sh`` is executable;
+- ``LambdaArchitecture`` and ``LambdaWebAdapterLayerArn`` are still declared, for one
+  release, and nothing reads them.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts"))
+
+import image_inventory  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+TEMPLATE = "template.yaml"
+FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
+ZIP_KEYS = ("CodeUri", "InlineCode", "Handler", "Runtime", "Layers", "Code")
+BOOTSTRAP = "ImageBootstrapFunction"
+
+
+def _template() -> dict[str, Any]:
+    return image_inventory.load_template(TEMPLATE)
+
+
+def _text() -> str:
+    return (REPO / TEMPLATE).read_text(encoding="utf-8")
+
+
+def _functions() -> dict[str, dict[str, Any]]:
+    return {
+        lid: body
+        for lid, body in (_template().get("Resources") or {}).items()
+        if isinstance(body, dict) and body.get("Type") in FUNCTION_TYPES
+    }
+
+
+def _image_functions() -> dict[str, dict[str, Any]]:
+    return {lid: body for lid, body in _functions().items() if lid != BOOTSTRAP}
+
+
+def test_the_root_template_has_functions_to_check() -> None:
+    assert len(_image_functions()) > 1 and BOOTSTRAP in _functions()
+
+
+@pytest.mark.parametrize("lid", sorted(_functions()))
+def test_every_function_is_arm64(lid: str) -> None:
+    properties = _functions()[lid].get("Properties") or {}
+    assert properties.get("Architectures") == ["arm64"], (
+        f"{lid} declares Architectures {properties.get('Architectures')!r}; every "
+        "function is an arm64 image (Lambda's default, with the key absent, is x86_64)"
+    )
+
+
+def test_nothing_in_the_template_names_x86_64_for_a_function() -> None:
+    """The deprecated parameter's AllowedValues may name it; nothing else that runs."""
+    template = _template()
+    for lid, body in (template.get("Resources") or {}).items():
+        if not isinstance(body, dict):
+            continue
+        if body.get("Type") in FUNCTION_TYPES or body.get("Type") == (
+            "AWS::CloudFormation::Stack"
+        ):
+            assert "x86_64" not in repr(body.get("Properties")), lid
+
+
+def test_no_layer_is_declared_or_attached() -> None:
+    resources = _template().get("Resources") or {}
+    layers = sorted(
+        lid
+        for lid, body in resources.items()
+        if isinstance(body, dict) and body.get("Type") == "AWS::Lambda::LayerVersion"
+    )
+    assert layers == [], f"the template declares layers: {layers}"
+    attached = sorted(
+        lid
+        for lid, body in _functions().items()
+        if "Layers" in (body.get("Properties") or {})
+    )
+    assert attached == [], f"functions with Layers: {attached}"
+
+
+def test_no_layer_token_or_layer_arn_is_left() -> None:
+    text = _text()
+    assert not re.findall(r"<IDP_COMMON_[A-Z_]*LAYER_ZIP>", text)
+    assert ":layer:" not in text, "a layer ARN is still spelled in the template"
+    assert "LambdaAdapterLayer" not in text
+    for output in (_template().get("Outputs") or {}).values():
+        assert "Layer" not in repr(output.get("Value")), output
+
+
+@pytest.mark.parametrize("lid", sorted(_image_functions()))
+def test_an_image_function_has_no_zip_packaging(lid: str) -> None:
+    body = _image_functions()[lid]
+    properties = body.get("Properties") or {}
+    assert properties.get("PackageType") == "Image", lid
+    left = sorted(k for k in ZIP_KEYS if k in properties)
+    assert left == [], f"{lid} is an image and still sets {left}"
+    assert "BuildMethod" not in (body.get("Metadata") or {}), lid
+
+
+@pytest.mark.parametrize("lid", sorted(_image_functions()))
+def test_an_image_function_waits_for_the_bootstrap(lid: str) -> None:
+    """The copy has to finish before Lambda can pull the digest."""
+    depends = _image_functions()[lid].get("DependsOn") or []
+    depends = [depends] if isinstance(depends, str) else depends
+    assert "ImageBootstrap" in depends, (
+        f"{lid} does not DependsOn ImageBootstrap, so CloudFormation may create it "
+        "before its image is in the repository"
+    )
+
+
+def test_every_nested_stack_waits_for_the_bootstrap() -> None:
+    """A nested stack's functions pull from the root's repository too."""
+    resources = _template().get("Resources") or {}
+    stacks = {
+        lid: body
+        for lid, body in resources.items()
+        if isinstance(body, dict) and body.get("Type") == "AWS::CloudFormation::Stack"
+    }
+    assert stacks, "no nested stack found"
+    for lid, body in stacks.items():
+        depends = body.get("DependsOn") or []
+        depends = [depends] if isinstance(depends, str) else depends
+        assert "ImageBootstrap" in depends, lid
+
+
+def _imports_idp_common(directory: Path) -> bool:
+    for path in directory.rglob("*.py"):
+        if any(part in ("tests", "test") for part in path.relative_to(directory).parts):
+            continue
+        if path.name.startswith("test_") or path.name == "conftest.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import) and any(
+                a.name.split(".")[0] == "idp_common" for a in node.names
+            ):
+                return True
+            if (
+                isinstance(node, ast.ImportFrom)
+                and (node.module or "").split(".")[0] == "idp_common"
+            ):
+                return True
+    return False
+
+
+def _first_party_lines(directory: Path) -> list[str]:
+    path = directory / "requirements.txt"
+    if not path.is_file():
+        return []
+    lines = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line.startswith((".", "/")):
+            lines.append(line)
+    return lines
+
+
+def _sources() -> dict[str, str]:
+    found = {}
+    for lid, body in _image_functions().items():
+        source = (body.get("Metadata") or {}).get("IdpImage", {}).get("source")
+        assert isinstance(source, str), lid
+        found[lid] = source
+    return found
+
+
+@pytest.mark.parametrize("lid", sorted(_image_functions()))
+def test_an_image_that_imports_idp_common_installs_it_by_path(lid: str) -> None:
+    """The layers delivered idp_common; now the image's requirements file must.
+
+    An image whose code imports it without the requirement builds and deploys, and
+    then fails at the import, often inside a broad ``except`` that hides it.
+    """
+    directory = REPO / _sources()[lid]
+    lines = _first_party_lines(directory)
+    for line in lines:
+        target = (directory / re.sub(r"\[.*\]$", "", line)).resolve()
+        assert target.is_dir() and target.is_relative_to(REPO / "lib"), (
+            f"{lid}: {line!r} in {directory.relative_to(REPO)}/requirements.txt "
+            "does not resolve to a package under lib/"
+        )
+    if _imports_idp_common(directory):
+        assert any("idp_common_pkg" in line for line in lines), (
+            f"{lid}'s code imports idp_common and {directory.relative_to(REPO)}/"
+            "requirements.txt does not install it"
+        )
+
+
+def test_the_idp_common_check_can_fail() -> None:
+    """Non-vacuity: some converted image does import idp_common."""
+    assert any(_imports_idp_common(REPO / s) for s in _sources().values())
+
+
+def _names() -> dict[str, str]:
+    names = {}
+    for lid, body in _image_functions().items():
+        name = (body.get("Properties") or {}).get("FunctionName")
+        if name is not None:
+            names[lid] = name.get("!Sub") if isinstance(name, dict) else name
+    return names
+
+
+def test_explicit_names_carry_the_img_suffix() -> None:
+    """A custom-named resource cannot be replaced under the same name."""
+    names = _names()
+    assert names, "no explicitly named function found"
+    stale = {lid: n for lid, n in names.items() if not str(n).endswith("-img")}
+    assert stale == {}, stale
+
+
+def test_no_iam_statement_names_a_function_by_its_old_name() -> None:
+    text = _text()
+    for name in _names().values():
+        old = str(name).removesuffix("-img")
+        pattern = re.escape(old) + r"(?!-img)(?![A-Za-z0-9-])"
+        hits = [m.start() for m in re.finditer(pattern, text)]
+        assert hits == [], f"{old} is still spelled without -img in {TEMPLATE}"
+
+
+def test_the_chat_stream_image_is_started_by_the_adapter() -> None:
+    body = _functions()["ChatStreamProcessorFunction"]
+    assert body["Metadata"]["IdpImage"]["recipe"] == "python-lwa"
+    variables = (
+        (body.get("Properties") or {}).get("Environment", {}).get("Variables", {})
+    )
+    assert "AWS_LAMBDA_EXEC_WRAPPER" not in variables, (
+        "the exec wrapper is the adapter layer's /opt/bootstrap, which an image does "
+        "not have; the image's ENTRYPOINT is run.sh"
+    )
+    source = body["Metadata"]["IdpImage"]["source"]
+    mode = subprocess.run(
+        ["git", "ls-files", "-s", f"{source}/run.sh"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert mode and mode[0] == "100755", (
+        f"{source}/run.sh is the image's ENTRYPOINT and must be executable in git"
+    )
+    run_sh = (REPO / source / "run.sh").read_text(encoding="utf-8")
+    assert "/opt/python" not in run_sh, "an image has no layer path"
+    assert "/vendored" in run_sh, (
+        "the vendored processor modules are imported by their own names, so their "
+        "directory must be on the path"
+    )
+
+
+@pytest.mark.parametrize(
+    "parameter", ["LambdaArchitecture", "LambdaWebAdapterLayerArn"]
+)
+def test_a_deprecated_parameter_is_declared_and_unread(parameter: str) -> None:
+    template = _template()
+    assert parameter in (template.get("Parameters") or {})
+    assert "Deprecated and ignored" in template["Parameters"][parameter]["Description"]
+    # A read is a Ref or a ${...} in a Sub; a nested stack's parameter of the same
+    # name, given a literal, is not one.
+    reads = (
+        f"{{'!Ref': '{parameter}'}}",
+        f"{{'Ref': '{parameter}'}}",
+        f"${{{parameter}}}",
+    )
+    for section in ("Resources", "Conditions", "Outputs", "Rules"):
+        body = repr(template.get(section) or {})
+        found = [r for r in reads if r in body]
+        assert not found, f"{section} still reads {parameter}: {found}"

@@ -15,7 +15,9 @@ already stable (tested in ``nested/bedrockkb/src/s3_vectors_manager/tests``). An
 inline function cannot: CloudFormation's own module is the one it imports. So
 every inline function that imports ``cfnresponse`` must pass a physical id on every
 ``send``, which this file asserts over every template discovery finds by content,
-and the ``physical_id`` helper each of them carries is run here on real events.
+and the ``physical_id`` helper each of them carries is run here on real events. The
+handlers that moved out of ``template.yaml``'s inline code into ``src/lambda/`` when
+every function became an image kept that helper, and are held to the same rules.
 
 Handlers built on ``crhelper`` choose their id differently, through the value their
 create, update or poll function returns, and are covered at the end of this file.
@@ -28,6 +30,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import function_source
 import pytest
 from gate_premises import load_template
 
@@ -54,8 +57,38 @@ def _inline_code(props: dict[str, Any]) -> Any:
     return code
 
 
+def _packaged_helper_source(template: str, res: dict[str, Any]) -> str | None:
+    """The handler module of a packaged function that carries the inline helper.
+
+    The custom-resource functions that were inline in ``template.yaml`` moved to
+    ``src/lambda/<name>/`` when every function became an image, and took their
+    ``physical_id`` helper with them. They now import the vendored ``cfnresponse``,
+    whose default is stable, but the helper is still what their every ``send``
+    passes, so it is held to the same rules here.
+    """
+    directory = function_source.code_dir(template, res, REPO)
+    module = (function_source.handler(res) or "").rpartition(".")[0]
+    if directory is None or not module:
+        return None
+    path = directory / (module.replace(".", "/") + ".py")
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    helper = any(
+        isinstance(n, ast.FunctionDef) and n.name == "physical_id" for n in tree.body
+    )
+    imports = any(
+        (isinstance(n, ast.Import) and any(a.name == "cfnresponse" for a in n.names))
+        or (isinstance(n, ast.ImportFrom) and n.module == "cfnresponse")
+        for n in ast.walk(tree)
+    )
+    return text if helper and imports else None
+
+
 def _inline_functions() -> list[tuple[str, str, str]]:
-    """(template, logical id, source) of each inline function importing cfnresponse."""
+    """(template, logical id, source) of each function importing cfnresponse whose
+    code is inline, or packaged with the inline ``physical_id`` helper."""
     found = []
     for template in _templates():
         resources = load_template(template).get("Resources") or {}
@@ -65,9 +98,15 @@ def _inline_functions() -> list[tuple[str, str, str]]:
             code = _inline_code(res.get("Properties") or {})
             if isinstance(code, str) and "cfnresponse" in code:
                 found.append((template, lid, code))
+                continue
+            if res.get("Type") in FUNCTION_TYPES:
+                packaged = _packaged_helper_source(template, res)
+                if packaged is not None:
+                    found.append((template, lid, packaged))
     return found
 
 
+FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
 INLINE = _inline_functions()
 
 

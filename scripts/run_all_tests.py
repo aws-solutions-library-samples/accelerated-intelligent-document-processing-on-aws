@@ -226,6 +226,16 @@ RUN_ROOTS = [
     # (the configuration validates, every class is a JSON Schema) must stay green
     # on every release, or the starter ships broken.
     "solution-profile/skills/idp-build/starter/tests",
+    # The handlers that were inline code in template.yaml, moved to their own
+    # directories when every function became an image.
+    "src/lambda/cognito_email_domain_verify",
+    "src/lambda/configuration_copy",
+    "src/lambda/data_mart_migration_dispatcher",
+    "src/lambda/get_domain",
+    "src/lambda/resolve_oidc_client_secret",
+    "src/lambda/test_set_bucket_auto_delete",
+    "src/lambda/test_set_bucket_notification",
+    "src/lambda/webui_client_oauth_urls",
     "src/lambda/agentcore_gateway_manager",
     "src/lambda/api_handler",
     "src/lambda/batch_pre_processor",
@@ -235,7 +245,6 @@ RUN_ROOTS = [
     "src/lambda/chat_with_document_processor/tests",
     "src/lambda/circuit_breaker_manager",
     "src/lambda/complete_section_review",
-    "src/lambda/customer_managed_kms_key_check",
     # ExtractBench Pro deployer: the stratified sample and the never-fail-the-stack
     # handler paths.
     "src/lambda/extractbenchpro_dataset_deployer",

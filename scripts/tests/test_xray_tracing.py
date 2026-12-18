@@ -78,6 +78,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import function_source
 import pytest
 import yaml
 
@@ -402,8 +403,9 @@ def _flatten_strings(node: Any) -> list[str]:
 def _source_for(body: dict, template_path: Path) -> Path | None:
     """The directory holding the function's code, or ``None`` for inline code.
 
-    Handles all three shapes this repo uses: a ``CodeUri`` path relative to the
-    template, an ``ImageUri`` whose tag names a directory under the template's
+    Handles every shape this repo uses: a ``CodeUri`` path relative to the
+    template, an image's ``Metadata.IdpImage.source`` relative to the repository,
+    an ``ImageUri`` whose tag names a directory under the template's
     ``src/``, and inline code (which has no directory).
     """
     props = body.get("Properties") or {}
@@ -412,6 +414,12 @@ def _source_for(body: dict, template_path: Path) -> Path | None:
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str) and code_uri.strip():
         return (template_dir / code_uri).resolve()
+
+    # An image built at publish time names its directory in Metadata.IdpImage,
+    # relative to the repository root.
+    image_source = function_source.image_source(body)
+    if image_source is not None:
+        return (function_source.REPO_ROOT / image_source).resolve()
 
     for text in _flatten_strings(props.get("ImageUri")):
         match = _IMAGE_TAG.search(text)

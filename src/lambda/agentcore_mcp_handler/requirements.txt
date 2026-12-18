@@ -1,3 +1,3 @@
-# idp_common provided by Lambda Layer (IDPCommonAgentsLayer)
-# Layer includes: core + agents (strands-agents, bedrock-agentcore, etc.)
+../../../lib/idp_common_pkg[agents]
+# idp_common[agents]: strands-agents, bedrock-agentcore and the rest.
 # idp_sdk bundled directly with Lambda function code

@@ -3501,19 +3501,6 @@ STDERR:
                     "<UNIFIED_SOURCE_ZIPFILE_TOKEN>": unified_source_zipfile,
                     # Unified image version extracted from source zipfile hash
                     "<UNIFIED_IMAGE_VERSION>": unified_image_version,
-                    # Lambda Layer zip filenames
-                    "<IDP_COMMON_BASE_LAYER_ZIP>": self._layer_arns.get("base", {}).get(
-                        "zip_name", "idp-common-base.zip"
-                    ),
-                    "<IDP_COMMON_REPORTING_LAYER_ZIP>": self._layer_arns.get(
-                        "reporting", {}
-                    ).get("zip_name", "idp-common-reporting.zip"),
-                    "<IDP_COMMON_AGENTS_LAYER_ZIP>": self._layer_arns.get(
-                        "agents", {}
-                    ).get("zip_name", "idp-common-agents.zip"),
-                    "<IDP_COMMON_MULTI_DOC_DISCOVERY_LAYER_ZIP>": self._layer_arns.get(
-                        "multi_document_discovery", {}
-                    ).get("zip_name", "idp-common-multi_document_discovery.zip"),
                     "<HASH_TOKEN>": self.get_directory_checksum("./lib")[:16],
                     "<LAMBDA_HASH_TOKEN>": self.get_directory_checksum(
                         "./src/lambda/agentcore_gateway_manager"
@@ -3580,15 +3567,6 @@ STDERR:
                     ),
                     **self.image_bootstrap_replacements(template_content),
                 }
-
-                # Debug: show layer ARNs being used
-                self.console.print(
-                    f"[dim]Layer ARNs for token replacement: {list(self._layer_arns.keys())}[/dim]"
-                )
-                for layer_name, layer_info in self._layer_arns.items():
-                    self.console.print(
-                        f"[dim]  {layer_name}: {layer_info.get('zip_name', 'NOT SET')}[/dim]"
-                    )
 
                 self.log_verbose("Inline edit main template to replace:")
                 for token, value in replacements.items():

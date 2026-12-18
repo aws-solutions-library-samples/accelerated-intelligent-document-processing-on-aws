@@ -86,7 +86,7 @@ pytestmark = pytest.mark.unit
 #: 120 throughout the period when the set was missing 15 container-built source
 #: trees, because the count was never wrong — the set was. The per-resource closure
 #: assertions at the bottom of this module are what hold the set itself.
-EXPECTED_PACKAGED_DIRS = 157  # the ExtractBench Pro dataset deployer; the Textract Insights OCR project custom resource; the value-protection resolver; the PII Anonymization extension's tokenizer; both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build)
+EXPECTED_PACKAGED_DIRS = 164  # the eight handlers moved out of template.yaml's inline code into src/lambda when every function became an image, less the customer-managed KMS key check's directory, whose check is now a mode of the image bootstrap; the ExtractBench Pro dataset deployer; the Textract Insights OCR project custom resource; the value-protection resolver; the PII Anonymization extension's tokenizer; both bulk-review Lambdas, two from develop, the customer-managed KMS key check (#2016), and the decider extension's image-build and ui-deployer handlers (#1656); the workflows stack's five Lambdas (workflows_api, workflow_steps, document_signal, workflow_triggers, engine_build)
 
 #: CloudFormation resource types whose code comes from somewhere, and so whose
 #: packaging this gate has an opinion about.
@@ -555,6 +555,18 @@ def _function_resources() -> list[tuple[str, str, dict]]:
     return found
 
 
+def _idp_image_source(template_rel: str, logical_id: str) -> str | None:
+    """A publish-built image's ``Metadata.IdpImage.source``, normalised, or None."""
+    body = (_document(template_rel).get("Resources") or {}).get(logical_id) or {}
+    metadata = (
+        (body.get("Metadata") or {}).get("IdpImage") if isinstance(body, dict) else None
+    )
+    source = metadata.get("source") if isinstance(metadata, dict) else None
+    if not isinstance(source, str) or not source.strip():
+        return None
+    return _join("", source.strip())
+
+
 def _container_builds_read_no_checkout(template_rel: str) -> bool:
     """Whether every CodeBuild project the template declares has no source.
 
@@ -632,6 +644,16 @@ def test_every_resource_whose_code_is_a_local_directory_has_one_packaged(
     unattributed: list[str] = []
     for template_rel, logical_id, properties in _function_resources():
         if properties.get("PackageType") == "Image":
+            source = _idp_image_source(template_rel, logical_id)
+            if source is not None:
+                # A publish-built image names its own tree, repository-relative, in
+                # Metadata.IdpImage.source, so attribution is exact, as for CodeUri.
+                if source not in packaged:
+                    unattributed.append(
+                        f"{template_rel} {logical_id} (Image; Metadata.IdpImage.source "
+                        f"{source!r} is not in the packaged set)"
+                    )
+                continue
             build_dirs = _image_build_inputs(template_rel)
             if not build_dirs and _container_builds_read_no_checkout(template_rel):
                 # Built by a NO_SOURCE project: the image holds no code from this

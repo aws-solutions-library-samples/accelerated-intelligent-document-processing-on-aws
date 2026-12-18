@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Unit tests for the TestSetBucketNotification custom-resource inline Lambda.
+"""Unit tests for the TestSetBucketNotification custom-resource Lambda.
 
 S3 permits only ONE conditional bucket-config operation against a bucket at a
 time. A CloudFormation rollback tears down TestSetBucketPolicy,
@@ -17,9 +17,8 @@ a state needing manual intervention — even though the identical call succeeded
   1. Transient conflicts are retried (with backoff) instead of failing.
   2. A Delete never fails the resource, so cleanup can't block a teardown.
 
-The handler is embedded in template.yaml as InlineCode, so the source is
-extracted from the template and exercised directly (same approach as
-test_webui_oauth_urls_handler.py).
+The handler's source (index.py beside this file) is exec'd with fakes injected
+and exercised directly (same approach as webui_client_oauth_urls/test_index.py).
 """
 
 from __future__ import annotations
@@ -27,11 +26,16 @@ from __future__ import annotations
 import sys
 import types
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 pytestmark = pytest.mark.unit
+
+# The handler's own directory: index.py imports its vendored siblings
+# (log_sanitizer) by name, as the Lambda runtime's task root provides them.
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
 
 _BUCKET = "idp-test-testsetbucket-abc123"
 _FN_ARN = "arn:aws:lambda:us-east-1:1:function:TestSetZipExtractor"
@@ -67,25 +71,8 @@ class _FakeS3:
 
 
 def _load_handler(fake_s3):
-    """Extract + exec the inline handler with fakes injected."""
-    cfnlint_decode = pytest.importorskip("cfnlint.decode.cfn_yaml")
-
-    # Annotated `-> Any` on purpose: the recursive branches make the inferred
-    # return a `dict | list | str | ...` union, and subscripting that union is
-    # a reportCallIssue on an assertion that is correct at runtime.
-    def _plain(node) -> Any:
-        if isinstance(node, dict):
-            return {str(k): _plain(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [_plain(x) for x in node]
-        if isinstance(node, str):
-            return str(node)
-        return node
-
-    template = _plain(cfnlint_decode.load(str(_repo_root() / "template.yaml")))
-    code = template["Resources"]["TestSetBucketNotificationFunction"]["Properties"][
-        "InlineCode"
-    ]
+    """Exec the handler's source with fakes injected."""
+    code = (_HERE / "index.py").read_text(encoding="utf-8")
     assert isinstance(code, str) and "def handler" in code
 
     fake_boto3 = types.ModuleType("boto3")
@@ -119,7 +106,7 @@ def _load_handler(fake_s3):
     sys.modules["botocore.exceptions"] = fake_exceptions
     try:
         mod = types.ModuleType("testset_notification_handler")
-        exec(compile(code, "<TestSetBucketNotificationFunction>", "exec"), mod.__dict__)  # nosec B102 - executes this repo's own shipped handler source under test
+        exec(compile(code, str(_HERE / "index.py"), "exec"), mod.__dict__)  # nosec B102 - executes this repo's own shipped handler source under test
     finally:
         for k, v in saved.items():
             if v is None:

@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import function_source
 import pytest
 import yaml
 from repo_files import tracked_paths
@@ -89,11 +90,11 @@ def _env(body: dict) -> dict:
 
 
 def _code_dir(template: Path, body: dict) -> Path | None:
-    code = (body.get("Properties") or {}).get("CodeUri")
+    code = function_source.code_dir_text(body)
     if not isinstance(code, str) or code.startswith("s3://"):
         return None
-    path = (template.parent / code).resolve()
-    return path if path.is_dir() else None
+    path = function_source.code_dir(template, body, REPO_ROOT)
+    return path if path is not None and path.is_dir() else None
 
 
 _TRACKED_PY = tracked_paths(REPO_ROOT, "*.py")

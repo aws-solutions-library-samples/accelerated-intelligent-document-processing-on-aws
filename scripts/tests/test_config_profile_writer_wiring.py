@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import config_profile_writers as writers
+import function_source
 import pytest
 import yaml
 
@@ -173,6 +174,10 @@ def _source_files(template: str, resource: Dict[str, Any]) -> Optional[List[Path
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str):
         path = (base / code_uri).resolve()
+        return writers.lambda_files(path) if path.is_dir() else None
+    image_source = function_source.image_source(resource)
+    if image_source is not None:
+        path = (REPO_ROOT / image_source).resolve()
         return writers.lambda_files(path) if path.is_dir() else None
     if props.get("PackageType") != "Image":
         return None

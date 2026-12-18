@@ -23,8 +23,9 @@ those roles to what their code paths use:
 
 The universe is derived from source twice over: every function in a template whose
 code constructs an agent (a call to ``create_analytics_agent`` or to an
-``agent_factory.create_*`` method), found by reading each function's ``CodeUri``, and
-the manifest's document-input roles. The grants are read from the template with SAM's
+``agent_factory.create_*`` method), found by reading each function's code directory
+(``CodeUri``, or an image's ``Metadata.IdpImage.source``), and the manifest's
+document-input roles. The grants are read from the template with SAM's
 policy templates expanded from ``samtranslator``'s own ``policy_templates.json``.
 
 Policies attached by ``!Ref`` to a managed policy in the same template are read
@@ -50,6 +51,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import function_source  # noqa: E402
 import test_agent_capabilities as capabilities  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -155,11 +157,8 @@ def _agent_functions() -> Set[Tuple[str, str]]:
         for logical_id, resource in resources.items():
             if resource.get("Type") != "AWS::Serverless::Function":
                 continue
-            code_uri = (resource.get("Properties") or {}).get("CodeUri")
-            if not isinstance(code_uri, str):
-                continue
-            code_dir = (REPO_ROOT / template).parent / code_uri
-            if not code_dir.is_dir():
+            code_dir = function_source.code_dir(template, resource, REPO_ROOT)
+            if code_dir is None or not code_dir.is_dir():
                 continue
             for source in code_dir.rglob("*.py"):
                 parts = set(source.relative_to(code_dir).parts)

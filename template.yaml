@@ -53,30 +53,16 @@ Parameters:
   # now always use the API Gateway REST API + polling + Lambda response
   # streaming (the former GraphQL API has been fully removed).
 
+  # Deprecated and ignored, kept for one release so that a parameter file or a
+  # pipeline that still passes it keeps working. The Lambda Web Adapter now ships
+  # inside the chat-stream function's image; nothing in this template reads it.
   LambdaWebAdapterLayerArn:
     Type: String
-    # Public AWS Lambda Web Adapter layer (x86_64). The account 753240598075 is
-    # the LWA publisher; the layer name/version are region-stable. Leave blank
-    # to default to the LWA layer in this stack's region (constructed as
-    # arn:${AWS::Partition}:lambda:${AWS::Region}:753240598075:...), or set it to
-    # pin a specific version / point at a layer you published yourself.
-    #
-    # NOTE (GovCloud/China): LWA is published ONLY in the commercial partition.
-    # AWS account IDs do not exist across partitions, so ${AWS::Partition}
-    # substitution alone cannot make that ARN resolve - a GovCloud deploy fails
-    # with a 403 on lambda:GetLayerVersion that reads like a missing
-    # resource-based policy but is really a partition mismatch no identity policy
-    # can fix. The --govcloud transform therefore REMOVES
-    # ChatStreamProcessorFunction (and this parameter) outright and the UI falls
-    # back to its polling chat transport; see docs/govcloud-deployment.md. Set
-    # this parameter only if you have published an LWA layer into the target
-    # partition yourself.
     Default: ""
     Description: >-
-      ARN of the AWS Lambda Web Adapter layer used by the chat streaming Function
-      URL. Leave blank to use the region-default LWA x86_64 layer, or set it to
-      pin a version / use a layer you published yourself. LWA is published only
-      in the commercial AWS partition.
+      Deprecated and ignored. The chat streaming function's Lambda Web Adapter is
+      now part of its container image, so no layer is used. Kept for one release
+      so that existing parameter files keep working; it will be removed.
 
   # Authorization params
   AdminEmail:
@@ -697,6 +683,8 @@ Parameters:
       Disabling may improve deployment reliability but reduces security posture.
       Recommended: true for production, false only if experiencing deployment issues.
 
+  # Deprecated and ignored, kept for one release (see LambdaWebAdapterLayerArn).
+  # Every function is an arm64 container image.
   LambdaArchitecture:
     Type: String
     Default: "arm64"
@@ -704,9 +692,9 @@ Parameters:
       - "arm64"
       - "x86_64"
     Description: >-
-      CPU architecture for Lambda container images in the unified pattern.
-      Use arm64 (Graviton) for best price-performance, or x86_64 when using
-      custom base images that only support AMD64.
+      Deprecated and ignored. Every Lambda function is now an arm64 container
+      image, whatever this says. Kept for one release so that existing parameter
+      files keep working; it will be removed.
 
   # Logging configuration
   LogLevel:
@@ -1617,9 +1605,6 @@ Conditions:
   # cannot self-recover. See issue #632.
   IsGovCloudPartition: !Equals [ !Ref "AWS::Partition", "aws-us-gov" ]
   HasCustomConfigPath: !Not [ !Equals [ !Ref CustomConfigPath, "" ] ]
-  # When the LWA layer ARN is left blank, construct the region/partition default.
-  HasLambdaWebAdapterLayerArn:
-    !Not [ !Equals [ !Ref LambdaWebAdapterLayerArn, "" ] ]
   # The version-check resolver only needs IAM grants when an artifacts
   # bucket is actually configured. When `PublicArtifactsBucket` is empty
   # the resolver short-circuits before any S3 call, so we omit the policy
@@ -2110,18 +2095,22 @@ Resources:
   # Code.ZipFile below (image_bootstrap_inline.build_inline_code).
   # It imports only the standard library and boto3.
   #
-  # It serves two custom resources:
+  # It serves three custom resources:
   # - ImageBootstrapPreflight runs first, before the stack's KMS key: it refuses
   #   a stack name over 25 characters on a new stack, and an update while any
   #   stack imports an export this release changes. So the function, its role
   #   and its log group exist before the key, and the log group is not
-  #   encrypted with it (it logs image digests, counts and stack names only).
+  #   encrypted with it (it logs image digests, counts, stack names and the
+  #   supplied key's ARN only).
+  # - CustomerManagedKmsKeyCheck keeps CustomerManagedKmsKeyArn a creation-time
+  #   choice; see the resource. Both keys wait for it.
   # - ImageBootstrap copies the release's images from the artifacts bucket into
   #   ImageRepository (or, with ExternalImageRepositoryUri, checks that they are
   #   there), keeping two generations by digest set.
   #
-  # Functions do not yet pull from ImageRepository; the template conversion
-  # makes each one depend on ImageBootstrap and use ImageRepositoryUri.
+  # Every other function in this stack is an image: it depends on ImageBootstrap
+  # and pulls ${ImageRepositoryUri}@<digest>, where ImageRepositoryUri is bound
+  # to the same switch ImageBootstrap's RepositoryUri uses.
   ##########################################################################
 
   ImageBootstrapRole:
@@ -2184,6 +2173,14 @@ Resources:
                 - Effect: Allow
                   Action: kms:Decrypt
                   Resource: !Ref ArtifactsBucketKmsKeyArn
+                - !Ref AWS::NoValue
+              # CustomerManagedKmsKeyCheck reads a supplied key's metadata before
+              # anything uses the key. Metadata only: no encrypt or decrypt.
+              - !If
+                - UseSuppliedKmsKey
+                - Effect: Allow
+                  Action: kms:DescribeKey
+                  Resource: !Ref CustomerManagedKmsKeyArn
                 - !Ref AWS::NoValue
               - !If
                 - DeployInVPC
@@ -2257,8 +2254,8 @@ Resources:
       cfn_nag:
         rules_to_suppress:
           - id: W84
-            reason: "Created before the stack's KMS key, which the preflight check gates; logs image digests, counts and stack names only"
-    # checkov:skip=CKV_AWS_158: "Created before the stack's KMS key, which the preflight check gates; logs image digests, counts and stack names only"
+            reason: "Created before the stack's KMS key, which the preflight check gates; logs image digests, counts, stack names and the supplied key ARN only"
+    # checkov:skip=CKV_AWS_158: "Created before the stack's KMS key, which the preflight check gates; logs image digests, counts, stack names and the supplied key ARN only"
     Properties:
       RetentionInDays: !Ref LogRetentionDays
 
@@ -2466,26 +2463,32 @@ Resources:
 
   ApiHandlerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: DeployApiGateway
     Metadata:
+      IdpImage:
+        source: src/lambda/api_handler
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W92
             reason: Reserved concurrency not required
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:api-handler>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/api_handler/
-      Handler: index.handler
-      Runtime: python3.12
       MemorySize: 4096
       Timeout: 30
-      Layers:
-        - !Ref IDPCommonBaseLayer
       # JobsApiRequiresVPC rule (see top-level Rules: block) already asserts
       # DeployInVPC=true whenever EnableJobsApi=true, so in practice this !If
       # always takes the first branch when this Function is deployed. The
@@ -2561,22 +2564,30 @@ Resources:
 
   BatchPreProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: DeployApiGateway
     Metadata:
+      IdpImage:
+        source: src/lambda/batch_pre_processor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W92
             reason: Reserved concurrency not required
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:batch-pre-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/batch_pre_processor/
-      Handler: index.handler
-      Runtime: python3.12
       MemorySize: 3008
       Timeout: 900
       EphemeralStorage:
@@ -2585,8 +2596,6 @@ Resources:
         # Data plane - Jobs API batch ingest. Cost scales with doc volume through
         # the batch path. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
-      Layers:
-        - !Ref IDPCommonBaseLayer
       # See ApiHandlerFunction for rationale - JobsApiRequiresVPC rule gates
       # this at changeset creation; the !If is defense-in-depth.
       VpcConfig: !If
@@ -2739,7 +2748,12 @@ Resources:
 
   ConfigurationCopyFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/configuration_copy
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -2751,14 +2765,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:configuration-copy>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 300
       VpcConfig:
         !If
@@ -2767,95 +2785,6 @@ Resources:
               - !Ref LambdaSecurityGroupId
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
-      InlineCode: |
-        import os
-        import boto3
-        from botocore.config import Config
-        import cfnresponse
-        import json
-        import logging
-
-        logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
-
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-            logger.info(json.dumps(event))
-
-            try:
-                source_bucket = event['ResourceProperties']['SourceBucket']
-                source_prefix = event['ResourceProperties']['SourcePrefix']
-                target_bucket = event['ResourceProperties']['TargetBucket']
-                target_prefix = event['ResourceProperties'].get('TargetPrefix', '')
-
-                file_list = event['ResourceProperties'].get('FileList', [])
-
-                # Private-mode S3 client - virtual-host addressing ensures the
-                # SigV4 host header matches the VPC interface endpoint DNS.
-                s3_endpoint_url = os.environ.get('S3_ENDPOINT_URL') or None
-                s3_addressing = 'virtual' if s3_endpoint_url else 'path'
-                s3_client = boto3.client(
-                    's3',
-                    endpoint_url=s3_endpoint_url,
-                    config=Config(signature_version='s3v4', s3={'addressing_style': s3_addressing}),
-                )
-        
-                if event['RequestType'] == 'Create' or event['RequestType'] == 'Update':
-                    # Copy files explicitly from the provided list
-                    copied_count = 0
-        
-                    for relative_file_path in file_list:
-                        # Skip empty entries
-                        if not relative_file_path.strip():
-                            continue
-        
-                        # Construct source key
-                        source_key = f"{source_prefix}/{relative_file_path}"
-        
-                        # Construct target key with optional target prefix
-                        if target_prefix:
-                            target_key = f"{target_prefix}/{relative_file_path}"
-                        else:
-                            target_key = relative_file_path
-        
-                        logger.info(f"Copying {source_bucket}/{source_key} to {target_bucket}/{target_key}")
-        
-                        try:
-                            copy_source = {'Bucket': source_bucket, 'Key': source_key}
-                            s3_client.copy_object(
-                                CopySource=copy_source,
-                                Bucket=target_bucket,
-                                Key=target_key
-                            )
-                            copied_count += 1
-                        except Exception as copy_error:
-                            logger.warning(f"Failed to copy {source_key}: {str(copy_error)}")
-                            # Continue with other files instead of failing the entire operation
-        
-                    logger.info(f"Successfully copied {copied_count} configuration files")
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {
-                        'CopiedFiles': copied_count
-                    }, reason=f"Successfully copied {copied_count} configuration files", physicalResourceId=physical_id(event))
-        
-                elif event['RequestType'] == 'Delete':
-                    # For delete, we don't need to clean up the configuration files
-                    # as they may be needed by other resources
-                    logger.info("Delete request - no action needed for configuration files")
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, 
-                                   reason="Delete completed - configuration files retained", physicalResourceId=physical_id(event))
-        
-            except Exception as e:
-                logger.error(f"Error: {str(e)}")
-                cfnresponse.send(event, context, cfnresponse.FAILED, {}, 
-                               reason=f"Error copying configuration files: {str(e)}", physicalResourceId=physical_id(event))
 
       Environment:
         Variables:
@@ -2947,6 +2876,7 @@ Resources:
   DOCUMENTKB:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Condition: ShouldCreateDocumentKnowledgeBase
     Properties:
@@ -2978,9 +2908,13 @@ Resources:
 
   AgentCoreMCPHandlerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: CreateAgentCoreLambda
     Metadata:
-      BuildMethod: python3.12
+      IdpImage:
+        source: src/lambda/agentcore_mcp_handler
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -2994,18 +2928,22 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:agentcore-mcp-handler>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       # SAM auto-generates this function's execution role. Set the boundary on
       # the function so it flows onto that generated role - otherwise creation
       # fails in accounts whose SCP requires a boundary on every IAM role.
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-agentcore-mcp-handler"
-      CodeUri: src/lambda/agentcore_mcp_handler/
-      Handler: index.lambda_handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-agentcore-mcp-handler-img"
       MemorySize: 1024
       Timeout: 900
-      Layers:
-        - !Ref IDPCommonAgentsLayer
       Environment:
         Variables:
           TENANT_ISOLATION_MODE: !Ref TenantIsolationMode
@@ -3313,8 +3251,13 @@ Resources:
 
   AgentCoreGatewayManagerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: CreateAgentCoreLambda
     Metadata:
+      IdpImage:
+        source: src/lambda/agentcore_gateway_manager
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3332,15 +3275,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:agentcore-gateway-manager>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/agentcore_gateway_manager/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 900
       MemorySize: 512
       Environment:
@@ -3486,8 +3432,13 @@ Resources:
 
   McpInterceptorAttachFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: CreateAgentCoreLambda
     Metadata:
+      IdpImage:
+        source: src/lambda/mcp_interceptor_attach
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3499,14 +3450,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency; it runs only during stack operations"
     # checkov:skip=CKV_AWS_173: "Environment variables hold no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:mcp-interceptor-attach>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: src/lambda/mcp_interceptor_attach/
-      Handler: index.handler
-      Runtime: python3.12
       MemorySize: 256
       Timeout: 900
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3565,8 +3517,13 @@ Resources:
     # On an upgrade, the stack-created connector client is admitted through its
     # registry row; updating this function only after the row is written means the
     # connector is never refused in between.
-    DependsOn: McpDefaultCredential
+    DependsOn:
+      - McpDefaultCredential
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/mcp_identity_interceptor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3578,14 +3535,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:mcp-identity-interceptor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: src/lambda/mcp_identity_interceptor/
-      Handler: index.handler
-      Runtime: python3.12
       MemorySize: 256
       Timeout: 10
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3681,8 +3639,13 @@ Resources:
 
   McpDefaultCredentialFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: CreateAgentCoreLambda
     Metadata:
+      IdpImage:
+        source: src/lambda/mcp_default_credential
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3694,14 +3657,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency; it runs only during stack operations"
     # checkov:skip=CKV_AWS_173: "Environment variables hold no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:mcp-default-credential>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: src/lambda/mcp_default_credential/
-      Handler: index.handler
-      Runtime: python3.12
       MemorySize: 256
       Timeout: 60
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3765,8 +3729,13 @@ Resources:
   # which the sweep backs up.
   McpCredentialManagerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: CreateAgentCoreLambda
     Metadata:
+      IdpImage:
+        source: src/lambda/mcp_credential_manager
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3778,17 +3747,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:mcp-credential-manager>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-mcp-credential-manager"
-      CodeUri: src/lambda/mcp_credential_manager/
-      Handler: index.handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-mcp-credential-manager-img"
       MemorySize: 256
       Timeout: 300
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -3870,7 +3840,7 @@ Resources:
             # a reference to the function's own ARN would be circular.
             - Effect: Allow
               Action: lambda:InvokeFunction
-              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager"
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
             # The function is also a custom resource's service token, so its last
             # log lines on a stack delete could otherwise recreate its log group
             # with no retention and no key.
@@ -3924,7 +3894,12 @@ Resources:
 
   ReadPreviousIDPPatternFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/read_previous_idp_pattern
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -3936,12 +3911,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:read-previous-idp-pattern>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 10
-      CodeUri: src/lambda/read_previous_idp_pattern
       Environment:
         Variables:
           LOG_LEVEL: INFO
@@ -3987,6 +3965,7 @@ Resources:
     DependsOn:
       - ImageBootstrapPreflight
       - CopyConfigurationFiles
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./patterns/unified/.aws-sam/packaged.yaml
@@ -4048,7 +4027,9 @@ Resources:
           - !Ref EvaluationBaselineBucketName
         SaveReportingFunctionName: !Ref SaveReportingDataFunctionV2
         ImageVersion: "<UNIFIED_IMAGE_VERSION>"
-        LambdaArchitecture: !Ref LambdaArchitecture
+        # TRANSITIONAL: every function is arm64; the root's LambdaArchitecture
+        # is ignored. Goes when this stack stops declaring the parameter.
+        LambdaArchitecture: arm64
         ArtifactBucket: "<ARTIFACT_BUCKET_TOKEN>"
         ArtifactPrefix: "<ARTIFACT_PREFIX_TOKEN>"
         ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
@@ -4092,6 +4073,7 @@ Resources:
   APIRESOLVERSTACK:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./nested/api-resolvers/.aws-sam/packaged.yaml
@@ -4189,9 +4171,11 @@ Resources:
         ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
         ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
                 
-        # Lambda Layers
-        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
-        IDPCommonAgentsLayerArn: !Ref IDPCommonAgentsLayer
+        # TRANSITIONAL: this stack has no layers any more. The nested template
+        # still requires both parameters until its own conversion to images
+        # removes them, and this entry goes with them.
+        IDPCommonBaseLayerArn: ""
+        IDPCommonAgentsLayerArn: ""
         
         # User management (for config-version scoping)
         UsersTableName: !Ref UsersTable
@@ -4260,7 +4244,7 @@ Resources:
         # callback URLs name this stack's API endpoint, so a GetAtt here is a cycle.
         McpCredentialManagerFunctionArn: !If
           - CreateAgentCoreLambda
-          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager"
+          - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-mcp-credential-manager-img"
           - ""
         FinetuningJobsResolverFunctionArn: !GetAtt FinetuningJobsResolverFunction.Arn
         CalculateCapacityResolverFunctionArn: !GetAtt CalculateCapacityResolverFunction.Arn
@@ -4332,6 +4316,8 @@ Resources:
   # is conditional-safe: it only applies when IsFeaturePlatformEnabled is true.
   FeaturePlatformStack:
     Type: AWS::CloudFormation::Stack
+    DependsOn:
+      - ImageBootstrap
     Condition: IsFeaturePlatformEnabled
     Properties:
       TemplateURL: ./feature-platform/main-stack-extensions/.aws-sam/packaged.yaml
@@ -4410,10 +4396,6 @@ Resources:
         # ConfigurationCopyFunction). listCatalogFeatures / getFeatureLaunchUrl
         # read it at runtime - the catalog source, no artifacts-bucket dependency.
         ConfigurationBucketName: !Ref ConfigurationBucket
-        # So applyFeatureConfigPreset can record a feature's config preset as a
-        # REVISION of the feature's profile instead of minting a new profile per
-        # feature release (issue #697).
-        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
         LogLevel: !Ref LogLevel
         # Retention for the six UI-facing resolver Lambdas' log groups. Without
         # this the nested stack's resolvers logged to Lambda's auto-created
@@ -4433,83 +4415,32 @@ Resources:
         # nested-stack creation and roll back. See the other nested stacks
         # (bedrockkb, pattern, reporting, discovery) which all forward this.
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        # TRANSITIONAL: see APIRESOLVERSTACK's IDPCommonBaseLayerArn.
+        IDPCommonBaseLayerArn: ""
   # === Feature Platform (optional) - END =================================
 
   # CustomerManagedKmsKeyArn is a creation-time choice. This check refuses an
   # update that changes it in either direction, and checks a supplied key on
-  # create (src/lambda/customer_managed_kms_key_check/index.py). Unconditional,
-  # because the case it exists for includes clearing the parameter on a stack
-  # created with a supplied key, where a resource conditioned on the parameter
-  # would already be gone. Nothing uses either key before it has answered:
-  # CustomerManagedEncryptionKey depends on it, so a refused clear fails before
-  # the stack creates a key of its own, and every reference to a supplied key
-  # reads it from this check's KeyArn attribute (the handler echoes the
-  # property), so a refused set or swap fails before anything is re-encrypted.
-  CustomerManagedKmsKeyCheckFunction:
-    Type: AWS::Serverless::Function
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W89
-            reason: Function does not require VPC access
-          - id: W92
-            reason: Reserved concurrency not required
-    # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
-    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
-    # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
-    Properties:
-      PermissionsBoundary:
-        !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      Timeout: 60
-      CodeUri: src/lambda/customer_managed_kms_key_check
-      Environment:
-        Variables:
-          LOG_LEVEL: INFO
-      LoggingConfig:
-        LogGroup: !Ref CustomerManagedKmsKeyCheckFunctionLogGroup
-      Policies:
-        - Statement:
-            # Read this stack's own status, to tell a new stack from an
-            # existing one being updated, and a rollback from an update.
-            - Effect: Allow
-              Action: cloudformation:DescribeStacks
-              Resource: !Ref AWS::StackId
-        - !If
-          - UseSuppliedKmsKey
-          - Statement:
-              - Effect: Allow
-                Action: kms:DescribeKey
-                Resource: !Ref CustomerManagedKmsKeyArn
-          - !Ref AWS::NoValue
-        - Statement:
-            # Lambda delivers an invocation's last log lines after the stack delete
-            # has removed this group; denying the create keeps it deleted (#1754).
-            - Effect: Deny
-              Action: logs:CreateLogGroup
-              Resource:
-                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CustomerManagedKmsKeyCheckFunctionLogGroup}"
-                - !GetAtt CustomerManagedKmsKeyCheckFunctionLogGroup.Arn
-
-  # Not encrypted with the deployment's key: the key depends on this check, so
-  # a log group the check's function writes to cannot wait for the key.
-  CustomerManagedKmsKeyCheckFunctionLogGroup:
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W84
-            reason: "Logs one key ARN verdict per stack operation; encrypting it with the key it checks would make the check wait for that key"
-    # checkov:skip=CKV_AWS_158: "Logs one key ARN verdict per stack operation"
-    Type: AWS::Logs::LogGroup
-    Properties:
-      RetentionInDays: !Ref LogRetentionDays
-
+  # create (the kms-key-check mode of lib/idp_sdk/idp_sdk/_core/
+  # image_bootstrap_handler.py). Unconditional, because the case it exists for
+  # includes clearing the parameter on a stack created with a supplied key, where a
+  # resource conditioned on the parameter would already be gone. Nothing uses either
+  # key before it has answered: CustomerManagedEncryptionKey depends on it, so a
+  # refused clear fails before the stack creates a key of its own, and every
+  # reference to a supplied key reads it from this check's KeyArn attribute (the
+  # handler echoes the property), so a refused set or swap fails before anything is
+  # re-encrypted.
+  #
+  # It is served by ImageBootstrapFunction, the stack's one inline function, and not
+  # by an image of its own: ImageRepository is encrypted with the key this check
+  # answers for, so an image function here would wait for the repository, which
+  # waits for the check. The bootstrap function, its role and its log group exist
+  # before either key, which is what the check needs.
   CustomerManagedKmsKeyCheck:
-    Type: Custom::CustomerManagedKmsKeyCheck
+    Type: Custom::IdpImageBootstrap
     Properties:
-      ServiceToken: !GetAtt CustomerManagedKmsKeyCheckFunction.Arn
+      ServiceToken: !GetAtt ImageBootstrapFunction.Arn
+      Mode: kms-key-check
       StackName: !Ref AWS::StackName
       KeyArn: !Ref CustomerManagedKmsKeyArn
 
@@ -4631,79 +4562,6 @@ Resources:
     Properties:
       AliasName: !Sub "alias/${AWS::StackName}-customer-encryption-key"
       TargetKeyId: !Ref CustomerManagedEncryptionKey
-
-  ##########################################################################
-  # Lambda Layers for idp_common package
-  ##########################################################################
-
-  IDPCommonBaseLayer:
-    Type: AWS::Lambda::LayerVersion
-    Metadata:
-      # publish.py substitutes this placeholder at build time. cfn-lint sees the
-      # literal token and rejects it as an invalid bucket name (E1161/E3031);
-      # there is nothing to fix, so suppress it HERE rather than disabling those
-      # rule classes across all 30 templates.
-      cfn-lint:
-        config:
-          ignore_checks:
-            - E1161
-            - E3031
-    Properties:
-      LayerName: !Sub "${AWS::StackName}-idp-common-base"
-      Description: "IDP Common base layer (core + docs_service + image)"
-      Content:
-        S3Bucket: "<ARTIFACT_BUCKET_TOKEN>"
-        S3Key: "<ARTIFACT_PREFIX_TOKEN>/layers/<IDP_COMMON_BASE_LAYER_ZIP>"
-      CompatibleRuntimes:
-        - python3.12
-        - python3.13
-
-  IDPCommonReportingLayer:
-    Type: AWS::Lambda::LayerVersion
-    Metadata:
-      # publish.py substitutes this placeholder at build time. cfn-lint sees the
-      # literal token and rejects it as an invalid bucket name (E1161/E3031);
-      # there is nothing to fix, so suppress it HERE rather than disabling those
-      # rule classes across all 30 templates.
-      cfn-lint:
-        config:
-          ignore_checks:
-            - E1161
-            - E3031
-    Properties:
-      LayerName: !Sub "${AWS::StackName}-idp-common-reporting"
-      Description: "IDP Common reporting layer (core + docs_service + reporting)"
-      Content:
-        S3Bucket: "<ARTIFACT_BUCKET_TOKEN>"
-        S3Key: "<ARTIFACT_PREFIX_TOKEN>/layers/<IDP_COMMON_REPORTING_LAYER_ZIP>"
-      CompatibleRuntimes:
-        - python3.12
-        - python3.13
-
-  IDPCommonAgentsLayer:
-    Type: AWS::Lambda::LayerVersion
-    Metadata:
-      # publish.py substitutes this placeholder at build time. cfn-lint sees the
-      # literal token and rejects it as an invalid bucket name (E1161/E3031);
-      # there is nothing to fix, so suppress it HERE rather than disabling those
-      # rule classes across all 30 templates.
-      cfn-lint:
-        config:
-          ignore_checks:
-            - E1161
-            - E3031
-    Properties:
-      LayerName: !Sub "${AWS::StackName}-idp-common-agents"
-      Description: "IDP Common agents layer (core + agents)"
-      Content:
-        S3Bucket: "<ARTIFACT_BUCKET_TOKEN>"
-        S3Key: "<ARTIFACT_PREFIX_TOKEN>/layers/<IDP_COMMON_AGENTS_LAYER_ZIP>"
-      CompatibleRuntimes:
-        - python3.12
-        - python3.13
-
-  # IDPCommonMultiDocDiscoveryLayer removed - dependencies exceed 250MB Lambda layer limit.
-  # Multi-doc discovery Lambdas now use container images via nested/multi-doc-discovery stack.
 
   ##########################################################################
   # MCP Content Bucket for base64 document processing
@@ -5221,7 +5079,12 @@ Resources:
 
   TestSetBucketAutoDeleteFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/test_set_bucket_auto_delete
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -5232,14 +5095,18 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:test-set-bucket-auto-delete>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 900
       MemorySize: 512
       VpcConfig:
@@ -5249,50 +5116,6 @@ Resources:
               - !Ref LambdaSecurityGroupId
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
-      InlineCode: |
-        import boto3
-        import cfnresponse
-        import json
-        import logging
-
-        logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
-
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-            logger.info(json.dumps(event))
-            
-            try:
-                bucket_name = event['ResourceProperties']['BucketName']
-                
-                if event['RequestType'] == 'Delete':
-                    logger.info(f"Emptying bucket {bucket_name} before deletion")
-                    s3 = boto3.resource('s3')
-                    bucket = s3.Bucket(bucket_name)
-                    
-                    # Delete all objects including versions
-                    bucket.object_versions.all().delete()
-                    logger.info(f"Successfully emptied bucket {bucket_name}")
-                
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
-                
-            except Exception as e:
-                logger.error(f"Error: {str(e)}")
-                # On delete, we want to succeed even if there's an error
-                # to avoid blocking stack deletion
-                if event['RequestType'] == 'Delete':
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, 
-                                   reason=f"Bucket cleanup attempted: {str(e)}", physicalResourceId=physical_id(event))
-                else:
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
       LoggingConfig:
         LogGroup: !Ref TestSetBucketAutoDeleteFunctionLogGroup
       Policies:
@@ -5347,8 +5170,12 @@ Resources:
   FccDatasetDeployerFunction:
     Condition: DeployTestSetRealKieFccVerified
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
-      BuildMethod: makefile
+      IdpImage:
+        source: src/lambda/fcc_dataset_deployer
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -5360,16 +5187,19 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:fcc-dataset-deployer>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      FunctionName: !Sub "${AWS::StackName}-FccDatasetDeployer"
-      CodeUri: src/lambda/fcc_dataset_deployer/
-      Handler: index.handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-FccDatasetDeployer-img"
       Timeout: 900
       MemorySize: 2048
       VpcConfig:
@@ -5446,8 +5276,12 @@ Resources:
   OcrBenchmarkDeployerFunction:
     Condition: DeployTestSetOcrBenchmark
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
-      BuildMethod: makefile
+      IdpImage:
+        source: src/lambda/ocr_benchmark_deployer
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -5459,16 +5293,19 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:ocr-benchmark-deployer>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      FunctionName: !Sub "${AWS::StackName}-OcrBenchmarkDeployer"
-      CodeUri: src/lambda/ocr_benchmark_deployer/
-      Handler: index.handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-OcrBenchmarkDeployer-img"
       Timeout: 900
       MemorySize: 2048
       VpcConfig:
@@ -5535,7 +5372,12 @@ Resources:
   RvlCdipNmpDeployerFunction:
     Condition: DeployTestSetDocSplit
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/docsplit_testset_deployer
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -5547,16 +5389,19 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:docsplit-testset-deployer>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      FunctionName: !Sub "${AWS::StackName}-RvlCdipNmpDeployer"
-      CodeUri: src/lambda/docsplit_testset_deployer/
-      Handler: index.handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-RvlCdipNmpDeployer-img"
       Timeout: 900
       MemorySize: 3008
       EphemeralStorage:
@@ -5625,8 +5470,12 @@ Resources:
   W2DatasetDeployerFunction:
     Condition: DeployTestSetFakeW2
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
-      BuildMethod: makefile
+      IdpImage:
+        source: src/lambda/w2_dataset_deployer
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -5638,16 +5487,19 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:w2-dataset-deployer>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      FunctionName: !Sub "${AWS::StackName}-W2DatasetDeployer"
-      CodeUri: src/lambda/w2_dataset_deployer/
-      Handler: index.handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-W2DatasetDeployer-img"
       Timeout: 900
       MemorySize: 3008
       EphemeralStorage:
@@ -5709,7 +5561,12 @@ Resources:
   ExtractBenchProDeployerFunction:
     Condition: DeployTestSetExtractBenchPro
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/extractbenchpro_dataset_deployer
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -5721,16 +5578,19 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:extractbenchpro-dataset-deployer>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      FunctionName: !Sub "${AWS::StackName}-ExtractBenchProDeployer"
-      CodeUri: src/lambda/extractbenchpro_dataset_deployer/
-      Handler: index.handler
-      Runtime: python3.12
+      FunctionName: !Sub "${AWS::StackName}-ExtractBenchProDeployer-img"
       Timeout: 900
       MemorySize: 3008
       EphemeralStorage:
@@ -7192,7 +7052,12 @@ Resources:
 
   MeteringHourMigrationFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/metering_hour_migration
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -7204,27 +7069,24 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:metering-hour-migration>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/metering_hour_migration
       Description: >-
         One-shot migration for the metering hour-partition upgrade. Runs as a
         CFN custom resource; blocks stack update until historical Parquet files
         are relocated into date=X/hour=HH/ subdirs.
       MemorySize: 3008
       Timeout: 900
-      # Layer supplies pyarrow (needed to read the hour from each Parquet's
-      # timestamp column). MUST be the reporting layer - the base layer does
-      # NOT include pyarrow, and picking the wrong one causes every file to
-      # fall through to the hour=00 park path, silently losing hour precision.
-      Layers:
-        - !Ref IDPCommonReportingLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -7356,7 +7218,12 @@ Resources:
 
   DataMartRollupFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/data_mart_rollup
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -7370,28 +7237,22 @@ Resources:
       # checkov:skip=CKV_AWS_115: "Concurrency pinned to 12 (see ReservedConcurrentExecutions block comment below for the load-bearing rationale - pairs with migration state machine's MaxConcurrency=8, backstopped by HeadObject-skip per partition + Athena ClientRequestToken dedup)"
       # checkov:skip=CKV_AWS_173: "Environment variables contain only configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:data-mart-rollup>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/data_mart_rollup
       Description: Data-mart rollup Lambda - populates metering_hourly, metering_daily, control_plane_hourly, and data_plane_lambda_hourly tables.
       MemorySize: 512
       Timeout: 900
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
-      Layers:
-        # pyarrow + boto3 + idp_common (metrics helper etc.). Same layer the
-        # migration Lambda uses. Bundling pyarrow in this function too would
-        # blow the 250 MB "code + layers" limit on any in-place update that
-        # already had bundled pyarrow deployed - for a fresh install
-        # (every external customer's first deploy of this Phase 1 feature)
-        # CreateFunction is called with new code + new layer only, so
-        # 171 MB (layer) + tiny code = well under 250 MB.
-        - !Ref IDPCommonReportingLayer
       # Pin to 1 concurrent execution so a scheduled invocation racing with
       # an async retry cannot both pass the pre-INSERT idempotency check
       # (SELECT ... LIMIT 1) and double-write metering_hourly rows.
@@ -8068,7 +7929,12 @@ Resources:
   # the Custom Resource above sees the full contract in one place.
   DataMartMigrationDispatcherFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/data_mart_migration_dispatcher
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -8080,14 +7946,18 @@ Resources:
       # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
       # checkov:skip=CKV_AWS_173: "Environment variables contain only configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:data-mart-migration-dispatcher>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Runtime: python3.12
-      Handler: index.handler
       Timeout: 60
       MemorySize: 128
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -8127,209 +7997,6 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DataMartMigrationDispatcherFunctionLogGroup}"
                 - !GetAtt DataMartMigrationDispatcherFunctionLogGroup.Arn
-      InlineCode: |
-        import json
-        import logging
-        import os
-        import urllib.request
-        import boto3
-
-        logger = logging.getLogger()
-        logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
-        sfn_client = boto3.client("stepfunctions")
-        ssm_client = boto3.client("ssm")
-        STATE_MACHINE_ARN = os.environ["STATE_MACHINE_ARN"]
-        MIGRATION_MARKER_NAME = os.environ["MIGRATION_MARKER_NAME"]
-
-        def _send_cfn_response(event, status, reason, data=None):
-            body = json.dumps({
-                "Status": status,
-                "Reason": reason,
-                "PhysicalResourceId": event.get("PhysicalResourceId")
-                    or event["LogicalResourceId"],
-                "StackId": event["StackId"],
-                "RequestId": event["RequestId"],
-                "LogicalResourceId": event["LogicalResourceId"],
-                "Data": data or {},
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                event["ResponseURL"],
-                data=body,
-                method="PUT",
-                headers={"content-type": "", "content-length": str(len(body))},
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                logger.info("CFN response: %s", resp.status)
-
-        def handler(event, context):
-            logger.info("CFN event: %s", json.dumps(event))
-            try:
-                request_type = event["RequestType"]
-                if request_type == "Delete":
-                    # Rollup TABLES are always recomputable from raw
-                    # metering + document_sections_*; their Glue::Table
-                    # resources own their own teardown. But the SSM
-                    # migration marker (the parameter named by
-                    # MIGRATION_MARKER_NAME) does NOT get torn down by
-                    # the stack - SSM parameters under the
-                    # /idp/<stack>/data-mart-rollup/ prefix are not
-                    # owned by a CFN resource in this template. A
-                    # stack recreate under the same StackName would
-                    # then inherit a state=completed marker and short-
-                    # circuit the migration on the fresh empty rollup
-                    # tables. Delete the marker here so a same-name
-                    # recreate starts clean. Silent on
-                    # ParameterNotFound (idempotent).
-                    try:
-                        ssm_client.delete_parameter(Name=MIGRATION_MARKER_NAME)
-                        logger.info(
-                            "Delete: removed SSM marker %s",
-                            MIGRATION_MARKER_NAME,
-                        )
-                    except ssm_client.exceptions.ParameterNotFound:
-                        logger.info(
-                            "Delete: SSM marker %s already absent",
-                            MIGRATION_MARKER_NAME,
-                        )
-                    except Exception as marker_err:  # noqa: BLE001
-                        # Never block the stack Delete on a marker cleanup
-                        # error - the marker is soft state, the stack
-                        # deletion is not. Log and continue.
-                        logger.warning(
-                            "Delete: failed to remove SSM marker %s: %s",
-                            MIGRATION_MARKER_NAME,
-                            marker_err,
-                        )
-                    _send_cfn_response(event, "SUCCESS", "Delete: cleaned up SSM marker")
-                    return
-
-                props = event.get("ResourceProperties", {})
-                try:
-                    days = int(props.get("Days", 30))
-                except (TypeError, ValueError):
-                    _send_cfn_response(
-                        event,
-                        "FAILED",
-                        f"Days must be an integer; got {props.get('Days')!r}",
-                    )
-                    return
-                # Default aligns with the runbook and the CustomResource's
-                # shipped ``ChunkHours: 1`` - a downstream template that
-                # omits this property should get the safe 1-hour slice,
-                # not a 24-hour slice the code was never sized against.
-                try:
-                    chunk_hours = int(props.get("ChunkHours", 1))
-                except (TypeError, ValueError):
-                    _send_cfn_response(
-                        event,
-                        "FAILED",
-                        f"ChunkHours must be an integer; got {props.get('ChunkHours')!r}",
-                    )
-                    return
-                # Range-check both. Refusing at dispatch surfaces the error
-                # in the stack event stream; without this it would return
-                # CFN SUCCESS and then fail inside the state machine
-                # (caught by DataMartMigrationStateMachineFailureAlarm),
-                # which is a slower and less-obvious diagnosis path.
-                # Bounds match ``_plan_migration_chunks``'s own guards.
-                if not 1 <= days <= 90:
-                    _send_cfn_response(
-                        event,
-                        "FAILED",
-                        f"Days must be in [1, 90]; got {days}",
-                    )
-                    return
-                if not 1 <= chunk_hours <= 168:
-                    _send_cfn_response(
-                        event,
-                        "FAILED",
-                        f"ChunkHours must be in [1, 168]; got {chunk_hours}",
-                    )
-                    return
-                # MigrationVersion is what CFN diffs on to fire this handler.
-                # Passing it into the state machine is what lets CheckMarker
-                # distinguish a completed marker for a DIFFERENT MigrationVersion
-                # (which needs full flow - e.g. next schema-widening release)
-                # from a completed marker for THIS MigrationVersion (which
-                # should short-circuit - e.g. re-firing the CustomResource
-                # after a stack rollback that didn't change the version).
-                migration_version = props.get("MigrationVersion", "")
-                force_fresh = str(props.get("ForceFresh", "false")).lower() in ("true", "1", "yes")
-
-                # ForceFresh=true -> delete the SSM marker so the state
-                # machine's CheckMarker sees ParameterNotFound and takes
-                # the full-flow (purge + backfill) branch. Deliberately
-                # visible: operator can force a clean re-migration by
-                # bumping ForceFresh + MigrationVersion.
-                if force_fresh:
-                    try:
-                        ssm_client.delete_parameter(Name=MIGRATION_MARKER_NAME)
-                        logger.info(
-                            "ForceFresh=true: deleted SSM marker %s",
-                            MIGRATION_MARKER_NAME,
-                        )
-                    except ssm_client.exceptions.ParameterNotFound:
-                        logger.info(
-                            "ForceFresh=true: SSM marker %s already absent",
-                            MIGRATION_MARKER_NAME,
-                        )
-
-                # Start the state machine. It runs asynchronously - the
-                # migration continues after the dispatcher exits and the
-                # CustomResource returns SUCCESS to CFN.
-                #
-                # ``anchor`` is stamped ONCE here so every task in the
-                # state machine (InitialPurge, PlanChunks,
-                # BackfillDailyRange) shares the same reference time.
-                # Without a shared anchor each Lambda task falls back
-                # to its own ``datetime.now(UTC)``, which drifts across
-                # the 10-30 s gaps between tasks and - in the pathological
-                # case where execution crosses UTC midnight - produces a
-                # purge window and a plan/daily window that disagree by
-                # one day, leaving the oldest purged daily partition
-                # never rebuilt. Stamping the anchor at dispatch time
-                # eliminates the drift.
-                import datetime as _dt
-                anchor = _dt.datetime.now(_dt.timezone.utc).isoformat()
-                response = sfn_client.start_execution(
-                    stateMachineArn=STATE_MACHINE_ARN,
-                    input=json.dumps({
-                        "days": days,
-                        "chunk_hours": chunk_hours,
-                        "version": migration_version,
-                        "anchor": anchor,
-                    }),
-                )
-                execution_arn = response["executionArn"]
-                logger.info(
-                    "Started SFN execution: %s (days=%d, chunk_hours=%d, version=%s, force_fresh=%s)",
-                    execution_arn,
-                    days,
-                    chunk_hours,
-                    migration_version,
-                    force_fresh,
-                )
-                _send_cfn_response(
-                    event,
-                    "SUCCESS",
-                    f"State machine started (execution={execution_arn.rsplit(':', 1)[-1]}, days={days}, chunk_hours={chunk_hours}, version={migration_version}, force_fresh={force_fresh})",
-                    data={
-                        "ExecutionArn": execution_arn,
-                        "Days": str(days),
-                        "ChunkHours": str(chunk_hours),
-                        "MigrationVersion": migration_version,
-                        "ForceFresh": str(force_fresh),
-                    },
-                )
-            except Exception as e:
-                # CFN Custom Resource contract - never leave the stack update
-                # hanging. Log and return FAILED with the error so the operator
-                # sees why in the CFN events tab.
-                logger.exception("Dispatcher failed")
-                try:
-                    _send_cfn_response(event, "FAILED", f"{type(e).__name__}: {e}")
-                except Exception:
-                    logger.exception("Also failed to send CFN response")
 
   DataMartMigrationDispatcherFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -8937,7 +8604,12 @@ Resources:
 
   BackfillWorkerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/backfill_gsi_attributes
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -8949,11 +8621,17 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:backfill-gsi-attributes>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      CodeUri: src/lambda/backfill_gsi_attributes/
       Timeout: 900
       MemorySize: 512
       Environment:
@@ -9012,7 +8690,12 @@ Resources:
 
   BackfillTriggerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/backfill_gsi_attributes
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -9024,11 +8707,14 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:backfill-gsi-attributes>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/backfill_gsi_attributes/
       Timeout: 60
       MemorySize: 256
       Environment:
@@ -9106,7 +8792,12 @@ Resources:
 
   InitializeConcurrencyTableLambda:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/initialize_counter
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -9118,14 +8809,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:initialize-counter>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       VpcConfig:
         !If
@@ -9134,7 +8829,6 @@ Resources:
               - !Ref LambdaSecurityGroupId
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
-      CodeUri: src/lambda/initialize_counter
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -9288,7 +8982,12 @@ Resources:
 
   UpdateConfigurationFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/update_configuration
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -9300,14 +8999,18 @@ Resources:
     # checkov:skip=CKV_AWS_116: "DLQ not required for Custom Resource function"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:update-configuration>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
       # Saves every preset and then checks each custom profile with revision
       # history against `default` (#1782), stopping 10 s before this limit.
       Timeout: 300
@@ -9323,9 +9026,6 @@ Resources:
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
-      CodeUri: src/lambda/update_configuration
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -9423,8 +9123,12 @@ Resources:
   UpdateSettingsFunction:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/update_settings
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -9435,14 +9139,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Custom Resource function"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:update-settings>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       VpcConfig:
         !If
@@ -9451,7 +9159,6 @@ Resources:
               - !Ref LambdaSecurityGroupId
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
-      CodeUri: src/lambda/update_settings
       LoggingConfig:
         LogGroup: !Ref UpdateSettingsFunctionLogGroup
       Policies:
@@ -9644,7 +9351,12 @@ Resources:
 
   QueueSender:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/queue_sender
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -9655,22 +9367,23 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:queue-sender>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/queue_sender/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       Tags:
         # Data plane - one invocation per doc-arrival S3 event.
         idp:plane: data
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
@@ -10368,7 +10081,12 @@ Resources:
 
   QueueProcessor:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/queue_processor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -10380,15 +10098,18 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:queue-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/queue_processor/
-      Handler: index.handler
-      Runtime: python3.12
       # Each message costs an S3 read, several DynamoDB and configuration reads
       # (the merged configuration is gzip-decompressed per message), an S3 write
       # and StartExecution; a refused message adds a paginated ListExecutions.
@@ -10404,8 +10125,6 @@ Resources:
         # Data plane - SQS batch trigger from the doc queue.
         idp:plane: data
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
@@ -10559,7 +10278,12 @@ Resources:
 
   WorkflowTracker:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/workflow_tracker
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -10572,23 +10296,24 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:workflow-tracker>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/workflow_tracker/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       Tags:
         # Data plane - invoked per doc-workflow state change. See
         # docs/reporting-sql-layer.md section 10.3 / section 10.4.
         idp:plane: data
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
@@ -10856,13 +10581,22 @@ Resources:
 
   JobTracker:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
+    Metadata:
+      IdpImage:
+        source: src/lambda/job_tracker
+        recipe: python
     Condition: DeployApiGateway
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:job-tracker>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref "AWS::NoValue"]
-      CodeUri: src/lambda/job_tracker/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 900
       MemorySize: 3008
       EphemeralStorage:
@@ -10870,8 +10604,6 @@ Resources:
       Tags:
         # Data plane - SQS per-doc status-change events. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       DeadLetterQueue:
         Type: SQS
@@ -10942,8 +10674,13 @@ Resources:
 
   PostProcessingDecompressor:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: ShouldEnablePostProcessingLambdaHook
     Metadata:
+      IdpImage:
+        source: src/lambda/post_processing_decompressor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -10954,15 +10691,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:post-processing-decompressor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/post_processing_decompressor/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 300
       Tags:
         # Data plane - SQS per-doc dispatcher for custom post-processor.
@@ -10976,8 +10716,6 @@ Resources:
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
       MemorySize: 512
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       DeadLetterQueue:
@@ -11058,7 +10796,12 @@ Resources:
 
   SaveReportingDataFunctionV2:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/save_reporting_data
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -11072,23 +10815,24 @@ Resources:
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     # checkov:skip=CKV_AWS_116: "DLQ not required for this functions as it is called sychronously"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:save-reporting-data>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/save_reporting_data/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 300
       Tags:
         # Data plane - invoked async per doc by evaluation / rule-validation
         # / metering writer Lambdas.
         idp:plane: data
 
-      Layers:
-        - !Ref IDPCommonReportingLayer
       MemorySize: 1024
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
@@ -11902,8 +11646,13 @@ Resources:
 
   CircuitBreakerManagerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: CircuitBreakerEnabledCondition
     Metadata:
+      IdpImage:
+        source: src/lambda/circuit_breaker_manager
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -11915,11 +11664,14 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:circuit-breaker-manager>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/circuit_breaker_manager/
       Timeout: 30
       MemorySize: 256
       # When the REST API is PRIVATE, the function must run inside the VPC so it
@@ -12085,7 +11837,12 @@ Resources:
 
   ReviewQueueSweeperFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/review_queue_sweeper
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -12096,20 +11853,21 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names and settings - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:review-queue-sweeper>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/review_queue_sweeper/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 300
       ReservedConcurrentExecutions: 1
       Description: Review queue sweeper - lease expiry and warnings, finalize heal, registry refresh
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
@@ -12264,7 +12022,12 @@ Resources:
   # docs/reporting-sql-layer.md section 10.4.
   TestRunSweeperFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/test_run_sweeper
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -12275,24 +12038,18 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names and settings - no sensitive data"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:test-run-sweeper>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/test_run_sweeper/
-      Handler: index.handler
-      Runtime: python3.12
-      # Warning: No `Architectures` here, deliberately, even though arm64 is the house
-      # default for a new Lambda: `IDPCommonBaseLayer` is built **x86_64**, and a
-      # layer built for one architecture on a function of another deploys
-      # cleanly and then fails at import on a compiled extension
-      # (`pydantic_core._pydantic_core`). Nothing in CloudFormation or cfn-lint
-      # objects, because the layer declares no CompatibleArchitectures. Omitting
-      # the key takes Lambda's x86_64 default, which is what every other
-      # layer-carrying function here does.
-      # `scripts/sdlc/tests/test_resolver_layer_coverage.py` enforces this.
       # 300 matches ReviewQueueSweeperFunction, the other scheduled sweeper here,
       # which runs on the same rate(5 minutes) with the same reserved
       # concurrency of 1. Overlap is handled in the handler rather than by
@@ -12306,8 +12063,6 @@ Resources:
       # the aggregation enqueue, not the status write.
       ReservedConcurrentExecutions: 1
       Description: Test run sweeper - advances finished Test Studio runs with no client polling
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
@@ -13241,8 +12996,12 @@ Resources:
   DashboardMergerFunction:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/dashboard_merger
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -13256,15 +13015,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:dashboard-merger>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/dashboard_merger
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       MemorySize: 128
       VpcConfig:
@@ -13304,7 +13066,12 @@ Resources:
 
   LookupFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/lookup_function
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -13316,15 +13083,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:lookup-function>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/lookup_function/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       VpcConfig:
         !If
@@ -13447,7 +13217,12 @@ Resources:
 
   ChatWithDocumentProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/chat_with_document_processor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -13461,15 +13236,16 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain only non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:chat-with-document-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: src/lambda/chat_with_document_processor/
-      Handler: index.handler
-      Runtime: python3.12
       MemorySize: 4096
       Timeout: 900
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -13590,7 +13366,12 @@ Resources:
   # Lambda function for agent chat resolver
   AgentChatProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/agent_chat_processor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -13608,19 +13389,20 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:agent-chat-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/agent_chat_processor/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 600 # Increase timeout to handle longer Bedrock responses
 
-      Layers:
-        - !Ref IDPCommonAgentsLayer
       MemorySize: 1024 # Increase memory for agents with MCP clients and streaming
       VpcConfig: !If
         - DeployInVPC
@@ -13985,8 +13767,12 @@ Resources:
 
   ChatStreamProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
-      BuildMethod: makefile
+      IdpImage:
+        source: src/lambda/chat_stream_processor
+        recipe: python-lwa
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -14000,27 +13786,20 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain only non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:chat-stream-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      CodeUri: src/lambda/chat_stream_processor/
-      # LWA boots run.sh (uvicorn) via the /opt/bootstrap exec wrapper.
-      Handler: run.sh
-      Runtime: python3.12
       MemorySize: 4096
       Timeout: 900
-      Layers:
-        # Base (bedrock/appsync/config) + agents (strands) - the streaming app
-        # imports both processor modules so it needs both layers. LWA layer last.
-        - !Ref IDPCommonBaseLayer
-        - !Ref IDPCommonAgentsLayer
-        - !If
-          - HasLambdaWebAdapterLayerArn
-          - !Ref LambdaWebAdapterLayerArn
-          - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:25
       Environment:
         Variables:
-          # LWA: run the app in response-streaming mode and wrap exec with LWA.
-          AWS_LAMBDA_EXEC_WRAPPER: /opt/bootstrap
+          # The Lambda Web Adapter runs as an extension in the image and
+          # starts run.sh, the image's entry point; it streams the response.
           AWS_LWA_INVOKE_MODE: response_stream
           PORT: "8080"
           LOG_LEVEL: !Ref LogLevel
@@ -14604,8 +14383,12 @@ Resources:
   CalculateCapacityFunction:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/calculate_capacity
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W11
@@ -14619,17 +14402,23 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level and feature flags)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:calculate-capacity>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.lambda_handler
-      Runtime: python3.12
       Timeout: 300
       MemorySize: 512
-      CodeUri: src/lambda/calculate_capacity
       LoggingConfig:
         LogGroup: !Ref CalculateCapacityFunctionLogGroup
       Environment:
@@ -14756,8 +14545,12 @@ Resources:
   CalculateCapacityResolverFunction:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/calculate_capacity_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -14769,6 +14562,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:calculate-capacity-resolver>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -14777,10 +14579,7 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.lambda_handler
-      Runtime: python3.12
       Timeout: 60
-      CodeUri: src/lambda/calculate_capacity_resolver
       LoggingConfig:
         LogGroup: !Ref CalculateCapacityResolverFunctionLogGroup
       Environment:
@@ -14813,8 +14612,12 @@ Resources:
   VersionCheckResolverFunction:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/version_check_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -14826,6 +14629,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (bucket name, prefix, log level)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:version-check-resolver>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -14834,11 +14646,8 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.lambda_handler
-      Runtime: python3.12
       Timeout: 30
       MemorySize: 256
-      CodeUri: src/lambda/version_check_resolver
       LoggingConfig:
         LogGroup: !Ref VersionCheckResolverFunctionLogGroup
       Environment:
@@ -14882,7 +14691,12 @@ Resources:
   # Lambda function for agent request handler
   AgentProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/agent_processor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -14900,19 +14714,20 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:agent-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/agent_processor/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 900
 
-      Layers:
-        - !Ref IDPCommonAgentsLayer
       MemorySize: 1024
       VpcConfig: !If
         - DeployInVPC
@@ -15569,8 +15384,13 @@ Resources:
 
   WebUIClientOAuthUrlsFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: UseApiGatewayHosting
     Metadata:
+      IdpImage:
+        source: src/lambda/webui_client_oauth_urls
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -15581,96 +15401,20 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function only calls AWS APIs; no VPC access required"
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required for a one-shot custom resource"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:webui-client-oauth-urls>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: !Sub "Registers API Gateway Web UI OAuth callback/logout URLs on the Cognito client for ${AWS::StackName}"
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 60
       MemorySize: 128
       Role: !GetAtt WebUIClientOAuthUrlsRole.Arn
       LoggingConfig:
         LogGroup: !Ref WebUIClientOAuthUrlsLogGroup
-      InlineCode: |
-        import boto3
-        import cfnresponse
-
-        PLACEHOLDER = "https://localhost/apigw-placeholder"
-        cognito = boto3.client("cognito-idp")
-
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def _apply(pool_id, client_id, base_url, remove=False, declared=None):
-            # base_url ends with '/api'; register both with and without trailing
-            # slash to tolerate browser/OAuth-lib normalisation differences.
-            urls = {base_url, base_url + "/"} if base_url else set()
-            resp = cognito.describe_user_pool_client(
-                UserPoolId=pool_id, ClientId=client_id
-            )
-            client = resp["UserPoolClient"]
-            if declared is not None:
-                # Terraform only: the client ignores later changes to its URL
-                # lists, and this resource writes the client's declared lists
-                # (plus the API Gateway URLs) instead of merging into them.
-                cb = set(declared.get("CallbackURLs") or [])
-                lo = set(declared.get("LogoutURLs") or [])
-            else:
-                cb = set(client.get("CallbackURLs") or [])
-                lo = set(client.get("LogoutURLs") or [])
-            cb.discard(PLACEHOLDER)
-            lo.discard(PLACEHOLDER)
-            if remove:
-                cb -= urls
-                lo -= urls
-            else:
-                cb |= urls
-                lo |= urls
-            # The update is a full replace, so send back every described field
-            # the update accepts, per the same SDK model that parsed the describe:
-            # no read-only field (ClientType) is sent and no writable one cleared.
-            # (A field this runtime's botocore does not model stays invisible.)
-            accepted = cognito.meta.service_model.operation_model(
-                "UpdateUserPoolClient"
-            ).input_shape.members
-            update = {
-                k: v for k, v in client.items() if k in accepted and v is not None
-            }
-            update.update(
-                UserPoolId=pool_id,
-                ClientId=client_id,
-                CallbackURLs=sorted(cb),
-                LogoutURLs=sorted(lo),
-            )
-            cognito.update_user_pool_client(**update)
-
-        def handler(event, context):
-            props = event.get("ResourceProperties", {})
-            pool_id = props.get("UserPoolId")
-            client_id = props.get("UserPoolClientId")
-            base_url = (props.get("WebUIBaseUrl") or "").rstrip("/")
-            declared = props.get("DeclaredOAuthUrls")
-            try:
-                if event["RequestType"] == "Delete":
-                    if base_url:
-                        _apply(pool_id, client_id, base_url, remove=True)
-                else:
-                    if base_url or declared is not None:
-                        _apply(pool_id, client_id, base_url, declared=declared)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
-            except Exception as e:  # noqa: BLE001
-                # Never block stack delete on a best-effort URL cleanup.
-                if event["RequestType"] == "Delete":
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
-                else:
-                    print(f"Error: {e}")
-                    cfnresponse.send(event, context, cfnresponse.FAILED, {"Error": str(e)}, physicalResourceId=physical_id(event))
 
   WebUIClientOAuthUrlsLogGroup:
     Type: AWS::Logs::LogGroup
@@ -15706,8 +15450,13 @@ Resources:
   # This avoids passing the secret as a CloudFormation parameter (visible via describe-stacks API).
   ResolveOIDCClientSecretFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: IsExternalIdPOIDC
     Metadata:
+      IdpImage:
+        source: src/lambda/resolve_oidc_client_secret
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -15718,6 +15467,12 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:resolve-oidc-client-secret>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -15725,8 +15480,6 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Description: Resolves OIDC client secret from Secrets Manager for Cognito IdP configuration
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
@@ -15746,32 +15499,6 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ResolveOIDCClientSecretFunctionLogGroup}"
                 - !GetAtt ResolveOIDCClientSecretFunctionLogGroup.Arn
-      InlineCode: |
-        import cfnresponse
-        import boto3
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):
-            if event['RequestType'] == 'Delete':
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
-                return
-            try:
-                secret_arn = event['ResourceProperties']['SecretArn']
-                client = boto3.client('secretsmanager')
-                response = client.get_secret_value(SecretId=secret_arn)
-                # Return secret value as a custom resource attribute (NoEcho by design)
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {
-                    'SecretValue': response['SecretString']
-                }, physicalResourceId=physical_id(event))
-            except Exception as e:
-                cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e), physicalResourceId=physical_id(event))
 
   ResolveOIDCClientSecretFunctionLogGroup:
     Type: AWS::Logs::LogGroup
@@ -15833,8 +15560,13 @@ Resources:
 
   ExternalIdPGroupMappingFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Condition: ShouldMapExternalIdPGroups
     Metadata:
+      IdpImage:
+        source: src/lambda/external_idp_group_mapping
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -15846,6 +15578,12 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only group name mappings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:external-idp-group-mapping>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -15853,15 +15591,14 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Description: Maps external IdP group claims to Cognito groups before token generation
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       # Cognito gives a pre-token trigger 5 seconds whatever Timeout says.
       # Under IdpClaim the trigger also imports idp_common and writes the user's
       # grant, inside Cognito's 5-second budget for a pre-token trigger. Measured
-      # cold starts on x86_64 (the architecture the layer is built for), init included: 4.34 s at 512 MB, 2.74 s at 1024 MB,
-      # 1.95 s at 1769 MB (one full vCPU); warm calls are under 1 s. 1769 keeps
-      # three seconds of headroom for a few cents a month at sign-in volumes.
+      # cold starts as an x86_64 zip with the idp_common layer, init included:
+      # 4.34 s at 512 MB, 2.74 s at 1024 MB, 1.95 s at 1769 MB (one full vCPU);
+      # warm calls are under 1 s. 1769 keeps three seconds of headroom for a few
+      # cents a month at sign-in volumes. Not yet re-measured as an arm64 image.
       MemorySize: !If [IsTenantGrantFromIdpClaim, 1769, 128]
       Environment:
         Variables:
@@ -15883,15 +15620,6 @@ Resources:
           CONFIGURATION_TABLE_NAME: !Ref ConfigurationTable
       LoggingConfig:
         LogGroup: !Ref ExternalIdPGroupMappingFunctionLogGroup
-      # The code is src/lambda/external_idp_group_mapping, which carries the unit
-      # tests. The idp_common layer is imported only under TenantGrantSource=IdpClaim,
-      # so it is attached only then: every other mode runs the function as it was
-      # before tenant grants existed, layer-free at 128 MB.
-      CodeUri: ./src/lambda/external_idp_group_mapping
-      Layers: !If
-        - IsTenantGrantFromIdpClaim
-        - - !Ref IDPCommonBaseLayer
-        - !Ref AWS::NoValue
       # Cognito access is the separate ExternalIdPGroupMappingCognitoPolicy below,
       # to avoid a circular dependency on the user pool. These grants exist only
       # when the claim grants tenants: the user's UsersTable row and SUB# pointer,
@@ -15973,8 +15701,12 @@ Resources:
   GetDomainLambda:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/get_domain
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -15985,6 +15717,12 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:get-domain>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -15992,32 +15730,10 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Description: Converts Stackname to lowercase and adds unique timestamp
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
         LogGroup: !Ref GetDomainLambdaLogGroup
-      InlineCode: |
-        import cfnresponse
-        import time
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def handler(event, context):                                                    
-            lowercase = event['ResourceProperties'].get('InputString', '').lower()
-            lowercaseWithTimestamp = f"{lowercase}-{time.time_ns()}" # make unique
-            responseData = {
-              'Lowercase': lowercase, 
-              'OutputString': lowercaseWithTimestamp, # don't change key - avoid UserPool update errors
-            }                                            
-            cfnresponse.send(event, context, cfnresponse.SUCCESS, responseData, physicalResourceId=physical_id(event))
       Policies:
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
@@ -16332,8 +16048,12 @@ Resources:
   CognitoUserPoolEmailDomainVerifyFunction:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::Serverless::Function
     Metadata:
+      IdpImage:
+        source: src/lambda/cognito_email_domain_verify
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -16346,6 +16066,15 @@ Resources:
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Condition: ShouldAllowSignUpEmailDomain
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:cognito-email-domain-verify>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -16353,33 +16082,11 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Description: Verifies email address is in allowed domain
-      Handler: index.lambda_handler
-      Runtime: python3.12
       Timeout: 10
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           ALLOWED_SIGNUP_EMAIL_DOMAINS: !Ref AllowedSignUpEmailDomain
-      InlineCode: |
-        import os
-        import boto3
-        import json
-        def lambda_handler(event, context):
-            print(json.dumps(event))
-            allowed_domains = [
-                domain.strip() 
-                for domain in os.environ.get('ALLOWED_SIGNUP_EMAIL_DOMAINS', '').split(',')
-            ]
-            user_attributes = event.get('request', {}).get('userAttributes', {})
-            email = user_attributes.get('email')
-            if not email or '@' not in email:
-                raise ValueError('Username does not exist or invalid email address')
-            email_domain = email.split('@')[1]
-            if not email_domain or not allowed_domains:
-                raise ValueError('Server error - invalid configuration')
-            if email_domain not in allowed_domains:
-                raise ValueError('Invalid email address domain')
-            return event
       LoggingConfig:
         LogGroup: !Ref CognitoUserPoolEmailDomainVerifyFunctionLogGroup
 
@@ -16565,7 +16272,12 @@ Resources:
 
   TestSetFileCopierFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/test_set_file_copier
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -16579,16 +16291,17 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:test-set-file-copier>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_set_file_copier
       Description: Lambda function to copy test set files from SQS queue
       MemorySize: 1024
       Timeout: 900
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
       DeadLetterQueue:
         Type: SQS
         TargetArn: !GetAtt TestSetFileCopierFunctionDLQ.Arn
@@ -16656,7 +16369,12 @@ Resources:
 
   TestSetZipExtractorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/test_set_zip_extractor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -16668,21 +16386,20 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:test-set-zip-extractor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      CodeUri: src/lambda/test_set_zip_extractor/
-      Handler: index.handler
-      Runtime: python3.12
       Timeout: 300
       MemorySize: 1024
-      # For idp_common.s3_targets: the archive key and every entry path are checked
-      # with the same key rule the upload operations apply to their arguments.
-      Layers:
-        - !Ref IDPCommonBaseLayer
       VpcConfig:
         !If
           - DeployInVPC
@@ -16748,7 +16465,12 @@ Resources:
   # Custom resource to configure S3 bucket notification after both bucket and function exist
   TestSetBucketNotificationFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/test_set_bucket_notification
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -16759,14 +16481,18 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:test-set-bucket-notification>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
       # Long enough for the OperationAborted retry ladder below (~5 min of
       # backoff) plus overhead. S3 serializes conflicting bucket-config writes,
       # and a rollback fires several of them at once.
@@ -16778,124 +16504,6 @@ Resources:
               - !Ref LambdaSecurityGroupId
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
-      InlineCode: |
-        import boto3
-        import cfnresponse
-        import json
-        import logging
-        import time
-
-        from botocore.exceptions import ClientError
-
-        logger = logging.getLogger()
-        logger.setLevel(logging.INFO)
-
-        # S3 allows only ONE conditional bucket-config operation at a time. A
-        # CloudFormation rollback/delete tears down TestSetBucketPolicy,
-        # TestSetBucketAutoDelete and this notification config concurrently, so
-        # PutBucketNotificationConfiguration intermittently returns
-        # OperationAborted ("A conflicting conditional operation is currently in
-        # progress"). It is purely transient - the same call succeeds moments
-        # later - so retry with backoff instead of failing the resource.
-        RETRY_DELAYS = [2, 5, 10, 20, 30, 45, 60, 60, 60, 60]
-        RETRYABLE_CODES = {'OperationAborted', 'SlowDown', 'RequestTimeout',
-                           'InternalError', 'ServiceUnavailable',
-                           'TooManyRequests'}
-
-
-        def physical_id(event):
-            # The id CloudFormation sent, else one fixed per stack and resource. A new
-            # id on an Update reads as a replacement, and CloudFormation then sends a
-            # Delete for the old one.
-            parts = str(event.get('StackId', '')).split('/')
-            stack = parts[1] if len(parts) > 2 else ''
-            logical = event.get('LogicalResourceId', '')
-            return event.get('PhysicalResourceId') or (f'{stack}-{logical}' if stack else logical)
-
-        def put_notification_with_retry(s3_client, bucket_name, notification_config):
-            """PutBucketNotificationConfiguration, retrying transient conflicts."""
-            last_error = None
-            for attempt, delay in enumerate([0] + RETRY_DELAYS, start=1):
-                if delay:
-                    logger.warning(
-                        "Retrying bucket notification config for %s in %ss "
-                        "(attempt %s) after %s",
-                        bucket_name, delay, attempt, last_error
-                    )
-                    time.sleep(delay)
-                try:
-                    s3_client.put_bucket_notification_configuration(
-                        Bucket=bucket_name,
-                        NotificationConfiguration=notification_config
-                    )
-                    return
-                except ClientError as e:
-                    code = e.response.get('Error', {}).get('Code', '')
-                    if code not in RETRYABLE_CODES:
-                        raise
-                    last_error = code
-            raise RuntimeError(
-                f"PutBucketNotificationConfiguration on {bucket_name} still "
-                f"failing with {last_error} after {len(RETRY_DELAYS) + 1} attempts"
-            )
-
-
-        def handler(event, context):
-            logger.info(json.dumps(event))
-
-            request_type = event['RequestType']
-            try:
-                s3_client = boto3.client('s3')
-                bucket_name = event['ResourceProperties']['BucketName']
-                function_arn = event['ResourceProperties']['FunctionArn']
-
-                if request_type == 'Create' or request_type == 'Update':
-                    # Configure bucket notification
-                    notification_config = {
-                        'LambdaFunctionConfigurations': [
-                            {
-                                'Id': 'TestSetZipExtractor',
-                                'LambdaFunctionArn': function_arn,
-                                'Events': ['s3:ObjectCreated:*'],
-                                'Filter': {
-                                    'Key': {
-                                        'FilterRules': [
-                                            {
-                                                'Name': 'suffix',
-                                                'Value': '.zip'
-                                            }
-                                        ]
-                                    }
-                                }
-                            }
-                        ]
-                    }
-
-                    put_notification_with_retry(
-                        s3_client, bucket_name, notification_config
-                    )
-
-                elif request_type == 'Delete':
-                    # Remove bucket notification
-                    put_notification_with_retry(s3_client, bucket_name, {})
-
-                cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, physicalResourceId=physical_id(event))
-
-            except Exception as e:
-                logger.error(f"Error: {str(e)}")
-                if request_type == 'Delete':
-                    # Never block a stack delete/rollback on cleanup of a
-                    # notification config: the bucket itself is Retain, and a
-                    # DELETE_FAILED here wedges the whole stack in
-                    # ROLLBACK_FAILED (requiring manual intervention) for a
-                    # resource that no longer matters. Mirrors the
-                    # best-effort-succeed behavior of
-                    # TestSetBucketAutoDeleteFunction.
-                    cfnresponse.send(event, context, cfnresponse.SUCCESS, {},
-                                     reason=f"Notification cleanup attempted: {str(e)}", physicalResourceId=physical_id(event))
-                else:
-                    cfnresponse.send(event, context, cfnresponse.FAILED, {},
-                                     reason=f"Error configuring bucket notification: {str(e)}", physicalResourceId=physical_id(event))
       Policies:
         - Statement:
             - Effect: Allow
@@ -16950,7 +16558,12 @@ Resources:
 
   TestFileCopierFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/test_file_copier
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -16964,10 +16577,13 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (bucket names and log level)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:test-file-copier>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/test_file_copier
       Description: Lambda function to copy test files from SQS queue
       MemorySize: 1024
       Timeout: 900
@@ -17048,7 +16664,12 @@ Resources:
 
   DiscoveryProcessorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/discovery_processor
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -17064,21 +16685,22 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:discovery-processor>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/discovery_processor
       Description: Lambda function to process discovery jobs from SQS queue
       MemorySize: 1024
       Timeout: 900
 
-      Layers:
-        - !Ref IDPCommonBaseLayer
       VpcConfig: !If
         - DeployInVPC
         - SubnetIds: !Ref PrivateSubnetIds
@@ -17216,7 +16838,12 @@ Resources:
 
   MultiDocDiscoveryPrepareFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/multi_doc_discovery
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -17228,16 +16855,20 @@ Resources:
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
-      FunctionName: !Sub "GENAIIDP-${AWS::StackName}-MultiDocPrepare"
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:multi-doc-discovery-prepare>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "prepare_handler.handler"
+      FunctionName: !Sub "GENAIIDP-${AWS::StackName}-MultiDocPrepare-img"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: prepare_handler.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/multi_doc_discovery
       Description: Multi-doc discovery - prepare and list documents
       MemorySize: 512
       Timeout: 300
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -17270,6 +16901,7 @@ Resources:
   MULTIDOCDISCOVERYSTACK:
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Type: AWS::CloudFormation::Stack
     Properties:
       TemplateURL: ./nested/multi-doc-discovery/.aws-sam/packaged.yaml
@@ -17371,6 +17003,7 @@ Resources:
     # logging role first: the HostApiUrl parameter's GetAtt carries that dependency.
     DependsOn:
       - ImageBootstrapPreflight
+      - ImageBootstrap
     Properties:
       TemplateURL: ./nested/workflows/.aws-sam/packaged.yaml
       Parameters:
@@ -17388,8 +17021,10 @@ Resources:
         ArtifactsBucketKmsKeyArn: !Ref ArtifactsBucketKmsKeyArn
         DmnEngineSourceZipfile: "<ARTIFACT_PREFIX_TOKEN>/<WORKFLOWS_DMN_ENGINE_SOURCE_ZIPFILE_TOKEN>"
         DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
-        LambdaArchitecture: !Ref LambdaArchitecture
-        IDPCommonBaseLayerArn: !Ref IDPCommonBaseLayer
+        # TRANSITIONAL: see PATTERNSTACK's LambdaArchitecture.
+        LambdaArchitecture: arm64
+        # TRANSITIONAL: see APIRESOLVERSTACK's IDPCommonBaseLayerArn.
+        IDPCommonBaseLayerArn: ""
         EnableXRayTracing: !Ref EnableXRayTracing
         # Where extensions' service-role registrations live. Empty with the
         # feature platform off, leaving only Admin-registered principals.
@@ -17481,7 +17116,12 @@ Resources:
 
   BlueprintOptimizationFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/blueprint_optimization
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -17497,21 +17137,22 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:blueprint-optimization>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
-      FunctionName: !Sub "${AWS::StackName}-blueprint-optimization"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/blueprint_optimization/
+      FunctionName: !Sub "${AWS::StackName}-blueprint-optimization-img"
       Description: Lambda function to optimize BDA blueprints using ground truth data
       MemorySize: 3008
       Timeout: 900
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -18249,7 +17890,12 @@ Resources:
 
   StartUICodeBuild:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/start_codebuild
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18260,6 +17906,12 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:start-codebuild>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -18267,11 +17919,8 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Role: !GetAtt StartUICodeBuildExecutionRole.Arn
-      Runtime: python3.12
       Timeout: 60
       MemorySize: 128
-      Handler: index.handler
-      CodeUri: src/lambda/start_codebuild
       Description: This AWS Lambda Function kicks off a code build job.
       LoggingConfig:
         LogGroup: !Ref StartUICodeBuildLogGroup
@@ -18352,7 +18001,12 @@ Resources:
 
   UserManagementFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/user_management
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18364,19 +18018,18 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (Cognito pool and group IDs)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:user-management>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/user_management
       Description: Lambda function for user management (create, delete, list users)
       MemorySize: 256
       Timeout: 30
-      # For idp_common.config.tenants: a scope an admin sets is checked against
-      # the tenant declarations with the same code the configuration resolver uses.
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           USER_POOL_ID: !Ref UserPool
@@ -18433,7 +18086,12 @@ Resources:
 
   UserSyncFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/user_sync
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18445,10 +18103,13 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (Cognito pool and group IDs)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:user-sync>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/user_sync
       Description: Lambda function to sync DynamoDB user changes to Cognito
       MemorySize: 256
       Timeout: 30
@@ -18495,7 +18156,12 @@ Resources:
 
   CompleteSectionReviewFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/complete_section_review
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18507,10 +18173,13 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (DynamoDB table name)"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:complete-section-review>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: ./src/lambda/complete_section_review
       Description: Lambda function to mark HITL section review as complete
       MemorySize: 512
       Timeout: 60
@@ -18520,8 +18189,6 @@ Resources:
         # legacy review, resubmitting the document to the DocumentQueue for its
         # downstream run. See docs/reporting-sql-layer.md section 10.3.
         idp:plane: data
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           TRACKING_TABLE_NAME: !Ref TrackingTable
@@ -18711,7 +18378,12 @@ Resources:
 
   FinetuningListDocumentsFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/finetuning_list_documents
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18723,16 +18395,17 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-list-documents>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningListDocuments"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/finetuning_list_documents/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningListDocuments-img"
       Timeout: 300
       MemorySize: 512
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -18764,8 +18437,12 @@ Resources:
 
   FinetuningProcessDocumentFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
-      BuildMethod: makefile
+      IdpImage:
+        source: src/lambda/finetuning_process_document
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18777,16 +18454,17 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-process-document>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningProcessDocument"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/finetuning_process_document/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningProcessDocument-img"
       Timeout: 300
       MemorySize: 2048
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -18817,7 +18495,12 @@ Resources:
 
   FinetuningMergeDataFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/finetuning_merge_data
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18829,16 +18512,17 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-merge-data>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningMergeData"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/finetuning_merge_data/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningMergeData-img"
       Timeout: 900
       MemorySize: 3072  # Right-sized for I/O-bound JSONL merge operation (reduced from 10240)
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -18869,7 +18553,12 @@ Resources:
 
   FinetuningJobCreatorFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/finetuning_job_creator
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18881,12 +18570,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-job-creator>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningJobCreator"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/finetuning_job_creator/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningJobCreator-img"
       Timeout: 60
       MemorySize: 256
       Environment:
@@ -18929,7 +18621,12 @@ Resources:
 
   FinetuningJobStatusCheckerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/finetuning_job_status_checker
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18941,12 +18638,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-job-status-checker>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningJobStatusChecker"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/finetuning_job_status_checker/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningJobStatusChecker-img"
       Timeout: 60
       MemorySize: 256
       Environment:
@@ -18983,7 +18683,12 @@ Resources:
 
   FinetuningDeploymentHandlerFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: src/lambda/finetuning_deployment_handler
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -18995,12 +18700,15 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-deployment-handler>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningDeploymentHandler"
-      Handler: index.handler
-      Runtime: python3.12
-      CodeUri: src/lambda/finetuning_deployment_handler/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningDeploymentHandler-img"
       Timeout: 120
       MemorySize: 256
       Environment:
@@ -19157,7 +18865,12 @@ Resources:
 
   FinetuningJobsResolverFunction:
     Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
     Metadata:
+      IdpImage:
+        source: nested/api-resolvers/src/lambda/finetuning_jobs_resolver
+        recipe: python
       cfn_nag:
         rules_to_suppress:
           - id: W89
@@ -19169,14 +18882,20 @@ Resources:
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:finetuning-jobs-resolver>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      ImageConfig:
+        Command:
+          - "index.lambda_handler"
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
-      FunctionName: !Sub "${AWS::StackName}-FinetuningJobsResolver"
-      Handler: index.lambda_handler
-      Runtime: python3.12
-      CodeUri: nested/api-resolvers/src/lambda/finetuning_jobs_resolver/
+      FunctionName: !Sub "${AWS::StackName}-FinetuningJobsResolver-img"
       # 30s, matching the list resolvers in nested/api-resolvers. The dispatcher
       # stops waiting at 20s (_RESOLVER_READ_TIMEOUT_SECONDS in
       # http_api_dispatcher/index.py) and does not cancel the invocation, so a
@@ -19186,8 +18905,6 @@ Resources:
       # MAX_SCAN_PAGES / SCAN_TIME_RESERVE_MS in the handler.
       Timeout: 30
       MemorySize: 512
-      Layers:
-        - !Ref IDPCommonBaseLayer
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -19462,18 +19179,6 @@ Outputs:
     Value: !Sub
       - "https://${AWS::Region}.${ConsoleDomain}/secretsmanager/secret?name=${AWS::StackName}/external-mcp-agents/credentials&region=${AWS::Region}"
       - ConsoleDomain: !FindInMap [ConsoleDomainMap, !Ref "AWS::Partition", Domain]
-  IDPCommonBaseLayerArn:
-    Description: ARN of IDP Common Base Layer
-    Value: !Ref IDPCommonBaseLayer
-  
-  IDPCommonReportingLayerArn:
-    Description: ARN of IDP Common Reporting Layer
-    Value: !Ref IDPCommonReportingLayer
-  
-  IDPCommonAgentsLayerArn:
-    Description: ARN of IDP Common Agents Layer
-    Value: !Ref IDPCommonAgentsLayer
-  
   MCPServerEndpoint:
     Condition: CreateAgentCoreLambda
     Description: MCP Server Endpoint

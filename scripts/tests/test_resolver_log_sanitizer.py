@@ -421,13 +421,38 @@ def _serverless_functions() -> tuple[tuple[Path, tuple[str, ...]], ...]:
         starts.append(len(lines))
         for start, end in zip(starts, starts[1:]):
             block = "\n".join(lines[start:end])
-            match = re.search(r"CodeUri:\s*(\S+)", block)
-            if not match or "AWS::Serverless::Function" not in block:
+            if "AWS::Serverless::Function" not in block:
                 continue
-            code_dir = (template.parent / match.group(1)).resolve()
-            layers = tuple(re.findall(r"!Ref (IDPCommon\w*Layer(?:Arn)?)\b", block))
-            functions.append((code_dir, layers))
+            match = re.search(r"CodeUri:\s*(\S+)", block)
+            if match:
+                code_dir = (template.parent / match.group(1)).resolve()
+                layers = tuple(re.findall(r"!Ref (IDPCommon\w*Layer(?:Arn)?)\b", block))
+                functions.append((code_dir, layers))
+                continue
+            # An image function: its code directory is Metadata.IdpImage.source,
+            # relative to the repository root, and idp_common reaches it through
+            # its requirements file rather than a layer.
+            match = re.search(r"\n      IdpImage:\n        source:\s*(\S+)", block)
+            if match:
+                code_dir = (REPO_ROOT / match.group(1)).resolve()
+                functions.append((code_dir, _image_installs_idp_common(code_dir)))
     return tuple(functions)
+
+
+def _image_installs_idp_common(code_dir: Path) -> tuple[str, ...]:
+    """``("requirements.txt",)`` when the image's requirements install idp_common.
+
+    Stands in for a layer reference: the callers ask only whether some source of
+    idp_common reaches the function.
+    """
+    requirements = code_dir / "requirements.txt"
+    if not requirements.is_file():
+        return ()
+    for raw in requirements.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line.startswith((".", "/")) and "idp_common_pkg" in line:
+            return ("requirements.txt",)
+    return ()
 
 
 @lru_cache(maxsize=1)

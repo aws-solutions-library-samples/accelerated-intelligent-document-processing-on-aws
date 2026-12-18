@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import function_source
 import gate_premises
 import pytest
 from repo_files import tracked_paths
@@ -72,11 +73,15 @@ def _handlers() -> list[tuple[str, str, dict, dict]]:
         for name, body in (template.get("Resources") or {}).items():
             if not isinstance(body, dict) or body.get("Type") not in FUNCTION_TYPES:
                 continue
-            code = (body.get("Properties") or {}).get("CodeUri")
+            code = function_source.code_dir_text(body)
             if not isinstance(code, str) or code.startswith("s3://"):
                 continue
-            directory = (path.parent / code).resolve()
-            if directory.is_dir() and HANDLES_QUICK_START.search(_source(directory)):
+            directory = function_source.code_dir(path, body, REPO_ROOT)
+            if (
+                directory is not None
+                and directory.is_dir()
+                and HANDLES_QUICK_START.search(_source(directory))
+            ):
                 found.append((relative, name, body, template))
     return found
 

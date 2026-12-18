@@ -125,7 +125,11 @@ def _actions(statement: dict) -> list[str]:
 
 def test_one_inline_function_serves_every_bootstrap_resource(resources) -> None:
     custom = {n: b for n, b in resources.items() if b.get("Type") == BOOTSTRAP_TYPE}
-    assert set(custom) == {"ImageBootstrapPreflight", "ImageBootstrap"}
+    assert set(custom) == {
+        "ImageBootstrapPreflight",
+        "CustomerManagedKmsKeyCheck",
+        "ImageBootstrap",
+    }
     tokens = {_refs(b["Properties"]["ServiceToken"]).pop() for b in custom.values()}
     assert tokens == {"ImageBootstrapFunction"}
     function = resources["ImageBootstrapFunction"]
@@ -223,6 +227,32 @@ def test_the_stack_key_waits_for_the_preflight(resources) -> None:
     assert "ImageBootstrapPreflight" in _depends(resources["ImageRepository"])
 
 
+def test_the_key_check_runs_on_the_bootstrap_before_either_key(resources) -> None:
+    """ImageRepository is encrypted with the key the check answers for, so the check
+    cannot be an image from it: it runs on the bootstrap function, and neither key
+    nor the repository is in its dependency closure."""
+    check = resources["CustomerManagedKmsKeyCheck"]
+    assert check["Properties"]["Mode"] == "kms-key-check"
+    assert _refs(check["Properties"]["ServiceToken"]) == {"ImageBootstrapFunction"}
+    assert check["Properties"]["KeyArn"] == {"Fn::Ref": "CustomerManagedKmsKeyArn"}
+    assert "Condition" not in check, "a cleared parameter must still be checked"
+    before = _closure(resources, "CustomerManagedKmsKeyCheck")
+    assert "ImageBootstrapFunction" in before, "the closure walk found nothing"
+    blocked = sorted(
+        before & {"CustomerManagedEncryptionKey", "ImageRepository", "ImageBootstrap"}
+    )
+    assert not blocked, f"the key check waits for {blocked}"
+    assert "CustomerManagedKmsKeyCheck" in _depends(
+        resources["CustomerManagedEncryptionKey"]
+    )
+    assert "CustomerManagedKmsKeyCheck" in _closure(resources, "ImageRepository")
+    for gone in (
+        "CustomerManagedKmsKeyCheckFunction",
+        "CustomerManagedKmsKeyCheckFunctionLogGroup",
+    ):
+        assert gone not in resources
+
+
 def test_nothing_still_waits_for_the_removed_check(resources) -> None:
     waiting = sorted(
         n for n, b in resources.items() if "IsStacknameLengthOK" in _depends(b)
@@ -299,10 +329,13 @@ def test_the_role_has_no_permission_on_the_stack_key(resources) -> None:
         for s in _all_statements(resources)
         if any(a.startswith("kms:") for a in _actions(s))
     ]
-    assert len(kms) == 1, kms
-    (only,) = kms
-    assert _actions(only) == ["kms:Decrypt"]
-    assert only["Resource"] == {"Fn::Ref": "ArtifactsBucketKmsKeyArn"}
+    granted = sorted((tuple(_actions(s)), str(s["Resource"])) for s in kms)
+    assert granted == [
+        # The artifacts bucket's key, to read the published layout.
+        (("kms:Decrypt",), str({"Fn::Ref": "ArtifactsBucketKmsKeyArn"})),
+        # The kms-key-check mode reads a supplied key's metadata, and nothing else.
+        (("kms:DescribeKey",), str({"Fn::Ref": "CustomerManagedKmsKeyArn"})),
+    ], kms
     for statement in _all_statements(resources):
         assert not (_refs(statement.get("Resource")) & set(STACK_KEY_REFERENCES)), (
             statement
@@ -451,7 +484,7 @@ def test_the_bootstrap_premise_holds_for_the_root_bootstrap() -> None:
 @pytest.mark.parametrize(
     "member",
     [
-        "template.yaml#CustomerManagedKmsKeyCheckFunction",
+        "template.yaml#CustomerManagedKmsKeyCheck",
         "template.yaml#ImageBootstrapRole",
         "template.yaml#NoSuchResource",
     ],
