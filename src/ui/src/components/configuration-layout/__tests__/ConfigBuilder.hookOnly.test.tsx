@@ -164,7 +164,7 @@ describe('an escalation model, which may be left empty', () => {
     expect(page.options('Extraction model')).toEqual(['LambdaHook']);
     expect(page.text('Escalation model', 'warning')).toBeNull();
     expect(page.text('Escalation model', 'constraint')).toBe(
-      'Hook-only profile: choose LambdaHook, or leave it empty, which calls no other model.',
+      'Hook-only profile: choose LambdaHook, or leave it empty so that no other model is named.',
     );
     expect(page.text('Extraction model', 'constraint')).toContain('LambdaHook is the only model offered');
   });

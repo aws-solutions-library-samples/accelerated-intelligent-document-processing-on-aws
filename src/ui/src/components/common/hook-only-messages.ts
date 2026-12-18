@@ -109,7 +109,7 @@ export const hookOnlyFieldMessages = defineMessages<{
   },
   lambdaHookOrEmpty: {
     id: 'hookOnly.field.lambdaHookOrEmpty',
-    defaultMessage: 'Hook-only profile: choose LambdaHook, or leave it empty, which calls no other model.',
+    defaultMessage: 'Hook-only profile: choose LambdaHook, or leave it empty so that no other model is named.',
     description:
       'Under an escalation model setting on the Configuration page when the profile is hook-only: the picker offers LambdaHook (a custom Lambda function) and an empty choice. Keep LambdaHook as it is.',
   },

@@ -3252,7 +3252,10 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            deep_update(merged, raw_clean)
+            # Not inherited from default (#2611); see _resolve_against_default.
+            from .hook_only import with_own_model_routing
+
+            deep_update(merged, with_own_model_routing(deepcopy(raw_clean)))
             try:
                 return IDPConfig(**merged)
             except Exception as e:
@@ -3708,7 +3711,10 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            deep_update(merged, config_dict)
+            # Not inherited from default (#2611); see _resolve_against_default.
+            from .hook_only import with_own_model_routing
+
+            deep_update(merged, with_own_model_routing(deepcopy(config_dict)))
             config = IDPConfig(**merged)
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,

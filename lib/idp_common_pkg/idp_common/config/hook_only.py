@@ -363,10 +363,14 @@ def with_own_model_routing(stored: dict[str, Any]) -> dict[str, Any]:
 
     The setting is not inherited from ``default``: a profile is hook-only only
     when its own stored configuration says so, because a profile stored without
-    the setting was never checked. Every place that resolves a profile against
-    ``default`` applies this first: the runtime merge in ``ConfigurationManager``
-    and the Configuration page's view (``getConfiguration``), so the page and the
-    server agree. Modifies and returns ``stored``.
+    the setting was never checked. Every place that fills a stored profile in
+    from ``default`` applies this first: the runtime merge
+    (``_resolve_against_default``), the two legacy sparse-body merges
+    (``_get_full_config_for_version`` and ``save_raw_configuration``) and the
+    Configuration page's view (``getConfiguration``), so the page and the server
+    agree. Save as, which deliberately copies ``default`` into a new profile, does
+    not, and that profile is checked when it is saved. Modifies and returns
+    ``stored``.
     """
     section = stored.get("model_routing")
     if not isinstance(section, dict):

@@ -621,6 +621,37 @@ def test_a_capitalised_bedrock_backend_checks_the_ocr_model(backend):
     assert [v.setting for v in hook_only_violations(cfg)] == ["ocr.model_id"]
 
 
+def _put_sparse(manager, version: str, body: dict) -> None:
+    """Store ``body`` as a legacy sparse profile (no full-format marker), as
+    releases up to v0.4.14 wrote them."""
+    item = {"Configuration": f"{CONFIG_TYPE_CONFIG}#{version}", **body}
+    manager.table.put_item(Item=manager._compress_item(item))
+    raw = manager.get_raw_configuration(CONFIG_TYPE_CONFIG, version) or {}
+    assert "_config_format" not in raw and "model_routing" not in raw
+
+
+def test_a_legacy_sparse_profile_does_not_inherit_hook_only_from_default(manager):
+    sparse = {"notes": "sparse", "extraction": {"model": BEDROCK}}
+    assert manager.handle_update_custom_configuration(
+        {**_compliant(), "saveAsDefault": True}, DEFAULT_VERSION
+    )
+
+    # Read for a save: not hook-only, so an unrelated save is not refused.
+    _put_sparse(manager, "sparse", sparse)
+    full = manager._get_full_config_for_version("sparse")
+    assert full is not None and full.model_routing.require_lambda_hook is False
+    assert manager.handle_update_custom_configuration({"notes": "edited"}, "sparse")
+    assert _listed(manager, "sparse")["requireLambdaHook"] is False
+
+    # Written raw (the discovery and Test Set Generator writers): the stored
+    # profile is not made hook-only behind its back with a Bedrock model in it.
+    manager.save_raw_configuration(CONFIG_TYPE_CONFIG, dict(sparse), version="raw")
+    assert _listed(manager, "raw")["requireLambdaHook"] is False
+    hook_only.reset_cache()
+    merged = manager.get_merged_configuration("raw")
+    assert merged is not None and merged.model_routing.require_lambda_hook is False
+
+
 def test_a_profile_without_the_section_does_not_inherit_hook_only_from_default(
     manager,
 ):

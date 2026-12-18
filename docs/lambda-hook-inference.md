@@ -259,7 +259,9 @@ fails when this section and that module disagree.
 - **The setting is not inherited from `default`.** A profile is hook-only only
   when its own configuration says so. A profile saved before the setting existed
   stays as it is when `default` is made hook-only, because it was never checked;
-  save it with the setting on to make it hook-only.
+  save it with the setting on to make it hook-only. A profile created from
+  `default` (Save as with a partial configuration) or reset to `default` takes
+  `default`'s setting, and the first of these is checked when it is saved.
 - **Reset to default and restoring a revision are not checked.** Both copy a
   configuration that was checked when it was saved, and both are how an
   administrator gets out of a bad profile.
