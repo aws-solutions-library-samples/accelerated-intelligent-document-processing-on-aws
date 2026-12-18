@@ -1065,7 +1065,8 @@ STDERR:
         """Put the images where a stack's image bootstrap reads them.
 
         The layout goes to ``<prefix>/<version>/images/``: every blob not already
-        there, then ``images.json`` (see ``image_publish.upload_layout``). With
+        there, then the image list under its content-addressed key and as
+        ``images.json`` (see ``image_publish.upload_layout``). With
         ``--ecr-repository`` the images are pushed to that repository instead, byte
         for byte (``oci_ecr.copy_layout``), and only ``images.json`` and the image
         manifests go to S3: a stack deployed with ``ExternalImageRepositoryUri``
@@ -3728,9 +3729,11 @@ STDERR:
 
         ``<IMAGE_BOOTSTRAP_CODE_TOKEN>`` becomes the inline code, built from the
         checkout being published (the working directory), as one double-quoted YAML
-        scalar. The two manifest tokens name the published ``images.json`` and its
-        SHA-256 (``publish_image_layout``); a publish with no image leaves both
-        empty, and the bootstrap then copies nothing.
+        scalar. The two manifest tokens name the published image list's
+        content-addressed key (``.../images/manifests/sha256-<hex>.json``, which a
+        re-publish of the version cannot replace) and its SHA-256
+        (``publish_image_layout``); a publish with no image leaves both empty, and
+        the bootstrap then copies nothing.
         """
         upload = getattr(self, "layout_upload", None)
         replacements = {

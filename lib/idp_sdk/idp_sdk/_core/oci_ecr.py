@@ -25,6 +25,16 @@ The layout contract
         oci-layout                  {"imageLayoutVersion": "1.0.0"} (directories only)
         blobs/sha256/<hex>          every manifest, config and layer blob
         images.json                 the image list this module copies
+        manifests/sha256-<hex>.json the same list, named by its own SHA-256 (S3 only)
+
+    The published S3 layout holds the image list twice: ``images.json``, which a
+    re-publish of the same version replaces, and a content-addressed copy under
+    ``manifests/``, whose name is the SHA-256 of its bytes and so is never replaced
+    with other bytes. A stack's ``ManifestKey`` names the content-addressed copy, so
+    a re-publish while the stack deploys leaves the list it reads, and the list its
+    previous properties name, as they were. :func:`split_manifest_key` reads either
+    form, and :func:`load_images_manifest` checks the bytes against the hash the name
+    carries.
 
     ``images.json`` is ``{"schemaVersion": 1, "images": [...]}``. Each record needs
     ``key`` (unique) and ``digest`` (``sha256:<64 hex>``, the image manifest's
@@ -147,6 +157,10 @@ _INDEX_MEDIA_TYPES = (
 )
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# A ManifestKey: <layout>/images.json, or <layout>/manifests/sha256-<hex>.json
+_MANIFEST_KEY_RE = re.compile(
+    r"^(?:(.*)/)?(images\.json|manifests/sha256-([0-9a-f]{64})\.json)$"
+)
 # ECR repository URI: <account>.dkr.ecr[-fips].<region>.<dns suffix>/<name>, or the
 # dual-stack <account>.dkr-ecr[-fips].<region>.on.aws/<name>
 _REPOSITORY_URI_RE = re.compile(
@@ -436,6 +450,9 @@ def _sha256(data: bytes) -> str:
 class LayoutSource:
     """Where a layout's files are read from. Subclasses implement the three reads."""
 
+    #: The image list's name in the layout, which :func:`load_images_manifest` reads.
+    manifest_name = IMAGES_MANIFEST_NAME
+
     def describe(self) -> str:  # pragma: no cover - overridden
         raise NotImplementedError
 
@@ -519,7 +536,12 @@ class DirSource(LayoutSource):
 
 
 class S3Source(LayoutSource):
-    """A layout under an S3 prefix (the published ``<prefix>/<version>/images/``)."""
+    """A layout under an S3 prefix (the published ``<prefix>/<version>/images/``).
+
+    ``manifest_name`` is the image list's name relative to ``prefix``: ``images.json``,
+    or a content-addressed ``manifests/sha256-<hex>.json``. The blobs are under
+    ``prefix`` either way.
+    """
 
     def __init__(
         self,
@@ -527,9 +549,11 @@ class S3Source(LayoutSource):
         prefix: str,
         s3_client: Any = None,
         region: Optional[str] = None,
+        manifest_name: str = IMAGES_MANIFEST_NAME,
     ):
         self.bucket = bucket
         self.prefix = (prefix or "").strip("/")
+        self.manifest_name = manifest_name or IMAGES_MANIFEST_NAME
         self.s3 = s3_client or boto3.client(
             "s3",
             region_name=region,
@@ -579,6 +603,16 @@ class S3Source(LayoutSource):
 # --- images.json -----------------------------------------------------------------
 
 
+def split_manifest_key(key: str) -> Optional[Tuple[str, str]]:
+    """``(layout prefix, manifest name)`` of a ``ManifestKey``, or ``None``.
+
+    Two forms are read: ``<layout>/images.json`` and the content-addressed
+    ``<layout>/manifests/sha256-<hex>.json``. Anything else is ``None``.
+    """
+    match = _MANIFEST_KEY_RE.match(key or "")
+    return (match.group(1) or "", match.group(2)) if match else None
+
+
 def parse_images_manifest(
     data: bytes, where: str = IMAGES_MANIFEST_NAME
 ) -> List[Dict[str, Any]]:
@@ -622,23 +656,27 @@ def parse_images_manifest(
 def load_images_manifest(
     source: LayoutSource, expected_sha256: Optional[str] = None
 ) -> List[Dict[str, Any]]:
-    """Read and validate ``images.json``; with ``expected_sha256``, check its hash first.
+    """Read and validate the source's image list, checking its hash first.
 
-    ``expected_sha256`` is the bare hex digest the template carries
-    (``ManifestSha256``), so a manifest replaced in the bucket after publishing is
-    refused rather than copied.
+    The list read is ``source.manifest_name``. ``expected_sha256`` is the bare hex
+    digest the template carries (``ManifestSha256``), so a manifest replaced in the
+    bucket after publishing is refused rather than copied. A content-addressed name
+    carries a digest of its own, which the bytes must match too, and a name whose
+    digest differs from ``expected_sha256`` is refused before anything is read.
     """
-    data = source.read_file(IMAGES_MANIFEST_NAME)
-    if expected_sha256:
+    name = source.manifest_name
+    where = f"{name} at {source.describe()}"
+    match = _MANIFEST_KEY_RE.match(name)
+    named = match.group(3) if match else None
+    expected = (expected_sha256 or "").split(":")[-1].lower() or named
+    if named and expected != named:
+        raise LayoutError(f"{where} differs from ManifestSha256 {expected}")
+    data = source.read_file(name)
+    if expected:
         actual = hashlib.sha256(data).hexdigest()
-        expected = expected_sha256.split(":", 1)[-1].lower()
         if actual != expected:
-            raise DigestMismatchError(
-                f"sha256:{expected}",
-                f"sha256:{actual}",
-                f"{IMAGES_MANIFEST_NAME} at {source.describe()}",
-            )
-    return parse_images_manifest(data, f"{IMAGES_MANIFEST_NAME} at {source.describe()}")
+            raise DigestMismatchError(f"sha256:{expected}", f"sha256:{actual}", where)
+    return parse_images_manifest(data, where)
 
 
 def select_images(
@@ -1377,7 +1415,7 @@ def copy_layout(
     )
     if not images:
         raise LayoutError(
-            f"no image in {IMAGES_MANIFEST_NAME} at {source.describe()} matches the selection"
+            f"no image in {source.manifest_name} at {source.describe()} matches the selection"
         )
     copier = Copier(repository, source, ecr_client=ecr_client, **copier_options)
     return copier.copy(images)

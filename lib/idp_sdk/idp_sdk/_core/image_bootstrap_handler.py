@@ -22,8 +22,8 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
     imports one, naming the importers, because CloudFormation would otherwise find
     the export lock only at the end of the update.
 ``copy``
-    Copies the images ``images.json`` names (``SourceBucket``, ``ManifestKey``,
-    ``ManifestSha256``) from the published OCI layout into the stack's repository
+    Copies the images the image list names (``SourceBucket``, ``ManifestKey``,
+    ``ManifestSha256``; see :func:`source_for`) from the published OCI layout into the stack's repository
     (``RepositoryUri``), byte for byte, skipping what is present. On Update it then
     deletes every image whose digest is in neither the new set nor the set the
     previous properties name, which keeps exactly two generations: the current one
@@ -122,6 +122,7 @@ from idp_sdk._core.oci_ecr import (
     parse_repository_uri,
     require_lambda_image_host,
     select_images,
+    split_manifest_key,
 )
 
 # idp-inline: end source-only imports
@@ -357,7 +358,12 @@ def source_for(props: Dict[str, Any], region: str) -> Optional[S3Source]:
     """The layout named by ``SourceBucket`` and ``ManifestKey``, or ``None`` if empty.
 
     An empty ``ManifestKey`` means the release carries no image layout, which is the
-    case while the publisher builds no images.
+    case while the publisher builds no images. ``ManifestKey`` is either the
+    layout's ``images.json`` (a stack published before the content-addressed copy
+    existed, and the ``OldResourceProperties`` of its first update since) or the
+    content-addressed ``manifests/sha256-<hex>.json`` the publisher stamps now, which a
+    re-publish of the same version cannot replace. The blobs are under the layout
+    prefix in both cases.
     """
     key = str(props.get("ManifestKey") or "")
     if not key:
@@ -365,9 +371,14 @@ def source_for(props: Dict[str, Any], region: str) -> Optional[S3Source]:
     bucket = str(props.get("SourceBucket") or "")
     if not bucket:
         raise BootstrapError("ManifestKey is set but SourceBucket is empty")
-    if key != MANIFEST_NAME and not key.endswith("/" + MANIFEST_NAME):
-        raise BootstrapError(f"ManifestKey {key!r} does not name an {MANIFEST_NAME}")
-    return S3Source(bucket, key[: -len(MANIFEST_NAME)], s3_client=client("s3", region))
+    split = split_manifest_key(key)
+    if split is None:
+        raise BootstrapError(
+            f"ManifestKey {key!r} names neither an {MANIFEST_NAME} nor a "
+            "manifests/sha256-<hex>.json"
+        )
+    prefix, name = split
+    return S3Source(bucket, prefix, s3_client=client("s3", region), manifest_name=name)
 
 
 def stack_name_of(stack_id: str) -> str:
@@ -386,7 +397,8 @@ def selected_records(source: S3Source, props: Dict[str, Any]) -> List[Dict[str, 
     )
     if not records:
         raise BootstrapError(
-            f"no image in {source.describe()}{MANIFEST_NAME} matches Stacks {stacks}"
+            f"no image in {source.describe()}/{source.manifest_name} matches "
+            f"Stacks {stacks}"
         )
     return records
 
