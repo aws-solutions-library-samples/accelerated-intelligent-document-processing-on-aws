@@ -115,21 +115,25 @@ def test_verbose_is_taken_from_the_constructor():
     assert IDPPublisher(verbose=True).verbose is True
 
 
-def test_two_publishers_do_not_share_their_error_and_layer_collections():
-    """``build_errors`` and ``_layer_arns`` are per-instance.
+def test_two_publishers_do_not_share_their_error_and_image_collections():
+    """``build_errors`` and the image bookkeeping are per-instance.
 
     Were either a class attribute, one publisher's failures would show up in
-    another's error summary, and a layer ARN built for one region would be
-    injected into a template published to a different one.
+    another's error summary, and the digests built for one publish would be
+    stamped into the templates of another.
     """
     first = IDPPublisher()
     second = IDPPublisher()
 
     first.build_errors.append({"component": "a", "error": "boom"})
-    first._layer_arns["SharedLayer"] = "arn:aws:lambda:us-east-1:1:layer:x:1"
+    first.image_digests["fn"] = "sha256:" + "a" * 64
+    first.stamped_image_keys.add("fn")
+    first.images_left_out.append("f/decider")
 
     assert second.build_errors == []
-    assert second._layer_arns == {}
+    assert second.image_digests == {}
+    assert second.stamped_image_keys == set()
+    assert second.images_left_out == []
 
 
 # ---------------------------------------------------------------------------

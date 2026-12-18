@@ -20,7 +20,6 @@ import subprocess
 import sys
 import time
 import traceback
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
@@ -40,7 +39,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 
-from . import image_bootstrap_inline, webui_bundle
+from . import image_bootstrap_inline, image_publish, webui_bundle
 from .cfn_yaml import load_cfn_template, load_cfn_yaml, make_cfn_loader
 from .images import settings as image_settings
 from .s3_security import (
@@ -284,9 +283,6 @@ class IDPPublisher:
         self.prefix_and_version = None
         self.version = None
         self.build_errors = []  # Track build errors for verbose reporting
-        # Layers whose zip this run WROTE rather than reused. Their upload must
-        # not be skipped on an existing key — see build_lambda_layer.
-        self._freshly_built_layers = set()
         self.public_sample_udop_model = ""
         self.public = False
         self.main_template = "idp-main.yaml"
@@ -308,7 +304,6 @@ class IDPPublisher:
         # Why the run stopped, when it is a reason an SDK caller should see
         # rather than only the console (a bucket-owner refusal).
         self.fatal_error = None
-        self._layer_arns = {}  # Store built layer ARNs for template injection
         # The mirror and registry publish flags (--python-index-url, ...), by
         # setting name; see idp_sdk/_core/images/settings.py. Resolved against
         # their environment variables by apply_mirror_settings().
@@ -318,6 +313,20 @@ class IDPPublisher:
         # --remote-arm64-builder (auto, always or never); None reads
         # IDP_REMOTE_ARM64_BUILDER, then auto. See idp_sdk/_core/images/remote.py.
         self.remote_arm64_builder = None
+        # --ecr-repository: push the images to a repository the customer owns, and
+        # publish only images.json and the manifests to S3 (publish_image_layout).
+        self.ecr_repository = None
+        # The image keys left out of this publish (IDP_SKIP_DOCKERFILE_IMAGES).
+        self.images_left_out = []
+        # {images.json key: manifest digest} of the images this publish built, and
+        # the keys some uploaded template was stamped with.
+        self.image_digests = {}
+        self.stamped_image_keys = set()
+        # What publish_image_layout did: the S3 upload, and the ECR push if any.
+        self.layout_upload = None
+        self.image_push = None
+        # Extensions left out of the catalog because an image of theirs was.
+        self.extensions_left_out = []
 
     def clean_checksums(self):
         """Delete all .checksum files and Lambda layer caches for full rebuild"""
@@ -672,6 +681,12 @@ STDERR:
             "CodeBuild in this account), always, or never (refuse). Default: "
             "IDP_REMOTE_ARM64_BUILDER, then auto"
         )
+        self.console.print(
+            "  [yellow][--ecr-repository URI][/yellow]: Optional. Push every image to "
+            "this Amazon ECR repository you own, in <region>, instead of uploading the "
+            "image layout to S3 (only images.json and the image manifests are "
+            "uploaded); stacks from this publish then need ExternalImageRepositoryUri"
+        )
 
     def check_parameters(self, args):
         """Check and validate input parameters"""
@@ -766,6 +781,15 @@ STDERR:
                     )
                     sys.exit(1)
                 self.remote_arm64_builder = value
+                i += 1
+            elif arg == "--ecr-repository":
+                if i + 1 >= len(remaining_args) or not remaining_args[i + 1].strip():
+                    self.console.print(
+                        "[red]Error: --ecr-repository requires a repository URI[/red]"
+                    )
+                    self.print_usage()
+                    sys.exit(1)
+                self.ecr_repository = remaining_args[i + 1].strip()
                 i += 1
             elif arg in MIRROR_FLAGS:
                 if i + 1 >= len(remaining_args):
@@ -932,7 +956,11 @@ STDERR:
         )
 
         try:
-            specs = self._buildable_image_specs(specs_from_inventory(Path.cwd()))
+            specs = self._without_left_out_extensions(
+                self._buildable_image_specs(
+                    self._published_image_specs(specs_from_inventory(Path.cwd()))
+                )
+            )
             # The mode and the builder matter only to a dockerfile-recipe image, so
             # neither a bad setting nor the builder's construction can fail a publish
             # that builds none (for example one with IDP_SKIP_DOCKERFILE_IMAGES=1).
@@ -973,12 +1001,213 @@ STDERR:
         except (BuildError, SettingsError, ValueError) as e:
             raise Exception(f"Container image build failed: {e}") from None
         self.image_build_report = report
+        self.image_digests = image_publish.image_digests(report.records)
         self.console.print(
             f"[green]✅ {len(report.records)} images ({len(report.built)} built, "
             f"{len(report.cached)} from cache), layout "
             f"{report.store_bytes / 1e6:.1f} MB[/green]"
         )
         return report
+
+    def published_template_scopes(self):
+        """The templates this publish uploads, as the inventory names them.
+
+        The root template and every stack it deploys, and the template of every
+        bundled extension in ``config_library/extensions-oss.yaml``. An image whose
+        functions are in none of these (the extension scaffold in
+        ``feature-platform/feature-template``, an extension not in the list) would
+        be built and uploaded for nothing, and no template would name its digest.
+        """
+        from .images.inventory import load_inventory_module
+
+        module = load_inventory_module(Path.cwd())
+        scopes = set(module.root_stack_templates(Path.cwd().resolve()))
+        for feature_dir in self._bundled_feature_dirs():
+            scopes.add(f"{Path(feature_dir).as_posix().rstrip('/')}/template.yaml")
+        return scopes
+
+    def _published_image_specs(self, specs):
+        """``specs`` without the images no published template uses.
+
+        A spec that records no template is kept: nothing says it is unused.
+        """
+        if not any(s.stacks for s in specs):
+            return list(specs)
+        scopes = self.published_template_scopes()
+
+        def used(spec):
+            return not spec.stacks or bool(set(spec.stacks) & scopes)
+
+        kept = [s for s in specs if used(s)]
+        dropped = sorted(s.key for s in specs if not used(s))
+        if dropped:
+            self.log_verbose(
+                "Not building images of templates this publish does not upload: "
+                + ", ".join(dropped)
+            )
+        return kept
+
+    def _without_left_out_extensions(self, specs):
+        """``specs`` without the images of an extension that is left out.
+
+        See ``extensions_missing_images``: an extension one of whose images is left
+        out is not published at all, so its other images are not built either.
+        """
+        feature_dirs = [Path(d) for d in self._bundled_feature_dirs()]
+        missing = self.extensions_missing_images(feature_dirs)
+        self.extensions_left_out = sorted(Path(d).name for d in missing)
+        if not missing:
+            return specs
+        self.console.print(
+            "[yellow]Warning: leaving these extensions out of the catalog, because "
+            "their images were left out of this publish: "
+            + "; ".join(
+                f"{Path(d).name} ({', '.join(keys)})"
+                for d, keys in sorted(missing.items())
+            )
+            + "[/yellow]"
+        )
+        return [
+            s for s in specs if s.key.split("/", 1)[0] not in self.extensions_left_out
+        ]
+
+    def publish_image_layout(self):
+        """Put the images where a stack's image bootstrap reads them.
+
+        The layout goes to ``<prefix>/<version>/images/``: every blob not already
+        there, then ``images.json`` (see ``image_publish.upload_layout``). With
+        ``--ecr-repository`` the images are pushed to that repository instead, byte
+        for byte (``oci_ecr.copy_layout``), and only ``images.json`` and the image
+        manifests go to S3: a stack deployed with ``ExternalImageRepositoryUri``
+        verifies its images from those and copies nothing. The push runs before
+        any template is uploaded, so a failed push leaves no published template
+        naming images that are not there.
+        """
+        layout = Path(IMAGE_LAYOUT_DIR)
+        records = image_publish.read_records(layout)
+        self.image_digests = image_publish.image_digests(records)
+        if not records:
+            self.console.print(
+                "[yellow]No container images to publish; the stack's image "
+                "bootstrap will copy nothing[/yellow]"
+            )
+            self.layout_upload = None
+            return None
+        if self.ecr_repository:
+            self.image_push = self.push_images_to_ecr(layout)
+        transfer = TransferConfig(
+            multipart_threshold=64 * 1024 * 1024,
+            multipart_chunksize=64 * 1024 * 1024,
+            max_concurrency=4,
+        )
+        what = (
+            "images.json and the image manifests"
+            if self.ecr_repository
+            else "the image layout"
+        )
+        self.console.print(
+            f"[cyan]Uploading {what} to "
+            f"s3://{self.bucket}/{image_publish.layout_prefix(self.prefix_and_version)}/"
+            "[/cyan]"
+        )
+        try:
+            result = image_publish.upload_layout(
+                self.s3_client,
+                self.bucket,
+                self.prefix_and_version,
+                layout,
+                manifests_only=bool(self.ecr_repository),
+                transfer_config=transfer,
+                log=self.log_verbose,
+            )
+        except (image_publish.ImagePublishError, ClientError, BotoCoreError) as e:
+            raise Exception(f"Uploading the image layout failed: {e}") from None
+        self.layout_upload = result
+        self.console.print(f"[green]✅ Image layout: {result.summary()}[/green]")
+        return result
+
+    def push_images_to_ecr(self, layout):
+        """Push every image of ``layout`` to ``--ecr-repository``; the copy's result."""
+        from . import oci_ecr
+
+        self.console.print(
+            f"[cyan]Pushing {len(self.image_digests)} images to "
+            f"{self.ecr_repository}[/cyan]"
+        )
+        try:
+            result = oci_ecr.copy_layout(
+                oci_ecr.DirSource(str(layout)),
+                self.ecr_repository,
+                expected_region=self.region,
+                ecr_client=oci_ecr.default_ecr_client(self.region),
+            )
+        except oci_ecr.OciEcrError as e:
+            self.fatal_error = f"Pushing images to {self.ecr_repository} failed: {e}"
+            raise Exception(self.fatal_error) from None
+        self.console.print(
+            f"[green]✅ Pushed to {self.ecr_repository}: {result.blobs_uploaded} of "
+            f"{result.blobs_total} blobs uploaded, {result.images_put} images put, "
+            f"{result.images_present} already present[/green]"
+        )
+        return result
+
+    def stamp_image_digests(self, text, where, scope=None):
+        """``text`` with its image digest tokens resolved; records which it used."""
+        try:
+            stamped, used = image_publish.stamp_image_digests(
+                text, self.image_digests, scope=scope, where=where
+            )
+        except image_publish.ImagePublishError as e:
+            raise Exception(str(e)) from None
+        self.stamped_image_keys.update(used)
+        return stamped
+
+    def refuse_unresolved_tokens(self, text, where):
+        """Fail the publish, naming them, when ``text`` still holds a publish token."""
+        try:
+            image_publish.refuse_unresolved_tokens(text, where)
+        except image_publish.UnresolvedTokenError as e:
+            raise Exception(str(e)) from None
+
+    def extensions_missing_images(self, feature_dirs):
+        """``{feature directory: [image keys]}`` for extensions missing an image.
+
+        An extension's images are keyed ``<directory name>/<key>``. One whose image
+        this publish left out (``IDP_SKIP_DOCKERFILE_IMAGES``) cannot be stamped, so
+        its template could only be published with a digest token in it, and every
+        install from the catalog would fail at the first function CloudFormation
+        creates. Such an extension is left out of the catalog and not uploaded
+        (``build_and_upload_sample_features``). This is the one place that
+        decides; an extension stack that can obtain its images some other way
+        changes the answer here.
+        """
+        missing = {}
+        for feature_dir in feature_dirs:
+            name = Path(feature_dir).name
+            keys = sorted(k for k in self.images_left_out if k.split("/", 1)[0] == name)
+            if keys:
+                missing[str(feature_dir)] = keys
+        return missing
+
+    def check_every_image_is_stamped(self, main_rebuilt):
+        """Fail when an image this publish built is named by no uploaded template.
+
+        The inventory derives the image set from the templates, so an unused image
+        means a template changed between the build and the stamping, or a stamping
+        step was skipped. A main template that was not rebuilt this run was stamped
+        when it was, so its images are not expected here.
+        """
+        expected = set(self.image_digests)
+        if not main_rebuilt:
+            expected = {k for k in expected if "/" in k}
+        unused = image_publish.unused_images(
+            {k: self.image_digests[k] for k in expected}, self.stamped_image_keys
+        )
+        if unused:
+            raise Exception(
+                "These images were built but no uploaded template names them: "
+                + ", ".join(unused)
+            )
 
     def setup_environment(self):
         """Set up environment variables and derived values"""
@@ -1841,6 +2070,9 @@ STDERR:
         self.console.print(f"[cyan]Uploading {description} to S3: {s3_key}[/cyan]")
         try:
             check_template_file(template_path)
+            image_publish.refuse_unresolved_tokens_in_file(
+                Path(template_path), description
+            )
             self.s3_client.upload_file(template_path, self.bucket, s3_key)
             self.console.print(f"[green]✅ {description} uploaded successfully[/green]")
         except Exception as e:
@@ -2035,6 +2267,15 @@ STDERR:
         feature_dirs = [
             Path(d) for d in self._bundled_feature_dirs() if Path(d).is_dir()
         ]
+        # The image stage decided which extensions cannot be published
+        # (extensions_missing_images); they get no template and no catalog entry.
+        missing = self.extensions_missing_images(feature_dirs)
+        if missing:
+            self.log_verbose(
+                "Not publishing extensions whose images were left out: "
+                + ", ".join(sorted(Path(d).name for d in missing))
+            )
+            feature_dirs = [d for d in feature_dirs if str(d) not in missing]
         if not feature_dirs:
             self.log_verbose(
                 "No bundled feature directories found — skipping sample-feature "
@@ -2887,10 +3128,19 @@ STDERR:
         baked_text = template_text.replace("<FEATURE_VERSION_TOKEN>", version).replace(
             "<FEATURE_ARTIFACT_PREFIX_TOKEN>", extension_root
         )
-        # The baked values enter here, so the check runs on the baked text.
+        # The extension's images are keyed by its directory in images.json.
+        scope = (Path(feature_dir) / manifest.template.path).parent.name
+        # The baked values enter here, so the checks run on the baked text.
         try:
+            baked_text = self.stamp_image_digests(
+                baked_text, f"{feature_id} template.yaml", scope=scope
+            )
+            self.refuse_unresolved_tokens(baked_text, f"{feature_id} template.yaml")
             check_template_text(baked_text, f"{feature_id} template.yaml")
         except NonAsciiTemplateError as e:
+            self.log_error(str(e))
+            sys.exit(1)
+        except Exception as e:  # noqa: BLE001 - a digest or token refusal
             self.log_error(str(e))
             sys.exit(1)
         _put(
@@ -3196,18 +3446,28 @@ STDERR:
                     self.log_verbose(f"   {token} with: {value}")
                     template_content = template_content.replace(token, value)
 
-                # Write the modified template to the build directory
                 build_packaged_template_path = ".aws-sam/build/idp-main.yaml"
+                template_content = self.stamp_image_digests(
+                    template_content, "the main template"
+                )
+                self.refuse_unresolved_tokens(template_content, "the main template")
+
+                # Write the modified template to the build directory
                 with open(build_packaged_template_path, "w") as f:
                     f.write(template_content)
 
                 # `sam package` below uploads the nested templates `sam build`
-                # copied beside this one, so they are checked here with it; the
-                # substituted tokens enter at this point too.
+                # copied beside this one, so they are stamped and checked here
+                # with it; the substituted tokens enter at this point too.
                 check_template_text(template_content, build_packaged_template_path)
                 for nested_path in nested_build_templates(
                     template_content, ".aws-sam/build"
                 ):
+                    nested_text = Path(nested_path).read_text(encoding="utf-8")
+                    stamped = self.stamp_image_digests(nested_text, nested_path)
+                    self.refuse_unresolved_tokens(stamped, nested_path)
+                    if stamped != nested_text:
+                        Path(nested_path).write_text(stamped, encoding="utf-8")
                     check_template_file(nested_path)
 
                 # Package the template from the build directory with progress indicator
@@ -3477,12 +3737,13 @@ STDERR:
         ``<IMAGE_BOOTSTRAP_CODE_TOKEN>`` becomes the inline code, built from the
         checkout being published (the working directory), as one double-quoted YAML
         scalar. The two manifest tokens name the published ``images.json`` and its
-        hash; the publisher builds no image layout yet, so they are empty and the
-        bootstrap copies nothing.
+        SHA-256 (``publish_image_layout``); a publish with no image leaves both
+        empty, and the bootstrap then copies nothing.
         """
+        upload = getattr(self, "layout_upload", None)
         replacements = {
-            "<IMAGES_MANIFEST_KEY_TOKEN>": "",
-            "<IMAGES_MANIFEST_SHA256_TOKEN>": "",
+            "<IMAGES_MANIFEST_KEY_TOKEN>": upload.manifest_key if upload else "",
+            "<IMAGES_MANIFEST_SHA256_TOKEN>": upload.manifest_sha256 if upload else "",
         }
         if image_bootstrap_inline.PLACEHOLDER in template_content:
             code = image_bootstrap_inline.build_inline_code(Path.cwd())
@@ -3505,6 +3766,9 @@ STDERR:
             "./config_library",
             LIB_DEPENDENCY,
             *bootstrap_sources,
+            # The digests stamped into the main template and its nested copies,
+            # and the manifest hash ImageBootstrap checks.
+            os.path.join(IMAGE_LAYOUT_DIR, image_publish.IMAGES_MANIFEST),
         ]
 
         dependencies = {
@@ -3906,371 +4170,6 @@ STDERR:
         combined = "\n".join(checksums)
         return hashlib.sha256(combined.encode()).hexdigest()[:8]
 
-    # Every layer must carry these, or the Lambdas attached to it cannot import.
-    # ``idp_common`` is installed by uv from ``./lib/idp_common_pkg``; ``idp_sdk``
-    # is copied in afterwards. Both are first-party, so neither can arrive as a
-    # transitive dependency of something else.
-    REQUIRED_LAYER_PACKAGES = ("idp_common", "idp_sdk")
-
-    def _layer_payload_findings(self, present):
-        """Which required packages are missing from a set of layer paths.
-
-        ``present`` is an iterable of ``python/...``-relative paths, from either
-        a build directory or a zip's namelist.
-        """
-        present = list(present)
-        return [
-            pkg
-            for pkg in self.REQUIRED_LAYER_PACKAGES
-            if not any(
-                p == f"python/{pkg}/__init__.py" or p.startswith(f"python/{pkg}/")
-                for p in present
-            )
-        ]
-
-    def _s3_object_matches_local(self, s3_key, local_path):
-        """Whether the object at ``s3_key`` is the same artifact as ``local_path``.
-
-        ⚠️ Compared by size, because a shared key is not a shared build. Layer
-        keys carry the source hash, so two machines publishing the same sources
-        to one bucket under one VERSION write the same key — and the second
-        one's upload used to be skipped on mere existence, leaving whatever the
-        first uploaded as the artifact. That is how a payload-less object
-        outlived the local zip that would have replaced it: 50,327,529 bytes
-        against the 66,436,423 the good build produces.
-
-        **Why not a digest.** Comparing a SHA256 the publisher would have to
-        store as object metadata — it stores none today, and the ETag is no
-        substitute because every layer exceeds the multipart threshold — is
-        the stronger check and is the wrong one here, because these archives are
-        not byte-reproducible: ``zipfile`` records each member's mtime, and a
-        fresh ``uv pip install`` into a new staging directory gives every file a
-        new one. Measured — same sources, two builds, identical size, different
-        digest — so a digest comparison would mismatch on every machine and on
-        every rebuild, re-uploading all four layers on each publish. That is
-        precisely the tens-of-megabytes cost the existence check was added to
-        avoid. Size survives that, since the timestamp fields are fixed-width.
-
-        **What this does not cover.** A remote object of identical length whose
-        contents differ is adopted. For an archive this run BUILT that cannot
-        happen — the caller uploads unconditionally on provenance rather than
-        consulting this — so the residual is limited to a REUSED local archive
-        racing a same-sized impostor at its key, which no shape of this incident
-        produces. It fails in the safe direction otherwise: a missing object, or
-        any answer that cannot be read as a size, counts as "does not match" and
-        the caller uploads.
-        """
-        try:
-            response = self.s3_client.head_object(Bucket=self.bucket, Key=s3_key)
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "404":
-                return False
-            raise
-        try:
-            return int(response["ContentLength"]) == os.path.getsize(local_path)
-        except (KeyError, TypeError, ValueError, OSError):
-            return False
-
-    def _layer_zip_payload_missing(self, layer_zip_path):
-        """Which required packages a zip on disk lacks; `[]` if it is complete.
-
-        The non-raising form, for the callers that heal rather than fail: the
-        same-hash reuse branch and the two discovery paths all have a rebuild
-        available, so for them a missing payload is a reason to discard the
-        file, not to end the publish. An unreadable archive counts as missing
-        everything — it cannot ship either way.
-        """
-        try:
-            with zipfile.ZipFile(layer_zip_path) as zf:
-                return self._layer_payload_findings(zf.namelist())
-        except (zipfile.BadZipFile, OSError):
-            return list(self.REQUIRED_LAYER_PACKAGES)
-
-    def _assert_layer_zip_is_complete(self, layer_zip_path, layer_name):
-        """Refuse a layer zip that is missing a first-party package.
-
-        ⚠️ This is the check whose absence froze a deployment's whole reporting
-        plane for five days. The zip name encodes only a source hash, so the
-        paths that decide a layer is usable matched on the filename and never
-        looked inside. One reporting zip was produced without ``idp_common``
-        (its three sibling layers in the same run were fine), and the same-hash
-        reuse branch then returned that cached file on every later publish. The
-        name folds BOTH first-party trees — ``lib/idp_common_pkg`` and
-        ``lib/idp_sdk`` — so an edit to either moves it; what kept the artifact
-        alive was a deployment re-publishing one release, which edits neither.
-
-        The functions attached to it failed at import, so nothing logged a
-        handler error and the Step Functions workflows still reported SUCCEEDED
-        — the reporting save is a side path. Document volume and cost simply
-        stopped being recorded, which presents as an empty dashboard rather than
-        as a broken build.
-
-        Raising is right for the caller that has already written the artifact:
-        the build genuinely produced something unusable and there is nothing
-        left to fall back to. Callers with a rebuild available — same-hash
-        reuse, and both discovery paths — use
-        ``_layer_zip_payload_missing`` and heal instead.
-        """
-        try:
-            with zipfile.ZipFile(layer_zip_path) as zf:
-                missing = self._layer_payload_findings(zf.namelist())
-        except zipfile.BadZipFile as exc:
-            raise Exception(
-                f"Layer '{layer_name}' zip is corrupt ({layer_zip_path}): {exc}. "
-                "Delete it and re-run to force a rebuild."
-            ) from exc
-
-        if missing:
-            raise Exception(
-                f"Layer '{layer_name}' is missing first-party "
-                f"package(s): {', '.join(missing)} ({layer_zip_path}).\n"
-                "Any Lambda attached to it will fail at import with "
-                "ModuleNotFoundError, which does NOT fail the workflow that "
-                "invokes it.\n"
-                f"Remove {layer_zip_path} and re-run to force a clean rebuild."
-            )
-
-    def build_lambda_layer(self, layer_name, layer_extras):
-        """Build a single Lambda layer with specified extras.
-
-        The hash is computed from:
-        1. Source code hash of lib/idp_common_pkg (to detect when source changes)
-        2. Layer content hash AFTER removing boto packages (to verify installed content)
-
-        This dual-hash approach ensures:
-        - When source changes, old layer zips won't be reused (source hash differs)
-        - Layer content is accurately reflected (content hash)
-
-        Layer zip naming: idp-common-{name}-{source_hash[:8]}-{content_hash[:8]}.zip
-
-        Args:
-            layer_name: Name of the layer (e.g., 'base', 'reporting', 'agents')
-            layer_extras: List of extras to install (e.g., ['docs_service', 'image'])
-
-        Returns:
-            Tuple of (layer_zip_path, layer_zip_name)
-        """
-        try:
-            # Create layer directory structure
-            layer_build_dir = os.path.join(".aws-sam", "layers", f"{layer_name}-build")
-            layer_python_dir = os.path.join(layer_build_dir, "python")
-
-            # Clean and recreate directories
-            if os.path.exists(layer_build_dir):
-                shutil.rmtree(layer_build_dir)
-            os.makedirs(layer_python_dir, exist_ok=True)
-
-            # Clean idp_common_pkg build artifacts to prevent stale .dist-info conflicts
-            # (setuptools fails with "File exists" if old build/ dir has stale .dist-info)
-            for clean_dir in [
-                os.path.join("lib", "idp_common_pkg", "build"),
-                os.path.join("lib", "idp_common_pkg", "dist"),
-            ]:
-                if os.path.exists(clean_dir):
-                    shutil.rmtree(clean_dir)
-
-            # Build pip install command with extras
-            if layer_extras:
-                extras_str = ",".join(layer_extras)
-                install_spec = f"./lib/idp_common_pkg[{extras_str}]"
-            else:
-                install_spec = "./lib/idp_common_pkg"
-
-            # Install dependencies into layer python directory using uv
-            # Use platform-specific flags to ensure x86_64 Lambda compatibility
-            # regardless of the local machine's architecture (e.g., ARM64 Mac)
-            # Note: uv is used instead of pip because uv-created venvs don't include pip,
-            # and uv handles package installation directly without needing pip in the venv.
-            cmd = [
-                "uv",
-                "pip",
-                "install",
-                install_spec,
-                "--python-platform",
-                # manylinux_2_28 (glibc 2.28) matches the Lambda python3.12
-                # runtime (Amazon Linux 2023, glibc 2.34). Required because
-                # pyarrow >= 21 no longer ships manylinux2014 wheels, only
-                # manylinux_2_28. This target still accepts older
-                # manylinux2014 wheels for all other dependencies.
-                "x86_64-manylinux_2_28",
-                "--python-version",
-                "3.12",
-                "--only-binary=:all:",
-                "--no-binary",
-                "idp-common",
-                "--target",
-                layer_python_dir,
-                "--upgrade",
-            ]
-
-            # Show what's being installed
-            extras_info = (
-                f" [{', '.join(layer_extras)}]" if layer_extras else " (core only)"
-            )
-            self.console.print(
-                f"[cyan]Building layer '{layer_name}'{extras_info}...[/cyan]"
-            )
-            self.console.print(f"Installing: {install_spec}", style="dim", markup=False)
-
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode != 0:
-                raise Exception(f"Layer build failed: {result.stderr}")
-
-            # Copy idp_sdk to layers
-            self.console.print("[cyan]  Copying idp_sdk package files...[/cyan]")
-            sdk_source = "./lib/idp_sdk/idp_sdk"
-            sdk_dest = os.path.join(layer_python_dir, "idp_sdk")
-            if os.path.exists(sdk_dest):
-                shutil.rmtree(sdk_dest)
-            shutil.copytree(sdk_source, sdk_dest)
-
-            # Remove Lambda runtime packages (already provided by Lambda runtime)
-            # This saves ~100+ MB per layer and prevents size limit issues
-            self.console.print(
-                "[dim]  Removing packages already included in Lambda runtime (boto3, botocore, etc.)...[/dim]"
-            )
-            runtime_packages = [
-                "boto3",
-                "botocore",
-                "s3transfer",
-                "awscli",
-                "urllib3",  # Included with botocore
-                "jmespath",  # Included with botocore
-                "python_dateutil",  # Included with botocore
-                "dateutil",  # Included with botocore
-            ]
-
-            removed_packages = []
-            for pkg in runtime_packages:
-                # Remove package directories and dist-info directories
-                for pattern in [pkg, f"{pkg}-*", f"{pkg.replace('-', '_')}-*"]:
-                    import glob
-
-                    matches = glob.glob(os.path.join(layer_python_dir, pattern))
-                    for match in matches:
-                        if os.path.isdir(match):
-                            shutil.rmtree(match)
-                            removed_packages.append(os.path.basename(match))
-                        elif os.path.isfile(match):
-                            os.remove(match)
-                            removed_packages.append(os.path.basename(match))
-
-            if removed_packages:
-                self.log_verbose(
-                    f"  Removed Lambda runtime packages: {', '.join(set(removed_packages))}"
-                )
-
-            # Compute SOURCE hash from both idp_common_pkg and idp_sdk
-            common_hash = self.get_source_files_checksum("./lib/idp_common_pkg")[:8]
-            sdk_hash = self.get_source_files_checksum("./lib/idp_sdk")[:8]
-            source_hash = hashlib.sha256(
-                f"{common_hash}{sdk_hash}".encode()
-            ).hexdigest()[:8]
-
-            layer_zip_name = f"idp-common-{layer_name}-{source_hash}.zip"
-            layer_zip_path = os.path.join(".aws-sam", "layers", layer_zip_name)
-
-            # Check if layer with this source hash already exists
-            if os.path.exists(layer_zip_path):
-                # ⚠️ Validate the CACHED zip, not the staging tree — the cached
-                # one is what would ship. This is the branch that turned one bad
-                # artifact into a permanent one: the staging directory was
-                # complete on every later run, and the early return shipped the
-                # poisoned cache entry instead of it.
-                #
-                # On a miss, discard and fall through to rebuild rather than
-                # failing: ``zipfile.ZipFile(..., "w")`` truncates, so the write
-                # below replaces it, which costs one compress where aborting
-                # costs a human an `rm` and a re-run — in CI, a red pipeline
-                # needing a cache purge. Mirrors the discovery paths, which heal
-                # for the same reason.
-                if self._layer_zip_payload_missing(layer_zip_path):
-                    self.console.print(
-                        f"[yellow]Layer {layer_name}: cached {layer_zip_name} is "
-                        "missing first-party code — discarding and rebuilding"
-                        "[/yellow]"
-                    )
-                else:
-                    self.console.print(
-                        f"[green]Layer {layer_name} already built with same source: {layer_zip_name}[/green]"
-                    )
-                    shutil.rmtree(layer_build_dir)
-                    return layer_zip_path, layer_zip_name
-
-            # Verify the STAGING DIRECTORY before zipping it. uv exits 0 having
-            # installed only the dependencies if the local package itself does
-            # not get installed, so a successful return code is not evidence
-            # that the payload is there.
-            #
-            # ⚠️ Deliberately AFTER the cache branch, not before it. A verified
-            # cache hit is served without consulting the staging tree at all,
-            # because the two are independent: a run whose installer misbehaved
-            # — the transient, still-unidentified failure this check exists for
-            # — would otherwise fail a publish that a known-good cached archive
-            # could have served, and that is the same re-publish of an unchanged
-            # release that kept the bad artifact alive. The check still guards
-            # both paths that WRITE a zip: a first build, and the heal above.
-            built_paths = []
-            for root, _dirs, files in os.walk(layer_build_dir):
-                for file in files:
-                    built_paths.append(
-                        os.path.relpath(
-                            os.path.join(root, file), layer_build_dir
-                        ).replace(os.sep, "/")
-                    )
-            missing = self._layer_payload_findings(built_paths)
-            if missing:
-                raise Exception(
-                    f"Layer '{layer_name}' build produced no "
-                    f"{', '.join(missing)} under {layer_python_dir}, although "
-                    "the install reported success. Refusing to package a layer "
-                    "whose Lambdas would fail at import."
-                )
-
-            # Create zip file
-            self.console.print(f"[cyan]Creating layer zip: {layer_zip_name}[/cyan]")
-            with zipfile.ZipFile(layer_zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                for root, dirs, files in os.walk(layer_build_dir):
-                    # Exclude unnecessary files
-                    dirs[:] = [
-                        d for d in dirs if d not in {"__pycache__", "*.dist-info"}
-                    ]
-                    for file in files:
-                        if file.endswith((".pyc", ".pyo", ".dist-info")):
-                            continue
-                        file_path = os.path.join(root, file)
-                        arcname = os.path.relpath(file_path, layer_build_dir)
-                        zipf.write(file_path, arcname)
-
-            # Clean up build directory
-            shutil.rmtree(layer_build_dir)
-
-            # Validate what will actually be uploaded. The zip walk skips
-            # several patterns, so a complete build directory does not by itself
-            # guarantee a complete zip.
-            self._assert_layer_zip_is_complete(layer_zip_path, layer_name)
-
-            # ⚠️ Record that this zip was WRITTEN, not reused, so the upload
-            # cannot be skipped on a key that already exists. The S3 object is
-            # what the LayerVersion is built from, and the key carries only the
-            # source hash — so for an unchanged VERSION, a rebuild lands on the
-            # same key a payload-less object was already uploaded to. Without
-            # this, rebuilding fixes the local file, the upload is skipped
-            # because the key is present, and the bad object ships again.
-            self._freshly_built_layers.add(layer_name)
-
-            layer_size_mb = os.path.getsize(layer_zip_path) / 1024 / 1024
-            self.console.print(
-                f"[green]✅ Layer '{layer_name}' built: {layer_size_mb:.2f} MB[/green]"
-            )
-
-            return layer_zip_path, layer_zip_name
-
-        except Exception as e:
-            self.console.print(f"[red]❌ Failed to build layer '{layer_name}':[/red]")
-            self.console.print(str(e), style="red", markup=False)
-            sys.exit(1)
-
     def _verify_packaged_templates_exist(self, components_needing_rebuild):
         """Verify that packaged templates exist for components NOT needing rebuild.
 
@@ -4324,313 +4223,6 @@ STDERR:
                     }
                 )
 
-    def _discover_existing_layer_zips(self):
-        """Discover existing layer zips in .aws-sam/layers/ directory.
-
-        Used when lib hasn't changed but we need to populate _layer_arns
-        with the correct layer zip names for template token replacement.
-
-        IMPORTANT: Verifies that the SOURCE HASH in the layer zip filename matches
-        the current source code hash. If it doesn't match (source changed but checksum
-        didn't detect it), this returns empty dict to force a rebuild.
-
-        Also verifies that layers exist in S3 at the current version path.
-        If a layer exists locally but not in S3 (e.g., VERSION changed), it uploads it.
-
-        Returns:
-            Dict mapping layer names to layer info dicts with zip_name, etc.
-            Empty dict if source hash doesn't match (triggers rebuild)
-        """
-        layers_dir = ".aws-sam/layers"
-        layer_info = {}
-
-        self.console.print(
-            f"[cyan]🔍 Discovering existing layer zips in {layers_dir}...[/cyan]"
-        )
-
-        if not os.path.exists(layers_dir):
-            self.console.print(
-                "[yellow]⚠️  Layers directory not found - cannot discover existing layers[/yellow]"
-            )
-            return layer_info
-
-        # Compute current source hash to verify existing layers match current source
-        current_source_hash = self.get_source_files_checksum("./lib/idp_common_pkg")[:8]
-        self.console.print(
-            f"[dim]   Current lib source hash: {current_source_hash}[/dim]"
-        )
-
-        # Find existing layer zips
-        layer_zips = [
-            f
-            for f in os.listdir(layers_dir)
-            if f.startswith("idp-common-") and f.endswith(".zip")
-        ]
-
-        self.console.print(
-            f"[dim]   Found {len(layer_zips)} layer zip files: {layer_zips}[/dim]"
-        )
-
-        # Map each layer name to its zip file
-        # NOTE: Keep in sync with layers_config in build_all_lambda_layers()
-        expected_layers = [
-            "base",
-            # "evaluation" is disabled - not referenced by any Lambda, adds 50MB+ to build
-            "reporting",
-            "agents",
-            "multi_document_discovery",
-        ]
-        for layer_name in expected_layers:
-            # Find the zip for this layer (format: idp-common-{name}-{source_hash}.zip)
-            # Match based on current source hash to ensure we use up-to-date layers
-            expected_zip_name = f"idp-common-{layer_name}-{current_source_hash}.zip"
-
-            if expected_zip_name in layer_zips:
-                zip_name = expected_zip_name
-                zip_path = os.path.join(layers_dir, zip_name)
-
-                # ⚠️ The filename carries only the source hash, so a matching
-                # name says the zip was built from this source — not that the
-                # build succeeded in putting the package in it. Look inside
-                # before adopting, and force a rebuild rather than raising:
-                # this path exists precisely to decide whether a rebuild is
-                # needed, and a poisoned cache entry should heal itself.
-                #
-                # ⚠️ This branch does not currently run on a real tree, and it
-                # is not the hole the incident went through. ``expected_zip_name``
-                # is built from ``get_source_files_checksum("./lib/idp_common_pkg")``
-                # alone, while ``build_lambda_layer`` names the file from
-                # ``sha256(common_hash + sdk_hash)`` — two values that can never
-                # be equal, so the match above always fails and every discovery
-                # reports a stale hash. The check is kept because it is correct
-                # for the name this function means to match, and becomes live as
-                # soon as the two agree; the artifact was actually re-adopted by
-                # the same-hash reuse branch in ``build_lambda_layer``.
-                #
-                # The mismatch is pre-existing and deliberately not fixed here:
-                # making discovery match would start short-circuiting the layer
-                # build, which is a behaviour change with its own risk and
-                # belongs in its own change. No tracker entry is claimed for it
-                # — the record is
-                # ``test_discovery_expects_the_name_the_build_writes``, an
-                # xfail(strict) in ``test_publish_layers_and_validation.py``,
-                # which turns into a failure the moment the two agree. That is
-                # the signal to delete this paragraph and that marker together.
-                incomplete = self._layer_zip_payload_missing(zip_path)
-                if incomplete:
-                    self.console.print(
-                        f"[yellow]   ⚠️  Layer '{layer_name}': {zip_name} is "
-                        f"missing {', '.join(incomplete)} - discarding it and "
-                        "forcing a rebuild[/yellow]"
-                    )
-                    os.remove(zip_path)
-                    return {}
-                layer_hash = current_source_hash
-                s3_key = f"{self.prefix_and_version}/layers/{zip_name}"
-
-                # Verify the object at the current version path IS this zip.
-                # ⚠️ Not merely that something is there: the key is shared by
-                # every build of these sources under one VERSION, so adopting it
-                # unseen is how a payload-less object survives a local zip that
-                # would have replaced it. Same comparison as the build path.
-                if self._s3_object_matches_local(s3_key, zip_path):
-                    self.console.print(
-                        f"[green]   ✓ Layer '{layer_name}': {zip_name} (source hash matches, in S3)[/green]"
-                    )
-                else:
-                    self.console.print(
-                        f"[yellow]   ⚠️  Layer '{layer_name}' is absent from S3 at "
-                        "the current version path, or the object there is a "
-                        "different build - uploading[/yellow]"
-                    )
-                    self.upload_to_s3_with_timer(
-                        zip_path, s3_key, f"layer '{layer_name}'"
-                    )
-
-                layer_info[layer_name] = {
-                    "zip_path": zip_path,
-                    "zip_name": zip_name,
-                    "hash": layer_hash,
-                    "s3_key": s3_key,
-                }
-            else:
-                # Layer with matching source hash not found
-                # Check if there's an OLD layer (different hash) - indicates source changed
-                old_matching = [
-                    z for z in layer_zips if f"idp-common-{layer_name}-" in z
-                ]
-                if old_matching:
-                    old_hash = (
-                        old_matching[0]
-                        .replace(f"idp-common-{layer_name}-", "")
-                        .replace(".zip", "")
-                    )
-                    self.console.print(
-                        f"[yellow]⚠️  Layer '{layer_name}' has stale source hash ({old_hash} != {current_source_hash}) - needs rebuild[/yellow]"
-                    )
-                else:
-                    self.console.print(
-                        f"[yellow]⚠️  No existing layer zip found for '{layer_name}'[/yellow]"
-                    )
-                # Don't add to layer_info - will trigger rebuild
-
-        if len(layer_info) == len(expected_layers):
-            self.console.print(
-                f"[green]✅ Discovered {len(layer_info)} existing layer zips with matching source hash[/green]"
-            )
-        else:
-            self.console.print(
-                f"[yellow]⚠️  Only {len(layer_info)}/{len(expected_layers)} layers have matching source hash - will rebuild[/yellow]"
-            )
-
-        return layer_info
-
-    def _verify_layer_zips_exist(self):
-        """Verify that all layer zip files exist locally.
-
-        Returns True if any layer zips are missing, requiring a rebuild.
-        This prevents the situation where lib/.checksum exists but layer zips were deleted.
-        """
-        layers_dir = ".aws-sam/layers"
-        if not os.path.exists(layers_dir):
-            self.console.print(
-                "[yellow]⚠️  Layers directory missing - forcing layer rebuild[/yellow]"
-            )
-            return True  # Need rebuild
-
-        # Check if any idp-common-*.zip files exist
-        layer_zips = [
-            f
-            for f in os.listdir(layers_dir)
-            if f.startswith("idp-common-") and f.endswith(".zip")
-        ]
-        if not layer_zips:
-            self.console.print(
-                "[yellow]⚠️  No layer zips found in .aws-sam/layers/ - forcing layer rebuild[/yellow]"
-            )
-            return True  # Need rebuild
-
-        # We have at least some layer zips, check we have all expected layers
-        # NOTE: Keep in sync with layers_config in build_all_lambda_layers()
-        expected_layers = [
-            "base",
-            # "evaluation" is disabled - not referenced by any Lambda, adds 50MB+ to build
-            "reporting",
-            "agents",
-            "multi_document_discovery",
-        ]
-        for layer_name in expected_layers:
-            matches = [z for z in layer_zips if f"idp-common-{layer_name}-" in z]
-            if not matches:
-                self.console.print(
-                    f"[yellow]⚠️  Layer zip for '{layer_name}' missing - forcing layer rebuild[/yellow]"
-                )
-                return True  # Need rebuild
-
-            # Present is not the same as usable: a zip can exist and carry none
-            # of the first-party code, which from an importing Lambda's point of
-            # view is the same as its being absent.
-            #
-            # ⚠️ The question is whether ANY match is usable, not whether every
-            # match is. ``matches`` spans every hash, nothing prunes superseded
-            # zips, and a rebuild writes a new name beside the old one — so a
-            # single stale or truncated file (this file's own decoys call a
-            # partial download a shape that really occurs) would otherwise force
-            # all four layers to reinstall on every publish, forever, over a zip
-            # nobody is using. This check is about presence; staleness is
-            # ``_discover_existing_layer_zips``'s job.
-            if all(
-                self._layer_zip_payload_missing(os.path.join(layers_dir, z))
-                for z in matches
-            ):
-                self.console.print(
-                    f"[yellow]⚠️  No usable layer zip for '{layer_name}' "
-                    f"({len(matches)} present, none carrying first-party code) "
-                    "- forcing layer rebuild[/yellow]"
-                )
-                return True  # Need rebuild
-
-        return False  # All layers exist
-
-    def build_all_lambda_layers(self):
-        """Build all 3 Lambda layers for idp_common.
-
-        Returns:
-            Dict mapping layer names to (zip_path, zip_name, hash) tuples
-        """
-        self.log_phase("Building Lambda Layers", "📦")
-
-        # Ensure layers directory exists
-        os.makedirs(".aws-sam/layers", exist_ok=True)
-
-        # Scoped to this run: a layer counts as freshly built only if THIS
-        # invocation wrote its zip. Stale entries would only ever cause an
-        # extra upload, but the lifetime should not be left to be inferred.
-        self._freshly_built_layers = set()
-
-        # Define the 4 layers
-        layers_config = {
-            "base": [
-                "docs_service",
-                "image",
-                # DMN XML import and export of routing tables (defusedxml), for
-                # the configuration resolver.
-                "dmn",
-            ],
-            # "evaluation" layer is disabled:
-            # - Not referenced by any Lambda in template.yaml or nested stacks
-            # - Adds 50MB+ to layer size (stickler + scikit-learn + numpy)
-            # - Lambdas needing evaluation install idp_common[evaluation] directly in function package
-            # "evaluation": ["evaluation"],
-            "reporting": ["reporting"],
-            "agents": ["agents"],
-            "multi_document_discovery": ["multi_document_discovery"],
-        }
-
-        built_layers = {}
-
-        for layer_name, layer_extras in layers_config.items():
-            # Build the layer (hash is computed from actual contents after removing boto packages)
-            self.log_task(f"Building layer '{layer_name}' [{', '.join(layer_extras)}]")
-            zip_path, zip_name = self.build_lambda_layer(layer_name, layer_extras)
-
-            # Extract hash from zip_name (format: idp-common-{name}-{hash}.zip)
-            layer_hash = zip_name.split("-")[-1].replace(".zip", "")
-
-            # Upload to S3.
-            #
-            # ⚠️ The S3 object is the artifact the LayerVersion is created from,
-            # and the key is {prefix}/{version}/layers/{zip_name} — so under an
-            # unchanged VERSION, two builds of the same sources share it. A
-            # payload-less object uploaded once therefore stays what ships until
-            # something replaces it, and nothing downstream notices, because the
-            # Lambdas on it fail at import rather than at deploy.
-            #
-            # "The key exists" is not evidence the object is the local zip, so
-            # the bytes decide: a size mismatch means the object is some other
-            # build and is replaced. A zip this run BUILT is uploaded without
-            # asking at all. Only a byte-for-byte-sized match is skipped, which
-            # keeps the saving the check was added for — these run to tens of
-            # megabytes — without letting it adopt a stranger's object.
-            s3_key = f"{self.prefix_and_version}/layers/{zip_name}"
-            if layer_name in self._freshly_built_layers:
-                self.upload_to_s3_with_timer(zip_path, s3_key, f"layer '{layer_name}'")
-            elif self._s3_object_matches_local(s3_key, zip_path):
-                self.log_cached(f"Layer '{layer_name}' already in S3: {zip_name}")
-            else:
-                self.upload_to_s3_with_timer(zip_path, s3_key, f"layer '{layer_name}'")
-
-            # Store layer info for template injection
-            built_layers[layer_name] = {
-                "zip_path": zip_path,
-                "zip_name": zip_name,
-                "hash": layer_hash,
-                "s3_key": s3_key,
-            }
-
-        self.log_success("All Lambda layers built and uploaded")
-        return built_layers
-
     def _delete_checksum_file(self, checksum_path):
         """Delete checksum file - handles both component paths and direct file paths"""
         if os.path.isdir(checksum_path):
@@ -4665,11 +4257,6 @@ STDERR:
         self.console.print(
             "[cyan]🔍 Analyzing component dependencies for smart rebuilds...[/cyan]"
         )
-
-        # Safety check: verify layer zips exist even if checksum says they're up to date
-        layers_missing = self._verify_layer_zips_exist()
-        if layers_missing:
-            self._is_lib_changed = True  # Force layer rebuild
 
         components_to_rebuild = self.get_components_needing_rebuild()
 
@@ -4959,15 +4546,28 @@ STDERR:
             self.setup_artifacts_bucket(expected_owner=self.expected_bucket_owner)
             timing_breakdown["S3 bucket setup"] = time.time() - step_start
 
+            # Start the web UI bundle build early, in parallel with the images
+            step_start = time.time()
+            ui_bundle_future, ui_executor = self.start_ui_bundle_parallel()
+            timing_breakdown["Start UI bundle build"] = time.time() - step_start
+
+            # Build every container image into the local OCI layout. It comes
+            # before the rebuild detection because the main template's digests
+            # come from images.json, which is one of its dependencies.
+            step_start = time.time()
+            self.build_container_images()
+            timing_breakdown["Build container images"] = time.time() - step_start
+
+            # Publish the layout (or push it to --ecr-repository) before any
+            # template that names it.
+            step_start = time.time()
+            self.publish_image_layout()
+            timing_breakdown["Publish image layout"] = time.time() - step_start
+
             # Perform smart rebuild detection and cache management
             step_start = time.time()
             components_needing_rebuild = self.smart_rebuild_detection()
             timing_breakdown["Smart rebuild detection"] = time.time() - step_start
-
-            # Start the web UI bundle build early, in parallel
-            step_start = time.time()
-            ui_bundle_future, ui_executor = self.start_ui_bundle_parallel()
-            timing_breakdown["Start UI bundle build"] = time.time() - step_start
 
             # clear component cache
             step_start = time.time()
@@ -4975,24 +4575,6 @@ STDERR:
                 if comp_info["component"] != "lib":  # lib doesnt have sam build
                     self.clear_component_cache(comp_info["component"])
             timing_breakdown["Clear component cache"] = time.time() - step_start
-
-            # Build Lambda layers if lib has changed, otherwise discover existing layers
-            if self._is_lib_changed:
-                step_start = time.time()
-                self._layer_arns = self.build_all_lambda_layers()
-                timing_breakdown["Build & upload Lambda layers"] = (
-                    time.time() - step_start
-                )
-            else:
-                # Discover existing layer zips to get their names for template replacement
-                self._layer_arns = self._discover_existing_layer_zips()
-
-                # If discovery failed to find layers, force rebuild
-                if not self._layer_arns or len(self._layer_arns) < 3:
-                    self.console.print(
-                        "[yellow]⚠️  Layer discovery incomplete - forcing layer rebuild[/yellow]"
-                    )
-                    self._layer_arns = self.build_all_lambda_layers()
 
             # Build patterns and options with smart detection
             self.console.print(
@@ -5008,8 +4590,6 @@ STDERR:
                 self.console.print(
                     f"[green]Auto-detected {self.max_workers} concurrent workers (CPUs: {cpu_count})[/green]"
                 )
-
-            # Container images are built later in run(), by build_container_images.
 
             # Build nested and patterns concurrently (no dependencies on each other)
             self.console.print(
@@ -5152,11 +4732,6 @@ STDERR:
             self.upload_samples()
             timing_breakdown["Upload sample documents"] = time.time() - step_start
 
-            # Build every digest-form container image into the local OCI layout
-            step_start = time.time()
-            self.build_container_images()
-            timing_breakdown["Build container images"] = time.time() - step_start
-
             # Build main template
             step_start = time.time()
             self.build_main_template(
@@ -5166,6 +4741,7 @@ STDERR:
                 sample_features_list=sample_features_list,
             )
             timing_breakdown["Build & upload main template"] = time.time() - step_start
+            self.check_every_image_is_stamped(bool(components_needing_rebuild))
 
             # Validate CloudFormation templates with cfn-lint (after all templates are built/packaged)
             step_start = time.time()

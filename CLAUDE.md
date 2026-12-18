@@ -60,10 +60,28 @@ The build process:
   remote builder, so the release account needs its permissions) unless
   `IDP_SKIP_DOCKERFILE_IMAGES=1` is set; the CI publish and the transform deploy test
   always set it, so no pipeline runs a decider build. Nothing is built in a deployed
-  stack. See `docs/deployment.md`
-- Builds CloudFormation templates and assets using SAM
-- All pattern functions are built within the unified pattern directory
+  stack. With `IDP_SKIP_DOCKERFILE_IMAGES=1` the extensions that use those two images
+  are left out of the publish and its catalog (`extensions_missing_images` in
+  `lib/idp_sdk/idp_sdk/_core/publish.py`), because their templates could not be
+  stamped. See `docs/deployment.md`
+- Builds every Lambda image (every function except the inline `ImageBootstrapFunction`
+  is one) into `.aws-sam/images/oci`, **before** the rebuild detection, because
+  `images.json` is a dependency of the main template, and only the images of templates
+  the publish uploads (the root closure and the bundled extensions)
+- Uploads that layout to `<prefix>/<version>/images/` of the artifacts bucket, blobs
+  first (a key already present with the same size is skipped) and `images.json` last
+  (rewritten only when it changed), before any template. With `--ecr-repository` it
+  pushes the images to that repository instead and uploads only `images.json` and the
+  manifests (`lib/idp_sdk/idp_sdk/_core/image_publish.py`)
+- Builds CloudFormation templates with SAM, and stamps each `<IMAGE_DIGEST:<key>>`
+  token with the image's digest in the main template, the nested copies `sam build`
+  made and every extension template (keys `<extension directory>/<key>`). An upload of
+  any template that still holds a publish token is refused, and the publish fails if it
+  built an image no uploaded template names. No Lambda layer is built
 - Uploads artifacts to S3 bucket named `<cfn_bucket_basename>-<region>`
+- A re-run with nothing changed builds no image, uploads no image data and reuses the
+  packaged templates; a publish to another Region reuses every image from the local
+  cache and publishes the same `images.json` (`scripts/release.py` compares them)
 
 ### Code Quality & Linting
 
@@ -1570,32 +1588,25 @@ and the reasoning is in each hook's header.
 
 ### Container-image Lambdas
 
-Some Lambda functions are deployed as container images rather than ZIP files, because
-their dependencies do not fit the ZIP limits. **This is not mode-specific**: the
-image-packaged functions in `patterns/unified/template.yaml` include the BDA-branch
-functions as well as the pipeline ones, and `nested/multi-doc-discovery/template.yaml`
-has its own. Grep `PackageType: Image` for the current set rather than assuming a
-split by mode.
+Every Lambda function is deployed as an arm64 container image, except
+`ImageBootstrapFunction`, the inline function that delivers the images.
+`scripts/image_inventory.py` derives the image set from `Metadata.IdpImage` across the
+templates; run it rather than assuming a list.
 
-The images are built during stack deployment: a CodeBuild project in the stack
-(`DockerBuildProject` in `patterns/unified/template.yaml`, and one of its own in
-`nested/multi-doc-discovery/template.yaml`) builds them, keyed on a content hash of the
-packaged source, and the functions reference the resulting ECR image URIs through
-`ImageUri`. ⚠️ **Publishing nevertheless requires Docker with buildx and Node 26**:
-the publisher's prerequisite check refuses to start without them (see "Building and
-Publishing" above). Deploying a published template needs neither.
-
-The publish-time replacement is in place for any function a template declares in the
-digest form (`ImageUri: ${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>` with
-`Metadata.IdpImage`): `idp_sdk/_core/images` builds each such image for arm64 on the
+The images are built at publish time, not during stack deployment, and nothing is
+built in the account: `idp_sdk/_core/images` builds each image for arm64 on the
 publishing host (dependencies installed by uv for `aarch64-manylinux_2_34`, wheels
 only; COPY-only Dockerfiles, so no emulation; unchecked-hash bytecode) into one
 deduplicated OCI layout, `.aws-sam/images/oci`, whose `images.json` records every
-digest. The base images it pulls are pinned by digest in `images/base-images.lock.json`,
-and the publish's mirror flags are listed in `docs/dependency-mirroring.md`. Until the
-templates are converted the inventory names no such image and the stage writes an
-empty layout. `make images-smoke` builds a handful of real images twice and
-compares them.
+digest. The publish uploads it to `<prefix>/<version>/images/` and stamps the digests
+into the templates (see "Building and Publishing" above); at deployment the root
+stack's `ImageBootstrap` copies the images of the root and nested stacks into the
+stack's `ImageRepository` (or, with `ExternalImageRepositoryUri`, checks that they are
+in that repository), and every function pulls `${ImageRepositoryUri}@sha256:<digest>`.
+The base images the build pulls are pinned by digest in
+`images/base-images.lock.json`, and the publish's mirror flags are listed in
+`docs/dependency-mirroring.md`. `make images-smoke` builds a handful of real images
+twice and compares them.
 
 Docker is also needed for local Lambda testing (`sam local invoke`, below) and for the
 containerised dry run of the MR UX test.
@@ -1746,14 +1757,18 @@ python3 publish.py idp-1234567890 idp us-east-1 --verbose
 
 ### Container Image Build Issues
 
-Image builds happen inside the `DockerBuildProject` CodeBuild project during stack
-deployment, so a failure shows up as a stuck or failed CloudFormation resource rather
-than as a local error, and the evidence is in the CodeBuild build log. Check:
-- The CodeBuild project's log for the failing image
-- That the deployment role can push to the stack's ECR repository
-- That the unified-pattern source zip the publisher uploaded is the revision you
-  expect — the build is keyed on a content hash, so an unchanged hash reuses the
-  existing image rather than rebuilding
+Images are built by the publish, so a build failure is a local publish error
+(`.aws-sam/images/work/build.log` holds the tool output; the two `dockerfile`-recipe
+images may instead fail in the remote arm64 builder, whose log the publish prints).
+At deployment a failure to deliver them shows up at the root stack's `ImageBootstrap`
+resource, whose reason and log group (`ImageBootstrapLogGroup`) name the image or
+blob. Check:
+- That the publish uploaded `<prefix>/<version>/images/images.json`, the key the
+  template's `ManifestKey` names, and that its SHA-256 is the template's
+  `ManifestSha256`
+- With `ExternalImageRepositoryUri`, that the repository holds every digest (push with
+  `idp-cli publish --ecr-repository`)
+- A function's `ImageUri` digest against `images.json` for its key
 
 ### UI Build Issues
 

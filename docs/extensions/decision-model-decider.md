@@ -33,9 +33,9 @@ The extension is listed in the **Extensions** catalog (**Browse catalog**). Choo
 **Install** and create the stack the console opens. Nothing is built during the
 install: the image the publish built is copied into the extension's own ECR
 repository, pinned by its digest. The project's release publish builds this image
-(see [How the image is built](#how-the-image-is-built)), but the publish does not yet
-upload the image layout to the release buckets, so until it does, install the
-extension from a stack published from your own checkout.
+(see [How the image is built](#how-the-image-is-built)) and uploads it with the
+release's other images. A publish run with `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves the
+image out, and then leaves this extension out of its catalog as well.
 
 From a checkout, the same install is:
 

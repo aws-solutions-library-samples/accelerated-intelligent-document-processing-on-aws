@@ -80,9 +80,9 @@ attaches to the host by `MainStackName`). The generator's AgentCore Runtime
 container is built when you publish the solution from source, from
 `feature-platform/idp-data-generator/agent-source/Dockerfile`, and the install
 copies it into the extension's ECR repository and starts the runtime from it,
-pinned by digest. The project's release publish builds this image, but the
-publish does not yet upload the image layout to the release buckets, so until it
-does, install the extension from a stack you published yourself. Its build runs arm64
+pinned by digest. The project's release publish builds this image and uploads it
+with the release's other images; a publish run with `IDP_SKIP_DOCKERFILE_IMAGES=1`
+leaves the image out, and this extension out of its catalog with it. Its build runs arm64
 commands: on an arm64 host or under QEMU the publish builds it locally, and
 otherwise in an AWS CodeBuild build in the publishing account (see
 [Deployment](../deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)).
