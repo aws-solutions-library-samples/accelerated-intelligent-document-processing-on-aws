@@ -161,9 +161,15 @@ def test_the_stack_name_check_moved_into_the_preflight(resources) -> None:
     assert props["Mode"] == "preflight"
     assert props["StackNameMaxLength"] == 25
     assert props["StackName"] == {"Fn::Ref": "AWS::StackName"}
-    # Empty until the change that changes an export's value lists it: listed early,
-    # the refusal blocks every update of a stack with an importer for nothing.
-    assert props["ExportsChangingThisRelease"] == []
+    # Listed by the change that changes the export's value, and only then: listed
+    # early, the refusal blocks every update of a stack with an importer for nothing.
+    # The feature platform's host functions became images, which changes the three
+    # function-ARN exports.
+    assert props["ExportsChangingThisRelease"] == [
+        {"Fn::Sub": "${AWS::StackName}-RegisterFeatureFunctionArn"},
+        {"Fn::Sub": "${AWS::StackName}-RegisterFeatureHooksFunctionArn"},
+        {"Fn::Sub": "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"},
+    ]
 
 
 def test_both_bootstrap_resources_change_on_every_release(resources) -> None:

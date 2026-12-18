@@ -30,7 +30,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import function_source
+import idp_common_carriers
 import pytest
 from gate_premises import load_template
 
@@ -66,8 +66,8 @@ def _packaged_helper_source(template: str, res: dict[str, Any]) -> str | None:
     whose default is stable, but the helper is still what their every ``send``
     passes, so it is held to the same rules here.
     """
-    directory = function_source.code_dir(template, res, REPO)
-    module = (function_source.handler(res) or "").rpartition(".")[0]
+    directory = idp_common_carriers.function_code_dir(template, res)
+    module = _handler_module(res)
     if directory is None or not module:
         return None
     path = directory / (module.replace(".", "/") + ".py")
@@ -84,6 +84,17 @@ def _packaged_helper_source(template: str, res: dict[str, Any]) -> str | None:
         for n in ast.walk(tree)
     )
     return text if helper and imports else None
+
+
+def _handler_module(res: dict[str, Any]) -> str:
+    """The handler's module: ``Handler``, else the image's ``ImageConfig.Command``
+    or the python recipe's default ``index.handler``."""
+    props = res.get("Properties") or {}
+    handler = props.get("Handler")
+    if not isinstance(handler, str):
+        command = (props.get("ImageConfig") or {}).get("Command") or []
+        handler = command[0] if command else "index.handler"
+    return str(handler).rpartition(".")[0]
 
 
 def _inline_functions() -> list[tuple[str, str, str]]:

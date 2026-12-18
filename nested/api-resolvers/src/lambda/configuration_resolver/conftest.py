@@ -3,8 +3,8 @@
 
 """Test bootstrap for this resolver's suite.
 
-The suite imports ``idp_common`` as an external dependency — the resolver gets it
-from the IDPCommon Lambda layer at runtime — so nothing here puts its source on
+The suite imports ``idp_common`` as an external dependency — the resolver's image
+installs it from its requirements.txt — so nothing here puts its source on
 ``sys.path`` and the editable-install pointer alone decides which revision runs.
 On a machine sharing one interpreter between checkouts that pointer is rewritten
 by whoever last ran ``make test-cicd``, and the wrong tree produces a green run

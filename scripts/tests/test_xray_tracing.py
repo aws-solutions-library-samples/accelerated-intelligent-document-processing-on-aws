@@ -78,7 +78,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import function_source
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -403,23 +403,29 @@ def _flatten_strings(node: Any) -> list[str]:
 def _source_for(body: dict, template_path: Path) -> Path | None:
     """The directory holding the function's code, or ``None`` for inline code.
 
-    Handles every shape this repo uses: a ``CodeUri`` path relative to the
-    template, an image's ``Metadata.IdpImage.source`` relative to the repository,
-    an ``ImageUri`` whose tag names a directory under the template's
+    Handles all three shapes this repo uses: a ``CodeUri`` path relative to the
+    template, an ``ImageUri`` whose tag names a directory under the template's
     ``src/``, and inline code (which has no directory).
     """
     props = body.get("Properties") or {}
     template_dir = template_path.parent
 
+    if props.get("PackageType") == "Image" and (body.get("Metadata") or {}).get(
+        "IdpImage"
+    ):
+        # A digest-form image names its code in Metadata.IdpImage.source.
+        try:
+            relative = template_path.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            relative = None
+        if relative is not None:
+            found = idp_common_carriers.function_code_dir(relative.as_posix(), body)
+            if found is not None:
+                return found
+
     code_uri = props.get("CodeUri")
     if isinstance(code_uri, str) and code_uri.strip():
         return (template_dir / code_uri).resolve()
-
-    # An image built at publish time names its directory in Metadata.IdpImage,
-    # relative to the repository root.
-    image_source = function_source.image_source(body)
-    if image_source is not None:
-        return (function_source.REPO_ROOT / image_source).resolve()
 
     for text in _flatten_strings(props.get("ImageUri")):
         match = _IMAGE_TAG.search(text)

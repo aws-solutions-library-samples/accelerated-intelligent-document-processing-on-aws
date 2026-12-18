@@ -1,0 +1,6 @@
+# idp_common, with the extras this function needs (the image installs it from
+# this checkout; never by name).
+# Used for: _capture_config: a run pinned to a revision records THAT
+#   revision's configuration and marks it exempt from retention pruning, so a
+#   later comparison still has both runs' configurations to show.
+../../../../../lib/idp_common_pkg[dmn,docs_service,image]

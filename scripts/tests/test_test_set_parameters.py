@@ -22,7 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-import function_source
+import idp_common_carriers
 import pytest
 import yaml
 
@@ -85,7 +85,7 @@ def _function_of(deployer: str) -> str:
 def _profiles_of(deployer: str) -> set[str]:
     """The profile names a deployer's Lambda source assigns."""
     function = PARENT_T["Resources"][_function_of(deployer)]
-    directory = function_source.code_dir(PARENT, function, REPO_ROOT)
+    directory = idp_common_carriers.function_code_dir("template.yaml", function)
     assert directory is not None, f"{deployer}'s function has no code directory"
     source = directory / "index.py"
     names = set(_PROFILE_NAME.findall(source.read_text()))

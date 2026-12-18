@@ -389,6 +389,35 @@ def read_image(
     )
 
 
+def function_code_dir(
+    template: str, resource: Mapping[str, Any], root: Path = REPO_ROOT
+) -> Path | None:
+    """The resolved directory holding one function's code, or None when it has none.
+
+    For guards that read a function's source beside its template. A zip function
+    names its directory in ``CodeUri``, relative to the template; a digest-form image
+    names it in ``Metadata.IdpImage.source``, relative to the repository root. A guard
+    that reads only ``CodeUri`` sees no code for an image and, unless it checks that
+    it found something, passes while reading nothing, so this reads both. Inline
+    code, an S3 or intrinsic ``CodeUri``, and a legacy tag-form image answer None.
+    Shape-agnostic: both values are plain strings in every loader this repository
+    uses, so any parsed form of the resource can be passed.
+    """
+    properties = resource.get("Properties") or {}
+    if properties.get("PackageType") == "Image":
+        metadata = (resource.get("Metadata") or {}).get("IdpImage")
+        source = metadata.get("source") if isinstance(metadata, dict) else None
+        if not isinstance(source, str) or not source.strip():
+            return None
+        return (root / source.strip().removeprefix("./").rstrip("/")).resolve()
+    code_uri = properties.get("CodeUri")
+    if not isinstance(code_uri, str) or not code_uri.strip():
+        return None
+    if code_uri.startswith("s3://") or "${" in code_uri:
+        return None
+    return (root / template).parent.joinpath(code_uri.strip()).resolve()
+
+
 def _command(resource: dict) -> tuple[str, ...] | None:
     image_config = (resource.get("Properties") or {}).get("ImageConfig") or {}
     command = image_config.get("Command") if isinstance(image_config, dict) else None

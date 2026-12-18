@@ -2108,9 +2108,11 @@ Resources:
   #   ImageRepository (or, with ExternalImageRepositoryUri, checks that they are
   #   there), keeping two generations by digest set.
   #
-  # Every other function in this stack is an image: it depends on ImageBootstrap
+  # Every function in this stack is an image: it depends on ImageBootstrap
   # and pulls ${ImageRepositoryUri}@<digest>, where ImageRepositoryUri is bound
-  # to the same switch ImageBootstrap's RepositoryUri uses.
+  # to the same switch ImageBootstrap's RepositoryUri uses. The nested stacks
+  # depend on ImageBootstrap too, and those already converted receive the
+  # same value as their ImageRepositoryUri parameter.
   ##########################################################################
 
   ImageBootstrapRole:
@@ -2307,7 +2309,13 @@ Resources:
       # the update; the preflight refuses at the start instead. An export is listed
       # by the change that changes its value, and only then: listed early, the
       # refusal blocks every update of a stack with an importer for nothing.
-      ExportsChangingThisRelease: []
+      # The feature platform's three host-function exports change because their
+      # functions became images (FeaturePlatformStack); an extension still on a
+      # release that imports them has to be updated first.
+      ExportsChangingThisRelease:
+        - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
+        - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
+        - !Sub "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"
       ReleaseVersion: "<VERSION>"
 
   ImageRepository:
@@ -4071,6 +4079,8 @@ Resources:
   ##########################################################################
 
   APIRESOLVERSTACK:
+    # ImageBootstrap: this stack's function images must be in ImageRepository
+    # before any of its functions is created.
     DependsOn:
       - ImageBootstrapPreflight
       - ImageBootstrap
@@ -4171,11 +4181,11 @@ Resources:
         ShouldCreateEvaluationBaselineBucket: !If [ShouldCreateEvaluationBaselineBucket, "true", "false"]
         ShouldCreateReportingBucket: !If [ShouldCreateReportingBucket, "true", "false"]
                 
-        # TRANSITIONAL: this stack has no layers any more. The nested template
-        # still requires both parameters until its own conversion to images
-        # removes them, and this entry goes with them.
-        IDPCommonBaseLayerArn: ""
-        IDPCommonAgentsLayerArn: ""
+        # Every function in this stack is an image ImageBootstrap has copied here.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         
         # User management (for config-version scoping)
         UsersTableName: !Ref UsersTable
@@ -4316,9 +4326,10 @@ Resources:
   # is conditional-safe: it only applies when IsFeaturePlatformEnabled is true.
   FeaturePlatformStack:
     Type: AWS::CloudFormation::Stack
-    DependsOn:
-      - ImageBootstrap
     Condition: IsFeaturePlatformEnabled
+    # This stack's function images must be in ImageRepository before any of its
+    # functions is created.
+    DependsOn: ImageBootstrap
     Properties:
       TemplateURL: ./feature-platform/main-stack-extensions/.aws-sam/packaged.yaml
       Parameters:
@@ -4396,6 +4407,11 @@ Resources:
         # ConfigurationCopyFunction). listCatalogFeatures / getFeatureLaunchUrl
         # read it at runtime - the catalog source, no artifacts-bucket dependency.
         ConfigurationBucketName: !Ref ConfigurationBucket
+        # Every function in this stack is an image ImageBootstrap has copied here.
+        ImageRepositoryUri: !If
+          - UseExternalImageRepository
+          - !Ref ExternalImageRepositoryUri
+          - !GetAtt ImageRepository.RepositoryUri
         LogLevel: !Ref LogLevel
         # Retention for the six UI-facing resolver Lambdas' log groups. Without
         # this the nested stack's resolvers logged to Lambda's auto-created
@@ -4415,8 +4431,6 @@ Resources:
         # nested-stack creation and roll back. See the other nested stacks
         # (bedrockkb, pattern, reporting, discovery) which all forward this.
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
-        # TRANSITIONAL: see APIRESOLVERSTACK's IDPCommonBaseLayerArn.
-        IDPCommonBaseLayerArn: ""
   # === Feature Platform (optional) - END =================================
 
   # CustomerManagedKmsKeyArn is a creation-time choice. This check refuses an
@@ -17023,7 +17037,9 @@ Resources:
         DmnEngineBuildHash: <WORKFLOWS_DMN_ENGINE_BUILD_HASH_TOKEN>
         # TRANSITIONAL: see PATTERNSTACK's LambdaArchitecture.
         LambdaArchitecture: arm64
-        # TRANSITIONAL: see APIRESOLVERSTACK's IDPCommonBaseLayerArn.
+        # TRANSITIONAL: this stack has no layers any more. The nested template
+        # still requires the parameter until its own conversion to images
+        # removes it, and this entry goes with it.
         IDPCommonBaseLayerArn: ""
         EnableXRayTracing: !Ref EnableXRayTracing
         # Where extensions' service-role registrations live. Empty with the
