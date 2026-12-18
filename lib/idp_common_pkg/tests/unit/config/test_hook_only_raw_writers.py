@@ -226,6 +226,26 @@ def test_a_profile_with_settings_of_its_own_still_does_not_inherit(manager, writ
     assert stored.model_routing.require_lambda_hook is False
 
 
+def test_the_quick_start_tool_reports_the_refusal(manager):
+    """Quick Start's save tool returns the refusal to the agent instead of a
+    generic "try again", so the user is told why the profile was not saved."""
+    import json
+
+    from idp_common.agents.quick_start.tools.bootstrap_tools import (
+        create_config_version_impl,
+    )
+
+    _seed(manager, require=True, shape="no record")
+    result = json.loads(
+        create_config_version_impl(json.dumps(_class("Invoice", model=BEDROCK)), TARGET)
+    )
+    assert result["refused"] is True
+    assert result["activated"] is False
+    assert f"'{TARGET}' was not saved" in result["error"]
+    assert "x-aws-idp-extraction-model" in result["error"]
+    assert manager.get_raw_configuration(CONFIG_TYPE_CONFIG, TARGET) is None
+
+
 def test_the_refusal_reaches_the_optimizer_result():
     """The optimizer reports any failure as a FAILED result carrying its message,
     so a refused save reaches what the user sees. The discovery job status is
