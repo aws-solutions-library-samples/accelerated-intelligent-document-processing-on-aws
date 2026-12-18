@@ -52,18 +52,26 @@ def test_decode_refuses_what_encode_cannot_produce(name):
         upgrade_shim.decode(name)
 
 
-@pytest.fixture
-def layer(tmp_path, monkeypatch):
-    """The shim as a layer installs it, with ``CodeBuildRun`` passed through."""
-    python = tmp_path / "python"
-    python.mkdir()
-    shutil.copy(upgrade_shim.__file__, python / "idp_upgrade_shim.py")
-    (python / "idp_upgrade_shim_pass.json").write_text(json.dumps(["CodeBuildRun"]))
-    spec = importlib.util.spec_from_file_location(
-        "idp_upgrade_shim_layer", python / "idp_upgrade_shim.py"
-    )
+@pytest.fixture(params=["layer copy", "source file"])
+def layer(request, tmp_path, monkeypatch):
+    """The shim with ``CodeBuildRun`` passed through: as a layer installs it (a copy
+    named ``idp_upgrade_shim`` with its pass-through file beside it), and loaded from
+    this package's source file with the list set directly, so that coverage measures
+    the file the layer is built from."""
+    if request.param == "layer copy":
+        python = tmp_path / "python"
+        python.mkdir()
+        shutil.copy(upgrade_shim.__file__, python / "idp_upgrade_shim.py")
+        (python / "idp_upgrade_shim_pass.json").write_text(json.dumps(["CodeBuildRun"]))
+        path = python / "idp_upgrade_shim.py"
+    else:
+        path = Path(upgrade_shim.__file__)
+    spec = importlib.util.spec_from_file_location("idp_upgrade_shim_under_test", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if request.param == "source file":
+        module.PASS_DELETE = frozenset({"CodeBuildRun"})
+    module.mode = request.param
     calls = []
     old = types.ModuleType("old_handler_mod")
     old.handler = lambda event, context: calls.append(event) or "old"
@@ -91,6 +99,8 @@ def _shimmed(module, original="old_handler_mod.handler"):
 
 def test_the_pass_list_is_read_from_beside_the_module(layer):
     module, _calls, _sent = layer
+    if module.mode != "layer copy":
+        pytest.skip("only the layer copy reads the list from a file")
     assert module.PASS_DELETE == frozenset({"CodeBuildRun"})
 
 
