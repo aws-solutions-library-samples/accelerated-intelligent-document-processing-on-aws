@@ -9162,7 +9162,7 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref UpdateConfigurationFunctionLogGroup
       Policies:
-        # The pattern stack's status, where UpdateSchemaConfig and UpdateDefaultConfig
+        # The pattern stack's status, where UpdateSchemaConfigG2 and UpdateDefaultConfigG2
         # live: a Create during an update runs the Update path (idp_common.cfn). The
         # pattern stack's name is generated from this one, so the prefix names it.
         - Statement:

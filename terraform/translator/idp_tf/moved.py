@@ -101,6 +101,10 @@ def load_renames(path: Path = RENAMES_FILE) -> dict[str, dict[str, str]]:
             )
         if entry["from"] in out:
             raise ValueError(f"{path}: {entry['from']} is renamed twice")
+        if any(e["to"] == entry["to"] for e in out.values()):
+            # Two resources cannot become one, and original_identity follows a
+            # `to` back to exactly one `from`.
+            raise ValueError(f"{path}: two entries rename to {entry['to']}")
         if not isinstance(entry.get("forget_old", False), bool):
             raise ValueError(
                 f"{path}: {entry['from']}: forget_old is "
@@ -367,12 +371,20 @@ def plan_moves(
     previous_names = previous_policy_names or {}
     cur_by_id = {identity(e): e for e in current}
     live = {a for e in current for a in e["addresses"]}
+    prev_ids_named = {identity(e) for e in previous.get("resources") or []}
     for old_id, entry in renames.items():
-        if entry["to"] not in cur_by_id and old_id not in cur_by_id:
-            # Neither end: a variant of the main template without the resource
-            # (the headless one drops the knowledge base and the MCP resources),
-            # which has nothing to move or forget. The main templates are held to
-            # every `to` by scripts/tests/test_custom_resource_renames.py.
+        if (
+            entry["to"] not in cur_by_id
+            and old_id not in cur_by_id
+            and old_id not in prev_ids_named
+        ):
+            # Neither end, and the previous release did not have the old one
+            # either: a variant of the main template without the resource (the
+            # headless one drops the knowledge base and the MCP resources), which
+            # has nothing to move or forget. When the previous release had it, a
+            # missing `to` is an error, because the old resource would then be
+            # destroyed. The main templates are held to every `to` by
+            # scripts/tests/test_custom_resource_renames.py.
             result.warnings.append(
                 f"renames.yaml: {old_id} -> {entry['to']}: the template has "
                 "neither, so the entry does not apply to it"

@@ -146,7 +146,7 @@ DIRECTORY_KEY = "terraform/cfn-resource-directory.json"
 LIFECYCLE_OVERRIDES: dict[tuple[str, str], tuple[list[str], str]] = {
     ("AWS::SSM::Parameter", "SettingsParameter"): (
         ["value"],
-        "UpdateSettingsFunction (custom resource UpdateSettings) merges the "
+        "UpdateSettingsFunction (custom resource UpdateSettingsValuesG2) merges the "
         "deployment's settings into this parameter at deploy time",
     ),
     ("AWS::Cognito::UserPoolClient", "UserPoolClient"): (

@@ -57,9 +57,9 @@ const expandAll = (node: unknown): unknown => {
 
 const classificationSchema = (() => {
   const doc = yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
-    Resources: { UpdateSchemaConfig: { Properties: { Schema: { properties: { classification: Record<string, unknown> } } } } };
+    Resources: { UpdateSchemaConfigG2: { Properties: { Schema: { properties: { classification: Record<string, unknown> } } } } };
   };
-  const cls = doc.Resources.UpdateSchemaConfig.Properties.Schema.properties.classification;
+  const cls = doc.Resources.UpdateSchemaConfigG2.Properties.Schema.properties.classification;
   return expandAll({ ...cls, dependsOn: undefined }) as Record<string, unknown>;
 })();
 
@@ -134,9 +134,9 @@ describe('the shipped classification schema', () => {
 describe('enum labels across the whole shipped schema', () => {
   const fullSchema = (
     yaml.load(fs.readFileSync(TEMPLATE, 'utf8'), { schema: CFN_SCHEMA }) as {
-      Resources: { UpdateSchemaConfig: { Properties: { Schema: Record<string, unknown> } } };
+      Resources: { UpdateSchemaConfigG2: { Properties: { Schema: Record<string, unknown> } } };
     }
-  ).Resources.UpdateSchemaConfig.Properties.Schema;
+  ).Resources.UpdateSchemaConfigG2.Properties.Schema;
 
   const labelled: { path: string; node: Record<string, unknown> }[] = [];
   const walk = (node: unknown, at: string): void => {

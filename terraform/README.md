@@ -667,7 +667,7 @@ reason. `STABLE_CUSTOM_OUTPUTS` and `PASS_THROUGH_ATTRS` are described under
 - **`LIFECYCLE_OVERRIDES`**, keyed by `(type, logical ID)`. CloudFormation never
   notices that a resource has a second writer; Terraform does, and reverts it. Each
   entry gives the attributes for `lifecycle { ignore_changes = [...] }` and the reason.
-  `SettingsParameter` is one: the `UpdateSettings` custom resource rewrites its value
+  `SettingsParameter` is one: the `UpdateSettingsValuesG2` custom resource rewrites its value
   at deploy time. `UserPoolClient` is another: under Terraform the
   `WebUIClientOAuthUrlsG2` custom resource writes its `callback_urls` and
   `logout_urls` in every hosting mode, adding the API Gateway Web UI's URL, which the

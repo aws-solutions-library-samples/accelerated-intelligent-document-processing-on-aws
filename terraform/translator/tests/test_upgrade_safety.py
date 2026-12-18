@@ -483,6 +483,27 @@ def test_a_rename_with_neither_end_in_the_template_does_not_apply_to_it():
     assert "does not apply" in result.warnings[0]
 
 
+def test_a_rename_naming_nothing_fails_when_the_previous_release_had_the_old_one():
+    """A misspelt ``to`` for a resource the deployment holds would leave it with no
+    move or ``removed`` block, and Terraform would destroy it."""
+    old = dict(BUCKET_NEW, logicalId="A", address="aws_s3_bucket.a")
+    old["addresses"] = ["aws_s3_bucket.a"]
+    renames = {"A": {"from": "A", "to": "Nowhere", "reason": "r"}}
+    result = moved.plan_moves({"resources": [old]}, [BUCKET_NEW], renames)
+    assert any("has no Nowhere" in e for e in result.errors)
+
+
+def test_two_renames_to_one_identity_are_refused(tmp_path):
+    path = tmp_path / "renames.yaml"
+    path.write_text(
+        "renames:\n"
+        '  - {from: A, to: C, since: "0.7.0", reason: r}\n'
+        '  - {from: B, to: C, since: "0.7.0", reason: r}\n'
+    )
+    with pytest.raises(ValueError, match="two entries rename to C"):
+        moved.load_renames(path)
+
+
 def test_earlier_moves_are_kept_and_one_whose_source_exists_again_is_dropped():
     previous = {
         "moves": [
