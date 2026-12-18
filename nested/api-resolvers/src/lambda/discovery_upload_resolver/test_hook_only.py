@@ -170,3 +170,36 @@ def test_a_target_with_nothing_stored_follows_a_hook_only_default(world, stored)
 def test_a_target_with_nothing_stored_starts_under_an_ordinary_default(world):
     result = world["start"]("new")
     assert result["status"] == "QUEUED"
+
+
+def test_a_refused_replace_mode_clear_is_a_400_with_its_message(monkeypatch):
+    """The clear's save can be refused (a hook-only profile that already breaks
+    the check). The dispatcher maps a resolver error by class name, so the
+    refusal must leave as a plain ValueError (400, message kept), not as
+    ConfigurationValidationError (a generic 500)."""
+    from idp_common.config.configuration_manager import ConfigurationValidationError
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    import index as module
+
+    importlib.reload(module)
+    refusal = "Configuration profile 'mine' was not saved: This profile is hook-only"
+    monkeypatch.setattr(ConfigurationManager, "__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr(
+        ConfigurationManager, "read_profile_token", lambda self, v: None
+    )
+    monkeypatch.setattr(
+        ConfigurationManager,
+        "get_raw_configuration",
+        lambda self, config_type, version: {"classes": [{"$id": "Invoice"}]},
+    )
+
+    def refuse(self, *args, **kwargs):
+        raise ConfigurationValidationError(refusal)
+
+    monkeypatch.setattr(ConfigurationManager, "save_raw_configuration", refuse)
+
+    with pytest.raises(ValueError) as refused:
+        module._clear_version_schema("mine", "classes")
+    assert type(refused.value) is ValueError
+    assert str(refused.value) == refusal

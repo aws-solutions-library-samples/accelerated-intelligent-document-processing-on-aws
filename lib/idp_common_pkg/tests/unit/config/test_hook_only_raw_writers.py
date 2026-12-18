@@ -246,17 +246,74 @@ def test_the_quick_start_tool_reports_the_refusal(manager):
     assert manager.get_raw_configuration(CONFIG_TYPE_CONFIG, TARGET) is None
 
 
-def test_the_refusal_reaches_the_optimizer_result():
-    """The optimizer reports any failure as a FAILED result carrying its message,
-    so a refused save reaches what the user sees. The discovery job status is
-    covered in tests/unit/lambdas/test_discovery_job_error_messages.py."""
-    from idp_common.blueprints import optimizer as optimizer_module
+def test_the_refusal_reaches_the_optimizer_result(manager):
+    """Driven through ``optimize``: the BDA steps are stubbed, the profile save
+    is real and refused, and the result is FAILED with the refusal's message."""
+    from idp_common.blueprints.optimizer import BlueprintOptimizer, OptimizationStatus
 
-    source = Path(optimizer_module.__file__).read_text()
-    assert (
-        "status=OptimizationStatus.FAILED,\n                error_message=str(e),"
-        in source
+    _seed(manager, require=True, shape="no record")
+    cls = _class("Invoice", model=BEDROCK)
+    optimizer = object.__new__(BlueprintOptimizer)
+    optimizer.config_manager = manager
+    optimizer.blueprint_creator = MagicMock()
+    optimizer.blueprint_service = SimpleNamespace(
+        transform_bda_blueprint_to_idp_class_schema=lambda _schema: dict(cls),
+        get_or_create_project_for_version=lambda _version: "arn:project",
     )
+    optimizer._create_blueprint_for_class = lambda *_a: "arn:blueprint"
+    optimizer._upload_optimization_assets = lambda *_a, **_k: ("s3://d", "s3://g")
+    optimizer._invoke_optimization = lambda *_a, **_k: "arn:invocation"
+    optimizer._poll_optimization_status = lambda *_a: {
+        "status": "Success",
+        "outputConfiguration": {"s3Object": {"s3Uri": "s3://out"}},
+    }
+    optimizer._fetch_optimization_results = lambda *_a: {
+        "evaluationComparison": {"after": {"blueprintSchema": "{}"}}
+    }
+    optimizer._evaluate_improvement = lambda *_a: (True, {}, {})
+
+    result = optimizer.optimize(dict(cls), "doc.pdf", "gt.json", "bucket", TARGET)
+
+    assert result.status == OptimizationStatus.FAILED
+    assert result.error_message is not None
+    assert f"'{TARGET}' was not saved" in result.error_message
+    assert "x-aws-idp-extraction-model" in result.error_message
+    assert manager.get_raw_configuration(CONFIG_TYPE_CONFIG, TARGET) is None
+
+
+@pytest.mark.parametrize("with_ground_truth", [False, True])
+def test_classes_discovery_raises_the_refusal_unwrapped(
+    manager, monkeypatch, with_ground_truth
+):
+    """Both discovery entry points re-raise a refused save as it is, so the
+    discovery processor finds it and stores its message on the job, rather than
+    wrapping it in a plain ``Exception`` like a model failure."""
+    from idp_common.discovery.classes_discovery import ClassesDiscovery
+
+    _seed(manager, require=True, shape="no record")
+    cls = _class("Invoice", model=BEDROCK)
+    discovery = object.__new__(ClassesDiscovery)
+    discovery.config_manager = manager
+    discovery.version = TARGET
+    monkeypatch.setattr(discovery, "_extract_data_from_document", lambda *a, **k: cls)
+    monkeypatch.setattr(
+        discovery,
+        "_extract_data_from_document_with_ground_truth",
+        lambda *a, **k: cls,
+    )
+    monkeypatch.setattr(discovery, "_load_ground_truth", lambda *a, **k: {})
+
+    with pytest.raises(ConfigurationValidationError) as refused:
+        if with_ground_truth:
+            discovery.discovery_classes_with_document_and_ground_truth(
+                "bucket", "doc.pdf", "gt.json", file_bytes=b"%PDF-1.4"
+            )
+        else:
+            discovery.discovery_classes_with_document(
+                "bucket", "doc.pdf", file_bytes=b"%PDF-1.4"
+            )
+    assert type(refused.value) is ConfigurationValidationError
+    assert f"'{TARGET}' was not saved" in str(refused.value)
 
 
 def test_the_replace_mode_clear_writes_nothing_into_an_empty_profile(manager):

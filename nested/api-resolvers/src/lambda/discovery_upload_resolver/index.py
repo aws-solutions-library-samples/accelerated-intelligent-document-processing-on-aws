@@ -264,6 +264,7 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
             DISCOVERY_SAVE_ATTEMPTS,
             ConfigurationConflictError,
             ConfigurationManager,
+            ConfigurationValidationError,
             sleep_before_conflict_retry,
         )
 
@@ -292,6 +293,12 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
                     raise
                 logger.info(f"Replace mode: '{version}' changed while clearing; re-reading it")
                 sleep_before_conflict_retry(attempt)
+            except ConfigurationValidationError as e:
+                # A refused save (a hook-only profile that already breaks the
+                # check, #2611) is written for the caller. Re-raised as a plain
+                # ValueError: the dispatcher maps a resolver error to a status by
+                # class NAME, and only ValueError keeps its message as a 400.
+                raise ValueError(str(e)) from e
     except Exception as e:
         # Surface the failure — silently augmenting when the user asked to
         # replace would be worse than failing the request.
