@@ -261,7 +261,12 @@ fails when this section and that module disagree.
   stays as it is when `default` is made hook-only, because it was never checked;
   save it with the setting on to make it hook-only. A profile created from
   `default` (Save as with a partial configuration) or reset to `default` takes
-  `default`'s setting, and the first of these is checked when it is saved.
+  `default`'s setting, and the first of these is checked when it is saved. A
+  profile with nothing stored of its own (a name with no record, or a record
+  that holds no settings) is `default` in every respect: the Configuration page
+  shows `default`'s value, the routes read it, its first save starts from
+  `default` and is checked, and making `default` hook-only restricts it within the
+  15 seconds below.
 - **Reset to default and restoring a revision are not checked.** Both copy a
   configuration that was checked when it was saved, and both are how an
   administrator gets out of a bad profile.
@@ -271,9 +276,10 @@ fails when this section and that module disagree.
   with the number of profiles. Every deployment writes the active-profile record
   if it is missing. Should it still be missing, the features above are refused
   with a message asking you to activate a configuration profile once, because
-  without it the check cannot tell that the active profile is not hook-only. If
-  a read fails (a throttle, for example), the features run as they would without
-  the setting.
+  without it the check cannot tell that the active profile is not hook-only; the
+  same refusal applies if neither the active profile nor `default` can be found.
+  If a read fails (a throttle, for example), the features run as they would
+  without the setting.
 - **The web UI decides from the profile list.** A user whose profile scope does
   not include the active profile still sees the features; their routes refuse.
 

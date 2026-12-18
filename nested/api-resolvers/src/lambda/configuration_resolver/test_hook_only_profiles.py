@@ -200,3 +200,86 @@ def test_the_page_shows_a_profile_s_own_hook_only_setting(stack):
     assert _save(_hooked_delta())["success"]
     page = _call("getConfigVersion", {"versionName": PROFILE})
     assert page["Custom"]["model_routing"]["require_lambda_hook"] is True
+
+
+def _make_default_hook_only():
+    assert _call(
+        "updateConfiguration",
+        {"versionName": "default", "customConfig": json.dumps(_hooked_delta())},
+    )["success"]
+
+
+def _store_empty_record(manager, version):
+    """A head with metadata only: the shape an activation of a name that was never
+    saved leaves, and the one the batch review found."""
+    manager.table.put_item(
+        Item={"Configuration": f"{CONFIG_TYPE_CONFIG}#{version}", "IsActive": False}
+    )
+
+
+def _server_state(manager, version):
+    from idp_common.config import hook_only
+
+    manager._write_active_pointer(version)
+    hook_only.reset_cache()
+    try:
+        return hook_only.active_profile_hook_only_state()
+    finally:
+        hook_only.reset_cache()
+
+
+@pytest.mark.parametrize("shape", ["no record", "empty record"])
+def test_a_profile_with_nothing_stored_fails_closed_on_the_page_and_the_server(
+    stack, shape
+):
+    """Nothing stored means nothing of its own: the page shows `default`'s
+    hook-only setting, the per-request check reads the same, and a save from the
+    page keeps it, checked. Never the reverse, which would let a profile created
+    under a hook-only `default` call Bedrock directly."""
+    from idp_common.config import hook_only
+
+    _make_default_hook_only()
+    if shape == "empty record":
+        _store_empty_record(stack, "unsaved")
+
+    page = _call("getConfigVersion", {"versionName": "unsaved"})
+    shown = _deep_merge(page["Default"], page["Custom"])
+
+    assert shown["model_routing"]["require_lambda_hook"] is True
+    assert _server_state(stack, "unsaved") == hook_only.HOOK_ONLY_ON
+
+    # The page's save of an unrelated field: still hook-only, and checked.
+    assert _save({"notes": "first save"}, version="unsaved")["success"]
+    stored = stack.get_configuration(CONFIG_TYPE_CONFIG, "unsaved")
+    assert stored.model_routing.require_lambda_hook is True
+    assert _versions()["unsaved"]["requireLambdaHook"] is True
+
+
+@pytest.mark.parametrize("shape", ["no record", "empty record"])
+def test_with_default_not_hook_only_nothing_stored_changes_nothing(stack, shape):
+    from idp_common.config import hook_only
+
+    if shape == "empty record":
+        _store_empty_record(stack, "unsaved")
+    page = _call("getConfigVersion", {"versionName": "unsaved"})
+    shown = _deep_merge(page["Default"], page["Custom"])
+
+    assert shown["model_routing"]["require_lambda_hook"] is False
+    assert _server_state(stack, "unsaved") == hook_only.HOOK_ONLY_OFF
+
+
+def test_an_explicit_false_stays_unrestricted_under_a_hook_only_default(stack):
+    from idp_common.config import hook_only
+
+    _make_default_hook_only()
+    assert _save({"model_routing": {"require_lambda_hook": False}}, version=PROFILE)[
+        "success"
+    ]
+    page = _call("getConfigVersion", {"versionName": PROFILE})
+    assert (
+        _deep_merge(page["Default"], page["Custom"])["model_routing"][
+            "require_lambda_hook"
+        ]
+        is False
+    )
+    assert _server_state(stack, PROFILE) == hook_only.HOOK_ONLY_OFF

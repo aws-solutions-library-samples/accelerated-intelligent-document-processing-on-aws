@@ -648,6 +648,78 @@ def test_a_read_error_does_not_stop_the_work(manager, monkeypatch):
     hook_only.refuse_if_active_profile_is_hook_only("quick_start")
 
 
+@pytest.mark.parametrize(
+    ("body", "empty"),
+    [
+        (None, True),
+        ({}, True),
+        ({"config_format_version": "0.10"}, True),
+        ({"_config_format": "full", "managed": False}, True),
+        ({"notes": "x"}, False),
+        ({"model_routing": {"require_lambda_hook": False}}, False),
+    ],
+)
+def test_what_counts_as_a_body_with_nothing_of_its_own(body, empty):
+    assert hook_only.is_empty_profile_body(body) is empty
+
+
+def test_an_empty_body_takes_default_s_setting_and_a_real_one_does_not(manager):
+    hooked_default = IDPConfig.model_validate(_compliant())
+    for stored, expected in (
+        ({}, True),
+        ({"config_format_version": "0.10"}, True),
+        ({"notes": "own"}, False),
+        ({"model_routing": {"require_lambda_hook": False}}, False),
+    ):
+        resolved, _ = manager._resolve_against_default(
+            "p", dict(stored), hooked_default, lambda: None
+        )
+        assert resolved is not None
+        assert resolved.model_routing.require_lambda_hook is expected, stored
+
+
+def test_making_default_hook_only_restricts_an_empty_active_profile_within_the_cache(
+    manager, monkeypatch
+):
+    """The reverse transition: a profile with nothing stored follows `default`,
+    so making `default` hook-only refuses its features once the cached reading
+    expires, with the hook-only message."""
+    import time
+
+    manager.table.put_item(
+        Item={"Configuration": f"{CONFIG_TYPE_CONFIG}#empty", "IsActive": True}
+    )
+    manager._write_active_pointer("empty")
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    hook_only.reset_cache()
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+
+    assert manager.handle_update_custom_configuration(
+        {**_compliant(), "saveAsDefault": True}, DEFAULT_VERSION
+    )
+    clock[0] += hook_only.ACTIVE_PROFILE_TTL_SECONDS - 1
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_OFF
+    clock[0] += 2
+    assert hook_only.active_profile_hook_only_state() == hook_only.HOOK_ONLY_ON
+    with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+        hook_only.refuse_if_active_profile_is_hook_only("quick_start")
+    assert str(excinfo.value) == hook_only.refusal_message("quick_start")
+
+
+def test_an_unreadable_default_behind_a_missing_profile_is_refused(
+    manager, monkeypatch
+):
+    manager._write_active_pointer("gone")
+    monkeypatch.setattr(
+        ConfigurationManager, "get_merged_configuration", lambda self, v: None
+    )
+    hook_only.reset_cache()
+    assert (
+        hook_only.active_profile_hook_only_state() == hook_only.ACTIVE_PROFILE_UNKNOWN
+    )
+
+
 def test_the_deploy_backfills_the_pointer_once(manager):
     """`ensure_active_pointer` records the IsActive profile when the pointer is
     absent (a stack deployed before it existed), and leaves one alone."""

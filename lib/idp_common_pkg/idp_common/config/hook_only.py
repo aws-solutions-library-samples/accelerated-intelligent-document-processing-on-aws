@@ -358,6 +358,33 @@ def requires_lambda_hook(config: Any) -> bool:
     return flag_is_true(_get(config, REQUIRE_LAMBDA_HOOK_SETTING))
 
 
+#: Keys a stored profile body carries that are not settings: storage markers, the
+#: format stamp the read path adds, and record metadata.
+_NOT_SETTINGS = frozenset(
+    {
+        "_config_format",
+        "_config_storage",
+        "config_format_version",
+        "config_type",
+        "managed",
+    }
+)
+
+
+def is_empty_profile_body(stored: Optional[dict[str, Any]]) -> bool:
+    """Whether a stored profile body holds no setting of its own.
+
+    True for no record at all (``None``) and for a record that holds only
+    metadata, for example one an activation of a never-saved name left. Such a
+    profile has nothing of its own, so it is ``default`` in every respect,
+    hook-only setting included: the Configuration page shows ``default``'s value,
+    the per-request check reads it, and a first save starts from ``default`` and
+    is checked. This is the one exception to the setting not being inherited
+    (:func:`with_own_model_routing`), and it fails closed.
+    """
+    return not stored or not (set(stored) - _NOT_SETTINGS)
+
+
 def with_own_model_routing(stored: dict[str, Any]) -> dict[str, Any]:
     """``stored`` with ``model_routing.require_lambda_hook`` filled in as ``False``.
 
@@ -369,9 +396,12 @@ def with_own_model_routing(stored: dict[str, Any]) -> dict[str, Any]:
     (``_get_full_config_for_version`` and ``save_raw_configuration``) and the
     Configuration page's view (``getConfiguration``), so the page and the server
     agree. Save as, which deliberately copies ``default`` into a new profile, does
-    not, and that profile is checked when it is saved. Modifies and returns
-    ``stored``.
+    not, and that profile is checked when it is saved. A body with no setting of
+    its own (:func:`is_empty_profile_body`) is left alone, so it takes
+    ``default``'s value. Modifies and returns ``stored``.
     """
+    if is_empty_profile_body(stored):
+        return stored
     section = stored.get("model_routing")
     if not isinstance(section, dict):
         section = {}
@@ -633,8 +663,8 @@ ACTIVE_PROFILE_UNKNOWN = "active_profile_unknown"
 
 #: The refusal while the active profile cannot be read by key.
 POINTER_MISSING_MESSAGE = (
-    "{name} is turned off because this stack has no record of which configuration "
-    "profile is active, so it cannot tell whether that profile is hook-only "
+    "{name} is turned off because the active configuration profile could not be "
+    "read, so it cannot be told whether that profile is hook-only "
     f"({REQUIRE_LAMBDA_HOOK_SETTING}). Activate a configuration profile once "
     "(Configuration Profiles, Set as active), then retry."
 )
@@ -666,13 +696,22 @@ def _read_active_state(table: str, region: Optional[str] = None) -> str:
                 REQUIRE_LAMBDA_HOOK_SETTING,
             )
             return ACTIVE_PROFILE_UNKNOWN
+        from .constants import CONFIG_TYPE_CONFIG, DEFAULT_VERSION
+
+        if manager.get_raw_configuration(CONFIG_TYPE_CONFIG, version) is None:
+            # The pointer names a profile with no record: it has nothing of its
+            # own, so it is `default` (is_empty_profile_body), as the page shows
+            # it and as its first save starts from.
+            version = DEFAULT_VERSION
         config = manager.get_merged_configuration(version)
         if config is None:
+            # Not even `default` could be read: refuse rather than guess.
             logger.warning(
-                "event=active_profile_setting_fallback setting=%s reason=not_found",
+                "event=active_profile_unresolved setting=%s version=%s",
                 REQUIRE_LAMBDA_HOOK_SETTING,
+                version,
             )
-            return HOOK_ONLY_OFF
+            return ACTIVE_PROFILE_UNKNOWN
         return HOOK_ONLY_ON if requires_lambda_hook(config) else HOOK_ONLY_OFF
     except Exception as e:  # noqa: BLE001 - logged; a read error never stops the work
         logger.warning(

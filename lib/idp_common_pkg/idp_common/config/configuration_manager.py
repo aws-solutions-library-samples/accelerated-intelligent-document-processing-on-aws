@@ -655,6 +655,13 @@ class ConfigurationManager:
         if raw_read is None or not raw_read[0]:
             raise ValueError(f"No Version {version} configuration found")
         version_dict, stored_metadata = raw_read
+        from .hook_only import is_empty_profile_body
+
+        # A body with no setting of its own follows `default` in every respect,
+        # hook-only setting included (#2611). Writing its resolution back below
+        # would freeze `default`'s values of this moment into it, so a later
+        # change to `default` (making it hook-only, say) would stop reaching it.
+        nothing_of_its_own = is_empty_profile_body(version_dict)
 
         # ⚠️ `managed` is the one `IDPConfig` field stored as a head-item
         # attribute (`Managed`) rather than in the body, so the raw read above
@@ -677,7 +684,7 @@ class ConfigurationManager:
             default_config,
             unresolved=lambda: full_config_fallback,
         )
-        if merged_config is None or not resolved:
+        if merged_config is None or not resolved or nothing_of_its_own:
             return merged_config
 
         # ⚠️ Persist only when the resolution CHANGED something. Every read now
@@ -800,6 +807,8 @@ class ConfigurationManager:
         # A section without the key (`model_routing: {}`) gets it too.
         if isinstance(stored.get("model_routing"), dict):
             stored["model_routing"] = dict(stored["model_routing"])
+        # A body with no setting of its own is left as it is, so it takes
+        # `default`'s value (`is_empty_profile_body`).
         with_own_model_routing(stored)
 
         default_dict = default_config.model_dump(mode="python")
