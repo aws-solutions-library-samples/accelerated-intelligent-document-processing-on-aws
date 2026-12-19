@@ -4651,3 +4651,48 @@ def test_a_reply_that_certainly_fits_is_not_serialised_twice():
         )
 
     assert size == index._compact_size([_compared_run("r1", 10)])
+
+
+@pytest.mark.unit
+def test_four_full_extractbench_pro_runs_fit_one_comparison_reply():
+    runs = [_full_extractbench_pro_run(f"r{i}") for i in range(4)]
+
+    out = _compare(runs)
+
+    metrics = [v for k, v in out["metrics"].items() if not k.startswith("_")]
+    assert index._wire_size(metrics) <= index._COMPARE_METRICS_BUDGET_BYTES
+    for m in metrics:
+        dropped = [k for k in index._COMPARE_SHEDDABLE_KEYS if not m.get(k)]
+        assert m.get("omittedDetail", []) == [
+            k for k in index._CACHE_DETAIL_KEYS if k in dropped
+        ]
+
+
+@pytest.mark.unit
+def test_fitting_a_comparison_does_not_measure_the_whole_reply_after_every_drop():
+    """Each full measurement of a multi-megabyte reply is spent inside the
+    dispatcher's time budget."""
+    runs = [_full_extractbench_pro_run(f"r{i}") for i in range(4)]
+    for run in runs:
+        run.pop("config")
+    whole = []
+    real = index._wire_size
+
+    def counting(value):
+        if value is runs:
+            whole.append(1)
+        return real(value)
+
+    with patch.object(index, "_wire_size", side_effect=counting):
+        index._fit_comparison_to_budget(runs, index._COMPARE_METRICS_BUDGET_BYTES)
+
+    assert len(whole) <= 3
+
+
+@pytest.mark.unit
+def test_an_assembled_comparison_over_the_budget_says_so_in_the_log(caplog):
+    runs = [_compared_run("r1", 5), _compared_run("r2", 5)]
+    with patch.object(index, "_TEST_RUN_RESPONSE_BUDGET_BYTES", 10):
+        _compare(runs)
+
+    assert any("the assembled reply is" in r.getMessage() for r in caplog.records)

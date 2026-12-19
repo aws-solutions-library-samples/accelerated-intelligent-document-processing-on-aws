@@ -673,8 +673,11 @@ _CACHE_DETAIL_KEYS = (
 # ``testRunResult`` so the run list's projection and the sweeper's, which read
 # only whether a cache exists, never fetch it.
 _CACHE_DETAIL_ATTR = "testRunResultDetail"
-# Key in ``testRunResult`` listing the detail keys that were dropped because even
-# the compressed form did not fit. Absent when nothing was dropped.
+# Key in ``testRunResult`` listing the detail keys that were dropped from the cache:
+# the compressed form did not fit the item, or the detail was over the
+# cached-detail ceiling (``_CACHE_DETAIL_MAX_BYTES``). A reply can add to it when a
+# part does not fit the response (``_fit_comparison_to_budget``). Absent when nothing
+# was dropped.
 _CACHE_OMITTED_KEY = "omittedDetail"
 
 
@@ -1290,11 +1293,14 @@ def _wire_size(value):
     return len(json.dumps(json.dumps(value, cls=_WireEncoder)))
 
 
-def _could_exceed(value, budget):
-    """False when ``value`` certainly fits ``budget``: escaping at most doubles a
-    serialisation, so a compact size under half the budget needs no full
-    measurement. Keeps the common ``getTestRun`` to one cheap pass."""
-    return 2 * _compact_size(value) + 2 > budget
+def _certain_fit_size(value, budget):
+    """``value``'s compact size when it certainly fits ``budget``, else None.
+
+    Escaping at most doubles a serialisation, so a compact size under half the
+    budget needs no full measurement. Keeps the common ``getTestRun`` to one cheap
+    pass."""
+    size = _compact_size(value)
+    return size if 2 * size + 2 <= budget else None
 
 
 def _compact_size(value):
@@ -1303,8 +1309,12 @@ def _compact_size(value):
 
 def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     """Drop detail from ``results`` until their reply fits ``budget``; returns the
-    reply size measured last (``_wire_size``), or the compact size when that is
-    small enough to fit certainly.
+    reply size (``_wire_size``), or the compact size when that is small enough to
+    fit certainly.
+
+    The drop is estimated from each map's own measured size, which for a map
+    nested inside the list is a slight over-count of what removing it saves, so
+    the final measurement is never above the estimate.
 
     For a comparison, each run's captured ``config`` is removed first and always:
     the comparison returns the differences between the configurations separately,
@@ -1320,25 +1330,44 @@ def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     if not keep_config:
         for result in results:
             result.pop("config", None)
-    if not _could_exceed(results, budget):
-        return _compact_size(results)
+    certain = _certain_fit_size(results, budget)
+    if certain is not None:
+        return certain
+    # Measured, then reduced by what each drop removes, then measured again, until
+    # the measurement fits or nothing is left to drop: re-measuring the whole set
+    # after every drop is several multi-megabyte serialisations inside the
+    # dispatcher's time budget, and the estimate alone could stop short.
     size = _wire_size(results)
-    for key in _COMPARE_SHEDDABLE_KEYS:
-        while size > budget:
-            candidates = [r for r in results if r.get(key)]
-            if not candidates:
-                break
-            largest = max(candidates, key=lambda r: _compact_size(r[key]))
-            largest[key] = _detail_default(key)
-            omitted = list(largest.get("omittedDetail") or [])
-            if key not in omitted:
-                omitted.append(key)
-            largest["omittedDetail"] = [k for k in _CACHE_DETAIL_KEYS if k in omitted]
-            size = _wire_size(results)
-            logger.warning(
-                f"Test results response: dropped {key} of test run "
-                f"{largest.get('testRunId')} to keep the reply under {budget} bytes"
-            )
+    while size > budget:
+        sizes = {
+            key: [_wire_size(r.get(key)) if r.get(key) else 0 for r in results]
+            for key in _COMPARE_SHEDDABLE_KEYS
+        }
+        estimate, dropped = size, False
+        for key in _COMPARE_SHEDDABLE_KEYS:
+            while estimate > budget:
+                index = max(range(len(results)), key=lambda i: sizes[key][i])
+                if not sizes[key][index]:
+                    break
+                largest = results[index]
+                empty = _detail_default(key)
+                estimate -= sizes[key][index] - _wire_size(empty)
+                sizes[key][index] = 0
+                largest[key] = empty
+                omitted = list(largest.get("omittedDetail") or [])
+                if key not in omitted:
+                    omitted.append(key)
+                largest["omittedDetail"] = [
+                    k for k in _CACHE_DETAIL_KEYS if k in omitted
+                ]
+                dropped = True
+                logger.warning(
+                    f"Test results response: dropped {key} of test run "
+                    f"{largest.get('testRunId')} to keep the reply under {budget} bytes"
+                )
+        if not dropped:
+            break
+        size = _wire_size(results)
     if size > budget:
         logger.error(
             f"Test results response: {size} bytes after dropping per-field "
@@ -1503,9 +1532,19 @@ def compare_test_runs(test_run_ids):
 
     comparison_result = {"metrics": metrics_comparison, "configs": configs_comparison}
 
+    # Only the runs are fitted; the configuration differences and the comparator
+    # diff are added after, out of the reserve between the two budgets. Measured
+    # here so a reply over the limit says so in the log rather than only as the
+    # dispatcher's "payload too large".
+    reply_size = _wire_size(comparison_result)
+    if reply_size > _TEST_RUN_RESPONSE_BUDGET_BYTES:
+        logger.error(
+            f"compareTestRuns: the assembled reply is {reply_size} bytes, over the "
+            f"{_TEST_RUN_RESPONSE_BUDGET_BYTES}-byte budget, of which "
+            f"{metrics_size} are the runs' metrics"
+        )
     logger.info(
-        f"Comparison result: {len(results)} run(s), "
-        f"{metrics_size} bytes of metrics in the reply"
+        f"Comparison result: {len(results)} run(s), {reply_size} bytes in the reply"
     )
 
     return comparison_result
