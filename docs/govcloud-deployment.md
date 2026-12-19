@@ -98,13 +98,14 @@ there (`E3006 Resource type 'AWS::CloudFront::Distribution' does not exist in
   (see [Chat in GovCloud](#chat-in-govcloud-non-streaming) below).
 - Remove the streaming endpoint's **handler** (`ChatStreamProcessorFunction`,
   its log group, its Lambda permission, and the IAM statement that granted
-  invoke on it). It runs under the [AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter),
-  which is published **only in the commercial partition** — AWS account IDs do
-  not exist across partitions, so `arn:${AWS::Partition}:` substitution cannot
-  make the layer ARN resolvable and the deploy fails with a 403 on
-  `lambda:GetLayerVersion`. There is no GovCloud LWA publication to point the
-  `LambdaWebAdapterLayerArn` override at, so that parameter is dropped from the
-  GovCloud template too. This does **not** disable chat: the polling transport
+  invoke on it). Its image is built by the `python-lwa` recipe, which runs the
+  function under the [AWS Lambda Web Adapter](https://github.com/awslabs/aws-lambda-web-adapter)
+  to serve that Function URL, so the transform removes every function built by
+  that recipe. The deprecated `LambdaWebAdapterLayerArn` parameter, which
+  nothing reads, is dropped from the GovCloud template too. Every other function
+  is an arm64 container image as in the commercial template (except the image
+  bootstrap's own function, which is inline code because it copies the images), and the image bootstrap
+  and the stack's image repository are kept. This does **not** disable chat: the polling transport
   is served by the retained `AgentChatProcessorFunction` /
   `ChatWithDocumentProcessorFunction` via the UI REST API, and the streaming
   function was never in that path.

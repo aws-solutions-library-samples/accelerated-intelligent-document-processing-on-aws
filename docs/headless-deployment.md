@@ -26,9 +26,9 @@ The headless transformation strips the following resource groups from the templa
 
 ### Web UI Components
 
-- CloudFront distribution and origin access identity
-- WebUI S3 bucket and build pipeline
-- CodeBuild project for UI deployment
+- CloudFront distribution and origin access control
+- WebUI S3 bucket, and the custom resource that copies the prebuilt UI into it
+  (`WebUIDeployment`, with its function, role and log group)
 - Security headers policy
 
 ### UI API Layer
@@ -134,6 +134,15 @@ All core document-processing functionality is retained:
   for the `aws sns subscribe` commands and the reasoning.
 - ✅ Lambda function logging and tracing
 - ✅ Step Functions execution logging
+
+### Images and upgrades
+
+- ✅ The image bootstrap (`ImageBootstrap`) and the stack's image repository:
+  every function except the bootstrap's own is a container image, and the bootstrap copies the release's
+  images into the repository before any function that runs one is created
+- ✅ The upgrade neutraliser (`UpgradeNeutraliser`), which keeps an in-place
+  upgrade from a release that packaged its functions as zip files from deleting
+  state that the renamed resources have adopted
 
 ### Integration
 

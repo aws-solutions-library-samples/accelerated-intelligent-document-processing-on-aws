@@ -8,8 +8,8 @@ solution's main CloudFormation template before it is published:
 `HeadlessTemplateTransformer`, which strips every UI-facing service so the stack
 deploys API-only, and `GovCloudTemplateTransformer`, which strips the resource
 types that do not exist in a GovCloud partition (`AWS::CloudFront::*`,
-`AWS::Lambda::Url`, and the Lambda functions that layer in the commercial-only
-Lambda Web Adapter).
+`AWS::Lambda::Url`, and the functions built to serve one behind the Lambda
+Web Adapter).
 
 Two suites already exercise these classes: `test_template_transform.py` and
 `test_govcloud_template_transform.py`. Both work almost entirely **in memory** —
@@ -1358,143 +1358,84 @@ def test_blank_function_url_refs_handles_getatt_and_fn_sub_and_counts_them():
     assert count == 5
 
 
-def test_uses_lwa_layer_rejects_non_function_resources_and_missing_layers():
-    """Three negative shapes in one place. A false positive here deletes a
-    function GovCloud can run perfectly well.
+def test_runs_behind_lwa_rejects_non_function_resources():
+    """Negative shapes in one place. A false positive here deletes a function
+    GovCloud can run perfectly well.
     """
     cls = GovCloudTemplateTransformer
+    lwa = {"IdpImage": {"source": "src/lambda/x", "recipe": "python-lwa"}}
 
-    assert cls._uses_lwa_layer("not-a-dict") is False
-    assert cls._uses_lwa_layer({"Type": "AWS::S3::Bucket"}) is False
-    assert cls._uses_lwa_layer({"Type": "AWS::Lambda::Function", "Properties": {}}) is (
-        False
+    assert cls._runs_behind_lwa("not-a-dict") is False
+    assert cls._runs_behind_lwa({"Type": "AWS::S3::Bucket", "Metadata": lwa}) is False
+    assert cls._runs_behind_lwa({"Type": "AWS::Lambda::Function"}) is False
+    assert (
+        cls._runs_behind_lwa(
+            {"Type": "AWS::Lambda::Function", "Metadata": {"IdpImage": "python-lwa"}}
+        )
+        is False
     )
 
 
-def test_uses_lwa_layer_matches_the_layer_behind_an_fn_if():
-    """The real template hides the layer ARN behind an `Fn::If` choosing between
-    a parameter override and the published default, so the match is against the
-    serialised subtree rather than a fixed shape.
+def test_runs_behind_lwa_is_decided_by_the_recipe_not_by_a_layer():
+    """The adapter is inside the image now, so the rule reads the recipe. A function
+    that still names the old commercial-only layer is not matched by it; no template
+    does (``test_no_template_names_the_lambda_web_adapter_layer``), and cfn-lint would
+    not catch one, so that guard is what keeps this rule sufficient.
     """
     resource = {
         "Type": "AWS::Serverless::Function",
-        "Properties": {
-            "Layers": [
-                {
-                    "Fn::If": [
-                        "HasLambdaWebAdapterLayerArn",
-                        {"Ref": "LambdaWebAdapterLayerArn"},
-                        "arn:aws:lambda:us-east-1:753240598075:layer:LambdaAdapterLayerX86:25",
-                    ]
-                }
-            ]
-        },
+        "Properties": {"Layers": ["arn:aws:lambda:us-east-1:111111111111:layer:Lwa:1"]},
     }
 
-    assert GovCloudTemplateTransformer._uses_lwa_layer(resource) is True
+    assert GovCloudTemplateTransformer._runs_behind_lwa(resource) is False
 
 
 @pytest.mark.parametrize(
-    "recipe,expected", [("python-lwa", True), ("python", False), ("java", False)]
+    "recipe,expected",
+    [("python-lwa", True), ("python", False), ("java", False), ("dockerfile", False)],
 )
-def test_uses_lwa_layer_matches_an_image_built_with_the_adapter(recipe, expected):
-    """An image carries the adapter itself, so no layer marker is left to match; the
-    recipe says it is a Function URL app, and GovCloud has no Function URLs."""
-    resource = {
-        "Type": "AWS::Serverless::Function",
-        "Metadata": {"IdpImage": {"source": "src/lambda/x", "recipe": recipe}},
-        "Properties": {"PackageType": "Image"},
-    }
+def test_runs_behind_lwa_matches_an_image_built_with_the_adapter(recipe, expected):
+    """An image carries the adapter itself; the recipe says it is a Function URL
+    app, and GovCloud has no Function URLs."""
+    for rtype in ("AWS::Serverless::Function", "AWS::Lambda::Function"):
+        resource = {
+            "Type": rtype,
+            "Metadata": {"IdpImage": {"source": "src/lambda/x", "recipe": recipe}},
+            "Properties": {"PackageType": "Image"},
+        }
 
-    assert GovCloudTemplateTransformer._uses_lwa_layer(resource) is expected
+        assert GovCloudTemplateTransformer._runs_behind_lwa(resource) is expected
 
 
 def test_lwa_parameter_survives_while_a_surviving_resource_still_references_it():
     """`_parameter_still_used` probes everything except `Parameters` and
     `Metadata`. A parameter a surviving resource still references must not be
     deleted, or the template stops resolving.
-
-    The condition goes in the same call — nothing outside the `Conditions`
-    section names it — which is the correct outcome and is asserted so the two
-    decisions are visibly independent of each other.
     """
     transformer = GovCloudTemplateTransformer()
     template = {
         "Parameters": {"LambdaWebAdapterLayerArn": {"Type": "String"}},
-        "Conditions": {
-            "HasLambdaWebAdapterLayerArn": {
-                "Fn::Not": [{"Fn::Equals": [{"Ref": "LambdaWebAdapterLayerArn"}, ""]}]
-            }
-        },
-        "Resources": {
-            "Survivor": {
-                "Type": "AWS::Serverless::Function",
-                "Properties": {"Layers": [{"Ref": "LambdaWebAdapterLayerArn"}]},
-            }
-        },
-    }
-
-    transformer._remove_lwa_parameters_and_conditions(template)
-
-    assert "LambdaWebAdapterLayerArn" in template["Parameters"]
-    assert template["Conditions"] == {}
-
-
-def test_lwa_condition_survives_while_a_resource_still_branches_on_it():
-    """A condition a surviving resource still uses in an `Fn::If` must stay, or
-    CloudFormation rejects the template for naming an undefined condition. The
-    parameter then stays too, because the surviving condition references it.
-    """
-    transformer = GovCloudTemplateTransformer()
-    template = {
-        "Parameters": {"LambdaWebAdapterLayerArn": {"Type": "String"}},
-        "Conditions": {
-            "HasLambdaWebAdapterLayerArn": {
-                "Fn::Not": [{"Fn::Equals": [{"Ref": "LambdaWebAdapterLayerArn"}, ""]}]
-            }
-        },
         "Resources": {
             "Survivor": {
                 "Type": "AWS::S3::Bucket",
-                "Properties": {
-                    "Tags": {
-                        "Fn::If": [
-                            "HasLambdaWebAdapterLayerArn",
-                            [],
-                            {"Ref": "AWS::NoValue"},
-                        ]
-                    }
-                },
+                "Properties": {"BucketName": {"Ref": "LambdaWebAdapterLayerArn"}},
             }
         },
     }
 
-    transformer._remove_lwa_parameters_and_conditions(template)
+    transformer._remove_lwa_parameters(template)
 
-    assert "HasLambdaWebAdapterLayerArn" in template["Conditions"]
     assert "LambdaWebAdapterLayerArn" in template["Parameters"]
 
 
-def test_dead_lwa_parameter_and_condition_are_removed_with_their_console_labels():
-    """Also pins the *order* of the two removals, which is load-bearing.
-
-    `HasLambdaWebAdapterLayerArn` contains `LambdaWebAdapterLayerArn` as a
-    substring, and the condition's own body `Ref`s the parameter. If the
-    parameter were probed first, the still-present condition would make it look
-    used and it would survive with nothing to configure. Conditions are
-    therefore removed first; a regression to the other order leaves
-    `LambdaWebAdapterLayerArn` in `Parameters` and fails here.
-    """
+def test_dead_lwa_parameter_is_removed_with_its_console_labels():
+    """The deprecated parameter goes once nothing names it, and so do its console
+    group entry and label, while every other parameter stays."""
     transformer = GovCloudTemplateTransformer()
     template = {
         "Parameters": {
             "LambdaWebAdapterLayerArn": {"Type": "String"},
             "Keep": {"Type": "String"},
-        },
-        "Conditions": {
-            "HasLambdaWebAdapterLayerArn": {
-                "Fn::Not": [{"Fn::Equals": [{"Ref": "LambdaWebAdapterLayerArn"}, ""]}]
-            }
         },
         "Resources": {"B": {"Type": "AWS::S3::Bucket"}},
         "Metadata": {
@@ -1510,13 +1451,12 @@ def test_dead_lwa_parameter_and_condition_are_removed_with_their_console_labels(
         },
     }
 
-    transformer._remove_lwa_parameters_and_conditions(template)
+    transformer._remove_lwa_parameters(template)
 
-    assert "LambdaWebAdapterLayerArn" not in template["Parameters"]
-    assert template["Conditions"] == {}
+    assert set(template["Parameters"]) == {"Keep"}
     interface = template["Metadata"]["AWS::CloudFormation::Interface"]
     assert interface["ParameterGroups"][0]["Parameters"] == ["Keep"]
-    assert "LambdaWebAdapterLayerArn" not in interface["ParameterLabels"]
+    assert set(interface["ParameterLabels"]) == {"Keep"}
 
 
 def test_is_cloudfront_service_statement_reads_both_principal_spellings():
@@ -1683,10 +1623,9 @@ def test_a_log_group_still_used_elsewhere_survives_the_lwa_removal():
         "Resources": {
             "StreamFn": {
                 "Type": "AWS::Serverless::Function",
+                "Metadata": {"IdpImage": {"recipe": "python-lwa"}},
                 "Properties": {
-                    "Layers": [
-                        "arn:aws:lambda:us-east-1:753240598075:layer:LambdaAdapterLayerX86:25"
-                    ],
+                    "PackageType": "Image",
                     "LoggingConfig": {"LogGroup": {"Ref": "SharedLogGroup"}},
                 },
             },
@@ -1705,6 +1644,30 @@ def test_a_log_group_still_used_elsewhere_survives_the_lwa_removal():
     assert "StreamFn" not in template["Resources"]
     assert "SharedLogGroup" in template["Resources"]
     assert "SharedLogGroup" not in transformer._removed_logical_ids
+
+
+@pytest.mark.parametrize("ref_key", ["Ref", "!Ref"])
+def test_the_removed_function_takes_its_own_log_group_in_either_ref_form(ref_key):
+    """A packaged template says ``Ref``; a source template loaded with the short
+    forms preserved says ``!Ref``. Either way the function's log group goes with it.
+    """
+    transformer = GovCloudTemplateTransformer()
+    template = {
+        "Resources": {
+            "StreamFn": {
+                "Type": "AWS::Serverless::Function",
+                "Metadata": {"IdpImage": {"recipe": "python-lwa"}},
+                "Properties": {"LoggingConfig": {"LogGroup": {ref_key: "StreamLogs"}}},
+            },
+            "StreamLogs": {"Type": "AWS::Logs::LogGroup"},
+            "Kept": {"Type": "AWS::SQS::Queue"},
+        }
+    }
+
+    transformer._remove_lwa_dependent_functions(template)
+
+    assert set(template["Resources"]) == {"Kept"}
+    assert transformer._removed_logical_ids == {"StreamFn", "StreamLogs"}
 
 
 def test_govcloud_policy_statement_sweep_skips_shapes_it_cannot_read():
@@ -1834,3 +1797,170 @@ def test_a_removal_of_nothing_is_not_recorded():
     transformer._record_policy_statement_removal("R", "reason", removed=0, narrowed=0)
 
     assert transformer.policy_statement_removals == []
+
+
+# --------------------------------------------------------------------------
+# Every variant of the image release, made from the stamped root template
+# (the ``stamped_main_template`` and ``transformed_variant`` fixtures in
+# conftest.py), the way the publisher makes idp-headless.yaml and
+# idp-govcloud.yaml.
+# --------------------------------------------------------------------------
+
+TRANSFORM_VARIANTS = ("headless", "headless-govcloud-config", "govcloud")
+
+#: The image bootstrap's resources: what copies the release's images into the
+#: stack's repository before any function that runs one is created.
+IMAGE_BOOTSTRAP = (
+    "ImageBootstrap",
+    "ImageBootstrapPreflight",
+    "ImageBootstrapFunction",
+    "ImageBootstrapRole",
+    "ImageBootstrapCopyPolicy",
+    "ImageBootstrapLogGroup",
+    "ImageRepository",
+)
+
+
+def _source(stamped_main_template) -> Dict[str, Any]:
+    return yaml.safe_load(stamped_main_template.read_text(encoding="utf-8"))
+
+
+def _depends_on(resource: Dict[str, Any]) -> set:
+    value = resource.get("DependsOn") or []
+    return {value} if isinstance(value, str) else set(value)
+
+
+def _image_uri(resource: Dict[str, Any]) -> Any:
+    return (resource.get("Properties") or {}).get("ImageUri")
+
+
+@pytest.mark.parametrize("variant", TRANSFORM_VARIANTS)
+def test_every_variant_keeps_the_image_bootstrap_with_a_complete_depends_on(
+    variant, stamped_main_template, transformed_variant
+):
+    """The bootstrap, its preflight and the repository stay, with their own
+    ordering, and every survivor still waits for what it waited for in the source
+    template, less only what the transform removed: a function or nested stack
+    that runs an image is never created before the bootstrap has copied it."""
+    source = _source(stamped_main_template)["Resources"]
+    template, _ = transformed_variant(variant)
+    resources = template["Resources"]
+
+    missing = [name for name in IMAGE_BOOTSTRAP if name not in resources]
+    assert not missing, f"{variant} removed the image bootstrap's {missing}"
+    assert _depends_on(resources["ImageBootstrap"]) == {
+        "ImageBootstrapPreflight",
+        "ImageBootstrapCopyPolicy",
+    }
+
+    changed = {
+        name: sorted(_depends_on(body) ^ (_depends_on(source[name]) & set(resources)))
+        for name, body in resources.items()
+        if _depends_on(body) != _depends_on(source[name]) & set(resources)
+    }
+    assert changed == {}, f"{variant} changed DependsOn beyond what it removed"
+
+    waiting = {
+        n for n, body in resources.items() if "ImageBootstrap" in _depends_on(body)
+    }
+    images = {n for n, body in resources.items() if _image_uri(body) is not None}
+    assert images and images <= waiting, sorted(images - waiting)
+
+
+@pytest.mark.parametrize("variant", TRANSFORM_VARIANTS)
+def test_every_variant_carries_no_unresolved_publish_token(
+    variant, stamped_main_template, transformed_variant
+):
+    """The transform reads a stamped template and must hand it on stamped: no
+    ``<IMAGE_DIGEST:...>`` or other publish token in the file it writes, and every
+    surviving function runs exactly the digest the source template gave it."""
+    from idp_sdk._core import image_publish
+
+    source = _source(stamped_main_template)["Resources"]
+    template, text = transformed_variant(variant)
+
+    assert image_publish.unresolved_tokens(text) == []
+    assert not image_publish.DIGEST_TOKEN.search(text)
+    uris = {
+        name: _image_uri(body)
+        for name, body in template["Resources"].items()
+        if _image_uri(body) is not None
+    }
+    assert uris
+    assert {name: _image_uri(source[name]) for name in uris} == uris
+    assert all("@sha256:" in yaml.safe_dump(uri) for uri in uris.values())
+
+
+def test_the_token_check_sees_a_digest_token_left_in_a_variant(transformed_variant):
+    """Mutation: the check above would see one digest token left behind."""
+    from idp_sdk._core import image_publish
+
+    _, text = transformed_variant("headless")
+    left = text.replace("@sha256:", "@<IMAGE_DIGEST:api-handler>#", 1)
+
+    assert image_publish.unresolved_tokens(left) == ["<IMAGE_DIGEST:api-handler>"]
+
+
+def _hardcoded_partition_strings(template: Dict[str, Any]) -> list:
+    """String values naming the commercial partition or URL suffix literally, with
+    the exclusions ``make check-arn-partitions`` applies (prose keys, Cognito's own
+    domains, the content-security policy)."""
+    found = []
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(value, path + [str(key)])
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, path + [str(index)])
+        elif isinstance(node, str):
+            if path and path[-1] in ("Description", "Comment", "reason"):
+                return
+            if "arn:aws:" in node:
+                found.append(("/".join(path), node))
+            elif (
+                ".amazonaws.com" in node
+                and "cognito" not in node
+                and "ContentSecurityPolicy" not in path
+            ):
+                found.append(("/".join(path), node))
+
+    walk(template, [])
+    return found
+
+
+@pytest.mark.parametrize("variant", ("source",) + TRANSFORM_VARIANTS)
+def test_every_variant_keeps_partition_safe_arns_and_url_suffixes(
+    variant, stamped_main_template, transformed_variant
+):
+    """``make check-arn-partitions`` reads the tracked templates, never a transform's
+    output, so this reads each variant: no literal ``arn:aws:`` and no literal
+    ``.amazonaws.com`` where ``${AWS::Partition}`` and ``${AWS::URLSuffix}`` belong."""
+    if variant == "source":
+        template = _source(stamped_main_template)
+    else:
+        template, _ = transformed_variant(variant)
+
+    assert _hardcoded_partition_strings(template) == []
+
+
+def test_the_partition_check_sees_a_literal_arn_and_a_literal_suffix():
+    """Mutation: both shapes are reported, and prose is not."""
+    template = {
+        "Description": "Runs on lambda.amazonaws.com",
+        "Resources": {
+            "R": {
+                "Properties": {
+                    "Arn": "arn:aws:s3:::bucket",
+                    "Principal": "lambda.amazonaws.com",
+                    "Ok": {"Fn::Sub": "lambda.${AWS::URLSuffix}"},
+                }
+            }
+        },
+    }
+
+    assert _hardcoded_partition_strings(template) == [
+        ("Resources/R/Properties/Arn", "arn:aws:s3:::bucket"),
+        ("Resources/R/Properties/Principal", "lambda.amazonaws.com"),
+    ]

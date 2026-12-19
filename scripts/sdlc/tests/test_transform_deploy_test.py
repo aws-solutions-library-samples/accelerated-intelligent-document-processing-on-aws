@@ -98,6 +98,8 @@ CORE = {
     "OutputBucket": "AWS::S3::Bucket",
     "TrackingTable": "AWS::DynamoDB::Table",
     "PATTERNSTACK": "AWS::CloudFormation::Stack",
+    "ImageBootstrap": "Custom::IdpImageBootstrap",
+    "UpgradeNeutraliser": "Custom::IdpUpgradeNeutraliser",
 }
 
 
@@ -124,6 +126,32 @@ def test_headless_fails_if_ui_survived(wired):
     result = _run("headless", wired)
     assert not result["success"]
     assert "UserPool" in result["error"]
+
+
+def test_headless_fails_if_the_ui_deployer_survived(wired):
+    """The prebuilt UI's deployer is UI: a surviving one is a headless failure."""
+    wired["resources"] = {**CORE, "WebUIDeployment": "Custom::IdpWebUIDeployment"}
+    result = _run("headless", wired)
+    assert not result["success"]
+    assert "WebUIDeployment" in result["error"]
+
+
+@pytest.mark.parametrize("variant_key", ["headless", "govcloud"])
+@pytest.mark.parametrize("missing", ["ImageBootstrap", "UpgradeNeutraliser"])
+def test_both_variants_fail_without_the_image_release_resources(
+    wired, variant_key, missing
+):
+    """Neither transform may remove the image bootstrap or the neutraliser."""
+    wired["resources"] = {
+        **{k: v for k, v in CORE.items() if k != missing},
+        "UserPool": "AWS::Cognito::UserPool",
+    }
+    if variant_key == "headless":
+        del wired["resources"]["UserPool"]
+    result = _run(variant_key, wired)
+    assert not result["success"]
+    assert f"image release resource missing: {missing}" in result["error"]
+    assert not wired["inference"]
 
 
 def test_headless_fails_if_processing_core_was_stripped(wired):

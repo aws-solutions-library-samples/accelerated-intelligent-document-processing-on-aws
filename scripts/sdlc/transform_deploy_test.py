@@ -171,11 +171,22 @@ def _stack_parameters(stack_name):
 # meaningless.
 CORE_RESOURCES = ("InputBucket", "OutputBucket", "TrackingTable", "PATTERNSTACK")
 
+# Both transforms must keep these too: the bootstrap copies the release's images
+# into the stack's repository before any function runs one, and the neutraliser
+# keeps an upgrade from a zip-packaged release from destroying state.
+IMAGE_RELEASE_RESOURCES = ("ImageBootstrap", "UpgradeNeutraliser")
+
 
 def _assert_core_present(resources, failures):
     for logical_id in CORE_RESOURCES:
         if logical_id not in resources:
             failures.append(f"processing core missing: {logical_id}")
+
+
+def _assert_image_release_present(resources, failures):
+    for logical_id in IMAGE_RELEASE_RESOURCES:
+        if logical_id not in resources:
+            failures.append(f"image release resource missing: {logical_id}")
 
 
 def _run_sample_document_test(stack_name, sample_file, sample_dir):
@@ -253,16 +264,20 @@ def validate_headless_deploy(
         "IdentityPool",
         "CloudFrontDistribution",
         "WebUIBucket",
+        "WebUIDeployment",
+        "WebUIDeployerFunction",
         "APIRESOLVERSTACK",
     ):
         if logical_id in resources:
             failures.append(f"headless stack still has UI resource: {logical_id}")
     if "ApplicationWebURL" in outputs:
         failures.append("headless stack still exports ApplicationWebURL")
-    checks.append("UI/Cognito/CloudFront absent")
+    checks.append("UI/Cognito/CloudFront/UI deployer absent")
 
     _assert_core_present(resources, failures)
     checks.append("processing core present")
+    _assert_image_release_present(resources, failures)
+    checks.append("image bootstrap and upgrade neutraliser present")
 
     if not failures and not skip_doc_test:
         outcome = _run_sample_document_test(stack_name, sample, sample_dir)
@@ -305,7 +320,7 @@ def validate_govcloud_deploy(
             failures.append(f"Lambda Function URL survived: {logical_id}")
     checks.append("no AWS::CloudFront::* / AWS::Lambda::Url")
 
-    # Issue #677: the Function URL's LWA-dependent handler must go with it.
+    # Issue #677: the Function URL's handler (the python-lwa image) goes with it.
     for logical_id in resources:
         if logical_id.startswith("ChatStreamProcessor"):
             failures.append(f"LWA chat-stream resource survived: {logical_id}")
@@ -322,6 +337,8 @@ def validate_govcloud_deploy(
 
     _assert_core_present(resources, failures)
     checks.append("processing core present")
+    _assert_image_release_present(resources, failures)
+    checks.append("image bootstrap and upgrade neutraliser present")
 
     if not failures and not skip_doc_test:
         outcome = _run_sample_document_test(stack_name, sample, sample_dir)

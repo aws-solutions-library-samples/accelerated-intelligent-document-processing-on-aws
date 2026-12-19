@@ -51,7 +51,10 @@ def _named_in(node: Any) -> Set[str]:
 
 def prune_upgrade_neutraliser_ordering(template: Dict[str, Any]) -> int:
     """Drop the neutraliser's ordering entries that name what the template no longer
-    declares. Returns how many were dropped."""
+    declares, and the ``OrderAfter`` entries that order nothing (the GovCloud
+    transform collapses ``If [UseCloudFrontHosting, Ref <a CloudFront resource>,
+    Ref AWS::NoValue]`` to a bare ``Ref AWS::NoValue``). Returns how many were
+    dropped."""
     resources = template.get("Resources") or {}
     body = resources.get(UPGRADE_NEUTRALISER)
     if not isinstance(body, dict):
@@ -71,12 +74,14 @@ def prune_upgrade_neutraliser_ordering(template: Dict[str, Any]) -> int:
             entry
             for entry in order
             if all(n in known or n.startswith("AWS::") for n in _named_in(entry))
+            and any(n in resources for n in _named_in(entry))
         ]
         dropped += len(order) - len(kept_order)
         props["OrderAfter"] = kept_order
     if dropped:
         logger.info(
-            f"Dropped {dropped} upgrade-neutraliser ordering entries naming removed resources"
+            f"Dropped {dropped} upgrade-neutraliser ordering entries that name a "
+            "removed resource or order nothing"
         )
     return dropped
 
@@ -1616,19 +1621,17 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
     # The condition whose Fn::If blocks are collapsed to the else-branch.
     HOSTING_CONDITION = "UseCloudFrontHosting"
 
-    # Markers identifying the public AWS Lambda Web Adapter (LWA) layer. LWA is
-    # published ONLY in the commercial partition (account 753240598075); AWS
-    # account IDs do not exist across partitions, so `arn:${AWS::Partition}:`
-    # substitution cannot make that ARN resolvable in GovCloud — the deploy
-    # fails with a 403 on lambda:GetLayerVersion that *reads* like a missing
-    # resource-based policy but is really a partition mismatch that no identity
-    # policy can fix. Any function layering LWA in is therefore uncreatable in
-    # GovCloud and must be removed, not merely have its Function URL stripped.
-    LWA_LAYER_MARKERS = ("LambdaAdapterLayer", "753240598075")
-    # Parameters/conditions that exist only to override the LWA layer ARN and
-    # become dead once every LWA-dependent function is gone.
+    # The image recipe (``Metadata.IdpImage.recipe``, see images/recipes and
+    # scripts/image_inventory.py) of a function that runs behind the AWS Lambda
+    # Web Adapter. The adapter is inside the image, so the function itself could
+    # be created in GovCloud, but it exists only to serve a Lambda Function URL,
+    # which GovCloud does not offer and step 3 removes. So the function goes,
+    # with its log group, its permissions and every grant naming it, exactly as
+    # the layer-based handler did before functions became images.
+    LWA_RECIPE = "python-lwa"
+    # The deprecated parameter that once overrode the adapter's layer ARN. Nothing
+    # in the template reads it, so it is dropped once nothing references it.
     LWA_PARAMETERS = {"LambdaWebAdapterLayerArn"}
-    LWA_CONDITIONS = {"HasLambdaWebAdapterLayerArn"}
 
     def __init__(self, verbose: bool = False):
         self.verbose = verbose
@@ -1684,11 +1687,10 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #    UI degrades gracefully (chat streaming disabled) when its
         #    stream URL (runtime config ``streamUrl``) is empty.
         template = self._remove_lambda_function_urls(template)
-        # 3b. Remove the functions that CANNOT exist in GovCloud because they
-        #     layer in the AWS Lambda Web Adapter (commercial-partition-only
-        #     publisher account). Stripping only the Function URL (step 3) left
-        #     its handler behind, and the stack rolled back on a 403
-        #     lambda:GetLayerVersion for the LWA layer. The Web UI's chat still
+        # 3b. Remove the functions built by the python-lwa recipe (LWA_RECIPE):
+        #     each exists only to serve a Function URL, which step 3 removed, so
+        #     its handler must not be left behind (#677, from when the adapter
+        #     was a commercial-only layer). The Web UI's chat still
         #     works: it auto-detects the empty streamUrl and falls back to
         #     the polling transport, which is served by the (retained)
         #     AgentChatProcessorFunction / ChatWithDocumentProcessorFunction via
@@ -1954,25 +1956,23 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
                 node[i] = holder["_"]
         return count
 
-    # ---- LWA-dependent function removal (see LWA_LAYER_MARKERS) ----
+    # ---- Removal of the functions behind the adapter (see LWA_RECIPE) ----
 
     def _remove_lwa_dependent_functions(
         self, template: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """Remove Lambda functions that layer in the AWS Lambda Web Adapter.
+        """Remove the functions built by the ``python-lwa`` image recipe.
 
-        The LWA layer is published only in the commercial partition, so any
-        function referencing it cannot be created in GovCloud (403 on
-        lambda:GetLayerVersion). Removing the function is not enough on its own:
-        its log group, its Lambda permissions, the IAM statements that grant
-        invoke on it, and any output referencing it must go too — and an inline
-        IAM policy left with ``Statement: []`` is itself rejected by IAM
-        ("Syntax errors in policy", 400), so emptied policies are dropped
-        entirely rather than left behind.
+        Each serves a Function URL, which GovCloud does not have. Removing the
+        function is not enough on its own: its log group, its Lambda permissions,
+        the IAM statements that grant invoke on it, and any output referencing it
+        must go too, and an inline IAM policy left with ``Statement: []`` is
+        itself rejected by IAM ("Syntax errors in policy", 400), so emptied
+        policies are dropped entirely rather than left behind.
         """
         resources = template.get("Resources", {})
         functions = {
-            name for name, res in resources.items() if self._uses_lwa_layer(res)
+            name for name, res in resources.items() if self._runs_behind_lwa(res)
         }
         if not functions:
             return template
@@ -1981,7 +1981,7 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
         for name in functions:
             del resources[name]
-            logger.debug(f"Removed LWA-dependent function: {name}")
+            logger.debug(f"Removed Lambda Web Adapter function: {name}")
 
         # Drop each function's log group, but only if nothing else uses it.
         orphaned_log_groups = set()
@@ -1997,39 +1997,25 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
 
         self._removed_logical_ids |= functions | orphaned_log_groups
         self._prune_references_to(template, self._removed_logical_ids)
-        self._remove_lwa_parameters_and_conditions(template)
+        self._remove_lwa_parameters(template)
 
         logger.info(
-            f"Removed {len(functions)} AWS Lambda Web Adapter-dependent "
-            f"function(s) (LWA layer is commercial-partition only): "
+            f"Removed {len(functions)} function(s) built by the {self.LWA_RECIPE} "
+            f"recipe (they serve a Function URL, which GovCloud does not have): "
             f"{', '.join(sorted(functions))}"
         )
         return template
 
     @classmethod
-    def _uses_lwa_layer(cls, resource: Any) -> bool:
-        """True if a function runs behind the AWS Lambda Web Adapter.
-
-        Either its Layers reference the LWA layer, or it is an image built by the
-        ``python-lwa`` recipe. Such an image carries the adapter itself, so it could
-        be created in GovCloud, but the adapter serves a Function URL, which GovCloud
-        does not have, so the function and its family go all the same.
-        """
+    def _runs_behind_lwa(cls, resource: Any) -> bool:
+        """True if ``resource`` is a function whose image recipe is ``python-lwa``."""
         if not isinstance(resource, dict):
             return False
         rtype = resource.get("Type")
         if rtype not in ("AWS::Serverless::Function", "AWS::Lambda::Function"):
             return False
         image = (resource.get("Metadata") or {}).get("IdpImage")
-        if isinstance(image, dict) and image.get("recipe") == "python-lwa":
-            return True
-        layers = resource.get("Properties", {}).get("Layers")
-        if layers is None:
-            return False
-        # The layer ARN sits behind an Fn::If (parameter override vs. default),
-        # so match on the serialized subtree rather than a fixed shape.
-        blob = yaml.dump(layers, default_flow_style=False)
-        return any(marker in blob for marker in cls.LWA_LAYER_MARKERS)
+        return isinstance(image, dict) and image.get("recipe") == cls.LWA_RECIPE
 
     @staticmethod
     def _referenced_log_groups(
@@ -2046,8 +2032,11 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
                 if isinstance(logging_config, dict)
                 else None
             )
-            if isinstance(log_group, dict) and isinstance(log_group.get("Ref"), str):
-                found.add(log_group["Ref"])
+            if not isinstance(log_group, dict):
+                continue
+            ref = log_group.get("Ref", log_group.get("!Ref"))
+            if isinstance(ref, str):
+                found.add(ref)
         return found
 
     @staticmethod
@@ -2265,24 +2254,15 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
             return any(cls._node_references(x, names) for x in node)
         return False
 
-    def _remove_lwa_parameters_and_conditions(self, template: Dict[str, Any]) -> None:
-        """Drop the LWA layer-override parameter and its condition once dead.
+    def _remove_lwa_parameters(self, template: Dict[str, Any]) -> None:
+        """Drop the deprecated adapter-layer parameter once nothing uses it.
 
-        Leaving ``LambdaWebAdapterLayerArn`` in a GovCloud template would keep
-        advertising an override with no target — the base template's comment
-        suggested GovCloud publishes LWA under a different account, but no
-        GovCloud LWA publication exists (the LWA project documents commercial
-        layer ARNs only).
+        ``LambdaWebAdapterLayerArn`` overrode a layer no function uses any more,
+        and the GovCloud template never had a working value for it (no GovCloud
+        publication of the layer exists), so it is not advertised there. It is
+        removed only when nothing outside ``Parameters`` and ``Metadata`` names it.
         """
         params = template.get("Parameters", {})
-        conditions = template.get("Conditions", {})
-        # Conditions FIRST: `HasLambdaWebAdapterLayerArn` contains the parameter
-        # name as a substring, so a surviving condition would make the
-        # still-in-use probe below report a false positive for the parameter.
-        for name in self.LWA_CONDITIONS:
-            if name in conditions and not self._condition_still_used(template, name):
-                del conditions[name]
-                logger.debug(f"Removed dead LWA condition: {name}")
         for name in self.LWA_PARAMETERS:
             if name in params and not self._parameter_still_used(template, name):
                 del params[name]
@@ -2310,11 +2290,6 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         probe = {
             k: v for k, v in template.items() if k not in ("Parameters", "Metadata")
         }
-        return name in yaml.dump(probe, default_flow_style=False)
-
-    @staticmethod
-    def _condition_still_used(template: Dict[str, Any], name: str) -> bool:
-        probe = {k: v for k, v in template.items() if k != "Conditions"}
         return name in yaml.dump(probe, default_flow_style=False)
 
     def _remove_cloudfront_policy_statements(
