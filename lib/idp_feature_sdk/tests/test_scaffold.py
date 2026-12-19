@@ -228,6 +228,34 @@ def test_scaffold_points_the_image_sources_at_the_new_project(
     assert "feature-template" not in text
 
 
+def test_scaffold_points_the_image_bootstrap_at_the_new_template(
+    fake_repo: Path,
+) -> None:
+    """ImageBootstrap copies the images whose `stacks` name its Stacks entry; a copy
+    that kept the scaffold's path would copy none of the project's images, and every
+    function would then fail to create."""
+    template = (
+        fake_repo
+        / "subscription-features/feature-platform/feature-template/template.yaml"
+    )
+    template.write_text(
+        _IMAGE_FUNCTION.format(prefix="feature-platform/feature-template/")
+        + "  ImageBootstrap:\n    Properties:\n      Stacks:\n"
+        "        - feature-platform/feature-template/template.yaml\n",
+        encoding="utf-8",
+    )
+    target = fake_repo / "features" / "docs-by-status"
+    scaffold_feature(
+        ScaffoldOptions(
+            project_dir=target, feature_id="docs-by-status", display_name="D"
+        )
+    )
+
+    text = (target / "template.yaml").read_text(encoding="utf-8")
+    assert "        - features/docs-by-status/template.yaml\n" in text
+    assert "feature-template" not in text
+
+
 def test_the_checkout_root_is_found_in_either_layout(tmp_path: Path) -> None:
     from idp_feature_sdk.scaffold import _checkout_root
 
@@ -254,6 +282,7 @@ def test_the_real_scaffold_names_its_own_image_sources() -> None:
     text = (real / "template.yaml").read_text(encoding="utf-8")
     assert "IdpImage: {source: feature-platform/feature-template/feature-api," in text
     assert "IdpImage: {source: feature-platform/feature-template/ui-deployer," in text
+    assert "        - feature-platform/feature-template/template.yaml\n" in text
 
 
 def test_scaffold_default_version_is_010(fake_repo: Path) -> None:

@@ -8149,7 +8149,8 @@ def multi_discover(
         # and the PyPI name is a third-party squat. Point at the local install.
         console.print(
             "[red]Error: idp-sdk is required. Install it from the local checkout "
-            "with 'make setup' (or: pip install -e lib/idp_sdk).[/red]"
+            "with 'make setup' (or: pip install -e lib/idp_common_pkg -e lib/idp_sdk, "
+            "both on one command).[/red]"
         )
         console.print(f"[red]Underlying import error: {exc}[/red]")
         sys.exit(1)

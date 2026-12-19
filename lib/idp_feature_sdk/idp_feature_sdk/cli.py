@@ -78,6 +78,81 @@ def _resolve_bucket(
         sys.exit(1)
 
 
+#: The image build's mirror flags, as ``idp-cli publish`` spells them, mapped to
+#: their setting in ``idp_sdk/_core/images/settings.py`` (whose
+#: ``ENVIRONMENT_DEFAULTS`` lists the environment variable each defaults from).
+#: Declared here rather than imported, so that the commands that build no image
+#: load without ``idp_sdk``; ``scripts/tests/test_feature_cli_image_flags.py`` holds the two
+#: lists equal.
+IMAGE_MIRROR_FLAGS = {
+    "--python-index-url": "python_index_url",
+    "--python-extra-index-url": "python_extra_index_url",
+    "--npm-registry": "npm_registry",
+    "--node-mirror": "node_mirror",
+    "--maven-mirror-url": "maven_mirror_url",
+    "--lambda-python-base-image": "lambda_python_base_image",
+    "--lambda-java-base-image": "lambda_java_base_image",
+    "--maven-image": "maven_image",
+    "--lambda-adapter-image": "lambda_adapter_image",
+    "--buildkit-image": "buildkit_image",
+    "--registry-mirror": "registry_mirrors",
+}
+#: The settings a flag may give more than once, as ``idp-cli publish`` allows.
+REPEATABLE_IMAGE_SETTINGS = ("python_extra_index_url", "registry_mirrors")
+
+
+def image_build_options(command):
+    """Add the image build's flags to ``command``, passed on as ``image_request``.
+
+    The flags are ``idp-cli publish``'s: ``--remote-arm64-builder`` and the mirror
+    flags. Each defaults from its environment variable when it is not given, and
+    ``IDP_SKIP_DOCKERFILE_IMAGES`` is read from the environment only, as it is
+    there. ``image_request`` is the dict ``FeaturePublisher.publish`` takes, which
+    it hands to ``IDPClient().publish.extension_images``.
+    """
+    import functools
+
+    @functools.wraps(command)
+    def wrapper(*args, **kwargs):
+        flags = {}
+        for flag, setting in IMAGE_MIRROR_FLAGS.items():
+            value = kwargs.pop(f"image_{setting}")
+            if setting in REPEATABLE_IMAGE_SETTINGS:
+                if value:
+                    flags[setting] = list(value)
+            elif value:
+                flags[setting] = value
+        kwargs["image_request"] = {
+            "mirror_flags": flags,
+            "remote_arm64_builder": kwargs.pop("remote_arm64_builder"),
+        }
+        return command(*args, **kwargs)
+
+    for flag, setting in reversed(list(IMAGE_MIRROR_FLAGS.items())):
+        repeatable = setting in REPEATABLE_IMAGE_SETTINGS
+        wrapper = click.option(
+            flag,
+            f"image_{setting}",
+            default=None,
+            multiple=repeatable,
+            help=(
+                "Image build mirror setting, as in `idp-cli publish`"
+                + (" (repeatable)" if repeatable else "")
+                + "; defaults from its environment variable "
+                "(docs/dependency-mirroring.md)."
+            ),
+        )(wrapper)
+    return click.option(
+        "--remote-arm64-builder",
+        type=click.Choice(["auto", "always", "never"], case_sensitive=False),
+        default=None,
+        help="Where an image whose build steps need native arm64 (a dockerfile-"
+        "recipe image) is built when this host cannot run them: auto (AWS CodeBuild "
+        "in this account), always, or never (refuse). Default: "
+        "IDP_REMOTE_ARM64_BUILDER, then auto. Matches `idp-cli publish`.",
+    )(wrapper)
+
+
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(package_name="idp-feature-sdk")
 def main() -> None:
@@ -159,6 +234,7 @@ def build(project_dir: Path) -> None:
     default=None,
     help="productCode to register with the simulator. Defaults to 'prod-<featureId>'.",
 )
+@image_build_options
 def publish(
     project_dir: Path,
     bucket_basename: Optional[str],
@@ -167,8 +243,16 @@ def publish(
     make_public: bool,
     register_with_simulator: Optional[str],
     simulator_product_code: Optional[str],
+    image_request: dict,
 ) -> None:
-    """Validate → build → upload → update latest.json. Prints a Launch Stack URL on success."""
+    """Validate → build → upload → update latest.json. Prints a Launch Stack URL on success.
+
+    When the template's functions are container images, publish also builds them
+    (arm64, with the accelerator's image engine), uploads them as an OCI layout to
+    <extension base>/<version>/images/, and stamps their digests and the image
+    bootstrap into the template. The project must then be inside a checkout of
+    the accelerator.
+    """
     feature_bucket = _resolve_bucket(bucket_basename, region, make_public=make_public)
     try:
         publisher = FeaturePublisher(project_dir, console=console)
@@ -179,6 +263,7 @@ def publish(
             make_public=make_public,
             register_with_simulator=register_with_simulator,
             simulator_product_code=simulator_product_code,
+            image_request=image_request,
         )
     except (ManifestError, RuntimeError, ValueError) as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -246,6 +331,7 @@ def publish(
     "(same-account). A pre-existing bucket's Block Public Access settings are "
     "never weakened unless this flag is set.",
 )
+@image_build_options
 def publish_pack_cmd(
     project_dir: Path,
     bucket_basename: Optional[str],
@@ -253,6 +339,7 @@ def publish_pack_cmd(
     host_template_url: str,
     region: str,
     make_public: bool,
+    image_request: dict,
 ) -> None:
     """Publish a vertical-product pack as a single-template wrapper.
 
@@ -277,6 +364,7 @@ def publish_pack_cmd(
             host_template_url=host_template_url,
             region=region,
             make_public=make_public,
+            image_request=image_request,
         )
     except (ManifestError, RuntimeError, ValueError, FileNotFoundError) as exc:
         console.print(f"[red]✗ {exc}[/red]")
@@ -671,6 +759,7 @@ def deploy_pack_cmd(
     "before returning (matches `idp-cli deploy --wait`). Default: return "
     "immediately after submitting the create/update.",
 )
+@image_build_options
 def deploy_cmd(
     from_code: Optional[Path],
     template_url: Optional[str],
@@ -684,6 +773,7 @@ def deploy_cmd(
     permissions_boundary_arn: Optional[str],
     make_public: bool,
     wait: bool,
+    image_request: dict,
 ) -> None:
     """Install ONE feature into a running host stack.
 
@@ -770,6 +860,7 @@ def deploy_cmd(
                 region=region,
                 s3_prefix=s3_prefix,
                 make_public=make_public,
+                image_request=image_request,
             )
         except (ManifestError, RuntimeError, ValueError) as exc:
             console.print(f"[red]✗ Publish failed: {exc}[/red]")

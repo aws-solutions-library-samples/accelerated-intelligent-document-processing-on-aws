@@ -747,6 +747,7 @@
         "idp_sdk/_core/document_attributes.py": 100.0,
         "idp_sdk/_core/document_processor.py": 100.0,
         "idp_sdk/_core/evaluation_processor.py": 100.0,
+        "idp_sdk/_core/extension_images.py": 88.34,
         "idp_sdk/_core/fit_check/__init__.py": 100.0,
         "idp_sdk/_core/fit_check/collect.py": 96.97,
         "idp_sdk/_core/fit_check/detectors.py": 94.17,

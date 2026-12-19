@@ -58,7 +58,7 @@ Four rules the host relies on:
    locations into the published template: the artifacts bucket and image list the
    stack's `ImageBootstrap` copies the extension's images from, and, for a function
    packaged as a zip, the absolute `s3://bucket/key` `CodeUri` that `sam package`
-   writes, which must be in the function's Region. `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. The host looks the
+   writes, which must be in the function's Region. `idp-cli publish` writes the image locations for the bundled extensions it builds, and `idp-feature-cli publish` writes them for any other extension, after building its images (see [Extensions whose functions are container images](#extensions-whose-functions-are-container-images)). The host looks the
    caller's Region up and fails closed when it's missing — it **never derives a
    bucket name** from a basename plus the Region, because bucket names are global
    and guessable and a derived name could belong to somebody else.
@@ -84,7 +84,8 @@ its own declared Region**. Prefer `regions`.
 ## 1. Scaffold
 
 ```bash
-pip install -e lib/idp_feature_sdk
+# publish needs the SDK too, so install all three from the checkout
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature --feature-id my-feature --display-name "My Feature"
 ```
 
@@ -1065,7 +1066,7 @@ parameter.
 One entry per Region is required rather than one entry with a bucket basename,
 because the publish bakes Region-specific S3 locations into the published
 template (the artifacts bucket and image list the stack's images are copied from,
-and the `s3://` `CodeUri` of any function packaged as a zip). `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. The host resolves the Region by **lookup only** and fails
+and the `s3://` `CodeUri` of any function packaged as a zip). `idp-cli publish` writes the image locations for the bundled extensions it builds, and `idp-feature-cli publish` writes them for any other extension, after building its images (see [Extensions whose functions are container images](#extensions-whose-functions-are-container-images)). The host resolves the Region by **lookup only** and fails
 closed ("not available in `<region>`") when it's absent — it never derives a
 bucket name, since bucket names are global and a guessed name could belong to
 someone else.
@@ -1116,7 +1117,7 @@ and on its not-yet-installed page. It's driven by the manifest/catalog
 
 ```bash
 idp-feature-cli build ./my-feature                     # build + validate the UMD UI bundle
-idp-feature-cli publish ./my-feature \                 # sam package + upload + latest.json + Launch URL
+idp-feature-cli publish ./my-feature \                 # images + sam package + upload + latest.json + Launch URL
     --bucket-basename <bucket> --region us-east-1        # region appended automatically (matches `idp-cli publish`)
 ```
 
@@ -1129,6 +1130,78 @@ idp-feature-cli publish ./my-feature \                 # sam package + upload + 
   a matching entry under `regions:` in the catalog. `latestVersion` in the
   catalog is only a fallback — the `latest.json` your publisher writes is what
   customers actually see, so an extension release needs no host release.
+
+### Extensions whose functions are container images
+
+When the template names a container image (an `ImageUri` of the form
+`${ImageRepository.RepositoryUri}@<IMAGE_DIGEST:<key>>`, which is how every
+function in the scaffold is written), `idp-feature-cli publish` builds and
+delivers the images the same way `idp-cli publish` does for the bundled
+extensions, with the same code:
+
+1. It reads the template's `Metadata.IdpImage` records with the checkout's image
+   inventory and builds one arm64 image per distinct image, into a local OCI
+   layout under `<project>/.aws-sam/images/oci`, with the accelerator's image
+   engine. An image is keyed in `images.json` by the template's directory
+   (`<directory>/<key>`), as a bundled extension's is.
+2. It writes the image bootstrap into the template: the inline code of
+   `ImageBootstrapFunction`, the bucket it copies from, and the content-addressed
+   key and SHA-256 of the image list. It replaces every `<IMAGE_DIGEST:<key>>`
+   with the image's manifest digest.
+3. It refuses to upload the template while it still holds any publish token, a
+   digest token that names no image it builds, or an image that no token names.
+   These checks run on every template, including one with no image, and they run
+   first on the source template, with placeholders for the digests, so a template
+   the publish could not complete is refused before the UI build, `sam package`
+   and the image build. They run again on the template that is uploaded.
+4. It uploads the layout to `<extension base>/<version>/images/` (every blob,
+   then `images/manifests/sha256-<hex>.json`, then `images.json`), and only then
+   the template.
+
+The extension stack's `ImageBootstrap` then copies its images from there into its
+own `ImageRepository`, exactly as for a bundled extension. Its role's read grant
+is written as `<bucket>/<extension base>/*/images/*`, so it covers this version's
+layout and every earlier version's, which an update reads to keep the previous
+images for a rollback. With `--public` the layout is made public-read along with
+the other artifacts, so a stack in another account can copy it.
+
+What this needs:
+
+- **The project inside a checkout of the accelerator.** The build reads the image
+  inventory (`scripts/image_inventory.py`), the pinned base images
+  (`images/base-images.lock.json`), the first-party packages a `requirements.txt`
+  names by a path relative to the function's directory (for example
+  `../../../lib/idp_common_pkg[cfn]`), the bootstrap's source and
+  the upgrade neutraliser's image source from the checkout, and
+  `Metadata.IdpImage.source` is a path from its root. `idp-feature-cli init` run
+  inside the checkout writes those paths, and the bootstrap's `Stacks` entry, for
+  the new project. A project outside a checkout is refused.
+- **The checkout's `idp_sdk`** (`make setup`, or
+  `pip install -e lib/idp_common_pkg -e lib/idp_sdk`, with both on one command
+  so that pip never resolves `idp_common` from an index; see
+  [Installing First-Party Packages Safely](dependency-confusion.md)).
+  `publish` refuses an `idp_sdk` installed from another tree, because the images
+  would then be built by one tree's engine and copied by another tree's
+  bootstrap; `IDP_ALLOW_FOREIGN_FIRST_PARTY=1` turns the refusal into a note.
+- **Docker with buildx**, as for `idp-cli publish` (`make setup-build-tools`).
+  A Python image is assembled without running arm64 code, so any x86_64 or arm64
+  host builds it.
+
+The image build takes `idp-cli publish`'s flags, and each defaults from the same
+environment variable when it is not given:
+
+| Flag | What it does |
+|---|---|
+| `--remote-arm64-builder auto\|always\|never` | Where a `dockerfile`-recipe image (one whose Dockerfile runs arm64 build steps) is built when this host cannot run them: in an AWS CodeBuild arm64 build in the publishing account, staged in the publish bucket (`auto`, the default, or `IDP_REMOTE_ARM64_BUILDER`), always there, or never. See [Images whose build runs arm64 code](deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder) |
+| `--python-index-url`, `--python-extra-index-url`, `--npm-registry`, `--node-mirror`, `--maven-mirror-url` | Package mirrors. `--npm-registry` also applies to the extension's own UI build |
+| `--lambda-python-base-image`, `--lambda-java-base-image`, `--maven-image`, `--lambda-adapter-image`, `--buildkit-image`, `--registry-mirror PREFIX=REPLACEMENT` | Image overrides and registry mirrors. See [Dependency mirroring](dependency-mirroring.md) |
+
+`IDP_SKIP_DOCKERFILE_IMAGES=1` is honoured as in `idp-cli publish`: the
+`dockerfile`-recipe images are not built. An extension that uses one cannot then
+be published at all, because its template would keep a digest token, so `publish`
+refuses it before building or uploading anything. `publish-pack` and
+`deploy --from-code` take the same flags; `deploy-pack --from-code` reads only the
+environment variables. All four need the checkout's `idp_sdk`.
 
 ### Iterate one extension against a running host (`deploy`)
 
@@ -1164,7 +1237,10 @@ the [feature SDK README](../lib/idp_feature_sdk/README.md).
 > `publish` and `deploy --from-code` run `sam build` + `sam package` to rewrite
 > the template's Lambda `CodeUri:` paths to `s3://...` (CloudFormation runs the
 > SAM transform server-side when deploying via TemplateURL and rejects local
-> paths). The `--template-url` path needs neither SAM nor Docker.
+> paths). For a template whose functions are container images it also needs
+> Docker with buildx, because it builds them
+> ([Extensions whose functions are container images](#extensions-whose-functions-are-container-images)).
+> The `--template-url` path needs neither SAM nor Docker.
 
 With `--from-code` it publishes the feature (version-free layout, version +
 artifact-prefix tokens baked into the template); either way it then
