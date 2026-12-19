@@ -306,6 +306,22 @@ class MirrorSettings:
         return [self.python_index_url or "", *self.python_extra_index_url]
 
 
+def buildkit_reference(settings: MirrorSettings, lock: Mapping[str, ImageRef]) -> str:
+    """The BuildKit image the ``idp-publish`` builder is created from.
+
+    The ``--buildkit-image`` setting (or ``BUILDKIT_IMAGE``) when given, else the
+    pin in the lock, in either case after any registry mirror. Both publishers
+    export it as ``BUILDKIT_IMAGE`` before the image build.
+    """
+    mirrors = settings.registry_mirrors
+    if settings.buildkit_image:
+        name, digest = split_digest(normalize_reference(settings.buildkit_image))
+        name = apply_mirrors(name, mirrors)
+        return f"{name}@{digest}" if digest else name
+    pinned = lock["buildkit"]
+    return ImageRef(apply_mirrors(pinned.name, mirrors), pinned.digest).pinned
+
+
 def _split_list(value: object, separators: str) -> tuple[str, ...]:
     if value is None:
         return ()

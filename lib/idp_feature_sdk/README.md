@@ -13,6 +13,12 @@ the end-to-end authoring walkthrough see the
    CloudFormation runs the SAM transform server-side when deploying via
    TemplateURL and rejects local paths).
 3. Validate the built UI bundle against the host's registration contract.
+   When the template's functions are container images, build them (arm64, with
+   the accelerator's image engine), upload them as an OCI layout to
+   `<prefix>/extensions/<featureId>/<version>/images/`, and write their digests
+   and the image bootstrap into the template. A template that still holds a
+   publish token is never uploaded. See
+   [Extensions whose functions are container images](../../docs/feature-platform-developer-guide.md#extensions-whose-functions-are-container-images).
 4. Zip, hash, and upload all artifacts to the "feature bucket" (or to the local
    marketplace-simulator's bucket) in the version-free extension layout
    (`<prefix>/extensions/<featureId>/…`).
@@ -28,6 +34,14 @@ the end-to-end authoring walkthrough see the
   `deploy` to package the feature's Lambda functions. Without it those commands
   fail fast with a clear message.
 - **Node.js** (only if the feature's `ui.build` steps run a bundler).
+- **The accelerator checkout's `idp_sdk`** (`make setup`, or
+  `pip install -e lib/idp_sdk`) for `publish`, `publish-pack` and
+  `deploy --from-code`, which share the image build and the template checks with
+  `idp-cli publish`. The other commands do not need it. It is not a declared
+  dependency, because it must come from the checkout, never by name from a
+  package index.
+- **Docker with buildx**, and the extension project inside the checkout, when the
+  template's functions are container images.
 
 ## Install (editable)
 

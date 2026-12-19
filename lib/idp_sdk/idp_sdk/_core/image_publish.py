@@ -50,7 +50,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from botocore.exceptions import ClientError
 
@@ -213,6 +213,62 @@ def unused_images(digests: Dict[str, str], stamped: Iterable[str]) -> List[str]:
 
 
 # --------------------------------------------------------------------------- #
+# An extension template's image bootstrap
+# --------------------------------------------------------------------------- #
+
+#: The inline bootstrap code's token (``image_bootstrap_inline.PLACEHOLDER``).
+BOOTSTRAP_CODE_TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
+
+
+def bake_bootstrap_tokens(
+    text: str,
+    *,
+    code: Optional[str],
+    manifest_key: str,
+    manifest_sha256: str,
+    bucket: str,
+    prefix: str,
+) -> str:
+    """``text`` (an extension template) with its image bootstrap's tokens set.
+
+    ``code`` is the inline bootstrap code as one YAML double-quoted scalar
+    (``image_bootstrap_inline.yaml_scalar``). The template has been through ``sam
+    package`` by now, which may quote a value, so the code token is replaced
+    together with any quotes around it. ``manifest_key`` and ``manifest_sha256``
+    name the uploaded image list (empty when the publish built no image). ``bucket``
+    and ``prefix`` fill ``<ARTIFACT_BUCKET_TOKEN>`` and
+    ``<PUBLIC_ARTIFACTS_PREFIX_TOKEN>``, which the bootstrap role's read grant is
+    written with (``<bucket>/<prefix>/*/images/*``), so ``prefix`` must be the part
+    of the layout's key above ``<version>/images/``.
+
+    ``idp-cli publish`` (``IDPPublisher.bake_feature_bootstrap``, for the bundled
+    extensions) and ``idp-feature-cli publish`` (``extension_images``, for any other)
+    both bake through here.
+    """
+    if code is not None:
+        token = re.escape(BOOTSTRAP_CODE_TOKEN)
+        text = re.sub(rf"'{token}'|\"{token}\"|{token}", lambda _m: code, text)
+    for token, value in (
+        ("<IMAGES_MANIFEST_KEY_TOKEN>", manifest_key),
+        ("<IMAGES_MANIFEST_SHA256_TOKEN>", manifest_sha256),
+        ("<ARTIFACT_BUCKET_TOKEN>", bucket),
+        ("<PUBLIC_ARTIFACTS_PREFIX_TOKEN>", prefix),
+    ):
+        text = text.replace(token, value)
+    return text
+
+
+#: Set to 1 (or true/yes) to leave the dockerfile-recipe images out of the build.
+SKIP_DOCKERFILE_IMAGES_VARIABLE = "IDP_SKIP_DOCKERFILE_IMAGES"
+
+
+def dockerfile_images_skipped(environ: Mapping[str, str]) -> bool:
+    """Whether ``IDP_SKIP_DOCKERFILE_IMAGES`` asks to leave those images out."""
+    value = (environ.get(SKIP_DOCKERFILE_IMAGES_VARIABLE) or "").strip().lower()
+    return value in ("1", "true", "yes", "y", "on")
+
+
+# --------------------------------------------------------------------------- #
 # Upload
 # --------------------------------------------------------------------------- #
 
@@ -304,6 +360,17 @@ def _object_sha256(s3: Any, bucket: str, key: str) -> Optional[str]:
             return None
         raise
     return (head.get("Metadata") or {}).get("sha256")
+
+
+def layout_transfer_config() -> Any:
+    """The multipart settings both publishers upload the layout's blobs with."""
+    from boto3.s3.transfer import TransferConfig
+
+    return TransferConfig(
+        multipart_threshold=64 * 1024 * 1024,
+        multipart_chunksize=64 * 1024 * 1024,
+        max_concurrency=4,
+    )
 
 
 def upload_layout(

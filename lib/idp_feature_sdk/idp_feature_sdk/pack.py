@@ -218,6 +218,7 @@ class PackPublisher:
         host_template_url: str,
         region: str,
         make_public: bool = False,
+        image_request: Any = None,
     ) -> PackPublishResult:
         manifest = load_manifest(self.project_dir)
         if manifest.pack is None:
@@ -260,6 +261,7 @@ class PackPublisher:
             region=region,
             s3_prefix=artifacts_prefix,
             make_public=make_public,
+            image_request=image_request,
         )
 
         # Version-free artifact base the feature stack reads from (matches

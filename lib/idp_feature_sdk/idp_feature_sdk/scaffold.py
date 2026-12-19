@@ -134,15 +134,17 @@ def _checkout_root(template_dir: Path) -> Path:
 def _retarget_image_sources(
     template_yaml: Path, template_dir: Path, project_dir: Path
 ) -> None:
-    """Point the copied functions' ``Metadata.IdpImage.source`` at the new project.
+    """Point the copied template's image sources and bootstrap at the new project.
 
     The scaffold's functions are container images, and an image source is named
     relative to the repository root (``feature-platform/feature-template/feature-api``),
     so a copy that kept it would build the scaffold's code instead of the project's.
-    A project inside the checkout gets its own repository-relative path. One outside
-    it gets a path relative to the project directory, which no build in this
-    repository reads: the accelerator's publish builds only the images of the
-    checkout's own templates.
+    ``ImageBootstrap``'s ``Stacks`` names the template the same way, and selects
+    the images to copy by it, so it moves too. A project inside the checkout gets
+    its own repository-relative paths, which ``idp-feature-cli publish`` builds
+    from. One outside it gets paths relative to the project directory, which no
+    build reads: ``idp-feature-cli publish`` builds images only for a project
+    inside a checkout, and refuses one outside it.
     """
     if not template_yaml.is_file():
         return
@@ -155,6 +157,9 @@ def _retarget_image_sources(
     except ValueError:
         new = ""
     text = template_yaml.read_text(encoding="utf-8")
+    # ImageBootstrap copies the images whose images.json `stacks` name this
+    # template's repository-relative path, so its Stacks entry moves with it.
+    text = text.replace(f"- {old}template.yaml", f"- {new}template.yaml")
     template_yaml.write_text(
         text.replace(f"source: {old}", f"source: {new}"), encoding="utf-8"
     )

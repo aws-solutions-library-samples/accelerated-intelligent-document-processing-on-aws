@@ -38,6 +38,7 @@ from urllib.parse import quote
 import boto3
 import yaml
 from rich.console import Console
+from rich.markup import escape
 
 from .bundle import BundleInfo, validate_bundle
 from .manifest import (
@@ -105,6 +106,10 @@ class PublishResult:
 
 class FeaturePublisher:
     """Publishes a feature project to an S3 'feature bucket'."""
+
+    #: Replaces the accelerator's image engine (``build_images``) for a test, which
+    #: then needs no Docker. ``None`` is the real engine.
+    image_engine: Any = None
 
     def __init__(
         self,
@@ -228,9 +233,20 @@ class FeaturePublisher:
         make_public: bool = False,
         register_with_simulator: Optional[str] = None,
         simulator_product_code: Optional[str] = None,
+        image_request: Any = None,
     ) -> PublishResult:
-        """Validate → build → upload → update latest.json."""
+        """Validate → build → upload → update latest.json.
+
+        A template whose functions are container images gets them built, uploaded
+        and stamped too (:meth:`_prepare_images`); ``image_request`` carries the
+        image build's flags as the CLI passes them,
+        ``{"mirror_flags": {...}, "remote_arm64_builder": ...}``, or ``None`` for
+        their environment defaults.
+        """
         manifest = self.validate()
+        # Before the UI build, so that a refusal costs nothing and the mirror
+        # settings reach the UI's npm too.
+        images = self._prepare_images(manifest, image_request)
         bundle_info = self.build(manifest)
 
         s3 = self._s3_client(region)
@@ -280,8 +296,26 @@ class FeaturePublisher:
             region=region,
         )
 
+        # 0b. The container images, into the extension's own local layout. The
+        #     remote arm64 builder, when an image needs it, stages in this bucket.
+        if images is not None:
+            try:
+                report = images.build(
+                    region=region,
+                    bucket=feature_bucket,
+                    expected_bucket_owner=expected_owner,
+                )
+            except Exception as exc:  # noqa: BLE001 - ExtensionImageError
+                raise RuntimeError(str(exc)) from None
+            self.console.log(
+                f"[green]✓[/green] {len(report.records)} images "
+                f"({len(report.built)} built, {len(report.cached)} from cache), "
+                f"layout {report.store_bytes / 1e6:.1f} MB"
+            )
+
         # 1. Upload per-version artifacts (template version-free at the base;
-        #    ui-bundle/config-preset/manifest under <base>/<version>/).
+        #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
+        #    image layout before the template that names it.
         artifacts = self._upload_version_artifacts(
             s3=s3,
             bucket=feature_bucket,
@@ -291,6 +325,7 @@ class FeaturePublisher:
             bundle_info=bundle_info,
             make_public=make_public,
             packaged_template_path=packaged_template,
+            images=images,
         )
 
         # 2. Flip latest.json
@@ -357,6 +392,49 @@ class FeaturePublisher:
     # ---------------------------------------------------------------------
     # Internal helpers
     # ---------------------------------------------------------------------
+    def _prepare_images(
+        self, manifest: FeatureManifest, image_request: Any = None
+    ) -> Any:
+        """Plan the template's container images; ``None`` when it names none.
+
+        Every step is the accelerator publisher's own code, through
+        ``IDPClient().publish.extension_images``: the image inventory, the image
+        engine with its mirror settings and remote arm64 builder, the inline image
+        bootstrap, the digest stamping and the layout upload. The plan runs before
+        anything is built, so a template the publish could not complete (an image
+        ``IDP_SKIP_DOCKERFILE_IMAGES`` leaves out, a bootstrap that would copy none
+        of the images, a project outside a checkout) is refused before any upload.
+        The mirror settings are exported either way, so the UI build's ``npm`` uses
+        them as ``idp-cli publish``'s does.
+        """
+        request = dict(image_request or {})
+        try:
+            images = _publish_operations().extension_images(
+                str(self.project_dir),
+                str(self.project_dir / manifest.template.path),
+                mirror_flags=request.get("mirror_flags"),
+                remote_arm64_builder=request.get("remote_arm64_builder"),
+                jobs=request.get("jobs"),
+                log=lambda line: self.console.log(escape(line), highlight=False),
+                progress=self._print_remote_progress,
+                engine=self.image_engine,
+            )
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPValidationError
+            raise RuntimeError(str(exc)) from None
+        if images is not None:
+            self.console.log(
+                f"[green]✓[/green] {len(images.specs)} container images to build "
+                f"for {images.template}"
+            )
+        return images
+
+    def _print_remote_progress(self, line: str) -> None:
+        """A remote build's progress and log lines, always shown: it can take an hour."""
+        self.console.print(line, markup=False, highlight=False)
+        self.console.file.flush()
+
     def _s3_client(self, region: str) -> Any:
         if self._s3 is None:
             self._s3 = boto3.client("s3", region_name=region)
@@ -462,6 +540,7 @@ class FeaturePublisher:
         bundle_info: BundleInfo,
         make_public: bool,
         packaged_template_path: Optional[Path] = None,
+        images: Any = None,
     ) -> List[Dict[str, Any]]:
         artifacts: List[Dict[str, Any]] = []
 
@@ -541,6 +620,37 @@ class FeaturePublisher:
                     "<FEATURE_ARTIFACT_PREFIX_TOKEN> placeholder — the ui-deployer "
                     "may build a bad artifact key on a stack Update. See "
                     "feature-template/template.yaml."
+                )
+            publish_operations = _publish_operations()
+            where = f"{manifest.featureId} template.yaml"
+            try:
+                # The image bootstrap's code, image list, bucket and prefix, and
+                # every image digest: what idp-cli publish writes into a bundled
+                # extension's template.
+                if images is not None:
+                    baked_text = images.bake(
+                        baked_text,
+                        bucket=bucket,
+                        extension_base=extension_base,
+                        version=manifest.version,
+                    )
+                # Every template, with images or without: a token left in one
+                # deploys a function CloudFormation cannot create, or a value that
+                # names nothing.
+                publish_operations.refuse_unresolved_tokens(baked_text, where)
+            except Exception as exc:  # noqa: BLE001 - a digest or token refusal
+                raise RuntimeError(str(exc)) from None
+            if images is not None:
+                # The layout before the template that names it, so a reader never
+                # sees a template whose images are not there.
+                try:
+                    result = images.upload(
+                        s3, bucket, f"{extension_base}/{manifest.version}"
+                    )
+                except Exception as exc:  # noqa: BLE001 - ExtensionImageError
+                    raise RuntimeError(str(exc)) from None
+                self.console.log(
+                    f"[green]✓[/green] Image layout: {escape(result.summary())}"
                 )
             baked_template.write_text(baked_text, encoding="utf-8")
             # Template is VERSION-FREE: at the extension base, not under <version>/.
@@ -747,6 +857,27 @@ class FeaturePublisher:
             self.console.log(
                 f"[yellow]![/yellow] Could not register with simulator at {simulator_url}: {exc}"
             )
+
+
+def _publish_operations() -> Any:
+    """``IDPClient().publish``, which ``publish`` needs for the images and token check.
+
+    Imported here rather than at module level, so that every other command of this
+    package (``init``, ``validate``, ``build``, the seller service) keeps working
+    without ``idp_sdk``. It is not a declared dependency because it must come from
+    the accelerator checkout, never by name from a package index, where the name
+    belongs to someone else (``docs/dependency-confusion.md``).
+    """
+    try:
+        from idp_sdk import IDPClient
+    except ImportError as exc:
+        raise RuntimeError(
+            "idp-feature-cli publish needs the idp_sdk package of the IDP "
+            "accelerator checkout, for the image build and the template checks it "
+            "shares with idp-cli publish. Install it from the checkout (`make "
+            f"setup`, or `pip install -e lib/idp_sdk`): {exc}"
+        ) from None
+    return IDPClient().publish
 
 
 def _sha256(path: Path) -> str:
