@@ -113,6 +113,16 @@ def resolve_mode(value: str | None, environ: Mapping[str, str] | None = None) ->
     return chosen
 
 
+def remote_unavailable_reason(mode: str) -> str:
+    """Why a publish offers no remote builder, for the engine's refusal.
+
+    See ``remote_arm64_builder.publish_remote_builder``.
+    """
+    if mode == "never":
+        return "it is forbidden by --remote-arm64-builder never"
+    return "no artifacts bucket is set up for this publish"
+
+
 # --------------------------------------------------------------------------- #
 # Placement
 # --------------------------------------------------------------------------- #

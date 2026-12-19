@@ -410,6 +410,76 @@ def test_a_compound_identifier_is_built_from_the_template(parity):
     assert report.ok
 
 
+def test_a_gateway_response_is_read_by_its_api_and_type(parity):
+    """Measured: Cloud Control reads a gateway response by ``<api>:<type>``, which
+    is CloudFormation's physical id, and refuses the provider's ``aggr-<api>-<type>``
+    with ``Invalid Id``; both sides are read by the id built from the template."""
+    template = {
+        "Resources": {
+            "Response4xx": {
+                "Type": "AWS::ApiGateway::GatewayResponse",
+                "Properties": {
+                    "RestApiId": {"Ref": "Api"},
+                    "ResponseType": "DEFAULT_4XX",
+                },
+            }
+        }
+    }
+    cfn = SchemaCfn(
+        {
+            "AWS::ApiGateway::GatewayResponse": ["Id"],
+            "AWS::ApiGateway::RestApi": ["RestApiId"],
+        },
+        {"idp": template},
+    )
+    response = {"ResponseType": "DEFAULT_4XX", "StatusCode": "400"}
+    cc = ReadingCloudControl(
+        {
+            ("AWS::ApiGateway::RestApi", "apicfn"): {"Name": "a"},
+            ("AWS::ApiGateway::RestApi", "apitf"): {"Name": "a"},
+            ("AWS::ApiGateway::GatewayResponse", "apicfn:DEFAULT_4XX"): {
+                **response,
+                "RestApiId": "apicfn",
+                "Id": "apicfn:DEFAULT_4XX",
+            },
+            ("AWS::ApiGateway::GatewayResponse", "apitf:DEFAULT_4XX"): {
+                **response,
+                "RestApiId": "apitf",
+                "Id": "apitf:DEFAULT_4XX",
+            },
+        }
+    )
+    report = compare_sides(
+        parity,
+        side(
+            "idp",
+            ("", "Api", "AWS::ApiGateway::RestApi", "apicfn"),
+            (
+                "",
+                "Response4xx",
+                "AWS::ApiGateway::GatewayResponse",
+                "apicfn:DEFAULT_4XX",
+            ),
+        ),
+        side(
+            "tfidp",
+            ("", "Api", "AWS::ApiGateway::RestApi", "apitf"),
+            (
+                "",
+                "Response4xx",
+                "AWS::ApiGateway::GatewayResponse",
+                "aggr-apitf-DEFAULT_4XX",
+            ),
+        ),
+        cc,
+        cfn=cfn,
+    )
+    assert ("AWS::ApiGateway::GatewayResponse", "apitf:DEFAULT_4XX") in cc.asked
+    assert report.refused == [] and report.unreadable == []
+    assert report.compared == 2
+    assert report.ok
+
+
 def test_a_service_assigned_identifier_part_is_the_physical_id(parity):
     """An API Gateway resource is read by ``RestApiId|ResourceId``: the template
     sets the API (here through a nested stack parameter and a GetAtt the parent
@@ -1102,7 +1172,7 @@ DIRECTORY_URL = "s3://tfidp-cfnbridge-1/terraform/cfn-resource-directory.json"
 def full_stack_rows(tf_role_policies=None, tf_env=None, tf_sub_email="a@x"):
     """One resource per baseline entry, shaped like the 0.6.17 run."""
     invite = {"EmailMessage": "Your username is {username}", "EmailSubject": "s"}
-    codebuild = {"Artifacts": {"Type": "NO_ARTIFACTS"}, "Name": "p"}
+    glue_s3 = {"S3Encryptions": [{"S3EncryptionMode": "SSE-KMS", "KmsKeyArn": "k"}]}
     return [
         (
             "UserPool",
@@ -1176,15 +1246,19 @@ def full_stack_rows(tf_role_policies=None, tf_env=None, tf_sub_email="a@x"):
             rule([target(MaximumEventAgeInSeconds=86400)]),
         ),
         (
-            "UICodeBuildProject",
-            "AWS::CodeBuild::Project",
-            "idp-UICodeBuild-1",
-            "tfidp-UICodeBuild-1",
-            codebuild,
+            "DocumentSectionsCrawlerSecurityConfigurationV2",
+            "AWS::Glue::SecurityConfiguration",
+            "idp-document-sections-crawler-security-config-v2",
+            "tfidp-document-sections-crawler-security-config-v2",
+            {"EncryptionConfiguration": glue_s3},
             {
-                **codebuild,
-                "Artifacts": {"Type": "NO_ARTIFACTS", "OverrideArtifactName": False},
-                "LogsConfig": {"S3Logs": {"Status": "DISABLED"}},
+                "EncryptionConfiguration": {
+                    **glue_s3,
+                    "CloudWatchEncryption": {"CloudWatchEncryptionMode": "DISABLED"},
+                    "JobBookmarksEncryption": {
+                        "JobBookmarksEncryptionMode": "DISABLED"
+                    },
+                }
             },
         ),
     ]
@@ -1199,9 +1273,9 @@ def test_the_committed_baseline_explains_each_expected_difference(parity):
     assert report.stale == []
     assert sorted(p for _, p, _ in report.explained) == [
         ".AdminCreateUserConfig.InviteMessageTemplate.SMSMessage",
-        ".Artifacts.OverrideArtifactName",
+        ".EncryptionConfiguration.CloudWatchEncryption",
+        ".EncryptionConfiguration.JobBookmarksEncryption",
         ".Environment.Variables.IDP_TF_RESOURCE_DIRECTORY",
-        ".LogsConfig",
         ".Policies[PolicyName=terraform-resource-directory-read]",
         ".Targets[Id=TrackWorkflowCompletion].RetryPolicy.MaximumEventAgeInSeconds",
         ".UserAttributes[Name=sub].Value",
@@ -1886,3 +1960,140 @@ def test_a_paired_physical_id_is_never_renamed_as_an_attribute(parity):
         {KEY_ID, TF_KEY_ID},
     )
     assert [tag for *_, tag in found] == ["<CustomerManagedKmsKeyCheck.KeyArn>"]
+
+
+# --------------------------------------------- same configuration, other shape
+
+
+def _client_rows(tf_refresh=720, tf_unit="hours"):
+    cfn = {
+        "ClientName": "c",
+        "AccessTokenValidity": 1,
+        "IdTokenValidity": 1,
+        "RefreshTokenValidity": 30,
+        "TokenValidityUnits": {},
+    }
+    tf = {
+        "ClientName": "c",
+        "AccessTokenValidity": 1,
+        "IdTokenValidity": 1,
+        "RefreshTokenValidity": tf_refresh,
+        "TokenValidityUnits": {
+            "AccessToken": "hours",
+            "IdToken": "hours",
+            "RefreshToken": tf_unit,
+        },
+    }
+    return [
+        (
+            "UserPoolClient",
+            "AWS::Cognito::UserPoolClient",
+            "client-cfn",
+            "client-tf",
+            cfn,
+            tf,
+        )
+    ]
+
+
+def test_a_clients_token_lifetimes_are_compared_not_their_units(parity):
+    """Measured on the full-stack run: CloudFormation's client holds 30 (days) and
+    no units, the module's 720 hours with every unit named (the translator's
+    UserPoolClientMapper), the same lifetimes."""
+    rows = _client_rows()
+    report = compare_with(parity, *sides(rows), pair_props(rows), [])
+    assert report.differences == [] and report.ok
+
+
+@pytest.mark.parametrize(
+    "refresh, unit", [(30, "hours"), (720, "minutes"), (31, "days")]
+)
+def test_a_client_whose_lifetime_differs_is_still_a_difference(parity, refresh, unit):
+    rows = _client_rows(tf_refresh=refresh, tf_unit=unit)
+    report = compare_with(parity, *sides(rows), pair_props(rows), [])
+    assert [p for _, p, _ in report.differences] == [
+        ".TokenLifetimeMinutes.RefreshToken"
+    ]
+
+
+def test_a_clients_unset_validity_is_cognitos_default():
+    spec = importlib.util.spec_from_file_location("_parity_defaults", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    assert module.token_lifetimes({})["TokenLifetimeMinutes"] == {
+        "AccessToken": 60,
+        "IdToken": 60,
+        "RefreshToken": 43200,
+    }
+
+
+# ------------------------------------------ one-sided because of the translation
+
+
+def test_the_translations_one_sided_resources_are_its_own_tables(parity):
+    """Read from the translator's source, so the tool cannot drift from it."""
+    from idp_tf import expand, oauth_urls
+
+    found = parity.one_sided_by_translation()
+    assert set(expand.CLOUDFORMATION_UPDATE_RESOURCES) <= found["cfn"]
+    assert found["cfn"] - set(expand.CLOUDFORMATION_UPDATE_RESOURCES) == {
+        "UpgradeNeutraliserFunctionRole"
+    }
+    assert found["terraform"] == set(oauth_urls.POST_DEPLOY_RESOURCES)
+
+
+def _one_sided_rows():
+    return [
+        (
+            "Bucket",
+            "AWS::S3::Bucket",
+            "idp-bucket-1",
+            "tfidp-bucket-1",
+            {"BucketName": "idp-bucket-1"},
+            {"BucketName": "tfidp-bucket-1"},
+        )
+    ]
+
+
+def test_a_resource_the_translation_drops_or_adds_is_listed_not_failed(parity):
+    rows = _one_sided_rows()
+    cfn_side, tf_side = sides(rows)
+    cfn_side[0].append(
+        parity.Resource("", "UpgradeNeutraliserFunctionRole", "AWS::IAM::Role", "r1")
+    )
+    tf_side[0].append(
+        parity.Resource(
+            "", "WebUIClientOAuthUrlsFunction", "AWS::Lambda::Function", "f1"
+        )
+    )
+    report = compare_with(parity, cfn_side, tf_side, pair_props(rows), [])
+    assert report.only_cfn == [] and report.only_tf == []
+    assert report.by_translation == [
+        "UpgradeNeutraliserFunctionRole (only in CloudFormation)",
+        "WebUIClientOAuthUrlsFunction (only in Terraform)",
+    ]
+    assert report.ok
+
+
+def test_any_other_one_sided_resource_still_fails(parity):
+    rows = _one_sided_rows()
+    cfn_side, tf_side = sides(rows)
+    # On the wrong side, in a nested stack, or not the translation's at all.
+    cfn_side[0].append(
+        parity.Resource(
+            "", "WebUIClientOAuthUrlsFunction", "AWS::Lambda::Function", "f"
+        )
+    )
+    tf_side[0].append(
+        parity.Resource(
+            "PATTERNSTACK", "UpgradeNeutraliserFunction", "AWS::Lambda::Function", "g"
+        )
+    )
+    tf_side[0].append(parity.Resource("", "OtherRole", "AWS::IAM::Role", "o"))
+    report = compare_with(parity, cfn_side, tf_side, pair_props(rows), [])
+    assert report.only_cfn == ["WebUIClientOAuthUrlsFunction"]
+    assert report.only_tf == ["OtherRole", "PATTERNSTACK/UpgradeNeutraliserFunction"]
+    assert report.by_translation == []
+    assert not report.ok

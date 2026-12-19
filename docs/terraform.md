@@ -1543,9 +1543,21 @@ configuration (its URL, its asynchronous-invoke settings) whose replacement is f
 by its `function_name` alone, which happens when the plan replaces that function
 under a new name, as the upgrade to the release whose functions are container images
 does. Lambda deletes such a configuration with the function it belongs to. The
-adoption file is deleted after the apply that performs the imports. If a deploy stops
-after step 3, the next one finds the old addresses gone from state and the file still
-there, and retries the imports from it. An import that an apply which failed part
+adoption file is deleted after the apply that performs the imports. When the plan
+fails, or the guard refuses it, nothing has been applied, and the deploy puts the
+state back as it was before it started, along with the adoption file: the old
+addresses are in state again, so `idp-cli delete --terraform` still destroys those
+resources, and the next deploy adopts them again. The deploy has already installed the
+new module by then, so it also writes the `awscc` provider block those resources need
+into `idp-awscc-leftovers.tf`, and the delete keeps a resource the module retains under
+its earlier `awscc` address too (the customer managed key is one). Only a state the
+deploy itself changed is put back, and only while nothing else has written it since: if
+another apply (an operator sharing the backend) wrote it in between, the deploy leaves
+the state and the adoption file as they are and logs that. A deploy that is killed
+after step 3 and before its apply cannot put anything back, and one whose apply started
+and failed leaves the state as the apply wrote it: the next deploy finds the old
+addresses gone from state and the file still there, and retries the imports from it.
+Deploy again before you delete such a deployment. An import that an apply which failed part
 way already made is in state under its import id, and counts as done. One case the
 retry does not handle by itself: if the failed apply already deleted an object an
 import names (an asynchronous-invoke configuration, deleted with the function it
@@ -1882,6 +1894,16 @@ CloudFormation deployment of the same version, but these things differ:
   stores, so every plan would update it again. In a policy attached to one API the
   wildcard names that API. This applies to the workflows stack's IAM-authorized API and
   to a private (`ApiGatewayVisibility=PRIVATE`) API.
+
+- The web UI client writes the refresh token's lifetime in hours with every unit
+  named (720 hours by default), where CloudFormation's client holds 30 with no units:
+  the same 30 days. The provider cannot hold a units block under a condition without
+  changing the client on every plan. The Glue crawler's security configuration names
+  its CloudWatch and job-bookmark encryption as `DISABLED`, which the provider
+  requires, where CloudFormation's names neither; Glue reads both the same. A queue the
+  template does not size gets SQS's default when it is created, 1 MiB today, as under
+  CloudFormation, and keeps the size it was created with; releases up to 0.6.18 created
+  their queues through `awscc`, which also left the size to SQS.
 
 - The feature-platform extensions (see [Feature Platform](./feature-platform.md)) still
   install as their own CloudFormation stacks, beside the Terraform deployment. Their cost is

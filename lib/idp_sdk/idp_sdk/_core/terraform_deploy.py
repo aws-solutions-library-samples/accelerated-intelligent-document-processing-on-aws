@@ -2345,6 +2345,23 @@ def refuse_protected_deletions(
 refuse_retained_deletions = refuse_protected_deletions
 
 
+def _awscc_block(region: str, assume_role_arn: Optional[str]) -> str:
+    blocks = render_provider_blocks(region, assume_role_arn, awscc=True)
+    return blocks[blocks.index('provider "awscc"') :]
+
+
+def awscc_provider_block(
+    manifest: Dict[str, Any],
+    region: Optional[str] = None,
+    assume_role_arn: Optional[str] = None,
+) -> Optional[str]:
+    """The ``awscc`` provider block a module without one needs to reach awscc
+    resources left in its state, or None for a module that configures awscc."""
+    if manifest.get("usesAwscc", True):
+        return None
+    return _awscc_block(region or "", assume_role_arn)
+
+
 def prepare_adoption(
     runner: "TerraformRunner",
     directory: Path,
@@ -2400,9 +2417,9 @@ def prepare_adoption(
             adopt.LEFTOVER_PROVIDER_FILE,
             ", ".join(leftovers),
         )
-        blocks = render_provider_blocks(region or "", assume_role_arn, awscc=True)
-        awscc_block = blocks[blocks.index('provider "awscc"') :]
-        adopt.write_leftover_provider(directory, awscc_block)
+        adopt.write_leftover_provider(
+            directory, _awscc_block(region or "", assume_role_arn)
+        )
     else:
         adopt.write_leftover_provider(directory, None)
     return adopt.read_adoption_file(directory)
@@ -2419,10 +2436,9 @@ def refuse_incomplete_adoption(
             "The plan does not adopt the deployment's earlier awscc resources "
             "exactly, so nothing was applied:\n"
             + "\n".join(f"  - {f}" for f in findings)
-            + f"\nThe old addresses are already out of state and "
-            f"{directory / adopt.ADOPTION_FILE} still names every import, so the "
-            "resources are untouched in AWS and a later deploy retries the "
-            "adoption. Review it with `terraform plan` in that directory."
+            + "\nThe resources are untouched in AWS. The deploy now puts the state "
+            "back as it was before it, and logs whether it could; a later deploy "
+            f"retries the adoption. Review it with `terraform plan` in {directory}."
         )
 
 
@@ -2600,6 +2616,31 @@ def retained_state_addresses(
         else:
             absent.append(full)
     return remove, absent
+
+
+def retained_with_adopted_sources(
+    retained: Iterable[str], manifest: Dict[str, Any]
+) -> List[str]:
+    """``retained`` plus the old ``awscc`` address of every retained resource the
+    module adopts (the manifest's ``adoptions``), all module-relative and without
+    instance keys.
+
+    A deployment whose upgrade has not applied yet still holds a retained resource
+    under its earlier ``awscc`` address (the customer managed key is one), while
+    the installed module names only the new one: a delete that matched the new
+    address alone would destroy the resource the module retains.
+    """
+    wanted = {strip_instance_keys(a) for a in retained}
+    out = set(wanted)
+    for adoption in manifest.get("adoptions") or []:
+        targets = {
+            strip_instance_keys(t.get("address") or "")
+            for t in adoption.get("to") or []
+        }
+        source = adoption.get("from")
+        if isinstance(source, str) and targets & wanted:
+            out.add(strip_instance_keys(source))
+    return sorted(out)
 
 
 def _state_resources(state: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
@@ -3606,13 +3647,7 @@ def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) ->
     if not removed:
         return 0
     state["serial"] = int(state.get("serial") or 0) + 1
-    # Outside the deployment directory: the copy holds every value in the state.
-    with tempfile.TemporaryDirectory(prefix="idp-cli-state-") as private:
-        path = Path(private) / "rewritten.tfstate"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(state, f)
-        runner.state_push(path)
+    _push_private_state(runner, state)
     logger.info(
         "Removed %d recorded dependencies between resources the module still "
         "declares and resources it no longer declares, so the plan orders those "
@@ -3620,6 +3655,187 @@ def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) ->
         removed,
     )
     return removed
+
+
+def _push_private_state(runner: "TerraformRunner", state: Dict[str, Any]) -> None:
+    """``terraform state push`` of ``state``, written to a private temporary
+    directory outside the deployment directory: the copy holds every value in the
+    state."""
+    with tempfile.TemporaryDirectory(prefix="idp-cli-state-") as private:
+        path = Path(private) / "pushed.tfstate"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f)
+        runner.state_push(path)
+
+
+class StateBeforePlan:
+    """The state and the adoption's root files as they were before a deploy changed
+    them, put back when the deploy stops before its apply starts.
+
+    The awscc adoption (:func:`prepare_adoption`) takes the old addresses out of
+    state before the plan, so that the plan can import them at their new ones, and
+    a plan refused for a cycle has its recorded dependencies rewritten and pushed
+    (:func:`rewrite_boundary_dependencies`). When the plan then fails, or a guard
+    refuses it, nothing was applied, but those state changes were. A delete in
+    between then knew nothing of the adopted resources and left them standing: a
+    leaked Cognito domain stopped its user pool's deletion. :meth:`restore` makes
+    the deploy's state changes all-or-nothing with the apply: it pushes the state
+    captured before them back, at a serial above the current one, and puts the
+    adoption file and the leftover-provider file back as they were.
+
+    Only a failure before the apply starts is undone. Once ``apply`` runs, the
+    state is whatever Terraform wrote, and replacing it would lose the record of
+    resources the apply created.
+    """
+
+    def __init__(
+        self, state: Optional[Dict[str, Any]], files: Dict[str, Optional[str]]
+    ):
+        self.state = state
+        self.files = files
+        #: (lineage, serial) of the state as this deploy expects to find it: the
+        #: captured one, then whatever each of this deploy's writes left.
+        self.expected: Optional[Tuple[Any, int]] = _lineage_serial(state)
+        #: Whether this deploy wrote the state (:meth:`track`).
+        self.wrote = False
+        #: Why the state is no longer only this deploy's to put back, or "".
+        self.foreign = ""
+
+    def track(self, runner: "TerraformRunner") -> None:
+        """Record every state write this deploy makes through ``runner``
+        (``state rm``, ``state push``), so :meth:`restore` puts back only what
+        this deploy changed, and refuses once anything else has written the
+        state: before each write the state must still be the one this deploy
+        expects, and after it the expectation moves to what the write left."""
+
+        def pulled() -> Optional[Tuple[Any, int]]:
+            try:
+                return _lineage_serial(runner.state_pull())
+            except Exception as e:  # noqa: BLE001 - recorded, never raised here
+                self.foreign = self.foreign or f"the state could not be read ({e})"
+                return None
+
+        def recorded(write):
+            def call(*args, **kwargs):
+                before = pulled()
+                if before is not None and before != self.expected:
+                    self.foreign = self.foreign or (
+                        "the state was written by something other than this "
+                        f"deploy (serial {_serial_of(self.expected)}, then "
+                        f"{before[1]})"
+                    )
+                try:
+                    return write(*args, **kwargs)
+                finally:
+                    self.wrote = True
+                    after = pulled()
+                    if after is not None:
+                        self.expected = after
+
+            return call
+
+        runner.state_rm = recorded(runner.state_rm)  # type: ignore[method-assign]
+        runner.state_push = recorded(runner.state_push)  # type: ignore[method-assign]
+
+    @classmethod
+    def capture(cls, runner: "TerraformRunner", directory: Path) -> "StateBeforePlan":
+        from idp_sdk._core import terraform_adopt as adopt
+
+        try:
+            state = adopt.raw_state(runner.capture("state", "pull"))
+        except IDPStackError as e:
+            if NO_STATE_MESSAGE not in str(e):
+                raise
+            state = None
+        files: Dict[str, Optional[str]] = {}
+        for name in (adopt.ADOPTION_FILE, adopt.LEFTOVER_PROVIDER_FILE):
+            path = Path(directory) / name
+            files[name] = path.read_text() if path.is_file() else None
+        return cls(state, files)
+
+    def restore(
+        self,
+        runner: "TerraformRunner",
+        directory: Path,
+        awscc_provider: Optional[str] = None,
+    ) -> bool:
+        """Put the captured state back, then the files. Returns whether the state
+        was pushed; False when it had not changed, or there was none.
+
+        The state goes first: if its push fails, this raises with the adoption
+        file still naming every import, which is what the next deploy retries
+        from (the old addresses are then still out of state).
+
+        Only a state this deploy changed is put back, and only while it is still
+        the state this deploy's last write left: the restore raises the serial to
+        get past Terraform's guard against a stale push, so pushing over someone
+        else's later apply (another operator sharing the backend) would drop what
+        that apply created from state. Then it refuses instead, leaving the state
+        and the adoption file as they are.
+
+        ``awscc_provider`` is the ``awscc`` provider block for a module that has
+        none (``usesAwscc`` false). This deploy has already written such a
+        module's ``main.tf``, so a restored state's ``awscc`` resources would have
+        no provider to destroy them through; the block is written into the
+        leftover-provider file, as :func:`prepare_adoption` writes it for awscc
+        resources a module no longer has, so a delete or the next plan reaches
+        them."""
+        from idp_sdk._core import terraform_adopt as adopt
+
+        pushed = False
+        if self.wrote and self.state and self.state.get("resources"):
+            current = runner.state_pull()
+            now = _lineage_serial(current)
+            if not self.foreign and now != self.expected:
+                self.foreign = (
+                    "the state was written by something other than this deploy "
+                    f"after its last change (serial {_serial_of(self.expected)}, "
+                    f"now {_serial_of(now)})"
+                )
+            if self.foreign:
+                raise IDPStackError(f"{self.foreign}, so it was not put back")
+            if _without_serial(current) != _without_serial(self.state):
+                restored = json.loads(json.dumps(self.state))
+                restored["serial"] = (
+                    max(
+                        int(current.get("serial") or 0),
+                        int(self.state.get("serial") or 0),
+                    )
+                    + 1
+                )
+                _push_private_state(runner, restored)
+                pushed = True
+        for name, text in self.files.items():
+            path = Path(directory) / name
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(text)
+        if awscc_provider and adopt.leftover_awscc_addresses(self.state, []):
+            adopt.write_leftover_provider(directory, awscc_provider)
+        if pushed:
+            logger.warning(
+                "Nothing was applied, so the state is put back as it was before "
+                "this deploy: every resource it took out of state for the adoption "
+                "is in state again, and a delete destroys it. The next deploy "
+                "adopts them again."
+            )
+        return pushed
+
+
+def _lineage_serial(state: Optional[Dict[str, Any]]) -> Optional[Tuple[Any, int]]:
+    if not state:
+        return None
+    return state.get("lineage"), int(state.get("serial") or 0)
+
+
+def _serial_of(found: Optional[Tuple[Any, int]]) -> str:
+    return "none" if found is None else str(found[1])
+
+
+def _without_serial(state: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in (state or {}).items() if k != "serial"}
 
 
 def read_installed_manifest(directory: Path) -> Dict[str, Any]:

@@ -16634,12 +16634,18 @@ Resources:
           "",
         ]
 
+  # Precedence starts at 1, not 0: the hashicorp/aws provider never sends a
+  # precedence of 0 (it reads 0 as unset), so a Terraform deployment's group would
+  # have none, and Cognito ranks a group with no precedence below every other.
+  # Starting at 1 keeps the same order under both. The values are not read by
+  # this solution (roles come from group names); they order the groups in the
+  # cognito:groups claim. scripts/tests/test_user_pool_group_precedence.py holds it.
   AdminGroup:
     Type: AWS::Cognito::UserPoolGroup
     Properties:
       Description: Administrators
       GroupName: Admin
-      Precedence: 0
+      Precedence: 1
       UserPoolId: !Ref UserPool
 
   AuthorGroup:
@@ -16647,7 +16653,7 @@ Resources:
     Properties:
       Description: Authors - read/write access to documents and configuration
       GroupName: Author
-      Precedence: 1
+      Precedence: 2
       UserPoolId: !Ref UserPool
 
   ReviewerGroup:
@@ -16658,7 +16664,7 @@ Resources:
         configuration profile scope admits. Test Studio queues and labelling
         are for Admins, Authors and Annotators.
       GroupName: Reviewer
-      Precedence: 2
+      Precedence: 3
       UserPoolId: !Ref UserPool
 
   AnnotatorGroup:
@@ -16671,7 +16677,7 @@ Resources:
         can only read and annotate those documents - not list other test sets,
         run configurations, or publish versions.
       GroupName: Annotator
-      Precedence: 3
+      Precedence: 4
       UserPoolId: !Ref UserPool
 
   ViewerGroup:
@@ -16679,7 +16685,7 @@ Resources:
     Properties:
       Description: Viewers - read-only access to documents and configuration
       GroupName: Viewer
-      Precedence: 4
+      Precedence: 5
       UserPoolId: !Ref UserPool
 
   # A permission, not a role: it lets a reviewer see real values where a document
@@ -18083,7 +18089,11 @@ Resources:
           # so any later change to this policy failed `terraform apply` (#1997).
           # terraform/translator/tests/test_offline_templates.py asserts every
           # SecurityHeadersConfig member the awscc schema has is set here.
+          # ModeBlock is named because the hashicorp/aws provider always sends
+          # it (false when unset): CloudFormation then stores the same policy.
+          # With Protection false the header is "X-XSS-Protection: 0" either way.
           XSSProtection:
+            ModeBlock: false
             Override: true
             Protection: false
 

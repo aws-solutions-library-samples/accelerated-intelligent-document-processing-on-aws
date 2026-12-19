@@ -431,8 +431,17 @@ Resources:
           KeyType: HASH
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
+      # The main stack's key, as its own tables use: the key it creates, or the
+      # one CustomerManagedKmsKeyArn supplies. The main stack always passes it, so
+      # the AWS managed key is used only by a stack deployed on its own without
+      # one. Changing a table's key is an in-place update (UpdateTable), measured
+      # on both CloudFormation and Terraform: the table and its items are kept.
+      # SSEType KMS with no key id is the AWS managed key, what SSEEnabled alone
+      # selected before.
       SSESpecification:
         SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   ###########################################################################
   # IAM role used by ALL 4 feature-platform Lambdas
@@ -503,6 +512,21 @@ Resources:
                   - dynamodb:DeleteItem
                   - dynamodb:Scan
                 Resource: !GetAtt InstalledFeaturesTable.Arn
+              # The table is encrypted with the main stack's key (SSESpecification
+              # above), and DynamoDB uses it with the caller's credentials.
+              - !If
+                - HasCustomerManagedEncryptionKey
+                - Effect: Allow
+                  Action:
+                    - kms:Encrypt
+                    - kms:Decrypt
+                    - kms:GenerateDataKey
+                    - kms:DescribeKey
+                  Resource: !Ref CustomerManagedEncryptionKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub "dynamodb.${AWS::Region}.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
         # NB: the host resolvers no longer read OSS feature artifacts from a
         # stack-owned feature bucket. list_installed_features + getFeatureLaunchUrl
         # read the catalog (CatalogRead below) for versions/locations; OSS launch
@@ -756,6 +780,21 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:DeleteItem
                 Resource: !GetAtt InstalledFeaturesTable.Arn
+              # The table is encrypted with the main stack's key (SSESpecification
+              # above), and DynamoDB uses it with the caller's credentials.
+              - !If
+                - HasCustomerManagedEncryptionKey
+                - Effect: Allow
+                  Action:
+                    - kms:Encrypt
+                    - kms:Decrypt
+                    - kms:GenerateDataKey
+                    - kms:DescribeKey
+                  Resource: !Ref CustomerManagedEncryptionKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub "dynamodb.${AWS::Region}.${AWS::URLSuffix}"
+                - !Ref AWS::NoValue
         # The catalog entry's declared workflowServiceRoles. Single-object read of
         # catalog.json, as listCatalogFeatures does; no ListBucket.
         - !If

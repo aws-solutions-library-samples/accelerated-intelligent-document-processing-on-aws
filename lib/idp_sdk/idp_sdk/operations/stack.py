@@ -527,18 +527,23 @@ class StackOperation:
             logger.log(level, "%s", line)
         protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
-        # An upgrade from a module that created resources through awscc adopts
-        # them as hashicorp/aws ones: removed from state, imported at their new
-        # addresses by the plan below (terraform_adopt).
-        imports = tf.prepare_adoption(
-            runner,
-            directory,
-            manifest,
-            region=region,
-            assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
-        )
+        # The state as it was before this deploy changes it, put back if the deploy
+        # stops before its apply starts (tf.StateBeforePlan).
+        before_plan = tf.StateBeforePlan.capture(runner, directory)
+        before_plan.track(runner)
         plan_path = directory / tf.PLAN_FILE
+        applying = False
         try:
+            # An upgrade from a module that created resources through awscc adopts
+            # them as hashicorp/aws ones: removed from state, imported at their new
+            # addresses by the plan below (terraform_adopt).
+            imports = tf.prepare_adoption(
+                runner,
+                directory,
+                manifest,
+                region=region,
+                assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
+            )
             # A plan refused for a cycle that the state's recorded dependencies make
             # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
             if runner.plan_or_cycle(tf.PLAN_FILE):
@@ -569,7 +574,31 @@ class StackOperation:
                 logger.warning(
                     "Deleting protected resource %s (allow_replace_stateful)", address
                 )
+            applying = True
             runner.apply_plan(tf.PLAN_FILE)
+        except BaseException:
+            if not applying:
+                try:
+                    before_plan.restore(
+                        runner,
+                        directory,
+                        awscc_provider=tf.awscc_provider_block(
+                            manifest, region, tf.check_assume_role_arn(assume_role_arn)
+                        ),
+                    )
+                except Exception as restore_error:  # noqa: BLE001 - the cause first
+                    from idp_sdk._core import terraform_adopt as adopt
+
+                    logger.error(
+                        "Could not put the state back as it was before this deploy "
+                        "(%s). Run the deploy again before any delete: until a "
+                        "deploy succeeds, resources the adoption took out of state "
+                        "(listed in %s) are not in it, and a delete leaves them "
+                        "standing.",
+                        restore_error,
+                        directory / adopt.ADOPTION_FILE,
+                    )
+            raise
         finally:
             plan_path.unlink(missing_ok=True)
         tf.clear_previous_manifest(directory)
@@ -676,14 +705,27 @@ class StackOperation:
         runner.init()
         manifest = tf.read_manifest_from_dir(directory)
         state = runner.show_state()
-        remove, absent = tf.retained_state_addresses(
-            manifest.get("retainedAddresses") or [], runner.state_list()
-        )
+        listed = runner.state_list()
+        retained = manifest.get("retainedAddresses") or []
+        # When an upgrade has not applied yet (its plan failed, or it was refused),
+        # the state is the earlier module's: what that module retained is retained
+        # too (its record, tf.PREVIOUS_MANIFEST_FILE, stays until an apply
+        # succeeds), and a retained resource the new module adopts may still be in
+        # state under its earlier awscc address.
+        earlier = tf.read_previous_manifest(directory).get("retainedAddresses") or []
+        wanted = tf.retained_with_adopted_sources([*retained, *earlier], manifest)
+        remove, _ = tf.retained_state_addresses(wanted, listed)
+        kept = {tf.strip_instance_keys(a) for a in remove}
+        _, absent = tf.retained_state_addresses(retained, listed)
         for addr in absent:
-            # Usually a resource the deployment's conditions did not create; a
-            # mistyped address in a plug-in's ModuleCall.retained reads the same,
-            # and then the bucket it meant is emptied and destroyed below.
-            logger.warning("Retained address not in state, skipped: %s", addr)
+            forms = tf.retained_with_adopted_sources(
+                [addr.removeprefix(tf.MODULE_PREFIX)], manifest
+            )
+            if not any(tf.MODULE_PREFIX + form in kept for form in forms):
+                # Usually a resource the deployment's conditions did not create; a
+                # mistyped address in a plug-in's ModuleCall.retained reads the
+                # same, and then the bucket it meant is emptied and destroyed below.
+                logger.warning("Retained address not in state, skipped: %s", addr)
 
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:

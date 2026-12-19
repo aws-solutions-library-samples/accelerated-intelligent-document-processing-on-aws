@@ -453,11 +453,16 @@ What fails the row is the tool's own verdict against
 
 A difference the baseline should explain is fixed by adding one entry to the
 baseline, with its reason, which `scripts/tests/gate_exemptions.json` already
-registers; a real difference is fixed in the translator. ⚠️ The baseline was measured
-on one nested stack of the prototype. The normaliser now covers the representation
-differences a full-stack comparison of 0.6.16 showed (generated queue names, key ARNs,
-empty `VpcConfig`, CloudFormation's own tags), but that run also showed differences
-nobody has triaged yet, so expect the first parity runs to fail on some.
+registers; a real difference is fixed in the translator, or in the template when the
+provider cannot write CloudFormation's value. A full-stack comparison of a fresh
+deployment pair (December 2026) measured every remaining difference, each decided on
+its own: queue size, group precedence and the
+XSS header's `ModeBlock` now match; a Cognito client is compared by its token
+lifetimes (`token_lifetimes`); a gateway response is read by `<api>:<type>` on both
+sides; and the resources the translation drops or adds by design (the upgrade
+neutraliser, the OAuth URL writer) are listed as one-sided by translation without
+failing the row. The next comparison after those fixes found no unexplained
+difference. A later template change can add one, which the row then reports.
 
 The findings name a resource and a property path, never a value. The tool's
 per-property text carries both sides' values, and some resources return a secret

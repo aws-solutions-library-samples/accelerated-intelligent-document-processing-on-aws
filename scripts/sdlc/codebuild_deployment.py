@@ -6503,7 +6503,9 @@ def judge_terraform_parity(report):
         f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
         f"{len(report.policy_unread)} queue(s) compared without their policy, "
         f"{len(report.through_target)} per-target polic(y/ies) compared through "
-        "their targets"
+        "their targets, "
+        f"{len(getattr(report, 'by_translation', []))} resource(s) on one side "
+        "because the translation drops or adds them"
     )
     if report.ok:
         return {"status": "same", "detail": f"{tally}; {context}", "findings": []}
@@ -6878,7 +6880,10 @@ def _terraform_retained_resources(terraform):
     manifest = tf.read_manifest_from_dir(Path(terraform.directory))
     state = runner.show_state()
     remove, _absent = tf.retained_state_addresses(
-        manifest.get("retainedAddresses") or [], runner.state_list()
+        tf.retained_with_adopted_sources(
+            manifest.get("retainedAddresses") or [], manifest
+        ),
+        runner.state_list(),
     )
     return tf.retained_report(state, remove)
 

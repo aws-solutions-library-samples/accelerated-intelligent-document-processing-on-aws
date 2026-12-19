@@ -247,9 +247,11 @@ main template gains a nested stack the gate does not cover.
 | `LoggingBucket` | S3-managed (`AES256`) | It receives the S3 server access logs of the stack's other buckets and the CloudFront standard logs. Amazon S3 requires a server access log destination bucket to use SSE-S3, and with SSE-KMS it might deliver log objects encrypted with a key you cannot access ([Enabling Amazon S3 server access logging](https://docs.aws.amazon.com/AmazonS3/latest/userguide/enable-server-access-logging.html)). |
 | `ImageBootstrapLogGroup` | CloudWatch Logs default encryption | The log group of the stack's image bootstrap function, which also answers the stack-name check (`ImageBootstrapPreflight`) and the creation-time key check (`CustomerManagedKmsKeyCheckG2`). The deployment's key waits for both checks, so that a stack name that is too long, or a refused key change, fails before the stack creates a key it would keep after the rollback, and a log group encrypted with the key would have to wait for the key in turn. It logs at `INFO`: the request event without its `ResponseURL`, the verdict of each check (the stack name and the supplied key's ARN), the image digests copied and the names of stacks importing an export that changes. A refused key change and errors are logged at `WARNING`. The CloudFront decrypt-grant check (`CustomerManagedKmsKeyCloudFrontGrantCheck`) runs on a function of its own, `CustomerManagedKmsKeyGrantCheckFunction`, whose log group uses the key. |
 
-The Feature Platform's installed-features table uses the AWS managed DynamoDB key.
-Installable feature stacks and the sample stacks own their own buckets and log
-groups; which of their log groups use the key is recorded per stack in
+The Feature Platform's installed-features table uses the deployment's key, as
+every other table of the deployment does; an upgrade re-encrypts it in place,
+keeping the table and its items. Installable feature stacks and the sample
+stacks own their own buckets, tables and log groups; which of their log groups
+use the key is recorded per stack in
 `scripts/tests/test_log_group_encryption.py`.
 
 ## Upgrading a stack created before the web UI bucket used the key
@@ -258,24 +260,26 @@ Updating an existing stack to a release that encrypts the web UI bucket and the
 remaining log groups with the deployment's key changes them in place; no resource
 is replaced and no data is re-encrypted.
 
-- The web UI bucket's default encryption changes to SSE-KMS. The update runs a UI
-  build, which overwrites the objects whose names it reuses, such as `index.html`,
-  with SSE-KMS copies. The earlier build's hashed assets under `assets/` (for
-  example `assets/index-<hash>.js`) have names the new build does not reuse, so
-  the build copies each one that is not under the deployment's key onto itself
+- The web UI bucket's default encryption changes to SSE-KMS. The update runs the
+  web UI deployment, which uploads the bundle the release published and so
+  overwrites the objects whose names it reuses, such as `index.html`, with SSE-KMS
+  copies. The earlier build's hashed assets under `assets/` (for example
+  `assets/index-<hash>.js`) have names the new bundle does not reuse, so the
+  deployment copies each one that is not under the deployment's key onto itself
   with the key. It deletes none of them, because a browser tab opened before the
-  update still loads them. Once a build has done this with every copy succeeding,
+  update still loads them. Once a deployment has done this with every copy
+  succeeding,
   it writes a marker object, `assets/.encrypted-` followed by the first 16
-  hexadecimal characters of the SHA-256 of the key ARN, and later builds skip the
-  check; delete the marker to make the next build check again. Each SSE-S3 original remains as a noncurrent version
+  hexadecimal characters of the SHA-256 of the key ARN, and later deployments skip
+  the check; delete the marker to make the next deployment check again. Each SSE-S3 original remains as a noncurrent version
   until the bucket's lifecycle rule expires it, 30 days after the update; delete
   those versions sooner if you need every stored version under the key.
   Extension bundles under `features/` keep S3-managed encryption, which stays
   readable, until each extension's next update rewrites its own. An object an
-  older build wrote at the root of the bucket that the current build no longer
-  produces also keeps it; list any with
+  older build wrote at the root of the bucket that the current bundle no longer
+  contains also keeps it; list any with
   `aws s3api list-objects-v2 --bucket <web UI bucket> --query "Contents[].Key"`
-  and compare against the current build's `index.html` and `assets/`.
+  and compare against the current bundle's `index.html` and `assets/`.
 - Functions that used Lambda's automatically created
   `/aws/lambda/<function name>` log group now log to a log group the stack creates,
   with the key and the stack's `LogRetentionDays`. Their earlier
