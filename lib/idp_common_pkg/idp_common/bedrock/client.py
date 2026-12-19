@@ -1099,6 +1099,8 @@ def _streaming_unsupported(error: ClientError) -> bool:
 #: Bedrock refuses some feature combinations rather than a model outright. Later
 #: calls of the same shape go unstreamed directly instead of paying a refused
 #: ConverseStream each time; a different shape for the same model still streams.
+#: Never cleared, on purpose: it holds at most one entry per model and feature
+#: combination a container calls, and lives as long as the container does.
 _UNSTREAMABLE_SHAPES: set = set()
 
 

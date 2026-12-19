@@ -16,6 +16,7 @@ import json
 
 import pytest
 
+from idp_common.extraction import structured_output as so_mod
 from tests.unit.extraction.test_structured_output_service import (
     _config,
     _reply,
@@ -23,6 +24,15 @@ from tests.unit.extraction.test_structured_output_service import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _clear_rejections():
+    """The structured-output retry below records a rejected schema; cleared so no
+    other test in the worker inherits it, as the neighbouring file does."""
+    so_mod._REJECTED_SCHEMAS.clear()
+    yield
+    so_mod._REJECTED_SCHEMAS.clear()
 
 
 def test_every_simple_mode_extraction_call_is_streamed():
