@@ -94,6 +94,12 @@ MAX_LAYERS = 5
 MAX_HANDLER_CHARACTERS = 128
 #: Two old functions carried this explicit name prefix before the stack name.
 LEGACY_NAME_PREFIX = "GENAIIDP-"
+#: The tag CloudFormation puts on every resource it creates, naming the stack.
+STACK_ID_TAG = "aws:cloudformation:stack-id"
+#: ``FindFunctionsBy`` values: by the root stack's name (the default), or by the
+#: stack-id tag (an extension stack, deployed on its own and never in a VPC).
+FIND_BY_NAME = "name-prefix"
+FIND_BY_TAG = "stack-id-tag"
 WORKERS = int(os.environ.get("NEUTRALISER_WORKERS", "8"))
 #: How long one function update may take to settle.
 UPDATE_WAIT_SECONDS = 300
@@ -235,13 +241,10 @@ def name_prefixes(root_name: str) -> Tuple[str, ...]:
     return (f"{root_name}-", f"{LEGACY_NAME_PREFIX}{root_name}-")
 
 
-def candidates(
-    lam: Any, tree: List[Stack], wanted: Iterable[str], exclude: Iterable[str] = ()
-) -> List[Candidate]:
-    """Functions of the tree whose identity is in ``wanted``, with their configuration."""
-    wanted = set(wanted)
-    exclude = set(exclude)
-    paths = {stack.stack_id: stack.path for stack in tree}
+def by_name_prefix(
+    lam: Any, tree: List[Stack]
+) -> List[Tuple[Dict[str, Any], Dict[str, str]]]:
+    """``(configuration, tags)`` of the functions named after the root stack."""
     prefixes = name_prefixes(stack_name_of(tree[0].stack_id))
     listed = []
     for page in lam.get_paginator("list_functions").paginate():
@@ -253,16 +256,97 @@ def candidates(
         found = call(lam.list_tags, Resource=config["FunctionArn"]).get("Tags") or {}
         return config, found
 
-    out = []
     with ThreadPoolExecutor(WORKERS) as pool:
-        for config, found in pool.map(tags, listed):
-            path = paths.get(found.get("aws:cloudformation:stack-id", ""))
-            logical_id = found.get("aws:cloudformation:logical-id")
-            if path is None or not logical_id:
-                continue
-            ident = identity(path, logical_id)
-            if ident in wanted and config["FunctionName"] not in exclude:
-                out.append(Candidate(ident, config["FunctionName"], config))
+        return list(pool.map(tags, listed))
+
+
+def by_stack_id_tag(
+    lam: Any,
+    tagging: Any,
+    tree: List[Stack],
+    keep: Callable[[Dict[str, str]], bool] = lambda _tags: True,
+) -> List[Tuple[Dict[str, Any], Dict[str, str]]]:
+    """``(configuration, tags)`` of the functions tagged with a stack id of the tree.
+
+    For a stack deployed on its own (an extension), whose name CloudFormation
+    shortens in the function names it generates, so that a name prefix finds none of
+    them. ``tag:GetResources`` answers with exactly the functions CloudFormation
+    tagged for the stack, the previous release's among them until cleanup deletes
+    them. Only the functions whose tags ``keep`` accepts are read, because the
+    role may read only its targets (measured: reading every tagged function was
+    refused). A function it lists that no longer exists is skipped.
+    """
+    arns: List[Tuple[str, Dict[str, str]]] = []
+    for stack in tree:
+        paginator = tagging.get_paginator("get_resources")
+        for page in paginator.paginate(
+            TagFilters=[{"Key": STACK_ID_TAG, "Values": [stack.stack_id]}],
+            ResourceTypeFilters=["lambda:function"],
+        ):
+            for item in page.get("ResourceTagMappingList") or []:
+                found = {t["Key"]: t["Value"] for t in item.get("Tags") or []}
+                if keep(found):
+                    arns.append((item["ResourceARN"], found))
+
+    def configuration(
+        item: Tuple[str, Dict[str, str]],
+    ) -> Optional[Tuple[Dict[str, Any], Dict[str, str]]]:
+        arn, found = item
+        try:
+            name = arn.split(":function:", 1)[-1].split(":", 1)[0]
+            return call(lam.get_function_configuration, FunctionName=name), found
+        except ClientError as error:
+            if (
+                error.response.get("Error", {}).get("Code")
+                == "ResourceNotFoundException"
+            ):
+                return None
+            raise
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return [r for r in pool.map(configuration, arns) if r]
+
+
+def candidates(
+    lam: Any,
+    tree: List[Stack],
+    wanted: Iterable[str],
+    exclude: Iterable[str] = (),
+    tagging: Any = None,
+) -> List[Candidate]:
+    """Functions of the tree whose identity is in ``wanted``, with their configuration.
+
+    Found by the root stack's name (the default), or with ``tagging`` (a Resource
+    Groups Tagging API client) by the stack-id tag, for a stack deployed on its own.
+    """
+    wanted = set(wanted)
+    exclude = set(exclude)
+    paths = {stack.stack_id: stack.path for stack in tree}
+    listed = (
+        by_stack_id_tag(
+            lam,
+            tagging,
+            tree,
+            keep=lambda found: (
+                identity(
+                    paths.get(found.get(STACK_ID_TAG, ""), ""),
+                    found.get("aws:cloudformation:logical-id", ""),
+                )
+                in wanted
+            ),
+        )
+        if tagging is not None
+        else by_name_prefix(lam, tree)
+    )
+    out = []
+    for config, found in listed:
+        path = paths.get(found.get(STACK_ID_TAG, ""))
+        logical_id = found.get("aws:cloudformation:logical-id")
+        if path is None or not logical_id:
+            continue
+        ident = identity(path, logical_id)
+        if ident in wanted and config["FunctionName"] not in exclude:
+            out.append(Candidate(ident, config["FunctionName"], config))
     return sorted(out, key=lambda c: (c.identity, c.name))
 
 
@@ -562,6 +646,18 @@ def _clients(request: custom_resource.Request) -> Tuple[Any, Any, Any]:
     return aws("cloudformation", region), aws("lambda", region), aws("s3", region)
 
 
+def _tagging(request: custom_resource.Request) -> Any:
+    """The tagging client when ``FindFunctionsBy`` is ``stack-id-tag``, else None."""
+    how = str(request.properties.get("FindFunctionsBy") or FIND_BY_NAME)
+    if how not in (FIND_BY_NAME, FIND_BY_TAG):
+        raise NeutraliserError(
+            f"FindFunctionsBy {how!r} is not {FIND_BY_NAME} or {FIND_BY_TAG}"
+        )
+    if how != FIND_BY_TAG:
+        return None
+    return aws("resourcegroupstaggingapi", custom_resource.region_of(request.event))
+
+
 def _self_name(request: custom_resource.Request) -> List[str]:
     name = getattr(request.context, "function_name", None)
     return [name] if name else []
@@ -576,7 +672,9 @@ def neutralise(request: custom_resource.Request) -> Report:
     props = request.properties
     cfn, lam, s3 = _clients(request)
     tree = walk(cfn, request.stack_id)
-    found = candidates(lam, tree, _list(props.get("Targets")), _self_name(request))
+    found = candidates(
+        lam, tree, _list(props.get("Targets")), _self_name(request), _tagging(request)
+    )
     until = work_deadline(request.context)
     targets = check(lam, found, report)
     report.targets = [{"identity": t.identity, "name": t.name} for t in targets]
@@ -628,7 +726,7 @@ def restore(request: custom_resource.Request) -> Report:
     # by the new ones. Undo over both.
     wanted = set(_list(request.properties.get("Targets")))
     wanted |= set(_list(request.old_properties.get("Targets")))
-    found = candidates(lam, tree, wanted, _self_name(request))
+    found = candidates(lam, tree, wanted, _self_name(request), _tagging(request))
     marker = shim_layer_marker(request.stack_id)
     errors = []
 

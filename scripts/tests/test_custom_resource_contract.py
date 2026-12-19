@@ -921,7 +921,10 @@ def test_no_handler_calls_describe_stack_resources(name, source):
 def test_the_sources_include_every_kind():
     names = " ".join(SOURCE_IDS)
     assert "custom_resource.py" in names and "image_bootstrap_handler.py" in names
-    assert len(SOURCES) > len(PACKAGED)
+    # One code directory can serve several templates (the upgrade neutraliser serves
+    # the main stack and every extension stack), so compare distinct directories.
+    directories = {handler_paths(t, f)[0] for t, f in PACKAGED}
+    assert len(SOURCES) > len(directories)
 
 
 # --- each rule can fail ---------------------------------------------------------------

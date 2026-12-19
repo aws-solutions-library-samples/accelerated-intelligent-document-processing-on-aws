@@ -258,7 +258,9 @@ def test_the_rename_list_is_covered(neutraliser, current, result, snapshot):
     template backs the resource with (``CustomerManagedKmsKeyCheckFunction`` exists in
     no current template), in every release that declares the resource. Feature-stack
     entries (``stack: null``) are stacks of their own that a main-stack update does
-    not reach; the feature platform's upgrade neutralises them."""
+    not reach; each extension template's own neutraliser covers them
+    (``scripts/feature_upgrade_neutraliser.py``, checked by
+    ``test_feature_stack_host_contract.py::test_every_feature_neutralise_entry_is_a_target_of_its_templates_neutraliser``)."""
     entries = unt.neutralise_list()
     assert entries is not None, "renames.yaml has no neutralise list"
     assert entries, "the neutralise list is empty; the walk read nothing"

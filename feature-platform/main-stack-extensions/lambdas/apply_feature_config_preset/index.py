@@ -61,6 +61,10 @@ Removal
 the ACTIVE profile, `Config#default` is activated first: a feature's config
 outliving the feature stack means the pipeline runs a configuration whose hooks
 point at deleted Lambdas, which is worse than a config change at uninstall time.
+
+A call that names a `featureVersion` older than the `installedVersion` in the
+host's InstalledFeatures row is a stale removal from an upgrade's replaced release,
+and is acknowledged without deleting anything (feature_version_guard.py).
 """
 
 from __future__ import annotations
@@ -73,6 +77,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
+from feature_version_guard import installed_version, is_stale_removal, requested_version
 
 # ⚠️ Guarded, because this module is written throughout on the premise that
 # `idp_common` may be ABSENT: every other import of it here is lazy and inside a
@@ -113,6 +118,9 @@ logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "WARN"))
 
 _CONFIG_TABLE = os.environ["CONFIGURATION_TABLE"]
+# The host's InstalledFeatures table, read only by the version guard of
+# removeFeatureConfigPreset. Absent from an older template: the guard is then skipped.
+_INSTALLED_FEATURES_TABLE = os.environ.get("INSTALLED_FEATURES_TABLE", "")
 
 # ConfigurationManager reads the table name from its own env var. Exported here
 # (rather than passed per-call) so every helper below shares one manager config.
@@ -449,9 +457,38 @@ def _profiles_owned_by(table: Any, feature_id: str) -> List[Tuple[str, bool]]:
     return found
 
 
-def _remove(feature_id: str) -> bool:
+def _is_stale(feature_id: str, requested: Any) -> bool:
+    """True when this removal names a release older than the registered one.
+
+    Read from the host's InstalledFeatures row. On an uninstall `unregisterFeature`
+    has already deleted that row, so this finds none and the removal proceeds; on
+    an upgrade's stale Delete it finds the newer release. See
+    feature_version_guard.py for every case that proceeds.
+    """
+    if requested is None:
+        return False
+    if not _INSTALLED_FEATURES_TABLE:
+        logger.warning(
+            "removeFeatureConfigPreset(%s): INSTALLED_FEATURES_TABLE is not "
+            "configured, so featureVersion %r cannot be checked; carrying out the "
+            "removal",
+            feature_id,
+            requested,
+        )
+        return False
+    installed = installed_version(
+        _dynamodb.Table(_INSTALLED_FEATURES_TABLE), feature_id, logger
+    )
+    return is_stale_removal(
+        "removeFeatureConfigPreset", feature_id, requested, installed, logger
+    )
+
+
+def _remove(feature_id: str, requested: Any = None) -> bool:
     if not _FEATURE_ID_RE.match(feature_id or ""):
         raise ValueError(f"Invalid featureId {feature_id!r}")
+    if _is_stale(feature_id, requested):
+        return True
     table = _dynamodb.Table(_CONFIG_TABLE)
     manager = _manager()
 
@@ -520,5 +557,5 @@ def handler(event: Dict[str, Any], _context: Any) -> Any:
     if field == "applyFeatureConfigPreset":
         return _apply(args.get("input", {}) or {})
     if field == "removeFeatureConfigPreset":
-        return _remove(args.get("featureId", ""))
+        return _remove(args.get("featureId", ""), requested_version(args))
     raise ValueError(f"Unknown field: {field!r}")

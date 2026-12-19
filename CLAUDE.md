@@ -1700,7 +1700,7 @@ prefixes before concluding a function has no logs:
 |---|---|
 | `/<StackName>/lambda/<FunctionLogicalId>` | `patterns/unified` and every feature-platform extension — the pipeline-hooks dispatcher, feature hook Lambdas, `FeatureApiFunction`, `UiDeployerFunction` |
 | `/aws/lambda/<StackName>-<Name>` | 5 groups in the parent `template.yaml` (`CircuitBreakerManager`, `CalculateCapacity`, `CalculateCapacityResolver`, `VersionCheckResolver`, `AgentProcessor`) and 2 in `nested/api-resolvers/` |
-| `/aws/lambda/<fn>` (Lambda's default) | **custom-resource-only Lambdas**, which deliberately keep the auto-created group — they run only during a stack operation, so indefinite retention is an accepted cost. Includes `nested/bedrockkb/` (all 5), the `Custom::` handlers in `template.yaml`, and the feature-platform install hooks (`...-RegisterFeature...`, `...-RegisterFeatureHooks...`, `...-ApplyFeatureConfigPreset...`). Enforced by `scripts/tests/test_lambda_log_groups.py` |
+| `/aws/lambda/<fn>` (Lambda's default) | **custom-resource-only Lambdas**, which deliberately keep the auto-created group — they run only during a stack operation, so indefinite retention is an accepted cost. Includes `nested/bedrockkb/` (all 5), the `Custom::` handlers in `template.yaml`, and the feature-platform install hooks (`<StackName>-fp-register-feature`, `-fp-register-feature-hooks`, `-fp-apply-feature-config-preset`). Enforced by `scripts/tests/test_lambda_log_groups.py` |
 | `<StackName>-<LogicalId>-<hash>` — **no prefix at all** | the ~84 groups that declare no `LogGroupName` and so take CloudFormation's generated name. This is the single most common shape in the repo and it does **not** start with `/`, so neither a `/aws/lambda/` nor a `/<StackName>/` prefix listing finds it. `aws logs describe-log-groups --log-group-name-prefix '<StackName>-'` is the third listing you need |
 
 Note the first shape is `/<StackName>/`, **not** `/aws/lambda/<StackName>-`, and
@@ -1762,11 +1762,12 @@ Images are built by the publish, so a build failure is a local publish error
 (`.aws-sam/images/work/build.log` holds the tool output; the two `dockerfile`-recipe
 images may instead fail in the remote arm64 builder, whose log the publish prints).
 At deployment a failure to deliver them shows up at the root stack's `ImageBootstrap`
-resource, whose reason and log group (`ImageBootstrapLogGroup`) name the image or
-blob. Check:
-- That the publish uploaded `<prefix>/<version>/images/images.json`, the key the
-  template's `ManifestKey` names, and that its SHA-256 is the template's
-  `ManifestSha256`
+resource (an extension stack has its own, copying only that extension's images),
+whose reason and log group (`ImageBootstrapLogGroup`) name the image or blob. Check:
+- That the publish uploaded `<prefix>/<version>/images/manifests/sha256-<hex>.json`,
+  the content-addressed image list the template's `ManifestKey` names, whose name and
+  bytes hash to the template's `ManifestSha256` (`images.json` beside it is the same
+  list, replaced by a re-publish; older templates name it instead)
 - With `ExternalImageRepositoryUri`, that the repository holds every digest (push with
   `idp-cli publish --ecr-repository`)
 - A function's `ImageUri` digest against `images.json` for its key

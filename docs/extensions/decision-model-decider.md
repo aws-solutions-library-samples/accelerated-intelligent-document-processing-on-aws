@@ -36,10 +36,12 @@ digest, from the extension's own ECR repository. The project's release publish b
 this image (see [How the image is built](#how-the-image-is-built)) and uploads it with
 the release's other images. A publish run with `IDP_SKIP_DOCKERFILE_IMAGES=1` leaves
 the image out, and then leaves this extension out of its catalog as well.
-The extension's stack does not copy its images into its own ECR repository yet
-(the main stack's `ImageBootstrap` copies only the main stack's images), so an
-install from a publish of this release fails when CloudFormation creates its first
-function, with `Source image ... does not exist`.
+The extension's stack copies its own images into its own ECR repository: its
+`ImageBootstrap` resource, the same code as the main stack's, copies the images
+of this extension's template from the release's published layout before any of
+its functions is created, and keeps the previous generation for a rollback. The decider's image is several gigabytes, and the copy streams each of its
+layers in order, so an install or an update to a new image spends several minutes in
+`ImageBootstrap`.
 
 From a checkout, the same install is:
 

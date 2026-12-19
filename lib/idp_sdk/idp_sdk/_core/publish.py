@@ -1065,7 +1065,8 @@ STDERR:
         """Put the images where a stack's image bootstrap reads them.
 
         The layout goes to ``<prefix>/<version>/images/``: every blob not already
-        there, then ``images.json`` (see ``image_publish.upload_layout``). With
+        there, then the image list under its content-addressed key and as
+        ``images.json`` (see ``image_publish.upload_layout``). With
         ``--ecr-repository`` the images are pushed to that repository instead, byte
         for byte (``oci_ecr.copy_layout``), and only ``images.json`` and the image
         manifests go to S3: a stack deployed with ``ExternalImageRepositoryUri``
@@ -3118,6 +3119,9 @@ STDERR:
         baked_text = template_text.replace("<FEATURE_VERSION_TOKEN>", version).replace(
             "<FEATURE_ARTIFACT_PREFIX_TOKEN>", extension_root
         )
+        # The extension's own image bootstrap: the inline code, the release's
+        # images.json and the bucket and prefix holding the layout.
+        baked_text = self.bake_feature_bootstrap(baked_text)
         # The extension's images are keyed by its directory in images.json.
         scope = (Path(feature_dir) / manifest.template.path).parent.name
         # The baked values enter here, so the checks run on the baked text.
@@ -3725,9 +3729,11 @@ STDERR:
 
         ``<IMAGE_BOOTSTRAP_CODE_TOKEN>`` becomes the inline code, built from the
         checkout being published (the working directory), as one double-quoted YAML
-        scalar. The two manifest tokens name the published ``images.json`` and its
-        SHA-256 (``publish_image_layout``); a publish with no image leaves both
-        empty, and the bootstrap then copies nothing.
+        scalar. The two manifest tokens name the published image list's
+        content-addressed key (``.../images/manifests/sha256-<hex>.json``, which a
+        re-publish of the version cannot replace) and its SHA-256
+        (``publish_image_layout``); a publish with no image leaves both empty, and
+        the bootstrap then copies nothing.
         """
         upload = getattr(self, "layout_upload", None)
         replacements = {
@@ -3740,6 +3746,29 @@ STDERR:
                 image_bootstrap_inline.yaml_scalar(code)
             )
         return replacements
+
+    def bake_feature_bootstrap(self, text):
+        """``text`` (an extension template) with its image bootstrap's tokens set.
+
+        An extension stack copies its own images from the release's layout with the
+        main stack's bootstrap: the same inline code, the same ``images.json`` (it
+        lists every image of the release, and the extension's ``Stacks`` property
+        selects its own), and the artifacts bucket and prefix the layout is under,
+        which the bootstrap's role may read. The template has been through
+        ``sam package`` by now, which may quote a value, so the code token is
+        replaced together with any quotes around it: the code is one JSON string,
+        which is a complete YAML double-quoted scalar.
+        """
+        replacements = self.image_bootstrap_replacements(text)
+        code = replacements.pop(image_bootstrap_inline.PLACEHOLDER, None)
+        if code is not None:
+            token = re.escape(image_bootstrap_inline.PLACEHOLDER)
+            text = re.sub(rf"'{token}'|\"{token}\"|{token}", lambda _m: code, text)
+        replacements["<ARTIFACT_BUCKET_TOKEN>"] = self.bucket
+        replacements["<PUBLIC_ARTIFACTS_PREFIX_TOKEN>"] = self.prefix
+        for token, value in replacements.items():
+            text = text.replace(token, value)
+        return text
 
     def get_component_dependencies(self):
         """Map each component to its dependencies for smart rebuild detection"""

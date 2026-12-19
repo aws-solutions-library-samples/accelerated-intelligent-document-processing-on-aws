@@ -1003,8 +1003,8 @@ reports no extensions). Three things to know before turning it off:
 
 - **Delete any installed extension stacks first.** They are separate stacks
   outside the main stack's dependency graph, and they hold `Fn::ImportValue`
-  references to host exports (`<StackName>-RegisterFeatureFunctionArn`,
-  `-InstalledFeaturesTableName`, …). Turning the platform off deletes the nested
+  references to host exports (`<StackName>-WebUIBucketName`,
+  `-UserPoolId`, …). Turning the platform off deletes the nested
   stack that produces those, and CloudFormation does not allow an export another
   stack imports to go away — the wording for the delete case is `Cannot delete
   export <name> as it is in use by <stack>` — so while an extension is installed

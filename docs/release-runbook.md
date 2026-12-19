@@ -508,6 +508,8 @@ for RB in $RELEASES; do
   curl -s  "$B/idp-main-latest.json"; echo
   curl -s  "$B/idp-main_$V.yaml" | grep -m1 '^Description:'
   curl -s  "$B/$V/images/images.json" | sha256sum | sed 's/^/  images.json /'
+  # The content-addressed copy the templates name; the same bytes, so the same hash.
+  curl -s  "$B/idp-main_$V.yaml" | grep -m1 -o 'images/manifests/sha256-[0-9a-f]*\.json' | sed 's/^/  ManifestKey /'
 done
 ```
 

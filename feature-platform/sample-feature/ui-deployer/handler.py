@@ -38,7 +38,7 @@ from typing import Any, Dict
 
 import boto3
 
-from idp_common.cfn import custom_resource
+from idp_common.cfn import custom_resource, host_functions
 
 logger = logging.getLogger()
 logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
@@ -53,7 +53,11 @@ _FEATURE_BUCKET = os.environ["FEATURE_BUCKET"]
 # host's artifacts bucket), e.g. "<prefix>/extensions/<id>". The versioned
 # ui-bundle.js lives under "<base>/<FEATURE_VERSION>/".
 _FEATURE_ARTIFACT_PREFIX = os.environ["FEATURE_ARTIFACT_PREFIX"].rstrip("/")
-_REGISTER_FEATURE_FUNCTION_ARN = os.environ["REGISTER_FEATURE_FUNCTION_ARN"]
+# The host's install-time functions, resolved when they are called rather than
+# imported: the fixed name <MainStackName>-fp-<function>, or on an older host its
+# export, read with ListExports (idp_common.cfn.host_functions). An import would
+# lock the export and block the host's own upgrade.
+_REGISTER_FEATURE_FUNCTION = "register-feature"
 _FEATURE_API_ENDPOINT = os.environ.get("FEATURE_API_ENDPOINT", "")
 
 # Fail fast (with a clear message in CloudWatch) when a publish-time token is
@@ -144,6 +148,11 @@ def _delete_bundle() -> None:
 _lambda = boto3.client("lambda")
 
 
+def _host() -> host_functions.HostFunctions:
+    """The host's functions, through this module's Lambda client."""
+    return host_functions.HostFunctions.shared(_MAIN_STACK_NAME, _lambda)
+
+
 def _invoke_register(field_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     """Synchronously invoke the host registerFeature resolver Lambda.
 
@@ -155,11 +164,7 @@ def _invoke_register(field_name: str, arguments: Dict[str, Any]) -> Dict[str, An
         "arguments": arguments,
         "identity": {"username": "feature-install", "groups": ["Admin"]},
     }
-    resp = _lambda.invoke(
-        FunctionName=_REGISTER_FEATURE_FUNCTION_ARN,
-        InvocationType="RequestResponse",
-        Payload=json.dumps(payload).encode("utf-8"),
-    )
+    resp = _host().invoke(_REGISTER_FEATURE_FUNCTION, payload)
     body = resp["Payload"].read().decode("utf-8")
     if resp.get("FunctionError"):
         raise RuntimeError(f"{field_name} resolver failed: {body}")
