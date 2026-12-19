@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -377,6 +378,41 @@ def role_sleep_label(role_label: str) -> str:
     return f"{role_label}{ROLE_SLEEP_SUFFIX}"
 
 
+_POLICY_ARN_LITERAL = re.compile(r'^"[^"]*?([^"/:]+)"$')
+_POLICY_REFERENCE = re.compile(
+    r"^(?:one\()?(?:awscc_|aws_)[a-z0-9_]+\.([a-z0-9_]+)(?:\[[^\]]*\])*\.(?:arn|id)\)?$"
+)
+_POLICY_VARIABLE = re.compile(r"^var\.([a-z0-9_]+)$")
+
+
+def managed_policy_key(expr: str) -> str | None:
+    """The ``for_each`` key of one managed-policy attachment of a role, read from
+    the HCL expression of its ARN; ``None`` for an expression of no known shape.
+
+    IAM identifies an attachment by its role and its policy ARN, so the key
+    follows the policy rather than its place in ``ManagedPolicyArns``. Keyed by
+    position (``{ for i, a in [...] : tostring(i) => a }``, which releases up to
+    0.6.18 wrote), inserting an ARN ahead of others gave each later ARN a new
+    key: the upgrade replaced the old key's attachment and created the new
+    key's, both naming the same policy. Terraform does not order one instance's
+    destroy against another's create, so the old key's detach could run after
+    the new key's attach and remove it, and the re-plan after upgrading a
+    0.6.18 deployment to a develop build wanted to create six such
+    attachments again.
+
+    The key must be known at plan time, so it is read from the expression and
+    not from the value: a literal ARN gives its policy name (the last segment of
+    its path), a reference to a policy resource gives that resource's label, and
+    a variable gives the variable's name. The awscc and hashicorp/aws forms of
+    one policy resource give the same key, as both keep the resource's label.
+    """
+    for pattern in (_POLICY_ARN_LITERAL, _POLICY_REFERENCE, _POLICY_VARIABLE):
+        m = pattern.match(expr.strip())
+        if m:
+            return re.sub(r"[^A-Za-z0-9_-]", "_", m.group(1))
+    return None
+
+
 def inline_policy_label(role_label: str, role_logical_id: str, policy_name: Any) -> str:
     """The resource label of a role's inline policy, derived from its name.
 
@@ -499,6 +535,57 @@ class IamRoleMapper:
             labels.append(label)
         return labels
 
+    @staticmethod
+    def _managed_policy_map(tr: Translator, plan: Plan) -> str:
+        """The ``for_each`` map of the role's managed-policy attachments, keyed
+        by policy (:func:`managed_policy_key`) so that inserting, removing or
+        reordering an ARN leaves every other attachment's key unchanged. An
+        ``Fn::If`` element contributes its branches under its condition."""
+        arns = plan.props["ManagedPolicyArns"]
+        if not isinstance(arns, list):
+            raise TranslationError(
+                f"{plan.logical_id}: ManagedPolicyArns must be a list, so each "
+                "attachment can be keyed by its policy"
+            )
+        entries: list[tuple[str | None, str, str]] = []
+        for element in arns:
+            branches: list[tuple[str | None, Any]] = [(None, element)]
+            if isinstance(element, dict) and set(element) == {"Fn::If"}:
+                cond, then, other = element["Fn::If"]
+                ref = tr.cond_ref(cond)
+                branches = [(ref, then), (f"!{ref}", other)]
+            for cond, value in branches:
+                if value == NO_VALUE:
+                    continue
+                expr = tr.expr(value)
+                key = managed_policy_key(expr)
+                if key is None:
+                    raise TranslationError(
+                        f"{plan.logical_id}: managed policy {expr} has no stable "
+                        "attachment key (a literal policy ARN, a policy resource "
+                        "or a parameter)"
+                    )
+                entries.append((cond, key, expr))
+        keys = [k for _, k, _ in entries]
+        dupes = sorted({k for k in keys if keys.count(k) > 1})
+        if dupes:
+            raise TranslationError(
+                f"{plan.logical_id}: managed policies {dupes} would share an "
+                "attachment key"
+            )
+        # tomap() on each literal: a conditional between two object types with
+        # different attributes is a type error, and between maps it is not.
+        plain = [(k, v) for c, k, v in entries if c is None]
+        parts = [f"tomap({hcl.obj(plain, quote_keys=True)})"] if plain else []
+        parts += [
+            f"({c} ? tomap({hcl.obj([(k, v)], quote_keys=True)}) : tomap({{}}))"
+            for c, k, v in entries
+            if c is not None
+        ]
+        if not parts:
+            return "tomap({})"
+        return parts[0] if len(parts) == 1 else "merge(" + ", ".join(parts) + ")"
+
     def _policy_addresses(self, plan: Plan) -> list[str]:
         out = [f"aws_iam_role_policy.{label}" for label in self._policy_labels(plan)]
         if self._has_managed(plan):
@@ -598,10 +685,9 @@ class IamRoleMapper:
             )
         )
         if self._has_managed(plan):
-            arns = tr.expr(plan.props["ManagedPolicyArns"])
-            each = f"{{ for i, a in {arns} : tostring(i) => a }}"
+            each = self._managed_policy_map(tr, plan)
             if plan.condition:
-                each = f"{tr.cond_ref(plan.condition)} ? {each} : {{}}"
+                each = f"{tr.cond_ref(plan.condition)} ? {each} : tomap({{}})"
             out.append(
                 hcl.block(
                     f'resource "aws_iam_role_policy_attachment" "{plan.name}"',
