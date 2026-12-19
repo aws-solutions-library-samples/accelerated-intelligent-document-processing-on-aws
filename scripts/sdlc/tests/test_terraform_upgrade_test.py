@@ -1511,3 +1511,22 @@ def test_a_bridge_bucket_the_release_removes_is_retired_and_no_other():
 def test_the_web_ui_deployer_may_rewrite_only_top_level_bundle_files(key, covered):
     rule = tut.upgrade_rewrite("web_ui_bucket", key, "changed", [])
     assert (rule is not None) == covered, rule
+
+
+def test_a_replaced_nested_bridge_bucket_is_not_retired():
+    """The pattern stack still has custom resources after the upgrade, so its bridge
+    bucket being gone and another in its place is a replacement, not a retirement."""
+    roles = {"idp-pattern-cfnbridge-old": "cfn_bridge"}
+    modules = {"idp-pattern-cfnbridge-old": "module.idp.module.patternstack"}
+    after = {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": "module.idp.module.patternstack",
+                "type": "aws_s3_bucket",
+                "name": "cfn_bridge",
+                "instances": [{"attributes": {"bucket": "idp-pattern-cfnbridge-new"}}],
+            }
+        ]
+    }
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, after) == []

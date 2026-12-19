@@ -561,3 +561,49 @@ def test_a_resource_not_in_state_and_not_imported_is_still_refused():
     }
     findings = adopt.adoption_findings(plan, IMPORTS)
     assert any("not as an import" in f for f in findings), findings
+
+
+def test_a_url_whose_function_is_only_updated_is_refused_its_replacement():
+    updated = _function_deleted()
+    updated["change"]["actions"] = ["update"]
+    plan = {
+        "resource_changes": [
+            updated,
+            _scoped(URL, "aws_lambda_function_url", [["function_name"]]),
+        ]
+    }
+    findings = adopt.adoption_findings(plan, URL_IMPORT)
+    assert any("must not recreate it" in f for f in findings), findings
+
+
+@pytest.mark.parametrize(
+    "state_id,import_id",
+    [
+        ("u1", "u1"),
+        ("3abc", "us-west-2_POOL/3abc"),
+        ("agm-rest1-res1-POST", "rest1/res1/POST"),
+        ("aggr-rest1-DEFAULT_4XX", "rest1/DEFAULT_4XX"),
+        ("fn-1:$LATEST", "fn-1:$LATEST"),
+    ],
+    ids=["equal", "user-pool-client", "api-method", "gateway-response", "qualified"],
+)
+def test_the_provider_s_id_shapes_are_the_object_the_import_names(state_id, import_id):
+    """Shapes the provider stores for adopted types (measured on a 0.6.18
+    deployment's adoption, where every import matched and plain equality missed
+    15)."""
+    assert adopt.same_object(state_id, import_id)
+
+
+@pytest.mark.parametrize(
+    "state_id,import_id",
+    [
+        ("u-other", "u1"),
+        ("3xyz", "us-west-2_POOL/3abc"),
+        ("agm-rest1-res2-POST", "rest1/res1/POST"),
+        (None, "u1"),
+        ("", "u1"),
+    ],
+    ids=["other", "other-client", "other-resource", "no-id", "empty-id"],
+)
+def test_another_object_is_not_the_one_the_import_names(state_id, import_id):
+    assert not adopt.same_object(state_id, import_id)

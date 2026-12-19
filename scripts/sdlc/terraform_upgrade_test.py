@@ -271,8 +271,9 @@ UPGRADE_REWRITES = (
         "web_ui_bucket",
         "changed",
         re.compile(r"[^/]+"),
-        "from 0.7.0 the web UI deployer copies the release's bundle over the "
-        "earlier release's, so a file the bundle carries at the top of the bucket "
+        "on an upgrade to a release with the web UI deployer (0.7.0 on), it copies "
+        "the release's bundle over the earlier release's, so a file the bundle "
+        "carries at the top of the bucket "
         "under a fixed name (browserconfig.xml, a favicon) is rewritten; features/, "
         "which extensions write, is not covered",
     ),
@@ -413,14 +414,22 @@ def retired_bridge_buckets(
     which holds nothing but the bridge's records of those custom resources. Any
     other bucket that is gone is still a finding, the root module's bridge
     bucket included: ``modules`` (recorded before the upgrade) must place the
-    bucket in a nested module, and a bucket it does not place is not retired."""
+    bucket in a nested module that has no bridge bucket after the upgrade, so a
+    replaced bridge bucket is reported."""
     present = set(bucket_roles(state))
+    after_roles = bucket_roles(state)
+    bridged = {
+        module
+        for bucket, module in bucket_modules(state).items()
+        if after_roles.get(bucket) == "cfn_bridge"
+    }
     return [
         b
         for b in buckets
         if roles.get(b) == "cfn_bridge"
         and b not in present
         and modules.get(b, MODULE_PREFIX.rstrip(".")).count("module.") > 1
+        and modules[b] not in bridged
     ]
 
 

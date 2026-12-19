@@ -1279,7 +1279,10 @@ What the plan does, and why it is safe:
   names the function moves to the new one in the same apply. Most functions are
   created before the earlier one is destroyed; some are destroyed first, so for a
   short time during the apply they are absent, and documents that arrive then can
-  fail. Upgrade while no documents are being processed. The two functions that are
+  fail. Upgrade while no documents are being processed. A function URL belongs to
+  its function, so the chat stream's URL gets a new host name; the web UI deployer
+  writes it into the UI's runtime configuration in the same apply. The two functions
+  that are
   not images are the custom-resource bridge and the image bootstrap. The Lambda
   layer versions, the CodeBuild projects that built the web UI and the container
   images during deployment, their ECR repositories and the custom resources that
@@ -1290,7 +1293,8 @@ What the plan does, and why it is safe:
   `aws_lambda_invocation.image_bootstrap` copies the release's images into it from
   the image layout published beside the module (`<prefix>/<version>/images/` in the
   artifact bucket), byte for byte, before any function that uses them is created.
-  On a later upgrade it copies only the images that changed, and deletes the images
+  On a later upgrade it copies only what the repository does not already hold, and
+  deletes the images
   that are in neither the new release nor the one before it, so a deployment
   holds two releases' images at most. The bootstrap is a zip function with inline
   code, because it cannot be an image from the repository it fills. Docker is not
@@ -1360,7 +1364,7 @@ renames received an event: the bridge sent none for an old logical id, the handl
 logged none, and Lambda recorded no invocation of those functions during the upgrade.
 The five custom resources the release removes (the web UI and image builds, the image
 repository cleanup and the stack-name check) received their Delete, which is what a
-CloudFormation update sends them too. An upgraded deployment was then destroyed with
+CloudFormation update sends them too. The upgraded deployment was then destroyed with
 `idp-cli delete --terraform`, leaving nothing behind. OpenTofu, a hand-written root
 configuration, `DeployInVPC=true` and a customer-managed KMS key have not been run
 through this upgrade.
