@@ -23,10 +23,19 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Render markdown or HTML from the backend through
   `window.IdpFeatureHost.SafeMarkdown`.
 - Register and unregister through the `RegisterFeature` custom resource
-  (`ui-deployer/`). It calls the Lambda ARNs the host exports and uploads the UI
-  bundle to the host's Web UI bucket.
-- Discover host resources from `<MainStackName>-*` exports, and authorize a
+  (`ui-deployer/`). It invokes the host's fixed-name functions,
+  `<MainStackName>-fp-register-feature` and its two siblings, falls back to their
+  export on an older host, and uploads the UI bundle to the host's Web UI bucket.
+- Discover other host resources from `<MainStackName>-*` exports, and authorize a
   feature API against the host's Cognito User Pool.
+- Make every feature function an arm64 container image. The feature stack carries
+  its own `ImageRepository`, `ImageBootstrap` and `UpgradeNeutraliser`; regenerate
+  the neutraliser with `python3 scripts/feature_upgrade_neutraliser.py --write`
+  after adding a custom resource.
+- Make every feature release install, update and uninstall against the previous
+  host release as well as the current one.
+- Publish with `idp-feature-cli publish`, which builds the feature's images and
+  stamps their digests into the template.
 - Tag every hook Lambda `idp:feature-id=<featureId>`. In the hook:
   - Load, mutate and return the document with `idp_common.hooks`.
   - Make mutations idempotent.
@@ -39,6 +48,9 @@ General template rules are in [infrastructure.md](infrastructure.md).
 ## Must not
 - Nest a feature inside the host template, or hardcode host ARNs or resource
   names.
+- Import the host's `<MainStackName>-RegisterFeatureFunctionArn` export or its two
+  siblings, or `<MainStackName>-DmnEngineFunctionArn`. An importing stack blocks
+  the host's upgrade.
 - Register a feature anywhere except through the host's `InstalledFeatures`
   registration, or write to the host's Web UI bucket directly.
 - Construct a `Document` from scratch in a hook. Doing so drops metering, errors
@@ -53,6 +65,8 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - `idp-feature-cli validate ./<feature>` and `idp-feature-cli build ./<feature>`
 - `cd lib/idp_feature_sdk && python -m pytest -q`
 - `scripts/tests/test_lambda_log_groups.py` and `make cfn-lint`
+- `scripts/tests/test_feature_stack_host_contract.py` and
+  `scripts/tests/test_image_inventory.py`
 
 ## Sources
 - [docs/feature-platform-developer-guide.md](../../docs/feature-platform-developer-guide.md):
