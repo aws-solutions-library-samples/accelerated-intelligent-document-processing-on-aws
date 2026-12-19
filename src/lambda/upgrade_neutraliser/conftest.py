@@ -339,6 +339,27 @@ class S3:
         return {}
 
 
+class Logs:
+    """CloudWatch Logs: the log groups that exist, and DeleteLogGroup."""
+
+    def __init__(self) -> None:
+        self.groups: set = set()
+        self.calls: List[tuple] = []
+        #: group name -> the error DeleteLogGroup raises for it
+        self.errors: Dict[str, Exception] = {}
+
+    def delete_log_group(self, **kwargs):
+        _validate("logs", "DeleteLogGroup", kwargs)
+        self.calls.append(("DeleteLogGroup", kwargs))
+        name = kwargs["logGroupName"]
+        if name in self.errors:
+            raise self.errors[name]
+        if name not in self.groups:
+            raise _error("ResourceNotFoundException")
+        self.groups.discard(name)
+        return {}
+
+
 class SNS:
     def __init__(self) -> None:
         self.published: List[Dict[str, Any]] = []
@@ -369,8 +390,12 @@ class World:
         self.cfn = CloudFormation()
         self.s3 = S3()
         self.sns = SNS()
+        self.logs = Logs()
         self.cfn.stacks[ROOT_ID] = [
             summary("PATTERNSTACK", "AWS::CloudFormation::Stack", PATTERN_ID),
+            # The previous release's build projects, removed by this one and still
+            # present until cleanup.
+            summary("UICodeBuildProject", "AWS::CodeBuild::Project", f"{ROOT}-webui-build"),
             summary(
                 "UpdateConfigurationFunction",
                 "AWS::Lambda::Function",
@@ -391,7 +416,26 @@ class World:
                 "AWS::Lambda::Function",
                 f"{ROOT}-PATTERNSTACK-BDAOCRProjectF-NEW",
             ),
+            summary(
+                "DockerBuildProject",
+                "AWS::CodeBuild::Project",
+                f"{ROOT}-PATTERNSTACK-ABC-docker-build",
+            ),
+            # A generated name, <logical id>-<random>, that no role can be scoped to.
+            summary(
+                "GeneratedBuildProject",
+                "AWS::CodeBuild::Project",
+                "GeneratedBuildProject-AbCdEf123456",
+            ),
         ]
+        # CodeBuild's own groups: this stack's older projects', and other stacks'.
+        self.logs.groups = {
+            f"/aws/codebuild/{ROOT}-webui-build",
+            f"/aws/codebuild/{ROOT}-PATTERNSTACK-ABC-docker-build",
+            "/aws/codebuild/GeneratedBuildProject-AbCdEf123456",
+            f"/aws/codebuild/{ROOT}x-webui-build",
+            "/aws/codebuild/unrelated-webui-build",
+        }
         self.s3.buckets["idpstack-engineartifactbucket-abc"] = [
             {"Key": "dmn-engine/a.jar", "VersionId": "null", "kind": "version"},
             {"Key": "dmn-engine/b.jar", "VersionId": "v2", "kind": "marker"},
@@ -464,6 +508,11 @@ class World:
             "Targets": list(self.targets),
             "PassDeleteLogicalIds": ["CodeBuildRun"],
             "LegacyCleanup": ["EngineArtifactBucket"],
+            "LegacyBuildProjects": [
+                "UICodeBuildProject",
+                "PATTERNSTACK/DockerBuildProject",
+            ],
+            "UnscopedBuildProjects": ["PATTERNSTACK/GeneratedBuildProject"],
             "ReleaseVersion": "0.7.0",
             "AlertsTopicArn": f"arn:aws:sns:{REGION}:{ACCOUNT}:alerts",  # arn-partition-ok: a test fixture
         }
@@ -478,6 +527,7 @@ def world(tmp_path, monkeypatch):
     w = World(tmp_path)
     clients = {"cloudformation": w.cfn, "lambda": w.lam, "s3": w.s3, "sns": w.sns}
     monkeypatch.setattr(index, "aws", lambda service, region: clients[service])
+    monkeypatch.setattr(index, "_logs_client", lambda request: w.logs)
     monkeypatch.setattr(index, "WORKERS", 4)
     monkeypatch.setattr(index.time, "sleep", lambda _s: None)
     OLD_EVENTS.clear()

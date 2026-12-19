@@ -42,7 +42,16 @@ Create or Update (forward):
    true}``, which the shim answers itself;
 7. deletes the layer version (a function that uses a deleted version keeps it);
 8. empties the buckets named in ``LegacyCleanup`` (logical ids of root resources the
-   upgrade removes), so that cleanup can delete them.
+   upgrade removes), so that cleanup can delete them;
+9. deletes ``/aws/codebuild/<project name>`` for each CodeBuild project of the tree
+   whose identity is in ``LegacyBuildProjects``, named by the project's physical name
+   and only when that name starts with the root stack's. CodeBuild created those
+   groups itself, for builds an older release ran without a ``LogsConfig``, so neither
+   the upgrade nor a stack delete removes them. The projects still exist at this
+   point (cleanup removes them later), and no old Delete starts a build. For a
+   project in ``UnscopedBuildProjects`` (a generated name, which the role cannot be
+   scoped to) the group's name is only logged. This step never fails the upgrade: a
+   group it cannot delete is logged and reported.
 
 A target that already carries the shim is left as it is, so a re-run is a no-op for
 it, and a stack with no zip target (a new stack, or one already upgraded) gets
@@ -125,7 +134,16 @@ SHIM_RUNTIMES = ("python3.",)
 #: A nested stack in one of these statuses has no functions left to walk.
 GONE = ("DELETE_IN_PROGRESS", "DELETE_COMPLETE")
 
+#: CodeBuild's own log group for a project without a LogsConfig group.
+CODEBUILD_LOG_GROUP_PREFIX = "/aws/codebuild/"
+BUILD_PROJECT_TYPE = "AWS::CodeBuild::Project"
+
 _CONFIG = Config(retries={"max_attempts": 10, "mode": "standard"})
+#: The log-group step is best effort and runs after every function is shimmed, so a
+#: CloudWatch Logs endpoint that cannot be reached must cost seconds, not the budget.
+_LOGS_CONFIG = Config(
+    connect_timeout=5, read_timeout=15, retries={"max_attempts": 3, "mode": "standard"}
+)
 _CLIENTS: Dict[str, Any] = {}
 
 
@@ -178,6 +196,10 @@ class Report:
     failures: List[str] = field(default_factory=list)
     restored: List[Dict[str, Any]] = field(default_factory=list)
     emptied: Dict[str, int] = field(default_factory=dict)
+    #: CodeBuild-created log groups of older releases' build projects
+    log_groups_deleted: List[str] = field(default_factory=list)
+    log_groups_left: List[str] = field(default_factory=list)
+    log_group_errors: List[str] = field(default_factory=list)
     layer: Optional[str] = None
     seconds: float = 0.0
 
@@ -197,6 +219,12 @@ class Report:
                     f"{k} ({v} versions)" for k, v in sorted(self.emptied.items())
                 )
             )
+        if self.log_groups_deleted:
+            parts.append("deleted " + ", ".join(self.log_groups_deleted))
+        if self.log_groups_left:
+            parts.append("delete by hand " + ", ".join(self.log_groups_left))
+        if self.log_group_errors:
+            parts.append("could not delete " + "; ".join(self.log_group_errors))
         return "; ".join(parts) or "nothing to do"
 
 
@@ -632,6 +660,60 @@ def legacy_cleanup(
                     raise
 
 
+def legacy_build_log_groups(
+    logs: Any,
+    tree: List[Stack],
+    deletable: Iterable[str],
+    unscoped: Iterable[str],
+    report: Report,
+    until: float = float("inf"),
+) -> None:
+    """Delete the CodeBuild-created log group of each ``deletable`` build project.
+
+    A project is identified by ``<path>/<logical id>`` in this tree and its group is
+    named by the project's physical name, so nothing outside this stack's own older
+    projects is named. Best effort: a failure is reported, never raised."""
+    deletable = set(deletable)
+    unscoped = set(unscoped)
+    prefix = stack_name_of(tree[0].stack_id) + "-"
+    for stack in tree:
+        for resource in stack.resources:
+            if resource.get("ResourceType") != BUILD_PROJECT_TYPE:
+                continue
+            ident = identity(stack.path, str(resource.get("LogicalResourceId") or ""))
+            name = str(resource.get("PhysicalResourceId") or "")
+            if not name or (ident not in deletable and ident not in unscoped):
+                continue
+            group = CODEBUILD_LOG_GROUP_PREFIX + name
+            if ident in unscoped or not name.startswith(prefix):
+                report.log_groups_left.append(group)
+                continue
+            if time.monotonic() > until:
+                report.log_group_errors.append(f"{group}: not reached in time")
+                continue
+            try:
+                logs.delete_log_group(logGroupName=group)
+            except ClientError as error:
+                if error.response.get("Error", {}).get("Code") == (
+                    "ResourceNotFoundException"
+                ):
+                    continue
+                report.log_group_errors.append(f"{group}: {error}")
+                continue
+            except BotoCoreError as error:
+                report.log_group_errors.append(f"{group}: {error}")
+                continue
+            report.log_groups_deleted.append(group)
+    if report.log_groups_left or report.log_group_errors:
+        LOG.warning(
+            "CodeBuild log groups of the previous release to delete by hand: %s",
+            ", ".join(
+                report.log_groups_left
+                + [e.split(":", 1)[0] for e in report.log_group_errors]
+            ),
+        )
+
+
 # --- the operations ------------------------------------------------------------------
 
 
@@ -644,6 +726,14 @@ def _list(value: Any) -> List[str]:
 def _clients(request: custom_resource.Request) -> Tuple[Any, Any, Any]:
     region = custom_resource.region_of(request.event)
     return aws("cloudformation", region), aws("lambda", region), aws("s3", region)
+
+
+def _logs_client(request: custom_resource.Request) -> Any:
+    region = custom_resource.region_of(request.event)
+    key = f"logs:{region}"
+    if key not in _CLIENTS:
+        _CLIENTS[key] = boto3.client("logs", region_name=region, config=_LOGS_CONFIG)
+    return _CLIENTS[key]
 
 
 def _tagging(request: custom_resource.Request) -> Any:
@@ -710,6 +800,12 @@ def neutralise(request: custom_resource.Request) -> Report:
     # made, and its rollback restores it) rather than by the contract's deadline.
     out_of_time(until)
     legacy_cleanup(s3, tree[0], _list(props.get("LegacyCleanup")), report, until)
+    deletable = _list(props.get("LegacyBuildProjects"))
+    unscoped = _list(props.get("UnscopedBuildProjects"))
+    if deletable or unscoped:
+        legacy_build_log_groups(
+            _logs_client(request), tree, deletable, unscoped, report, until
+        )
     report.seconds = round(time.monotonic() - started, 1)
     return report
 

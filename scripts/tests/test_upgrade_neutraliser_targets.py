@@ -425,6 +425,7 @@ def test_the_role_grants_only_what_the_neutraliser_calls():
         "lambda:GetLayerVersion",
         "s3:ListBucketVersions",
         "s3:DeleteObjectVersion",
+        "logs:DeleteLogGroup",
         "sns:Publish",
         "kms:GenerateDataKey",
         "kms:Decrypt",
@@ -450,6 +451,108 @@ def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):
             resources = [r["!Sub"] for r in statement["Resource"]]
     for lid in neutraliser["Properties"]["LegacyCleanup"]:
         assert any(f"-{lid.lower()}-" in r for r in resources), lid
+
+
+def test_the_log_group_grant_reaches_only_this_stacks_codebuild_groups():
+    """DeleteLogGroup on one pattern: CodeBuild's own groups under this stack's name,
+    which every LegacyBuildProjects project and its nested stack's name start with."""
+    statements = [
+        s for s in _role_statements() if "logs:DeleteLogGroup" in _actions(s)
+    ]
+    assert len(statements) == 1, statements
+    (statement,) = statements
+    assert statement["Effect"] == "Allow"
+    assert _actions(statement) == ["logs:DeleteLogGroup"]
+    assert statement["Resource"] == {
+        "!Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:"
+        "log-group:/aws/codebuild/${AWS::StackName}-*"
+    }
+
+
+# --- the CodeBuild projects of older releases ---------------------------------------------------
+
+
+def test_the_legacy_build_projects_are_what_the_releases_say(result, current, snapshot):
+    """Non-vacuity and the scoping premise, against the released templates: the UI and
+    unified-pattern projects wrote CodeBuild's own group before 0.6.15 and were named
+    from the stack's name in every release; the multi-document project's name was
+    generated, so it is left to the operator. This release declares no build project."""
+    assert current.build_projects == {}
+    assert result.legacy_build_projects == [
+        "PATTERNSTACK/DockerBuildProject",
+        "UICodeBuildProject",
+    ]
+    assert result.unscoped_build_projects == ["MULTIDOCDISCOVERYSTACK/DockerBuildProject"]
+    for ident in result.legacy_build_projects:
+        records = [
+            r["buildProjects"][ident]
+            for r in snapshot["releases"].values()
+            if ident in r.get("buildProjects", {})
+        ]
+        assert records, ident
+        assert all(
+            p["name"].startswith("${AWS::StackName}-") and p["nameHasStackPrefix"]
+            for p in records
+        ), ident
+        assert any(p["defaultLogGroup"] for p in records), ident
+
+
+def _release(projects):
+    return {"customResources": {}, "backingFunctions": {}, "buildProjects": projects}
+
+
+def _project(name, prefixed, default):
+    return {"name": name, "nameHasStackPrefix": prefixed, "defaultLogGroup": default}
+
+
+def test_a_build_project_is_classified_by_its_name_and_logs_in_every_release():
+    snapshot = {
+        "releases": {
+            "0.1.0": _release(
+                {
+                    "Named": _project("${AWS::StackName}-a", True, True),
+                    "OwnGroupAlways": _project("${AWS::StackName}-b", True, False),
+                    "Generated": _project(None, False, True),
+                    "NamedLater": _project(None, False, True),
+                    "Kept": _project("${AWS::StackName}-k", True, True),
+                }
+            ),
+            "0.2.0": _release(
+                {
+                    "Named": _project("${AWS::StackName}-a", True, False),
+                    "NamedLater": _project("${AWS::StackName}-c", True, False),
+                }
+            ),
+        }
+    }
+    current = unt.Tree()
+    current.build_projects["Kept"] = unt.BuildProject("${AWS::StackName}-k", True, True)
+    result = unt.classify(snapshot, current, {})
+    assert result.legacy_build_projects == ["Named"]
+    assert result.unscoped_build_projects == ["Generated", "NamedLater"]
+
+
+@pytest.mark.parametrize(
+    "props, expected",
+    [
+        ({}, (None, False, True)),
+        ({"Name": {"Sub": "${AWS::StackName}-x"}}, ("${AWS::StackName}-x", True, True)),
+        ({"Name": "fixed"}, ('"fixed"', False, True)),
+        (
+            {"LogsConfig": {"CloudWatchLogs": {"Status": "ENABLED", "GroupName": "g"}}},
+            (None, False, False),
+        ),
+        ({"LogsConfig": {"CloudWatchLogs": {"Status": "DISABLED"}}}, (None, False, False)),
+        ({"LogsConfig": {"S3Logs": {"Status": "ENABLED"}}}, (None, False, True)),
+    ],
+)
+def test_reading_one_build_project(props, expected):
+    project = unt._build_project(props, {"AWS::StackName"})
+    assert (
+        project.name,
+        project.name_has_stack_prefix,
+        project.default_log_group,
+    ) == expected
 
 
 # --- no truncated resource lists ------------------------------------------------------------
