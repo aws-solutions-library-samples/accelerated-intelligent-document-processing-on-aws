@@ -266,14 +266,11 @@ def test_the_changing_exports_are_the_ones_the_host_preflight_names():
         _HOST_PREFIX.match(_sub_text(item) or "").group("x")
         for item in preflight["ExportsChangingThisRelease"]
     }
-    # DmnEngineFunctionArn changes too but has no importer in the repository, so the
-    # preflight need not list it; every export it lists must be one of the four.
-    assert named <= set(CHANGING_EXPORTS), named
-    assert {
-        "RegisterFeatureFunctionArn",
-        "RegisterFeatureHooksFunctionArn",
-        "ApplyFeatureConfigPresetFunctionArn",
-    } <= named
+    # All four, DmnEngineFunctionArn included. It has no importer in this repository,
+    # but a stack of a deployment's owner can import it, and CloudFormation would then
+    # refuse the export's change only at the end of the update, after every function
+    # was replaced; the preflight refuses at the start instead.
+    assert named == set(CHANGING_EXPORTS), named
 
 
 # --------------------------------------------------------------------------- #

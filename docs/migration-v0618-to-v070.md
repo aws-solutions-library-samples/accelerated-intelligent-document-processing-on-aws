@@ -82,11 +82,11 @@ upgrade deletes.
 **A stack of your own that imports `<StackName>-DmnEngineFunctionArn`** (an export of
 the workflows stack, present with `EnableWorkflows=true`) must remove that import before
 the main stack's update, and read the export again afterwards: the DMN engine function
-is replaced, so the export changes value. Neither `idp-cli upgrade check` nor the
-stack's preflight checks this export, so nothing refuses the update at its start; the
-update would fail late, when the workflows stack tries to change the export, and roll
-back. (That last step is inferred from how CloudFormation locks an imported export; it
-was not run.)
+becomes an image, which replaces it, and its `live` alias, whose ARN is the export's
+value, is replaced with it, so the export changes value. While any stack imports it,
+`idp-cli upgrade check` reports it and `ImageBootstrapPreflight` refuses the update at
+its start, as for the three exports above, and the update rolls back with nothing
+changed.
 
 **The Test Set Generator on a main stack older than v0.6.14.** The v0.7.0 Test Set
 Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before v0.6.14
@@ -125,7 +125,7 @@ case below before any other function is replaced.
 | The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.5.16 or a later v0.6 release first, then to v0.7.0. |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
 | Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
-| Another stack imports `DmnEngineFunctionArn` | not checked in advance; CloudFormation fails the update late and rolls back | Remove the import before the update ([Upgrade order](#upgrade-order)). |
+| Another stack imports `DmnEngineFunctionArn` | `upgrade check`, `ImageBootstrapPreflight` | Remove the import before the update, and read the export again afterwards ([Upgrade order](#upgrade-order)). |
 | Functions still carry the upgrade shim from an earlier upgrade whose rollback did not remove it | `upgrade check` | Run `idp-cli upgrade restore-shims --stack-name <your-stack>` ([After a failed upgrade](#after-a-failed-upgrade)). |
 | A previous-release function already has five layers | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Remove a layer you added to that function, then upgrade. |
 | A previous-release function has a code signing configuration that enforces signatures | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Set that configuration's policy to `Warn` for the upgrade. |

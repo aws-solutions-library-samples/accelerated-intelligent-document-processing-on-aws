@@ -494,8 +494,11 @@ def preflight(event: Dict[str, Any], stack: Stack) -> Result:
                 "This release changes the value of exports that other stacks import, "
                 "and CloudFormation cannot update an export while it is imported. "
                 f"{listed}. Update those stacks to this release first (for an "
-                "extension, its update link or idp-cli deploy), then update this "
-                "stack. Nothing was changed."
+                "extension, its update link or idp-cli deploy); a stack that is not "
+                "an extension of this deployment must remove or replace its "
+                "Fn::ImportValue of the export (idp-cli upgrade check names the "
+                "remedy for each). Then "
+                "update this stack. Nothing was changed."
             )
         checked.append("no importer of a changing export")
         # The old pattern stack's ECRRepository is named

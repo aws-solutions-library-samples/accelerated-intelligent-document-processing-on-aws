@@ -2329,6 +2329,11 @@ Resources:
       # functions became images and took fixed names (FeaturePlatformStack); an
       # extension still on a release that imports them has to be updated first.
       # The values are built from those names, so they do not change again.
+      # DmnEngineFunctionArn (the workflows stack's export, with EnableWorkflows)
+      # changes because the DMN engine function becomes an image: a change of
+      # PackageType replaces the function, its generated name changes, and its live
+      # alias, whose ARN is the export's value, is replaced with it. No extension
+      # imports it; a stack of its owner's that does must drop the import first.
       # An upgrade's cleanup deletes the previous pattern stack's ECRRepository, so
       # the preflight refuses a customer repository that is that one.
       ExternalImageRepositoryUri: !Ref ExternalImageRepositoryUri
@@ -2336,6 +2341,7 @@ Resources:
         - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
         - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
         - !Sub "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"
+        - !Sub "${AWS::StackName}-DmnEngineFunctionArn"
       ReleaseVersion: "<VERSION>"
 
   ImageRepository:
