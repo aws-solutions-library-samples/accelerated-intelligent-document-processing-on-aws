@@ -1139,7 +1139,7 @@ Resources:
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim:*'
 
   UpgradeNeutraliserFunction:
-    Type: AWS::Lambda::Function
+    Type: AWS::Serverless::Function
     DependsOn: ImageBootstrap
     Metadata:
       IdpImage: {source: src/lambda/upgrade_neutraliser, recipe: python}
@@ -1150,8 +1150,7 @@ Resources:
     Properties:
       Description: !Sub "Stops the previous release's custom-resource Deletes during an upgrade of ${AWS::StackName}"
       PackageType: Image
-      Code:
-        ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:upgrade-neutraliser>"
+      ImageUri: !Sub "${ECRRepository.RepositoryUri}@<IMAGE_DIGEST:upgrade-neutraliser>"
       Architectures: [arm64]
       MemorySize: 512
       Timeout: 900
