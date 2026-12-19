@@ -50,7 +50,7 @@ This guide establishes a native Windows development environment for the GenAI ID
 6. **Docker Desktop** with the WSL 2 backend (includes buildx)
    - Download from: https://www.docker.com/products/docker-desktop/
    - Required by `idp-cli publish`, which checks for a running Docker daemon and buildx
-     before it starts, and for local Lambda testing with `sam local invoke`
+     before it starts
 
 ## Step 1: Clone the Repository
 

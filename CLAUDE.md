@@ -41,8 +41,8 @@ The build process:
   with a reachable daemon, the buildx plugin, a docker-container builder named
   `idp-publish` running BuildKit 0.13 or later (created if missing, from
   `BUILDKIT_IMAGE` when set), and Node 26 or later with npm**. A missing piece stops
-  the publish before any work starts. `make check-build-tools` reports the whole
-  toolchain with the install command for the host; `make setup`, `make setup-venv` and
+  the publish before any work starts. `make check-build-tools` reports Docker, buildx, the
+  builder, Node, npm and uv with the install command for the host; `make setup`, `make setup-venv` and
   the strict `make setup-build-tools` install the buildx plugin for the user when it is
   missing and create the builder (`scripts/setup_build_tools.sh`); only the strict form
   starts it

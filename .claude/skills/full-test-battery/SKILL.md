@@ -73,9 +73,7 @@ failure in this repo turns out to be.
    through `uv tool run`, which needs network access the first time. A newer ruff
    in `~/.local/bin` is therefore not used, and a linter it cannot run at the
    pinned version fails the publish with a message naming both versions, rather
-   than being skipped. It also exports its own interpreter as `PYTHON` for the
-   `BuildMethod: makefile` components, whose recipes run `$(PYTHON) -m pip`, so a
-   missing `python` or a pip-less `python3` on `PATH` no longer breaks the build.
+   than being skipped.
    Check the log for the `Using ruff …`, `Using cfn-lint …` and `Makefile builds
    use PYTHON=…` lines: they say what actually ran.
 

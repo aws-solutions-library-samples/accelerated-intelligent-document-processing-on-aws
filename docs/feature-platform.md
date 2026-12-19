@@ -116,7 +116,7 @@ S3 locations into the published template: the artifacts bucket and image list th
 extension stack's `ImageBootstrap` copies its images from, and, for a function
 packaged as a zip, the absolute `s3://bucket/key` `CodeUri` that `sam package`
 writes, which must live in the function's own Region — so each supported Region
-needs its own published copy. Catalog schema **1.1** therefore maps each
+needs its own published copy. `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. Catalog schema **1.1** therefore maps each
 Region to an *explicit* bucket + template key:
 
 ```yaml

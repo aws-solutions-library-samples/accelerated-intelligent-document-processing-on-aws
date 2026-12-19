@@ -49,7 +49,8 @@ Check each of these that applies to you:
 update the main stack to the v0.7.0 template. Nothing else is needed.
 
 **With extensions installed, update every extension first, then the main stack.** An
-extension of v0.6.18 or earlier imports three exports of the main stack whose value
+extension of v0.6.18 or earlier imports one or more of three exports of the main stack
+whose value
 v0.7.0 changes (`<StackName>-RegisterFeatureFunctionArn`,
 `-RegisterFeatureHooksFunctionArn` and `-ApplyFeatureConfigPresetFunctionArn`), and
 CloudFormation cannot change an export while another stack imports it. The v0.7.0
@@ -63,8 +64,9 @@ one, so:
    configuration preset is kept.
 2. Update the main stack.
 
-If the main stack is updated first, its update is refused at its first custom resource,
-`ImageBootstrapPreflight`, within a few minutes, naming each stack that still imports a
+If the main stack is updated first, its update is refused by `ImageBootstrapPreflight`,
+which runs before every function and custom resource except the image bootstrap's own
+function and the key check, within a few minutes, naming each stack that still imports a
 changing export, and it rolls back with nothing changed. If the main stack's update
 fails later and rolls back after the extensions were updated, the extensions keep
 working against the v0.6.18 main stack.
@@ -113,7 +115,7 @@ checks that need no template: the stack's state, its release, and any function s
 carrying the upgrade shim. `idp-cli deploy` runs the same check before it updates an
 existing stack and submits nothing when the check refuses. A console update has no such
 step, but the stack's own preflight refuses the export case and the image repository
-case below at its first custom resource.
+case below before any other function is replaced.
 
 ### Reasons an upgrade is refused, and what to do
 
@@ -131,8 +133,8 @@ case below at its first custom resource.
 | `ExternalImageRepositoryUri` names the v0.6.18 pattern stack's image repository | `ImageBootstrapPreflight` | Push the images to a repository of your own with `idp-cli publish --ecr-repository`, or leave the parameter empty ([Using your own image repository](#using-your-own-image-repository)). |
 | `CustomerManagedKmsKeyArn` is set on a stack that was created with its own key | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter empty. The key is fixed when a stack is created; to use your own key, deploy a new stack. |
 
-A refusal from `ImageBootstrapPreflight` happens before any function or custom resource
-of the update is created, and the update rolls back with nothing changed; a refusal
+A refusal from `ImageBootstrapPreflight` happens before any function other than the image
+bootstrap's, and any custom resource other than the key check, is created or updated, and the update rolls back with nothing changed; a refusal
 from the key check happens before anything that uses the key is changed.
 
 ⚠️ **Keep `CustomerManagedKmsKeyArn` unchanged on this upgrade.** The key check is a
@@ -141,16 +143,20 @@ cannot compare the value with the one the stack was created with. On a stack cre
 with a key you supplied, this upgrade therefore does **not** refuse a different key or
 an empty value, and data already written stays encrypted with the original key. From
 v0.7.0 on, a later update that changes the value is refused. A refusal from the neutraliser happens at the end of the update phase, and the
-rollback restores every function's handler, layers and code.
+rollback restores every function's handler and layers (the shim never changes a
+function's code).
 
 ### After a failed upgrade
 
-If a rollback cannot remove the shim from every function, the neutraliser sends an alert
-to the stack's alerts topic naming each function, and `idp-cli upgrade check` and
-`idp-cli deploy` refuse until it is removed. CloudFormation shows nothing: the stack
-still reaches `UPDATE_ROLLBACK_COMPLETE`. While a function carries the shim,
-CloudFormation's Deletes to it are answered without acting, so remove it before anything
-else:
+If a rollback cannot restore a main-stack function, the neutraliser sends an alert to
+the stack's alerts topic naming each function it could not restore, and
+`idp-cli upgrade check` and `idp-cli deploy` refuse while any function of the main stack
+or its nested stacks still carries the shim. The alert covers a restore that failed; a
+neutraliser that fails before it reaches the restores sends none, so do not rely on the
+alert alone. CloudFormation shows nothing either way: the stack still reaches
+`UPDATE_ROLLBACK_COMPLETE`. While a function carries the shim, CloudFormation's Deletes
+to it are answered without acting (except for the few old resources whose Delete the
+shim passes through), so remove it before anything else:
 
 ```bash
 idp-cli upgrade restore-shims --stack-name <your-stack>
@@ -159,6 +165,17 @@ idp-cli upgrade restore-shims --stack-name <your-stack>
 It lists the functions that carry the shim, asks for confirmation (`--yes` skips it),
 restores each one's original handler and layers, and exits non-zero if any restore did
 not complete.
+
+These commands see only the main stack and its nested stacks. An extension stack has
+its own neutraliser, which also undoes its shim on rollback but sends no alert, and
+neither command reads an extension's functions. After a failed extension update, check
+that no function of the extension stack still lists a layer named
+`<extension stack name>-idp-upgrade-shim` and has a handler starting with
+`idp_upgrade_shim.`. If one does, restore it by hand with
+`aws lambda update-function-configuration`: remove that layer, and set the handler back
+to the original, which the shim's handler name encodes after `idp_upgrade_shim.h_`
+(`_d` stands for `.`, `_s` for `/`, `_m` for `-` and `__` for `_`, so
+`idp_upgrade_shim.h_index_dhandler` is `index.handler`).
 
 ## Publishing from source
 
@@ -173,8 +190,9 @@ of these. See [Dependencies](./deployment.md#dependencies).
 
 The publishing host need not be arm64. Almost every image only stacks files and builds
 for arm64 on an x86_64 host without emulation. The two images whose build runs arm64
-commands, the Strands Decider image and the Test Set Generator's container, are built
-on an x86_64 host by the **remote arm64 builder**, an AWS CodeBuild arm64 build that the
+commands are the Strands Decider image and the Test Set Generator's container. On an
+x86_64 host the decider image, and the generator's unless QEMU is registered for
+arm64, are built by the **remote arm64 builder**, an AWS CodeBuild arm64 build that the
 publish creates on first use (a project, its role and its log group, kept for later
 publishes) and runs in the account it publishes to, only while it builds those
 images. Nothing is added to the stack you deploy. That needs CodeBuild, CloudWatch Logs,
@@ -202,9 +220,10 @@ uses is not deleted. See
 
 The example deployment service role,
 [`iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml),
-no longer grants `codebuild:*`. It keeps only the CodeBuild project lifecycle actions
-that the upgrade of a v0.6.18 or earlier stack needs, because that update deletes the old
-stack's CodeBuild projects; no build can be started through it. **Redeploy the role from
+no longer grants `codebuild:*`. It keeps the CodeBuild project lifecycle actions (create,
+update, read, delete and the webhook actions) that deleting, rolling back or redeploying a
+v0.6.18 or earlier stack's projects needs, because the upgrade deletes those projects,
+and no action that starts a build. **Redeploy the role from
 v0.7.0 before you upgrade a stack with it.** A role of your own needs the same: no
 CodeBuild permission for a new v0.7.0 stack, and the project lifecycle actions for an
 upgrade.

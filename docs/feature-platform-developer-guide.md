@@ -58,7 +58,7 @@ Four rules the host relies on:
    locations into the published template: the artifacts bucket and image list the
    stack's `ImageBootstrap` copies the extension's images from, and, for a function
    packaged as a zip, the absolute `s3://bucket/key` `CodeUri` that `sam package`
-   writes, which must be in the function's Region. The host looks the
+   writes, which must be in the function's Region. `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. The host looks the
    caller's Region up and fails closed when it's missing — it **never derives a
    bucket name** from a basename plus the Region, because bucket names are global
    and guessable and a derived name could belong to somebody else.
@@ -1065,7 +1065,7 @@ parameter.
 One entry per Region is required rather than one entry with a bucket basename,
 because the publish bakes Region-specific S3 locations into the published
 template (the artifacts bucket and image list the stack's images are copied from,
-and the `s3://` `CodeUri` of any function packaged as a zip). The host resolves the Region by **lookup only** and fails
+and the `s3://` `CodeUri` of any function packaged as a zip). `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. The host resolves the Region by **lookup only** and fails
 closed ("not available in `<region>`") when it's absent — it never derives a
 bucket name, since bucket names are global and a guessed name could belong to
 someone else.
