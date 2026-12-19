@@ -360,7 +360,7 @@ def block(template: str, text: str, targets: list[str]) -> str:
         '      Description: !Sub "Stops the previous release\'s custom-resource Deletes during an upgrade of ${AWS::StackName}"',
         "      PackageType: Image",
         f'      ImageUri: !Sub "${{{repository}.RepositoryUri}}@<IMAGE_DIGEST:upgrade-neutraliser>"',
-        "      Architectures: [arm64]",
+        "      # arm64, from the template's Globals (a second entry would be a duplicate).",
         "      MemorySize: 512",
         "      Timeout: 900",
         "      Role: !GetAtt UpgradeNeutraliserRole.Arn",
