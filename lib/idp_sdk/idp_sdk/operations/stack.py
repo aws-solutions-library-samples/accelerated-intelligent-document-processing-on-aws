@@ -527,12 +527,6 @@ class StackOperation:
             logger.log(level, "%s", line)
         protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
-        # On every update, not only when the module version changes: a retried
-        # upgrade finds the new module already installed by the attempt that
-        # failed, and a deployment whose records cross nothing is left unchanged.
-        # Before the adoption, so a failed state push leaves nothing out of state.
-        if operation == "UPDATE":
-            tf.rewrite_boundary_dependencies(runner, directory)
         # An upgrade from a module that created resources through awscc adopts
         # them as hashicorp/aws ones: removed from state, imported at their new
         # addresses by the plan below (terraform_adopt).
@@ -545,7 +539,22 @@ class StackOperation:
         )
         plan_path = directory / tf.PLAN_FILE
         try:
-            runner.plan(tf.PLAN_FILE)
+            # A plan refused for a cycle that the state's recorded dependencies make
+            # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
+            if runner.plan_or_cycle(tf.PLAN_FILE):
+                if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
+                    runner, directory
+                ):
+                    raise IDPStackError(
+                        "`terraform plan` was refused with Error: Cycle, and no "
+                        "recorded dependency was found to rewrite; see "
+                        "docs/terraform.md"
+                    )
+                logger.warning(
+                    "The plan was refused with Error: Cycle; planning again with the "
+                    "rewritten dependencies"
+                )
+                runner.plan(tf.PLAN_FILE)
             plan_json = runner.show_plan(tf.PLAN_FILE)
             tf.refuse_incomplete_adoption(plan_json, imports, directory)
             blocked = tf.protected_deletions(plan_json, protected)

@@ -1353,7 +1353,8 @@ module's protected addresses in `.idp-cli-previous-manifest.json` in the deploym
 directory, so running the deploy again without the flag is refused the same way; the
 deploy installs the new module before it plans, and without that record a second run
 read the new module as the installed one and planned the bucket's deletion
-unrefused. Measured on a 0.6.17 deployment with `EnableWorkflows=true` upgraded with
+unrefused. The next successful `idp-cli deploy --terraform` removes the file; if you
+finish the upgrade with `terraform apply` instead, delete it yourself. Measured on a 0.6.17 deployment with `EnableWorkflows=true` upgraded with
 Terraform 1.17.1: the bucket was deleted without `BucketNotEmpty`, and the workflows
 stack's tables kept their data. A fresh 0.6.18 deployment with `EnableWorkflows=true`
 cannot be made any more, because the 0.6.18 DMN engine build resolves mismatched
@@ -1366,17 +1367,19 @@ records. On the upgrade of a 0.6.17 deployment the records tied resources the pl
 updates to resources it deletes or forgets that the replaced functions also depended
 on (the role sleeps 0.6.18 renamed, the DMN engine's build log group, the forgotten
 custom resources), and the plan was refused with `Error: Cycle`. A 0.6.18 deployment
-upgraded with Terraform 1.17.1 was refused the same way. Before every update,
-`idp-cli deploy --terraform` now removes two kinds of record, and pushes the state back
-when that changed: a kept resource's records of resources the module no longer
-declares, whose place the configuration takes, and the records a removed resource
-whose removal does nothing (a `time_sleep`, a `terraform_data`, or a resource a
-`removed` block forgets) holds of kept resources. That second kind is the one order
-this gives up: such a removal is no longer ordered against the kept resources it
-depended on, which changes nothing in AWS. Every other removed resource keeps its
-records, so its delete still comes before the destroy of a kept resource it depended
-on. The deploy logs how many it removed. A root configuration of your own does not
-get this: if its plan reports a cycle on such an upgrade, deploy through `idp-cli`.
+upgraded with Terraform 1.17.1 was refused the same way. When an update's plan is
+refused with `Error: Cycle`, `idp-cli deploy --terraform` now removes two kinds of
+record, pushes the state back, logs how many it removed and plans again: a kept
+resource's records of resources the module no longer declares, and the records a
+removed resource whose removal does nothing (a `time_sleep`, a `terraform_data`, or a
+resource a `removed` block forgets) holds of kept resources. Every other removed
+resource keeps its records. Two orders are given up for that plan, which is why the
+rewrite waits for Terraform to refuse it: a removal that does nothing is no longer
+ordered against the kept resources it depended on, and a kept resource the plan
+replaces no longer has its old object destroyed before the removed resources it
+depended on. A plan without a cycle is applied with the state's records unchanged. A
+root configuration of your own does not get this: if its plan reports a cycle on such
+an upgrade, deploy through `idp-cli`.
 
 What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
 from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded
@@ -1783,9 +1786,10 @@ in `terraform/translator`, and a test fails when it is out of date.
 A Terraform deployment runs the same functions with the same configuration as a
 CloudFormation deployment of the same version, but these things differ:
 
-- A REST API's resource policy names the API as
+- A REST API's resource policy set by its `Policy` property names the API as
   `arn:<partition>:execute-api:<region>:<account>:*/...` where the template writes the
-  shorthand `execute-api:/...`, which API Gateway expands to the API's own id. The
+  shorthand `execute-api:/...`, which API Gateway expands to the API's own id. A policy
+  inside an API's OpenAPI body is left as written. The
   policy cannot name its own API's id, and the shorthand never matches what API Gateway
   stores, so every plan would update it again. In a policy attached to one API the
   wildcard names that API. This applies to the workflows stack's IAM-authorized API and

@@ -3789,9 +3789,27 @@ class TestRetriedUpgradeKeepsTheEarlierProtection:
             )
 
 
+class _CyclingPlan(_LocalInit):
+    """``_LocalInit`` whose first ``plan`` is refused, with ``first_plan`` as its
+    output, and whose later ones succeed."""
+
+    def __init__(self, directory, outputs, first_plan):
+        super().__init__(directory, outputs)
+        self.first_plan = first_plan
+        self.plans = 0
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:2] == ["plan"]:
+            self.plans += 1
+            if self.plans == 1:
+                self.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 1, self.first_plan, "")
+        return super().__call__(cmd, **kwargs)
+
+
 class TestBoundaryRewriteAtDeploy:
-    """``deploy --terraform`` rewrites the recorded dependencies on an update, after
-    init and before the adoption and the plan, and only when something crosses."""
+    """``deploy --terraform`` rewrites the recorded dependencies only when an
+    update's plan is refused with ``Error: Cycle``, and then plans again."""
 
     STATE = {
         "version": 4,
@@ -3814,6 +3832,7 @@ class TestBoundaryRewriteAtDeploy:
             },
         ],
     }
+    CYCLE = "\x1b[31mError: \x1b[0mCycle: module.idp.aws_lambda_function.f, ...\n"
 
     @staticmethod
     def _zip() -> bytes:
@@ -3825,17 +3844,20 @@ class TestBoundaryRewriteAtDeploy:
             zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(MANIFEST))
         return buf.getvalue()
 
-    def _deploy(self, monkeypatch, directory, state):
+    def _deploy(self, monkeypatch, directory, state, first_plan=None):
         monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: self._zip())
         monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
-        calls = _LocalInit(
-            directory,
-            {
-                SHOW_PLAN: json.dumps({"resource_changes": []}),
-                "state pull": json.dumps(state),
-            },
+        outputs = {
+            SHOW_PLAN: json.dumps({"resource_changes": []}),
+            "state pull": json.dumps(state),
+        }
+        calls = (
+            _LocalInit(directory, outputs)
+            if first_plan is None
+            else _CyclingPlan(directory, outputs, first_plan)
         )
         monkeypatch.setattr(tf.subprocess, "run", calls)
+        self.calls = calls
         IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
             admin_email="a@example.com",
             module_url=MODULE_URL,
@@ -3843,25 +3865,43 @@ class TestBoundaryRewriteAtDeploy:
         )
         return [c[:2] for c in calls.cmds]
 
-    def test_an_update_pushes_the_rewritten_state_before_it_plans(
+    def test_a_cycle_is_rewritten_and_planned_again(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        assert len(plans) == 2
+        push = cmds.index(["state", "push"])
+        assert plans[0] < push < plans[1]
+        assert cmds[-1][:1] == ["apply"]
+
+    def test_a_plan_that_does_not_cycle_rewrites_nothing(
         self, monkeypatch, tmp_path, no_cfn_stack
     ):
         (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
         cmds = self._deploy(monkeypatch, tmp_path, self.STATE)
-        assert ["state", "push"] in cmds
-        assert cmds.index(["state", "pull"]) > cmds.index(["init", "-input=false"])
-        assert cmds.index(["state", "push"]) < cmds.index(["plan", "-input=false"])
+        assert ["state", "push"] not in cmds
+        assert len([c for c in cmds if c[:1] == ["plan"]]) == 1
 
-    def test_nothing_is_pushed_when_nothing_crosses(
+    def test_another_plan_failure_is_raised_without_a_rewrite(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        with pytest.raises(IDPStackError, match="exit code 1"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, "Error: Invalid value\n")
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+    def test_a_cycle_with_nothing_to_rewrite_is_refused(
         self, monkeypatch, tmp_path, no_cfn_stack
     ):
         (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
         state = json.loads(json.dumps(self.STATE))
         state["resources"][0]["instances"][0]["dependencies"] = []
-        cmds = self._deploy(monkeypatch, tmp_path, state)
-        assert ["state", "pull"] in cmds
-        assert ["state", "push"] not in cmds
+        with pytest.raises(IDPStackError, match="no recorded dependency"):
+            self._deploy(monkeypatch, tmp_path, state, self.CYCLE)
 
     def test_a_first_deploy_rewrites_nothing(self, monkeypatch, tmp_path, no_cfn_stack):
-        cmds = self._deploy(monkeypatch, tmp_path, self.STATE)
-        assert ["state", "push"] not in cmds
+        with pytest.raises(IDPStackError, match="Error: Cycle"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]

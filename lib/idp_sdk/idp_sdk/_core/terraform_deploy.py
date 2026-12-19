@@ -3374,6 +3374,31 @@ class TerraformRunner:
     def plan(self, plan_file: str) -> None:
         self.run("plan", "-input=false", f"-out={plan_file}")
 
+    def plan_or_cycle(self, plan_file: str) -> bool:
+        """``plan``, returning ``True`` instead of raising when Terraform refused it
+        with ``Error: Cycle``. Its output is captured and then written to stderr, so
+        the refusal can be told apart from any other failure."""
+        cmd = [self.binary, "plan", "-input=false", f"-out={plan_file}"]
+        logger.info("Running %s in %s", " ".join(cmd), self.directory)
+        proc = subprocess.run(
+            cmd,
+            cwd=self.directory,
+            env=self._env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        sys.stderr.write(proc.stdout or "")
+        if proc.returncode == 0:
+            return False
+        if PLAN_CYCLE_MARKER in strip_ansi(proc.stdout or ""):
+            return True
+        raise IDPStackError(
+            f"`{Path(self.binary).name} plan -input=false -out={plan_file}` failed "
+            f"with exit code {proc.returncode}"
+        )
+
     def show_plan(self, plan_file: str) -> Dict[str, Any]:
         return json.loads(self.capture("show", "-json", plan_file))
 
@@ -3436,11 +3461,15 @@ class TerraformRunner:
 # with every pinned Terraform and OpenTofu binary
 # (scripts/tests/test_terraform_stale_dependency_cycle.py).
 #
-# Before an update plans, two kinds of record are removed:
+# When an update's plan is refused for a cycle, two kinds of record are removed,
+# and the plan is made again:
 #
 # - a resource the module still declares loses its records of resources it no
 #   longer declares. Its order against what it still depends on comes from the
-#   configuration, which no longer names the removed ones.
+#   configuration, which no longer names the removed ones. This gives up one
+#   order: when the plan also replaces the kept resource, its old object is no
+#   longer destroyed before the removed resource it depended on. That is why the
+#   rewrite runs only for a plan Terraform has already refused.
 # - a removed resource whose removal does nothing (a ``time_sleep`` or a
 #   ``terraform_data``, or one the module forgets with a ``removed`` block) loses
 #   its records of resources the module still declares. Nothing in AWS waits on
@@ -3462,6 +3491,14 @@ _REMOVED_BLOCK = re.compile(
 )
 #: The resource types whose destroy changes nothing outside the state.
 INERT_REMOVAL_TYPES = frozenset(("time_sleep", "terraform_data"))
+#: What Terraform and OpenTofu print when a plan's graph has a cycle.
+PLAN_CYCLE_MARKER = "Error: Cycle"
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def strip_ansi(text: str) -> str:
+    """``text`` without terminal colour codes."""
+    return _ANSI.sub("", text)
 
 
 def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
