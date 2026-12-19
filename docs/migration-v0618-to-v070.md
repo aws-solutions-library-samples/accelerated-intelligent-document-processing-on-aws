@@ -407,7 +407,12 @@ and the `--ecr-repository` options in [IDP CLI](./idp-cli.md).
   DynamoDB keeps the table and its items, and the table stays available. A key you
   supplied must already grant DynamoDB its use, as
   [Customer managed KMS key](./customer-managed-kms-key.md) lists, because the other
-  tables use it the same way. **Action:** none.
+  tables use it the same way. Every role of the solution that reads the table can use
+  the key. **Action:** only if you wrote an extension, or other code, that reads the
+  table directly (its name is exported as `<stack>-InstalledFeaturesTableName`): grant
+  its role `kms:Decrypt` on the key exported as
+  `<stack>-CustomerManagedEncryptionKeyArn`, or its reads are refused after the
+  update.
 - **The web UI's `X-XSS-Protection` header policy** names `ModeBlock: false`. The header
   is unchanged, `X-XSS-Protection: 0`.
 

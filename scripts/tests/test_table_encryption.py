@@ -55,6 +55,8 @@ def _plain(node: Any) -> Any:
             "!If": "Fn::If",
             "!Not": "Fn::Not",
             "!Equals": "Fn::Equals",
+            "!GetAtt": "Fn::GetAtt",
+            "!Sub": "Fn::Sub",
         }
         return {long.get(k, k): _plain(v)}
     if isinstance(node, list):
@@ -196,3 +198,73 @@ def test_the_check_tells_the_key_from_anything_else(sse, ok):
         },
     }
     assert (table_findings(template) == []) is ok
+
+
+# ------------------------------------------------- the table's readers use the key
+
+EXTENSIONS = "feature-platform/main-stack-extensions/template.yaml"
+
+
+def _policies(role: dict) -> list[list[dict]]:
+    """Each inline policy's statements, a conditional statement or policy read as
+    its true branch."""
+    out = []
+    for policy in (role.get("Properties") or {}).get("Policies") or []:
+        policy = _plain(policy)
+        if isinstance(policy, dict) and "Fn::If" in policy:
+            policy = policy["Fn::If"][1]
+        statements = []
+        for st in ((policy or {}).get("PolicyDocument") or {}).get("Statement") or []:
+            st = _plain(st)
+            if isinstance(st, dict) and "Fn::If" in st:
+                st = st["Fn::If"][1]
+            if isinstance(st, dict):
+                statements.append(st)
+        out.append(statements)
+    return out
+
+
+def _actions(st: dict) -> set:
+    actions = st.get("Action")
+    return set(actions if isinstance(actions, list) else [actions])
+
+
+def table_roles_without_the_key(template: dict, table: str) -> list[str]:
+    """Roles of ``template`` with a policy granting DynamoDB actions on ``table``
+    that does not also grant ``kms:Decrypt`` on the key parameter. The grant has to
+    be in the same policy: one in another policy can sit under another condition
+    (the catalog read's, ``HasConfigurationBucket``), and the table does not."""
+    targets = ({"Fn::GetAtt": [table, "Arn"]}, {"Fn::GetAtt": f"{table}.Arn"})
+    key = {"Ref": KEY_PARAMETER}
+    missing = []
+    for name, res in (template.get("Resources") or {}).items():
+        if res.get("Type") != "AWS::IAM::Role":
+            continue
+        for statements in _policies(res):
+            on_table = any(
+                _plain(st.get("Resource")) in targets
+                and any(str(a).startswith("dynamodb:") for a in _actions(st))
+                for st in statements
+            )
+            uses_key = any(
+                "kms:Decrypt" in _actions(st) and _plain(st.get("Resource")) == key
+                for st in statements
+            )
+            if on_table and not uses_key:
+                missing.append(name)
+    return missing
+
+
+def test_the_installed_features_tables_roles_may_use_its_key():
+    """The table is encrypted with the deployment's key, and DynamoDB uses the key
+    with the caller's credentials: a role that reads or writes the table without
+    kms:Decrypt on the key is refused."""
+    template = _load(REPO_ROOT / EXTENSIONS)
+    roles = [
+        n
+        for n, r in template["Resources"].items()
+        if r.get("Type") == "AWS::IAM::Role"
+        and "InstalledFeaturesTable" in str(r.get("Properties"))
+    ]
+    assert len(roles) >= 2, roles
+    assert table_roles_without_the_key(template, "InstalledFeaturesTable") == []

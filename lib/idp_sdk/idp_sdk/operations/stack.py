@@ -707,14 +707,22 @@ class StackOperation:
         state = runner.show_state()
         listed = runner.state_list()
         retained = manifest.get("retainedAddresses") or []
-        # A retained resource the module adopts may still be in state under its
-        # earlier awscc address, when an upgrade has not applied yet.
-        remove, _ = tf.retained_state_addresses(
-            tf.retained_with_adopted_sources(retained, manifest), listed
-        )
+        # When an upgrade has not applied yet (its plan failed, or it was refused),
+        # the state is the earlier module's: what that module retained is retained
+        # too (its record, tf.PREVIOUS_MANIFEST_FILE, stays until an apply
+        # succeeds), and a retained resource the new module adopts may still be in
+        # state under its earlier awscc address.
+        earlier = tf.read_previous_manifest(directory).get("retainedAddresses") or []
+        wanted = tf.retained_with_adopted_sources([*retained, *earlier], manifest)
+        remove, _ = tf.retained_state_addresses(wanted, listed)
+        kept = {tf.strip_instance_keys(a) for a in remove}
         _, absent = tf.retained_state_addresses(retained, listed)
         for addr in absent:
-            logger.info("Retained address not in state, skipped: %s", addr)
+            forms = tf.retained_with_adopted_sources(
+                [addr.removeprefix(tf.MODULE_PREFIX)], manifest
+            )
+            if not any(tf.MODULE_PREFIX + form in kept for form in forms):
+                logger.info("Retained address not in state, skipped: %s", addr)
 
         buckets = tf.state_buckets(state, exclude=remove)
         if buckets:

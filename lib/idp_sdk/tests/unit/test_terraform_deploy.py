@@ -2994,6 +2994,34 @@ class TestDeleteOperation:
         ] in calls.cmds
         assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
 
+    def test_what_the_earlier_module_retained_is_kept_until_an_upgrade_applies(
+        self, monkeypatch, tmp_path
+    ):
+        """An upgrade that has not applied leaves the earlier module's record
+        (PREVIOUS_MANIFEST_FILE); a delete then keeps what that module retained,
+        under an address the new module no longer retains."""
+        self._initialised(tmp_path)
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text(
+            json.dumps(
+                {
+                    "version": "0.6.18",
+                    "retainedAddresses": ["aws_s3_bucket.old_name_bucket"],
+                    "statefulAddresses": [],
+                    "forgottenAddresses": [],
+                }
+            )
+        )
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        listed = ["module.idp.aws_s3_bucket.old_name_bucket", *STATE_LIST]
+        calls = _Calls({"show -json": json.dumps({}), "state list": "\n".join(listed)})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+            terraform_dir=str(tmp_path)
+        )
+        removed = next(c for c in calls.cmds if c[:2] == ["state", "rm"])
+        assert "module.idp.aws_s3_bucket.old_name_bucket" in removed
+        assert "module.idp.aws_s3_bucket.logging_bucket" in removed
+
     def test_only_a_retained_resources_adopted_source_is_retained(self):
         manifest = {
             "adoptions": [
