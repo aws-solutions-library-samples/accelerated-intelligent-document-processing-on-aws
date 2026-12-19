@@ -1373,11 +1373,11 @@ record, pushes the state back, logs how many it removed and plans again: a kept
 resource's records of resources the module no longer declares, and the records a
 removed resource whose removal does nothing (a `time_sleep`, a `terraform_data`, or a
 resource a `removed` block forgets) holds of kept resources. Every other removed
-resource keeps its records. Two orders are given up for that plan, which is why the
-rewrite waits for Terraform to refuse it: a removal that does nothing is no longer
-ordered against the kept resources it depended on, and a kept resource the plan
-replaces no longer has its old object destroyed before the removed resources it
-depended on. A plan without a cycle is applied with the state's records unchanged. A
+resource keeps its records. Three orders are given up for that plan, which is why
+the rewrite waits for Terraform to refuse it: a removal that does nothing is no longer
+ordered against the kept resources it depended on; a kept resource the plan replaces
+no longer has its old object destroyed before the removed resources it depended on;
+and a kept resource the plan updates in place no longer waits for their delete. A plan without a cycle is applied with the state's records unchanged. A
 root configuration of your own does not get this: if its plan reports a cycle on such
 an upgrade, deploy through `idp-cli`.
 

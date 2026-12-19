@@ -3801,7 +3801,8 @@ class _CyclingPlan(_LocalInit):
     def __call__(self, cmd, **kwargs):
         if cmd[1:2] == ["plan"]:
             self.plans += 1
-            if self.plans == 1:
+            # The streamed plan, then the captured one that classifies its failure.
+            if self.plans <= 2:
                 self.cmds.append(cmd[1:])
                 return subprocess.CompletedProcess(cmd, 1, self.first_plan, "")
         return super().__call__(cmd, **kwargs)
@@ -3871,9 +3872,9 @@ class TestBoundaryRewriteAtDeploy:
         (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
         cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
         plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
-        assert len(plans) == 2
+        assert len(plans) == 3
         push = cmds.index(["state", "push"])
-        assert plans[0] < push < plans[1]
+        assert plans[1] < push < plans[2]
         assert cmds[-1][:1] == ["apply"]
 
     def test_a_plan_that_does_not_cycle_rewrites_nothing(
@@ -3905,3 +3906,33 @@ class TestBoundaryRewriteAtDeploy:
         with pytest.raises(IDPStackError, match="Error: Cycle"):
             self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
         assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+
+class TestRetriedUpgradeKeepsTheRolePolicyCheck(
+    TestRetriedUpgradeKeepsTheEarlierProtection
+):
+    """The role-policy convergence check of an upgrade across 0.6.16 reads the module
+    before the upgrade, also on the retry that applies after a refused attempt."""
+
+    def test_the_retry_that_applies_runs_the_follow_up_plan(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(
+            monkeypatch, tmp_path, _module_zip(self._manifest("0.6.15", [self.BUCKET]))
+        )
+        new = _module_zip(self._manifest("0.7.0", []))
+        plan = {"resource_changes": [_change(f"module.idp.{self.BUCKET}[0]", "delete")]}
+        with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
+            self._deploy(monkeypatch, tmp_path, new, plan)
+        calls = _LocalInit(tmp_path, {SHOW_PLAN: json.dumps(plan)})
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: new)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+            allow_replace_stateful=True,
+        )
+        # The deploy's plan, then the follow-up plan of the 0.6.16 check.
+        assert len([c for c in calls.cmds if c[:1] == ["plan"]]) == 2

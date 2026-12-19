@@ -3376,8 +3376,14 @@ class TerraformRunner:
 
     def plan_or_cycle(self, plan_file: str) -> bool:
         """``plan``, returning ``True`` instead of raising when Terraform refused it
-        with ``Error: Cycle``. Its output is captured and then written to stderr, so
-        the refusal can be told apart from any other failure."""
+        with ``Error: Cycle``. The plan streams its output as ``plan`` does; only a
+        plan that failed is run again with its output captured, to tell a cycle
+        apart from any other failure, so a plan that succeeds costs nothing more."""
+        try:
+            self.plan(plan_file)
+            return False
+        except IDPStackError:
+            pass
         cmd = [self.binary, "plan", "-input=false", f"-out={plan_file}"]
         logger.info("Running %s in %s", " ".join(cmd), self.directory)
         proc = subprocess.run(
@@ -3466,10 +3472,11 @@ class TerraformRunner:
 #
 # - a resource the module still declares loses its records of resources it no
 #   longer declares. Its order against what it still depends on comes from the
-#   configuration, which no longer names the removed ones. This gives up one
-#   order: when the plan also replaces the kept resource, its old object is no
-#   longer destroyed before the removed resource it depended on. That is why the
-#   rewrite runs only for a plan Terraform has already refused.
+#   configuration, which no longer names the removed ones. This gives up the
+#   kept resource's order against the removed ones: an old object the plan
+#   replaces is no longer destroyed before them, and an in-place update no longer
+#   waits for their delete. That is why the rewrite runs only for a plan Terraform
+#   has already refused.
 # - a removed resource whose removal does nothing (a ``time_sleep`` or a
 #   ``terraform_data``, or one the module forgets with a ``removed`` block) loses
 #   its records of resources the module still declares. Nothing in AWS waits on
