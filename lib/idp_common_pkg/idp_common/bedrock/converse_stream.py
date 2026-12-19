@@ -157,8 +157,12 @@ def refuse_if_out_of_time() -> None:
 
 def bounded_by_deadline(events: Iterable[Dict[str, Any]]) -> Iterable[Dict[str, Any]]:
     """``events``, ended with :class:`StreamDeadlineExceeded` once the invocation
-    has less than ``DEADLINE_RESERVE_SECONDS`` left. A stream that delivers nothing
-    is still bounded by the read timeout, as before."""
+    has less than ``DEADLINE_RESERVE_SECONDS`` left.
+
+    The check runs as each event arrives, so it bounds a stream that keeps
+    delivering. It does not shorten a stream that has stalled and delivers
+    nothing: that waits for the read timeout, which can end past the reserve, as
+    it does on the agentic path (``extraction.agent_deadline``)."""
     started = time.time()
     for event in events:
         remaining = lambda_deadline.remaining_invocation_seconds()

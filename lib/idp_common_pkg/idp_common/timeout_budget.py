@@ -114,7 +114,8 @@ module with no imports of its own is free to import from anywhere.
 ``tests/unit/test_import_surface_region_free.py`` holds that property.
 
 ⚠️ **THE CONSTANTS DO NOT BOUND THE LADDERS IN ``bedrock/client.py``; THE SAME GATE
-DOES.** That module's four application-level ladders — non-streamed ``converse``,
+DOES.** That module's four application-level ladders — ``converse`` (non-streamed and
+streamed),
 embedding, LambdaHook and the OpenAI Responses endpoint — each make ``max_retries``
 attempts backing off ``initial_backoff`` doubling to ``max_backoff``, with no
 cumulative allowance, so their nominal worst case exceeds an invocation by itself

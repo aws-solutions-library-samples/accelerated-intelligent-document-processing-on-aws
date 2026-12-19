@@ -260,7 +260,8 @@ def test_every_stream_error_event_is_renamed_to_its_converse_spelling():
 @pytest.mark.unit
 def test_every_stream_event_type_is_one_the_assembler_reads():
     """The non-error events in the service model are exactly the six the assembler
-    handles; a new one would be silently dropped without this."""
+    reads, or deliberately ignores (``contentBlockStop``); a new one would be
+    silently dropped without this."""
     model = _session().get_service_model("bedrock-runtime")
     members = model.operation_model("ConverseStream").output_shape.members["stream"]
     events = {n for n, s in members.members.items() if not s.metadata.get("exception")}
@@ -503,3 +504,69 @@ def test_a_structured_output_call_is_unstreamed_where_converse_stream_lacks_it(
 
     assert client_mod._botocore_supports_output_config() is True
     assert urls[0].endswith("/converse")
+
+
+def _converse_ok_reply():
+    return Reply(
+        200,
+        json.dumps(
+            {
+                "output": {
+                    "message": {"role": "assistant", "content": [{"text": "ok"}]}
+                },
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+                "metrics": {"latencyMs": 1},
+            }
+        ).encode(),
+        (("content-type", "application/json"),),
+        "200",
+    )
+
+
+@pytest.mark.unit
+def test_a_model_bedrock_does_not_stream_is_sent_once_unstreamed():
+    from tests.unit._botocore_errors import named_reply
+
+    refused = named_reply(
+        "ValidationException", message="This model doesn't support streaming."
+    )
+    bedrock, served, urls = _bedrock_with([refused, _converse_ok_reply()])
+
+    result = _invoke(bedrock, stream=True)
+
+    assert len(served) == 2
+    assert urls[0].endswith("/converse-stream") and urls[1].endswith("/converse")
+    assert result["response"]["output"]["message"]["content"] == [{"text": "ok"}]
+
+
+@pytest.mark.unit
+def test_any_other_validation_error_from_the_stream_is_not_retried_unstreamed():
+    from tests.unit._botocore_errors import named_reply
+
+    bedrock, served, _ = _bedrock_with(
+        [named_reply("ValidationException", message="Input is too long.")]
+    )
+
+    with pytest.raises(ClientError):
+        _invoke(bedrock, stream=True)
+
+    assert len(served) == 1
+
+
+@pytest.mark.unit
+def test_a_deadline_stop_is_not_counted_as_an_unexpected_error(monkeypatch):
+    from idp_common.bedrock import converse_stream as cs
+
+    monkeypatch.setattr(cs.lambda_deadline, "remaining_invocation_seconds", lambda: 5.0)
+    bedrock, _, _ = _bedrock_with([_stream_reply(*_OK_FRAMES)])
+    metrics = []
+    monkeypatch.setattr(
+        bedrock, "_put_metric", lambda name, *a, **k: metrics.append(name)
+    )
+
+    with pytest.raises(cs.StreamDeadlineExceeded):
+        _invoke(bedrock, stream=True)
+
+    assert "BedrockUnexpectedErrors" not in metrics
+    assert "BedrockRequestsFailed" in metrics

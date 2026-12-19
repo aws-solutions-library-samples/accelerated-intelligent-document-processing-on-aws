@@ -547,8 +547,12 @@ when its message is the "invalid sequence as part of ToolUse" outcome, which
 the section. The ladder does not retry it in-call because it cannot tell that outcome
 apart, and would spend the invocation on attempts that fail the same way.
 
-The call is also bounded by the Lambda invocation: it is not started, and is stopped,
-inside `DEADLINE_RESERVE_SECONDS` of the deadline, with a transient error. A call
+The call is also bounded by the Lambda invocation: it is not started inside
+`DEADLINE_RESERVE_SECONDS` of the deadline, and a stream still delivering events there
+is stopped, with a transient error. A stream that has stalled waits for the read
+timeout, which can end past the reserve. A model Bedrock does not serve on
+`ConverseStream` answers with a `ValidationException` naming streaming, and the call
+is then sent once unstreamed. A call
 stopped mid-stream is not metered, because Bedrock reports usage in the stream's last
 event.
 

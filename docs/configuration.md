@@ -1235,8 +1235,8 @@ reading the resolved client configurations rather than the source, so botocore's
 attempt count is inside the bound, along with the ladder's stop behaviour and the Map's
 `Retry`, `Catch` and zero tolerance.
 
-**The `BedrockClient` ladder is bounded the same way, not by the table.** The client
-used for the non-streamed call makes 7 retries backing off 2 s doubling to 300 s, with
+**The `BedrockClient` ladder is bounded the same way, not by the table.** The client's
+ladder, used for both its non-streamed and its streamed calls, makes 7 retries backing off 2 s doubling to 300 s, with
 no cumulative allowance, so its own worst case is far outside one invocation whatever
 the table says — eight attempts at a 300 s read timeout is 2,400 s, and three fill a
 900 s function exactly. It consults the invocation deadline at every retry decision and

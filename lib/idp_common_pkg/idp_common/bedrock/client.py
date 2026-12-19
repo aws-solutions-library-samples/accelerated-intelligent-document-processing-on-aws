@@ -9,6 +9,7 @@ with built-in retry logic, metrics tracking, and configuration options.
 """
 
 import copy
+import functools
 import json
 import logging
 import os
@@ -63,6 +64,7 @@ from idp_common.timeout_budget import (
 )
 
 from .converse_stream import (
+    StreamIncomplete,
     assemble_converse_stream,
     bounded_by_deadline,
     close_stream,
@@ -1076,9 +1078,22 @@ def _botocore_supports_output_config() -> bool:
 _OUTPUT_CONFIG_IN_BOTOCORE: Optional[bool] = None
 
 
+def _streaming_unsupported(error: ClientError) -> bool:
+    """True for the refusal Bedrock gives a model it does not serve on
+    ConverseStream: a ``ValidationException`` whose message names streaming. Read
+    from the error's own message, which does not echo the request."""
+    details = (error.response or {}).get("Error", {})
+    return (
+        details.get("Code") == "ValidationException"
+        and "stream" in str(details.get("Message", "")).lower()
+    )
+
+
+@functools.lru_cache(maxsize=None)
 def _botocore_operation_accepts(operation: str, member: str) -> bool:
     """True if the installed botocore's ``bedrock-runtime`` ``operation`` takes the
-    input ``member``. False, never an exception, when it cannot be read."""
+    input ``member``. False, never an exception, when it cannot be read. Cached:
+    it is a property of this runtime."""
     try:
         import botocore.session
 
@@ -2423,6 +2438,8 @@ class BedrockClient:
                 asked about the worst attempt rather than the last one -- a cheap
                 failure in the middle of a ladder must not re-license an expensive
                 attempt. See lambda_deadline.attempt_cannot_finish.
+            stream: Send the request with ``converse_stream`` and assemble the reply
+                (see ``invoke_model``).
 
         Returns:
             Bedrock response object with metering information
@@ -2738,6 +2755,13 @@ class BedrockClient:
             _drop_failed_attempt(e, stop_at=caller_exception)
             retry = (retry_count + 1, worst)
 
+        except StreamIncomplete as e:
+            # A named, expected outcome of a streamed call (a deadline stop or a
+            # reply cut off), transient by its own verdict: Step Functions retries
+            # the step. Not an "unexpected" error, and not retried here.
+            self._put_metric("BedrockRequestsFailed", 1)
+            logger.warning(f"Streamed Bedrock call ended without a reply: {e}")
+            raise
         except Exception as e:
             # Handle unexpected errors (not retryable)
             error_message = str(e)
@@ -2779,13 +2803,28 @@ class BedrockClient:
 
         The call is bounded by the Lambda invocation as well as by the read
         timeout, which in a stream bounds only the gap between events: it is not
-        started inside ``DEADLINE_RESERVE_SECONDS`` of the deadline, and it is
-        stopped there (``StreamDeadlineExceeded``, transient by its own verdict).
+        started inside ``DEADLINE_RESERVE_SECONDS`` of the deadline, and a stream
+        still delivering events there is stopped (``StreamDeadlineExceeded``,
+        transient by its own verdict). A stream that has stalled waits for the
+        read timeout, which can end past the reserve.
+
+        A model Bedrock does not serve on ``ConverseStream`` answers with a
+        ``ValidationException`` naming streaming; the call is then sent once
+        unstreamed, as it was before it streamed.
         A call stopped mid-stream is not metered, because Bedrock reports usage in
         the stream's last event.
         """
         refuse_if_out_of_time()
-        raw = self.client.converse_stream(**converse_params)
+        try:
+            raw = self.client.converse_stream(**converse_params)
+        except ClientError as e:
+            if not _streaming_unsupported(e):
+                raise
+            logger.warning(
+                "Bedrock does not stream this request (%s); sending it unstreamed",
+                (e.response or {}).get("Error", {}).get("Message", ""),
+            )
+            return self.client.converse(**converse_params)
         events = raw["stream"]
         try:
             response = assemble_converse_stream(bounded_by_deadline(events))
