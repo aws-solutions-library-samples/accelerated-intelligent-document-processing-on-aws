@@ -585,7 +585,10 @@ def unreleased_renames(
     out = {}
     for entry in entries:
         if entry.get("stack") is None:
-            continue  # a feature stack, deployed on its own (the feature platform's)
+            # A feature stack, deployed on its own: its own UpgradeNeutraliser covers
+            # it, written by scripts/feature_upgrade_neutraliser.py and checked by
+            # scripts/tests/test_feature_stack_host_contract.py.
+            continue
         renamed = identity(str(entry["stack"]), str(entry["from"]))
         if renamed not in released:
             out[renamed] = old_function_identity(entry, current)

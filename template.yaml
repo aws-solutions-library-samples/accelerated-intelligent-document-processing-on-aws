@@ -2320,6 +2320,9 @@ Resources:
       # functions became images and took fixed names (FeaturePlatformStack); an
       # extension still on a release that imports them has to be updated first.
       # The values are built from those names, so they do not change again.
+      # An upgrade's cleanup deletes the previous pattern stack's ECRRepository, so
+      # the preflight refuses a customer repository that is that one.
+      ExternalImageRepositoryUri: !Ref ExternalImageRepositoryUri
       ExportsChangingThisRelease:
         - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
         - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"

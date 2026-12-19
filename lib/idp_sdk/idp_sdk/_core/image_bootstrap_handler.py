@@ -20,7 +20,9 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
     ``StackNameMaxLength``. On Create and Update it calls ``ListImports`` for each
     export named in ``ExportsChangingThisRelease`` and refuses while any stack
     imports one, naming the importers, because CloudFormation would otherwise find
-    the export lock only at the end of the update.
+    the export lock only at the end of the update. It also refuses an
+    ``ExternalImageRepositoryUri`` naming the previous release's pattern-stack
+    repository, which the upgrade's cleanup deletes with its images.
 ``copy``
     Copies the images the image list names (``SourceBucket``, ``ManifestKey``,
     ``ManifestSha256``; see :func:`source_for`) from the published OCI layout into the stack's repository
@@ -147,6 +149,14 @@ KEY_ADDED_ON_UPGRADE_REFUSED = (
     "stack already exists and encrypts its data with the key it created, so it "
     "cannot be switched to '{new}' by an update. Deploy this update with the "
     "parameter empty; to use your own key, deploy a new stack."
+)
+#: The previous release's pattern stack kept its images in a repository of its own,
+#: which CloudFormation empties and deletes during the upgrade's cleanup.
+PATTERN_REPOSITORY_REFUSED = (
+    "ExternalImageRepositoryUri names {repo}, the image repository of this stack's "
+    "previous pattern stack, which this update deletes with every image in it. Push "
+    "the images to a repository of your own (idp-cli publish --ecr-repository), or "
+    "leave ExternalImageRepositoryUri empty. Nothing was changed."
 )
 CONTINUATION_KEY = "IdpImageBootstrapContinuation"
 #: The resource's ServiceTimeout when its properties do not say (CloudFormation's
@@ -476,6 +486,14 @@ def preflight(event: Dict[str, Any], stack: Stack) -> Result:
                 "stack. Nothing was changed."
             )
         checked.append("no importer of a changing export")
+        # The old pattern stack's ECRRepository is named
+        # <stack>-patternstack-<suffix>-ecrrepository-<suffix> (generated, lowercased).
+        name = str(props.get("StackName") or stack_name_of(stack.stack_id)).lower()
+        repo = str(props.get("ExternalImageRepositoryUri") or "").partition("/")[2]
+        if repo.lower().startswith(name + "-patternstack-") and (
+            "-ecrrepository-" in repo.lower()
+        ):
+            raise BootstrapError(PATTERN_REPOSITORY_REFUSED.format(repo=repo))
     return Result(SUCCESS, physical, "; ".join(checked) or "nothing to check")
 
 

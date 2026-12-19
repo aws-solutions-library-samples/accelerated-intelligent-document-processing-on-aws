@@ -975,6 +975,44 @@ class TestPreflight:
         assert "Update those stacks to this release first" in reason
         assert world.response["PhysicalResourceId"] == "p"
 
+    #: The previous release's pattern stack repository, as CloudFormation names it.
+    OLD_PATTERN_REPO = (
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/"
+        "idp1-patternstack-1nxmv2frv4jgd-ecrrepository-2mimk0w7pog2"
+    )
+
+    def test_the_old_pattern_repository_as_the_external_one_is_refused(self, world):
+        """The upgrade's cleanup empties and deletes the previous pattern stack's
+        ECRRepository, so a customer repository that is that one would lose every
+        image, the released ones included."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        props = preflight_props(ExternalImageRepositoryUri=self.OLD_PATTERN_REPO)
+
+        world.run(event("Update", props, old=preflight_props(), physical="p"))
+
+        assert world.response["Status"] == "FAILED"
+        reason = world.response["Reason"]
+        assert "idp1-patternstack-1nxmv2frv4jgd-ecrrepository-2mimk0w7pog2" in reason
+        assert "previous pattern stack" in reason
+
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "",
+            "123456789012.dkr.ecr.us-east-1.amazonaws.com/my-idp-images",
+            # Another stack's pattern repository is not deleted by this update.
+            "123456789012.dkr.ecr.us-east-1.amazonaws.com/"
+            "idp2-patternstack-abc-ecrrepository-def",
+        ],
+    )
+    def test_any_other_external_repository_passes(self, world, uri):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        props = preflight_props(ExternalImageRepositoryUri=uri)
+
+        world.run(event("Update", props, old=preflight_props(), physical="p"))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+
     def test_the_import_check_runs_on_create_too(self, world):
         world.cfn.status = "UPDATE_IN_PROGRESS"
         world.cfn.imports = {EXPORTS[1]: ["IDP1-feature"]}
