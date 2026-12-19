@@ -6,10 +6,11 @@
 Two properties matter. When the publish would build no image (the checkout's
 templates declare none in the digest form), the option must refuse **before**
 anything is built, because otherwise a user waits through a full publish to learn
-that nothing could be pushed. And when it builds them, the push must run against
-the publisher's local layout, report what it pushed, and turn a failure into a
-failed publish whose message is the copier's (which names the call, the resource
-and the remedy), not a stack trace.
+that nothing could be pushed. And when it builds them, the publisher pushes its
+local layout before it uploads any template (``IDPPublisher.publish_image_layout``,
+tested in ``test_image_publish.py``), ``build`` reports what it pushed, and a
+failure is a failed publish whose message is the copier's (which names the call,
+the resource and the remedy), not a stack trace.
 """
 
 import shutil
@@ -161,14 +162,30 @@ class TestBuildGate:
 
 
 class TestBuildPushes:
-    def test_the_built_layout_is_pushed_and_reported(
+    """The publisher pushes, before any template is uploaded; ``build`` reports it."""
+
+    def test_the_option_reaches_the_publisher_and_its_push_is_reported(
         self, with_layout, publisher, images_built, fake_ecr, aws_credentials
     ):
+        pushed = oci_ecr.copy_layout(
+            oci_ecr.DirSource(str(FIXTURE)),
+            REPO_URI,
+            expected_region=REGION,
+            ecr_client=fake_ecr,
+        )
+
+        def run(self, args):
+            self.args = args
+            self.image_push = pushed
+
+        publisher.run = run
         result = IDPClient(region=REGION).publish.build(
             source_dir=str(with_layout), bucket="b", ecr_repository=REPO_URI
         )
 
         assert result.success, result.error
+        args = RecordingPublisher.instances[0].args
+        assert args[args.index("--ecr-repository") + 1] == REPO_URI
         push = result.image_push
         assert isinstance(push, ImagePushResult)
         assert push.images == {"fn-a": f"{REPO_URI}@{A}", "fn-b": f"{REPO_URI}@{B}"}
@@ -176,17 +193,28 @@ class TestBuildPushes:
         assert push.untagged == []
         assert set(fake_ecr.images) == {A, B}
 
-    def test_a_missing_layout_fails_the_publish_with_the_path(
-        self, source_tree, publisher, images_built, fake_ecr, aws_credentials
+    def test_without_the_option_no_flag_reaches_the_publisher(
+        self, source_tree, publisher, aws_credentials
     ):
+        IDPClient(region=REGION).publish.build(source_dir=str(source_tree), bucket="b")
+
+        assert "--ecr-repository" not in RecordingPublisher.instances[0].args
+
+    def test_a_failed_push_fails_the_publish_with_the_publishers_reason(
+        self, source_tree, publisher, images_built, aws_credentials
+    ):
+        def run(self, args):
+            self.fatal_error = f"Pushing images to {REPO_URI} failed: KMS refused"
+            raise SystemExit(1)
+
+        publisher.run = run
         result = IDPClient(region=REGION).publish.build(
             source_dir=str(source_tree), bucket="b", ecr_repository=REPO_URI
         )
 
         assert result.success is False
-        error = result.error or ""
-        assert "does not exist" in error and "images" in error
-        assert result.template_url  # the publish itself completed
+        assert result.error == f"Pushing images to {REPO_URI} failed: KMS refused"
+        assert result.template_url is None  # nothing after the push was published
 
 
 class TestPushImages:

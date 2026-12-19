@@ -50,7 +50,6 @@ import json
 import os
 import shutil
 import subprocess
-import zipfile
 
 import pytest
 from rich.console import Console
@@ -146,22 +145,6 @@ def _write(root, rel_path, content="x\n"):
     path = root / rel_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    return path
-
-
-def _write_layer_zip(root, rel_path):
-    """Write a real layer zip carrying the first-party packages.
-
-    `_verify_layer_zips_exist` reads inside each archive, because a layer that
-    is present but carries no `idp_common` is unusable in exactly the way an
-    absent one is — so a text file named `.zip` now reads as "needs rebuild".
-    Seeding a real one is what lets a test say "this tree is fully current".
-    """
-    path = root / rel_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr("python/idp_common/__init__.py", "# idp_common\n")
-        zf.writestr("python/idp_sdk/__init__.py", "# idp_sdk\n")
     return path
 
 
@@ -892,24 +875,23 @@ def test_delete_checksum_file_accepts_either_a_directory_or_the_file_itself(
 # ---------------------------------------------------------------------------
 
 
-def test_clearing_the_main_cache_preserves_the_lambda_layer_zips(monkeypatch, tmp_path):
-    """`.aws-sam/layers` must survive, because rebuilding a layer costs minutes.
+def test_clearing_the_main_cache_preserves_the_image_layout(monkeypatch, tmp_path):
+    """`.aws-sam/images` must survive, because rebuilding the images costs minutes.
 
-    `main`'s SAM build output and the layer zips share the `.aws-sam` parent, so
-    the naive `rmtree(".aws-sam")` would delete the layers on every main
-    rebuild. A failure here means every publish pays for a full layer
-    reinstall — and, worse, the layer-discovery path would find nothing and the
-    run would silently change shape.
+    `main`'s SAM build output and the image layout and caches share the
+    `.aws-sam` parent, so the naive `rmtree(".aws-sam")` would delete every
+    built image on each main rebuild, and the images.json the main template was
+    just stamped from with them.
     """
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, ".aws-sam/build/template.yaml", "Resources: {}\n")
-    _write(tmp_path, ".aws-sam/layers/idp-common-base-abcd1234.zip", "zip bytes\n")
+    _write(tmp_path, ".aws-sam/images/oci/images.json", "{}\n")
     _write(tmp_path, ".aws-sam/idp-main.yaml", "Resources: {}\n")
 
     _publisher().clear_component_cache("main")
 
     assert not (tmp_path / ".aws-sam" / "build").exists()
-    assert (tmp_path / ".aws-sam" / "layers" / "idp-common-base-abcd1234.zip").is_file()
+    assert (tmp_path / ".aws-sam" / "images" / "oci" / "images.json").is_file()
     assert (tmp_path / ".aws-sam" / "idp-main.yaml").is_file()
 
 
@@ -1009,46 +991,45 @@ def test_clearing_a_cache_that_does_not_exist_is_a_no_op(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_smart_rebuild_detection_forces_a_lib_rebuild_when_layer_zips_are_gone(
-    monkeypatch, tmp_path
-):
-    """A current `lib/.checksum` is not evidence that the layer zips still exist.
+def test_a_changed_images_manifest_rebuilds_the_main_template(monkeypatch, tmp_path):
+    """The main template's digests come from images.json, so it is a dependency.
 
-    Somebody deleting `.aws-sam/` by hand, or a CI cache miss, leaves the
-    checksum files in place and the zips absent. Without this check the run
-    would skip the layer build and then have no zip to upload or to name in the
-    template tokens.
+    An image can change with no change to any other dependency of the main
+    template (a bumped base image in images/base-images.lock.json, a new recipe in
+    the SDK). Without images.json among them, the publish would reuse the packaged
+    template stamped with the previous digests, and a stack deployed from it would
+    run the old images while the bucket held only the new ones.
     """
     monkeypatch.chdir(tmp_path)
     _build_repo_tree(tmp_path)
+    manifest = _write(
+        tmp_path,
+        ".aws-sam/images/oci/images.json",
+        '{"images": [], "schemaVersion": 1}\n',
+    )
+    for component in _ALL_COMPONENTS - {"main", "lib"}:
+        _write(tmp_path, f"{component}/.aws-sam/packaged.yaml", "Resources: {}\n")
     seed = _publisher(capture=True)
     seed.update_component_checksum(seed.get_components_needing_rebuild())
+    assert _publisher(capture=True).smart_rebuild_detection() == []
 
-    pub = _publisher(capture=True)
-    assert pub._is_lib_changed is False
-    result = pub.smart_rebuild_detection()
+    manifest.write_text('{"images": [{"key": "fn"}], "schemaVersion": 1}\n')
+    result = _publisher(capture=True).smart_rebuild_detection()
 
-    assert pub._is_lib_changed is True
-    text = _console_text(pub)
-    assert "Layers directory missing" in text
-    # Nothing in the *source* changed, so the only work is the layer rebuild
-    # plus the packaged-template backfill below.
-    assert "main" not in {i["component"] for i in result}
+    assert [i["component"] for i in result] == ["main"]
+    assert result[0]["changed_dependencies"] == [".aws-sam/images/oci/images.json"]
 
 
 def test_smart_rebuild_detection_reports_nothing_when_the_tree_is_fully_current(
     monkeypatch, tmp_path
 ):
-    """The all-clear path: checksums current, layer zips present, templates packaged.
+    """The all-clear path: checksums current and templates packaged.
 
-    All three safety checks have to agree for this to return an empty list, so
-    it is the one case that proves they are not each unconditionally forcing a
-    rebuild.
+    Both safety checks have to agree for this to return an empty list, so it is
+    the one case that proves neither is unconditionally forcing a rebuild.
     """
     monkeypatch.chdir(tmp_path)
     _build_repo_tree(tmp_path)
-    for layer in ("base", "reporting", "agents", "multi_document_discovery"):
-        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip")
     for component in _ALL_COMPONENTS - {"main", "lib"}:
         _write(tmp_path, f"{component}/.aws-sam/packaged.yaml", "Resources: {}\n")
 
@@ -1072,8 +1053,6 @@ def test_smart_rebuild_detection_backfills_components_whose_package_is_missing(
     """
     monkeypatch.chdir(tmp_path)
     _build_repo_tree(tmp_path)
-    for layer in ("base", "reporting", "agents", "multi_document_discovery"):
-        _write_layer_zip(tmp_path, f".aws-sam/layers/idp-common-{layer}-abcd1234.zip")
     # Every component except bedrockkb has its packaged template.
     for component in _ALL_COMPONENTS - {"main", "lib", "nested/bedrockkb"}:
         _write(tmp_path, f"{component}/.aws-sam/packaged.yaml", "Resources: {}\n")

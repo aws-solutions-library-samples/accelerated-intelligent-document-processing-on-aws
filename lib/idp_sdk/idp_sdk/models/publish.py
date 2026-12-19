@@ -40,6 +40,40 @@ class ImagePushResult(BaseModel):
     seconds: float = Field(default=0.0, description="Wall time of the push")
 
 
+class ImageLayoutResult(BaseModel):
+    """What a publish put under ``<prefix>/<version>/images/`` of the artifacts bucket."""
+
+    manifest_key: str = Field(
+        description="Key of the published images.json (the stack's ManifestKey)"
+    )
+    manifest_sha256: str = Field(
+        description="SHA-256 of images.json, which the stack's image bootstrap checks"
+    )
+    images: int = Field(default=0, description="Images the layout holds")
+    blobs_total: int = Field(
+        default=0,
+        description=(
+            "Blobs the S3 layout needs: every manifest, config and layer, or only "
+            "the manifests with --ecr-repository"
+        ),
+    )
+    blobs_uploaded: int = Field(
+        default=0, description="Blobs this publish uploaded (the others were present)"
+    )
+    bytes_total: int = Field(default=0, description="Bytes of those blobs")
+    bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
+    manifest_uploaded: bool = Field(
+        default=False, description="Whether images.json was written (it had changed)"
+    )
+    manifests_only: bool = Field(
+        default=False,
+        description=(
+            "True with --ecr-repository: the images went to that repository and "
+            "only images.json and the manifests to S3"
+        ),
+    )
+
+
 class PublishResult(BaseModel):
     """Result of a publish (build + upload) operation."""
 
@@ -102,6 +136,17 @@ class PublishResult(BaseModel):
     image_push: Optional[ImagePushResult] = Field(
         default=None,
         description="What --ecr-repository pushed (if given)",
+    )
+    image_layout: Optional[ImageLayoutResult] = Field(
+        default=None,
+        description="What the publish uploaded of the image layout (None with no images)",
+    )
+    extensions_left_out: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Bundled extensions not published, because an image of theirs was left "
+            "out (IDP_SKIP_DOCKERFILE_IMAGES)"
+        ),
     )
     error: Optional[str] = Field(
         default=None, description="Error message if publish failed"

@@ -26,6 +26,7 @@ from idp_sdk.exceptions import (
     IDPValidationError,
 )
 from idp_sdk.models.publish import (
+    ImageLayoutResult,
     ImagePushResult,
     PublishResult,
     TemplateTransformResult,
@@ -133,14 +134,71 @@ def _cfn_lint_region_errors(
 
 
 def _refuse_a_non_ascii_template(template_path: str) -> None:
-    """Raise ``NonAsciiTemplateError`` if the template about to be uploaded is not ASCII.
+    """Refuse a template about to be uploaded that is not ASCII or holds a token.
 
     ``GetTemplate`` returns each non-ASCII character as ``?`` (see
-    ``idp_sdk._core.template_ascii``). A path with no file behind it is left to
+    ``idp_sdk._core.template_ascii``), and a publish token left in a template
+    (``<IMAGE_DIGEST:...>``, ``<..._TOKEN>``; see ``idp_sdk._core.image_publish``)
+    deploys a value that names nothing. A path with no file behind it is left to
     the upload that follows, which reports it as the failure it is.
     """
     if os.path.isfile(template_path):
+        from idp_sdk._core import image_publish
+
         check_template_file(template_path)
+        image_publish.refuse_unresolved_tokens_in_file(template_path)
+
+
+def _image_push_result(result) -> ImagePushResult:
+    """The SDK model of an ``oci_ecr.CopyResult``."""
+    return ImagePushResult(
+        repository_uri=result.repository_uri,
+        images=result.image_uris(),
+        images_put=result.images_put,
+        images_tagged=result.images_tagged,
+        images_present=result.images_present,
+        blobs_total=result.blobs_total,
+        blobs_uploaded=result.blobs_uploaded,
+        bytes_uploaded=result.bytes_uploaded,
+        verified=result.verify.found if result.verify else 0,
+        untagged=list(result.verify.untagged) if result.verify else [],
+        seconds=round(result.seconds, 2),
+    )
+
+
+def _publisher_images(
+    publisher,
+) -> Tuple[Optional[ImagePushResult], Optional[ImageLayoutResult], List[str]]:
+    """What a finished publisher did with the images, as SDK models."""
+    from idp_sdk._core import image_publish, oci_ecr
+
+    pushed = getattr(publisher, "image_push", None)
+    upload = getattr(publisher, "layout_upload", None)
+    left_out = getattr(publisher, "extensions_left_out", None)
+    return (
+        _image_push_result(pushed) if isinstance(pushed, oci_ecr.CopyResult) else None,
+        _image_layout_result(upload)
+        if isinstance(upload, image_publish.LayoutUploadResult)
+        else None,
+        [str(x) for x in left_out] if isinstance(left_out, (list, tuple)) else [],
+    )
+
+
+def _image_layout_result(upload) -> Optional[ImageLayoutResult]:
+    """The SDK model of an ``image_publish.LayoutUploadResult``, or None."""
+    if upload is None:
+        return None
+    return ImageLayoutResult(
+        manifest_key=upload.manifest_key,
+        manifest_sha256=upload.manifest_sha256,
+        images=upload.images,
+        blobs_total=upload.blobs_total,
+        blobs_uploaded=upload.blobs_uploaded,
+        bytes_total=upload.bytes_total,
+        bytes_uploaded=upload.bytes_uploaded,
+        manifest_uploaded=upload.manifest_uploaded,
+        manifests_only=upload.manifests_only,
+    )
 
 
 def _artifacts_s3_client(region: str, bucket: str, expected_owner: Optional[str]):
@@ -184,7 +242,7 @@ class PublishOperation:
     """Build, package, and publish IDP CloudFormation artifacts.
 
     This operation namespace consolidates the functionality of:
-    - publish.py: Build Lambda functions, layers, SAM templates, and upload to S3
+    - publish.py: Build the Lambda images and SAM templates, and upload to S3
     - generate_govcloud_template.py: Transform templates for headless deployment
 
     Usage via SDK:
@@ -230,9 +288,10 @@ class PublishOperation:
     ) -> PublishResult:
         """Build and publish IDP CloudFormation artifacts to S3.
 
-        This runs the full publish pipeline: build Lambda functions, Lambda layers,
-        SAM templates, package UI, upload everything to S3. Optionally generates
-        a headless template variant.
+        This runs the full publish pipeline: build every Lambda image and upload
+        the image layout, build the SAM templates with the image digests stamped in,
+        package the UI, upload everything to S3. Optionally generates a headless
+        template variant.
 
         Args:
             source_dir: Path to the IDP project root directory.
@@ -252,9 +311,12 @@ class PublishOperation:
             lint: If True, enable ruff linting and cfn-lint. Default: True.
             terraform: If True, also translate the published main template to a
                 Terraform module and upload it (see :meth:`publish_terraform`).
-            ecr_repository: URI of an ECR repository you own, in ``region``. After
-                the publish, every image it built is pushed there with
-                :meth:`push_images`, for a stack deployed with an external image
+            ecr_repository: URI of an ECR repository you own, in ``region``. Every
+                image the publish builds is pushed there (the copy
+                :meth:`push_images` makes), before any template is uploaded, and
+                only ``images.json`` and the image manifests go to the artifacts
+                bucket instead of the whole layout, so a stack from this publish
+                must be deployed with that repository as its external image
                 repository. Refused before anything is built when the checkout's
                 templates declare no image in the digest form, because the publish
                 would build none.
@@ -357,6 +419,8 @@ class PublishOperation:
             publish_args.append("--clean-build")
         if not lint:
             publish_args.extend(["--lint", "off"])
+        if ecr_repository:
+            publish_args.extend(["--ecr-repository", ecr_repository])
         if remote_arm64_builder:
             if remote_arm64_builder not in ("auto", "always", "never"):
                 raise IDPValidationError(
@@ -403,6 +467,7 @@ class PublishOperation:
                     )
             finally:
                 os.chdir(original_cwd)
+            image_push, image_layout, extensions_left_out = _publisher_images(publisher)
 
             # Read VERSION for result
             version = ""
@@ -587,22 +652,11 @@ class PublishOperation:
                     else:
                         terraform_info = info
 
-            # The push runs last, so a failure in it leaves every other artifact
-            # published and reported, and only the push needs repeating.
-            image_push = None
-            push_error = None
-            if ecr_repository:
-                try:
-                    image_push = self.push_images(
-                        ecr_repository, source_dir=source_dir, region=region
-                    )
-                except IDPError as e:
-                    push_error = f"Pushing images to {ecr_repository} failed: {e}"
-
             return PublishResult(
-                success=push_error is None,
-                error=push_error,
+                success=True,
                 image_push=image_push,
+                image_layout=image_layout,
+                extensions_left_out=extensions_left_out,
                 terraform_module_url=terraform_info.get("moduleUrl"),
                 terraform_module_sha256=terraform_info.get("sha256"),
                 terraform_pointer_url=terraform_info.get("pointerUrl"),
@@ -693,19 +747,7 @@ class PublishOperation:
             raise _image_copy_error(e) from None
         except Exception as e:  # noqa: BLE001 - anything else is still a failed push
             raise IDPProcessingError(f"{type(e).__name__}: {e}") from None
-        return ImagePushResult(
-            repository_uri=result.repository_uri,
-            images=result.image_uris(),
-            images_put=result.images_put,
-            images_tagged=result.images_tagged,
-            images_present=result.images_present,
-            blobs_total=result.blobs_total,
-            blobs_uploaded=result.blobs_uploaded,
-            bytes_uploaded=result.bytes_uploaded,
-            verified=result.verify.found if result.verify else 0,
-            untagged=list(result.verify.untagged) if result.verify else [],
-            seconds=round(result.seconds, 2),
-        )
+        return _image_push_result(result)
 
     def publish_terraform(
         self,

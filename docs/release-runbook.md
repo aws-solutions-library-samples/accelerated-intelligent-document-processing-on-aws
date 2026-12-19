@@ -69,7 +69,7 @@ advertise; a region that was not published cannot be deployed.
 | `<prefix>/idp-main.yaml` | Overwritten by every release | Launch Stack buttons, and `idp-cli deploy` (see below) |
 | `<prefix>/idp-main_<VERSION>.yaml` | Written once per version | Anyone who wants to deploy or upgrade to that exact version, such as the `## Templates` links in `CHANGELOG.md` |
 | `<prefix>/idp-main-latest.json` | Overwritten by every release | The Web UI's "update available" indicator in deployed stacks |
-| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, Lambda code and layers, the Web UI bundle, the configuration library and samples |
+| `<prefix>/<VERSION>/…` | Written once per version | CloudFormation while a stack deploys: nested and pattern templates, the image layout under `images/` that each stack copies its images from, the Web UI bundle, the configuration library and samples |
 | `<prefix>/extensions/<id>/…` | Not versioned | The feature platform's extension catalog |
 
 `idp-main.yaml` and `idp-main-latest.json` are the only keys a release overwrites, so
@@ -180,15 +180,18 @@ them locally. What that adds:
 | | Decider | Test Set Generator |
 |---|---|---|
 | Build, once per release (the first Region; the others reuse the local image cache, whose key does not depend on the Region) | about 8 minutes in CodeBuild, measured December 2026 | about 3 minutes in CodeBuild |
-| Image size, per Region once the publish uploads the image layout | about 2.7 GB | about 0.6 GB |
+| Image size, per Region, in the release's image layout | about 2.7 GB | about 0.6 GB |
 | CodeBuild charge, per release | about $0.12 at the arm64 large per-minute price in us-west-2 | about $0.05 |
 
-The publish does not yet upload the image layout to the release buckets; the size
-row is what each Region's bucket will hold for these two images when it does.
+Every image the publish builds, these two included, goes to each release bucket
+under `<prefix>/<version>/images/` (one OCI image layout, `images.json` last), and
+each function's template pins its image by digest. See
+[Deployment](./deployment.md#what-the-publish-uploads-for-the-images).
 
 `IDP_SKIP_DOCKERFILE_IMAGES=1` in the environment leaves the two images out on
 purpose: every publish line then prints a warning naming them, and the two
-extensions cannot be deployed from that release. `aws-release.sh` prints which of
+extensions are left out of that release: their templates are not uploaded and the
+catalog does not list them. `aws-release.sh` prints which of
 the two it is doing before the first publish, and both it and `scripts/release.py`
 refuse any other value than an opt-out (`1`, `true`, `yes`, `y`, `on`) or an empty
 or false one, so a typo cannot change what the release contains. The CI publish and
@@ -309,8 +312,13 @@ How the publish behaves:
 - **Run it from the repository root.** `--source-dir .` and `./VERSION` are relative to
   the current directory. If you run the script detached or from elsewhere, pass an
   absolute `--source-dir`.
-- **Each region is a full build.** The build cache is keyed on the bucket and region as
-  well as the source, so plan for one complete build per region.
+- **The first region builds the images; the others reuse them.** The image build's
+  cache keys do not depend on the bucket or the region, so the later publish lines
+  build no image and only upload the layout, which takes a few minutes per region at
+  the release's size. The SAM packaging of the templates still runs for each region,
+  because its checksums include the bucket and region. Every region publishes the same
+  `images.json`, which `scripts/release.py` checks after the publish (see
+  [§5](#5-post-release-verification-checklist)).
 - **Public ACLs are applied at the end of each region's run**, after all of that
   region's uploads.
 
@@ -387,14 +395,13 @@ a working day and to incur Bedrock charges.
   overwritten by the retry or left unreferenced.
 - Build checksums are written only after a successful run, so the retry rebuilds and
   re-uploads whatever did not finish.
-- Uploads that already succeeded are cheap to repeat. A layer zip the retry rebuilds
-  is uploaded again even though its key exists, because the key carries only a source
-  hash and so is shared by every build of the same sources; one the retry reuses from
-  the local cache is skipped when the object's length already matches. The
-  configuration library is uploaded with `aws s3 sync`, which skips unchanged files.
+- Uploads that already succeeded are cheap to repeat. An image blob whose key already
+  exists with the same size is skipped, `images.json` is rewritten only when it changed,
+  and the configuration library is uploaded with `aws s3 sync`, which skips unchanged
+  files.
 
-If you suspect the build cache, for example after editing a data file bundled into a
-Lambda layer, add `--clean-build`.
+If you suspect the build cache, add `--clean-build`, which deletes the checksums and the
+image build's caches (the local image layout is kept and refilled).
 
 **Re-run promptly.** `idp-main.yaml` and `idp-main-latest.json` are written before the
 ACL step at the end of the run. Until a run completes, the floating template can already
@@ -500,8 +507,7 @@ for RB in $RELEASES; do
   curl -sI "$B/idp-main.yaml"     -o /dev/null -w '  floating   %{http_code}\n'
   curl -s  "$B/idp-main-latest.json"; echo
   curl -s  "$B/idp-main_$V.yaml" | grep -m1 '^Description:'
-  Z=$(curl -s "$B/idp-main_$V.yaml" | grep -om1 'idp-common-base-[0-9a-f]*\.zip')
-  curl -sI "$B/$V/layers/$Z" -o /dev/null -w "  layer      %{http_code}  $Z\n"
+  curl -s  "$B/$V/images/images.json" | sha256sum | sed 's/^/  images.json /'
 done
 ```
 
@@ -510,7 +516,8 @@ done
 - [ ] `idp-main-latest.json` reads `{"version": "<VERSION>", "templateUrl": …}`, with
       that region's own bucket in `templateUrl`, in every region.
 - [ ] The versioned template's `Description:` line ends with `(v<VERSION>)`.
-- [ ] A layer zip from the versioned prefix returns **200** in every region.
+- [ ] `images.json` under the versioned prefix has the same SHA-256 in every region
+      (`scripts/release.py` checks this too, and reports a difference as a problem).
 - [ ] The template URLs in the new `CHANGELOG.md` section resolve:
       ```bash
       grep -oE "https://s3[^\`]*idp-main_$(cat VERSION)\.yaml" CHANGELOG.md \
