@@ -10,7 +10,8 @@
 # Published with the accelerator's Feature Platform SDK. The SDK is first-party
 # (lib/idp_feature_sdk) and is NOT on PyPI — install it from the local checkout
 # (see docs/dependency-confusion.md):
-#   pip install -e lib/idp_feature_sdk                  # (run from the repo root)
+# (publish also needs the checkout's SDK, so install the three together):
+#   pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk   # (from the repo root)
 #   idp-feature-cli publish --feature-bucket <bucket>   # (run from this dir)
 #
 # STAGED DRAFT — not yet deploy-verified end-to-end on this branch. The image

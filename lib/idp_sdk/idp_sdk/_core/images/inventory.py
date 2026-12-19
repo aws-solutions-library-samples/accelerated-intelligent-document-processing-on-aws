@@ -75,12 +75,20 @@ def _templates(module: ModuleType, root: Path) -> list[str]:
     return templates
 
 
-def specs_from_inventory(source_dir: Path) -> list[ImageSpec]:
-    """One :class:`ImageSpec` per digest-form image in the checkout's templates."""
+def specs_from_inventory(
+    source_dir: Path, templates: list[str] | None = None
+) -> list[ImageSpec]:
+    """One :class:`ImageSpec` per digest-form image in the checkout's templates.
+
+    ``templates`` (repository-relative paths) limits the read to those templates;
+    ``idp-feature-cli publish`` passes the one extension template it publishes. By
+    default every template of the inventory's universe is read.
+    """
     module = load_inventory_module(source_dir)
     root = Path(source_dir).resolve()
+    chosen = list(templates) if templates is not None else _templates(module, root)
     try:
-        inventory = module.build_inventory(root, _templates(module, root))
+        inventory = module.build_inventory(root, chosen)
     except module.InventoryError as error:
         raise BuildError(f"image inventory: {error}") from None
     commands: dict[tuple[str, str], set] = {}

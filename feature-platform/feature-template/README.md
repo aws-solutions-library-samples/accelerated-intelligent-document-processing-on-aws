@@ -4,7 +4,7 @@ This is a scaffold for building an installable IDP Accelerator subscription
 feature. The recommended way to use it is via the SDK CLI:
 
 ```bash
-pip install -e lib/idp_feature_sdk
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature \
     --feature-id my-feature \
     --display-name "My Feature"
