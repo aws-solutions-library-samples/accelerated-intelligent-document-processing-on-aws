@@ -645,14 +645,14 @@ def created_with_key(
             described = client("dynamodb", stack.region).describe_table(TableName=table)
             sse = (described.get("Table") or {}).get("SSEDescription") or {}
             key, why = str(sse.get("KMSMasterKeyArn") or ""), f"{table} has no KMS key"
-        except (ClientError, BotoCoreError) as error:
+        except ClientError as error:
             why = f"DescribeTable {table}: {error}"
+        except BotoCoreError as error:
+            why = f"DynamoDB unreachable ({error}); a VPC needs its gateway endpoint"
     if not key:
         raise BootstrapError(
             "Could not read the key this stack was created with, to check that "
-            f"CustomerManagedKmsKeyArn is unchanged ({why}). In a VPC with no route "
-            "to the internet this needs the DynamoDB gateway endpoint. Nothing was "
-            "changed."
+            f"CustomerManagedKmsKeyArn is unchanged ({why}). Nothing was changed."
         )
     return key
 

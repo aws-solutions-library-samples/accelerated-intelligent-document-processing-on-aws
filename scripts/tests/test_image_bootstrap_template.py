@@ -211,8 +211,20 @@ def test_every_changing_export_is_one_a_template_declares() -> None:
         assert export["Fn::Sub"] in declared, export
 
 
+def _latest_released_version() -> str:
+    """The newest ``## [x.y.z]`` section of CHANGELOG.md: the release an upgrade
+    starts from. Derived, so the export rule below follows each release instead of
+    holding a later release's list to this one's changes."""
+    import re
+
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    match = re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE)
+    assert match, "CHANGELOG.md has no released section"
+    return match.group(1)
+
+
 #: The release an upgrade starts from, read from its git tag.
-PREVIOUS_RELEASE_TAG = "v0.6.18"
+PREVIOUS_RELEASE_TAG = f"v{_latest_released_version()}"
 #: The templates whose exports carry the main stack's name.
 EXPORTING_TEMPLATES = (
     "template.yaml",

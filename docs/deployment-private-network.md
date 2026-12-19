@@ -103,7 +103,7 @@ scripts/create_vpc_endpoints.sh \
   --region <region>
 ```
 
-It creates no `codebuild` or `ecr.dkr` endpoint, because no stack of this release uses either. Step 3's template creates the same interface endpoints by default, so on a later run Step 3's script skips the ones that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
+It creates no `codebuild` or `ecr.dkr` endpoint, because no stack of this release uses either. Step 3's template creates the bootstrap's endpoints by default too (it differs from this script elsewhere: it has no `glue` endpoint, and creates `execute-api`, `secretsmanager`, `athena` and `ssmmessages` by default, which this script creates only with `--with`), and on a later run Step 3's script skips the endpoints that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
 
 An upgrade of a stack created with `CustomerManagedKmsKeyArn` set also reads the key the stack's tracking table is encrypted with (`dynamodb`), to refuse a changed value; the DynamoDB gateway endpoint the stack's functions already use covers it.
 

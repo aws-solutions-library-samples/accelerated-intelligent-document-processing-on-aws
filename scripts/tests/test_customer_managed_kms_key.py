@@ -315,7 +315,8 @@ def test_the_check_runs_first_and_is_unconditional(template):
 
 def test_the_check_is_granted_only_what_it_calls(template):
     """The bootstrap role's two statements conditioned on a supplied key are the
-    check's reads: that key's metadata, and on an upgrade the tracking table's key. Its other permissions are the bootstrap's,
+    check's reads: that key's metadata, and on an upgrade the tracking table's key.
+    Its other permissions are the bootstrap's,
     asserted in test_image_bootstrap_template.py, and include
     cloudformation:DescribeStacks on the stack, which the check also uses, and
     cloudformation:ListStackResources on it, which tells a key added to a stack holding
