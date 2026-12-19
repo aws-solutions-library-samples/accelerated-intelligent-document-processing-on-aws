@@ -166,9 +166,14 @@ class UpgradeRewrite:
 
     ``role`` is the bucket's resource name in the module, so the same rule covers
     the root module's bridge bucket and each nested module's. ``kind`` is the
-    finding it accounts for: ``changed`` (same key, new ETag or size) or
-    ``replaced`` (the key is gone and a new key matching the same pattern was
-    added, which is how a content-addressed object moves)."""
+    finding it accounts for: ``changed`` (same key, new ETag or size),
+    ``reencrypted`` (same key and size, new ETag: the same bytes copied in place
+    under another key; accounted for only when the upgrade also added an object
+    :data:`WEB_UI_REENCRYPTION_MARKER` matches, which the build writes after a pass
+    that re-encrypted every asset, so an asset changed in place by anything else,
+    or resized, is still reported) or ``replaced``
+    (the key is gone and a new key matching the same pattern was added, which is
+    how a content-addressed object moves)."""
 
     name: str
     role: str
@@ -176,6 +181,11 @@ class UpgradeRewrite:
     pattern: "re.Pattern[str]"
     reason: str
 
+
+#: The object the web UI build writes once every earlier asset is under the
+#: deployment's key (``assets/.encrypted-with-<key id>``, template.yaml's web UI
+#: buildspec). Its appearance during the upgrade is what shows the pass ran.
+WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-with-[^/]+")
 
 #: Custom resources whose physical id is the id of the run they start, so an
 #: upgrade that runs them again records a new one, and whose old physical
@@ -250,6 +260,18 @@ UPGRADE_REWRITES = (
         re.compile(r"samples/.+"),
         "CopySampleFiles copies the release's sample documents over the previous "
         "release's copy",
+    ),
+    UpgradeRewrite(
+        "web-ui-asset-reencrypted",
+        "web_ui_bucket",
+        "reencrypted",
+        re.compile(r"assets/(?!\.encrypted-with-).+"),
+        "the web UI build copies each earlier build's asset in place under the "
+        "deployment's KMS key, once per key (the re-encryption step in "
+        "template.yaml's web UI buildspec), which gives it a new ETag and the same "
+        "size; a deployment of a release that wrote its assets under another key "
+        "has every asset copied on its first build after the upgrade. Accounted "
+        "for only when that build's marker was added during the upgrade",
     ),
     UpgradeRewrite(
         "web-ui-entry-page",
@@ -330,16 +352,19 @@ def defaulted_physical_id_keys(
 
 
 def upgrade_rewrite(
-    role: str, key: str, kind: str, added: Sequence[str]
+    role: str, key: str, kind: str, added: Sequence[str], same_size: bool = False
 ) -> Optional[UpgradeRewrite]:
     """The rule that accounts for ``key``'s ``kind`` of change in a bucket of
     ``role``, or None. A missing key is accounted for only by a ``replaced`` rule
     and only when a key matching the same pattern was added; :func:`compare_bucket`
-    spends each added key on one missing key."""
+    spends each added key on one missing key. A ``reencrypted`` rule accounts for a
+    change only when the object's size is unchanged (``same_size``)."""
     for rule in UPGRADE_REWRITES:
         if rule.role != role or not rule.pattern.fullmatch(key):
             continue
         if kind == "changed" and rule.kind == "changed":
+            return rule
+        if kind == "changed" and rule.kind == "reencrypted" and same_size:
             return rule
         if (
             kind == "missing"
@@ -363,11 +388,17 @@ def compare_bucket(
     bucket only."""
     cmp = tmt.compare_objects(before, after)
     added = [k for k in after if k not in before]
+    reencrypted = any(WEB_UI_REENCRYPTION_MARKER.fullmatch(k) for k in added)
     expected = []
     for kind in ("missing", "changed"):
         unexplained = []
         for key in cmp[kind]:
-            rule = upgrade_rewrite(role, key, kind, added)
+            same_size = (
+                reencrypted
+                and kind == "changed"
+                and before[key].get("size") == after[key].get("size")
+            )
+            rule = upgrade_rewrite(role, key, kind, added, same_size)
             if rule and kind == "missing":
                 added.remove(next(k for k in added if rule.pattern.fullmatch(k)))
             if rule:
@@ -396,9 +427,18 @@ def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
 
 
 #: The attributes of a ``Config#<profile>`` row a stack deployment's save writes:
-#: the stored configuration, its timestamp and the two revision counters.
+#: the stored configuration, its timestamp, the two revision counters, and
+#: ``RequireLambdaHook``, which every write of a ``Config`` row copies from the
+#: configuration (``ConfigurationManager``'s write path, ``requires_lambda_hook``),
+#: so a row saved before that attribute existed gains it on its next save.
 STACK_SAVE_ATTRIBUTES = frozenset(
-    ("_compressed_config", "UpdatedAt", "LatestRevision", "PublishedRevision")
+    (
+        "_compressed_config",
+        "UpdatedAt",
+        "LatestRevision",
+        "PublishedRevision",
+        "RequireLambdaHook",
+    )
 )
 #: The attributes of a ``ConfigRevIndex#<profile>`` row a new revision writes.
 REVISION_INDEX_ATTRIBUTES = frozenset(("Revisions", "IndexSeq", "UpdatedAt"))

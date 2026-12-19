@@ -1472,3 +1472,84 @@ def test_verify_and_the_snapshot_use_the_record_ids():
     assert 'self.ctx["bridgeRecordIds"]' in inspect.getsource(
         tut.Run.phase_snapshot_before
     )
+
+
+# -- the web UI build re-encrypting earlier assets, and RequireLambdaHook -------
+#
+# Upgrading 0.6.18 to a build that encrypts the web UI bucket with the deployment's
+# key re-encrypts every earlier asset in place (new ETag, same size), and every save
+# of a Config row writes RequireLambdaHook, which 0.6.18's rows never had.
+
+
+def test_a_reencrypted_web_ui_asset_is_expected_and_a_resized_one_is_reported():
+    before = {
+        "assets/index-abc.js": {"etag": '"1"', "size": 100},
+        "assets/index-def.css": {"etag": '"3"', "size": 40},
+    }
+    after = {
+        "assets/index-abc.js": {"etag": '"2"', "size": 100},
+        "assets/index-def.css": {"etag": '"4"', "size": 41},
+        "assets/.encrypted-with-1234abcd": {"etag": '"5"', "size": 0},
+    }
+    cmp = tut.compare_bucket("web_ui_bucket", before, after)
+    assert cmp["changed"] == ["assets/index-def.css"], "a resize is no re-encryption"
+    assert {
+        "key": "assets/index-abc.js",
+        "kind": "changed",
+        "rule": "web-ui-asset-reencrypted",
+    } in cmp["expectedRewrites"]
+
+
+def test_reencryption_is_only_expected_under_assets_in_the_web_ui_bucket():
+    marker = "assets/.encrypted-with-1234abcd"
+    for role, key in (
+        ("web_ui_bucket", "extensions/x/bundle.js"),
+        ("configuration_bucket", "assets/a.js"),
+    ):
+        before = {key: {"etag": '"1"', "size": 5}}
+        after = {key: {"etag": '"2"', "size": 5}, marker: {"etag": '"9"', "size": 0}}
+        assert tut.compare_bucket(role, before, after)["changed"] == [key]
+
+
+def test_without_the_marker_a_same_size_asset_change_is_still_reported():
+    """No re-encryption pass ran, so a same-name asset with new bytes of the same
+    length is what corruption looks like, and it stays a finding."""
+    before = {"assets/index-abc.js": {"etag": '"1"', "size": 100}}
+    after = {"assets/index-abc.js": {"etag": '"2"', "size": 100}}
+    assert tut.compare_bucket("web_ui_bucket", before, after)["changed"] == [
+        "assets/index-abc.js"
+    ]
+
+
+def test_a_marker_already_there_before_the_upgrade_accounts_for_nothing():
+    marker = "assets/.encrypted-with-1234abcd"
+    before = {
+        "assets/index-abc.js": {"etag": '"1"', "size": 100},
+        marker: {"etag": '"9"', "size": 0},
+    }
+    after = {
+        "assets/index-abc.js": {"etag": '"2"', "size": 100},
+        marker: {"etag": '"9"', "size": 0},
+    }
+    assert tut.compare_bucket("web_ui_bucket", before, after)["changed"] == [
+        "assets/index-abc.js"
+    ]
+
+
+def test_a_stack_save_may_add_require_lambda_hook():
+    before, after = _rows()["Config#default"]
+    after["RequireLambdaHook"] = {"BOOL": False}
+    assert tut.upgrade_item_change("configuration", before, after)
+
+
+def test_a_custom_profile_gaining_require_lambda_hook_must_still_keep_its_settings():
+    """The new attribute is allowed, but a custom profile is still held to keeping
+    every setting it had, which is what protects a user's own edits."""
+    kept = _custom_row({"classification": {"model": "m"}})
+    saved = dict(
+        _custom_row({"classification": {"model": "m"}}),
+        RequireLambdaHook={"BOOL": False},
+    )
+    assert tut.upgrade_item_change("configuration", kept, saved)
+    lost = dict(_custom_row({}), RequireLambdaHook={"BOOL": False})
+    assert not tut.upgrade_item_change("configuration", kept, lost)
