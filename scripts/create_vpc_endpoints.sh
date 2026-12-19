@@ -73,10 +73,13 @@ EXISTING=$(aws ec2 describe-vpc-endpoints \
 # Get route table IDs for gateway endpoints
 # Each id is its own argument: the CLI's list options take space-separated values,
 # and a single comma-joined value is refused as a malformed id.
-read -r -a ROUTE_TABLES <<< "$(aws ec2 describe-route-tables \
+# Assigned first, so a failed describe stops the script (set -e) instead of being
+# hidden by read's exit status.
+ROUTE_TABLE_TEXT=$(aws ec2 describe-route-tables \
   --filters "Name=vpc-id,Values=$VPC_ID" \
   --query 'RouteTables[].RouteTableId' \
-  --output text --region "$REGION")"
+  --output text --region "$REGION")
+read -r -a ROUTE_TABLES <<< "$ROUTE_TABLE_TEXT"
 IFS=',' read -r -a SUBNETS <<< "$SUBNET_IDS"
 
 created=0 skipped=0 failed=0

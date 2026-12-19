@@ -135,7 +135,7 @@ def test_dry_run_creates_nothing(tmp_path):
 
 
 def test_a_failed_endpoint_fails_the_run(tmp_path):
-    # A subnet id with a comma reaches the fake CLI as one value, which it refuses.
+    # Every create fails: the run must still try each endpoint, then fail.
     code, output, calls = run(tmp_path)
     assert code == 0, output
     bindir = tmp_path / "bin"
@@ -169,3 +169,44 @@ def test_a_failed_endpoint_fails_the_run(tmp_path):
     assert "FAILED to create com.amazonaws.us-west-2.s3" in proc.stdout
     # Every endpoint is still attempted after the first failure.
     assert "FAILED to create com.amazonaws.us-west-2.glue" in proc.stdout
+
+
+def test_a_failed_route_table_read_stops_the_run(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "aws"
+    fake.write_text(
+        FAKE_AWS.replace(
+            "describe-route-tables) printf 'rtb-0aaa\\trtb-0bbb\\n' ;;",
+            "describe-route-tables) echo AccessDenied >&2; exit 254 ;;",
+        )
+    )
+    fake.chmod(0o755)
+    log = tmp_path / "aws.log"
+    log.write_text("")
+    proc = subprocess.run(  # noqa: S603 - fixed argv, the repository's own script
+        [
+            "bash",
+            str(SCRIPT),
+            "--vpc-id",
+            "vpc-0abc",
+            "--subnet-ids",
+            "subnet-0a",
+            "--security-group-id",
+            "sg-0e",
+            "--region",
+            "us-west-2",
+        ],
+        env={
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_AWS_LOG": str(log),
+            "FAKE_EXISTING": "",
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "create-vpc-endpoint" not in log.read_text()

@@ -155,6 +155,24 @@ def test_the_shorthand_is_expanded_only_where_it_leads_a_string():
         "arn:aws:s3:::b/execute-api:/x",
     ]
     assert out["Statement"][1]["Condition"]["Fn::If"][2] == {"Ref": "X"}
+    # A Sub template keeps its variables, in either form.
+    assert expand_execute_api_shorthand(
+        {"Fn::Sub": "execute-api:/${Stage}/POST/a"}
+    ) == {
+        "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:"
+        "${AWS::AccountId}:*/${Stage}/POST/a"
+    }
+    assert expand_execute_api_shorthand(
+        {"Fn::Sub": ["execute-api:/${S}/x", {"S": "v"}]}
+    ) == {
+        "Fn::Sub": [
+            "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/${S}/x",
+            {"S": "v"},
+        ]
+    }
+    assert expand_execute_api_shorthand({"Fn::Sub": "arn:${X}"}) == {
+        "Fn::Sub": "arn:${X}"
+    }
 
 
 def test_a_body_defined_api_is_named_after_its_title(vendored):

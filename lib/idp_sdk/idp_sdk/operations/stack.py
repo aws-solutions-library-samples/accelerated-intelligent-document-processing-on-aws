@@ -464,10 +464,6 @@ class StackOperation:
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
         previous_manifest = tf.read_installed_manifest(directory)
-        # The module before an upgrade whose apply has not succeeded yet, recorded
-        # before the new module is installed (tf.PREVIOUS_MANIFEST_FILE).
-        tf.keep_previous_manifest(directory, previous_manifest, manifest)
-        before_upgrade = tf.read_previous_manifest(directory)
         previous_defaults = tf.read_module_defaults_from_dir(directory)
         # Before anything is written, so a refused bucket leaves the directory
         # as it was.
@@ -510,6 +506,10 @@ class StackOperation:
             except OSError as cleanup:
                 logger.warning("Could not clean up %s: %s", directory, cleanup)
             raise
+        # The module before an upgrade whose apply has not succeeded yet, recorded
+        # before the new module is installed (tf.PREVIOUS_MANIFEST_FILE).
+        tf.keep_previous_manifest(directory, previous_manifest, manifest)
+        before_upgrade = tf.read_previous_manifest(directory)
         tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
@@ -527,6 +527,12 @@ class StackOperation:
             logger.log(level, "%s", line)
         protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
+        # On every update, not only when the module version changes: a retried
+        # upgrade finds the new module already installed by the attempt that
+        # failed, and a deployment whose records cross nothing is left unchanged.
+        # Before the adoption, so a failed state push leaves nothing out of state.
+        if operation == "UPDATE":
+            tf.rewrite_boundary_dependencies(runner, directory)
         # An upgrade from a module that created resources through awscc adopts
         # them as hashicorp/aws ones: removed from state, imported at their new
         # addresses by the plan below (terraform_adopt).
@@ -537,11 +543,6 @@ class StackOperation:
             region=region,
             assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
         )
-        # On every update, not only when the module version changes: a retried
-        # upgrade finds the new module already installed by the attempt that
-        # failed, and a deployment whose records cross nothing is left unchanged.
-        if operation == "UPDATE":
-            tf.rewrite_boundary_dependencies(runner, directory)
         plan_path = directory / tf.PLAN_FILE
         try:
             runner.plan(tf.PLAN_FILE)

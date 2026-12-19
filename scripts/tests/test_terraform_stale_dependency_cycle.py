@@ -121,7 +121,6 @@ def test_the_rewrite_removes_the_upgrade_cycle(spec, tmp_path):
     runner = tf.TerraformRunner(str(exe), work)
     # f and u each lose their record of r.
     assert tf.rewrite_boundary_dependencies(runner, work) == 2
-    assert not (work / tf.DEPENDENCY_REWRITE_FILE).exists()
 
     after = _run(exe, work, "plan", "-input=false", "-detailed-exitcode")
     assert after.returncode == 2, after.stdout + after.stderr

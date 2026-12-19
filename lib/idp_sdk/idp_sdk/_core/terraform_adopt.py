@@ -368,9 +368,9 @@ def follows_a_replaced_function(
     """Whether a planned replacement is that of a function's own configuration
     whose function the same plan deletes, forced by nothing but ``function_name``.
 
-    The module gives a replaced function a new name, so its URL and its
-    asynchronous-invoke configuration (:data:`FUNCTION_SCOPED_TYPES`) are
-    replaced with it. ``replace_paths`` lists the arguments that force the
+    The module gives a replaced function a new name, so its URL, its
+    asynchronous-invoke configuration and its aliases (:data:`FUNCTION_SCOPED_TYPES`)
+    are replaced with it. ``replace_paths`` lists the arguments that force the
     replacement; any other one, or none recorded, another type, or a function
     the plan keeps, is not this case.
     """

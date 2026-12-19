@@ -3763,6 +3763,12 @@ class TestRetriedUpgradeKeepsTheEarlierProtection:
             with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
                 self._deploy(monkeypatch, tmp_path, new, plan)
         assert (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+        # A record of another shape is refused, never read as no protection.
+        good = (tmp_path / tf.PREVIOUS_MANIFEST_FILE).read_text()
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text('{"statefulAddresses": "x"}')
+        with pytest.raises(IDPConfigurationError, match="not a list of addresses"):
+            self._deploy(monkeypatch, tmp_path, new, plan)
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text(good)
         self._deploy(monkeypatch, tmp_path, new, plan, allow_replace_stateful=True)
         assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
 
@@ -3781,3 +3787,81 @@ class TestRetriedUpgradeKeepsTheEarlierProtection:
             self._deploy(
                 monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", []))
             )
+
+
+class TestBoundaryRewriteAtDeploy:
+    """``deploy --terraform`` rewrites the recorded dependencies on an update, after
+    init and before the adoption and the plan, and only when something crosses."""
+
+    STATE = {
+        "version": 4,
+        "serial": 3,
+        "lineage": "l",
+        "resources": [
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_lambda_function",
+                "name": "f",
+                "instances": [{"dependencies": ["module.idp.time_sleep.gone"]}],
+            },
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "time_sleep",
+                "name": "gone",
+                "instances": [{"dependencies": []}],
+            },
+        ],
+    }
+
+    @staticmethod
+    def _zip() -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                zipfile.ZipInfo("main.tf"), 'resource "aws_lambda_function" "f" {\n}\n'
+            )
+            zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(MANIFEST))
+        return buf.getvalue()
+
+    def _deploy(self, monkeypatch, directory, state):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: self._zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        calls = _LocalInit(
+            directory,
+            {
+                SHOW_PLAN: json.dumps({"resource_changes": []}),
+                "state pull": json.dumps(state),
+            },
+        )
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+        return [c[:2] for c in calls.cmds]
+
+    def test_an_update_pushes_the_rewritten_state_before_it_plans(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE)
+        assert ["state", "push"] in cmds
+        assert cmds.index(["state", "pull"]) > cmds.index(["init", "-input=false"])
+        assert cmds.index(["state", "push"]) < cmds.index(["plan", "-input=false"])
+
+    def test_nothing_is_pushed_when_nothing_crosses(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        state = json.loads(json.dumps(self.STATE))
+        state["resources"][0]["instances"][0]["dependencies"] = []
+        cmds = self._deploy(monkeypatch, tmp_path, state)
+        assert ["state", "pull"] in cmds
+        assert ["state", "push"] not in cmds
+
+    def test_a_first_deploy_rewrites_nothing(self, monkeypatch, tmp_path, no_cfn_stack):
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE)
+        assert ["state", "push"] not in cmds

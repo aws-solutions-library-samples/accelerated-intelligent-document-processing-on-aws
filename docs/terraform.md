@@ -1364,13 +1364,19 @@ rewritten.** Terraform records each resource's dependencies in the state as the
 configuration had them when it was last written, and orders a plan's deletes by those
 records. On the upgrade of a 0.6.17 deployment the records tied resources the plan
 updates to resources it deletes or forgets that the replaced functions also depended
-on (the role sleeps 0.6.18 renamed, the DMN engine's build log group), and the plan
-was refused with `Error: Cycle`. Before every update, `idp-cli deploy --terraform`
-now removes each recorded dependency between a resource the module still declares and
-one it no longer declares, and pushes the state back when it changed; the
-configuration orders everything it still declares anyway. The deploy logs how many it
-removed. A root configuration of your own does not get this: if its plan reports a
-cycle on such an upgrade, deploy through `idp-cli` or upgrade through 0.6.18 first.
+on (the role sleeps 0.6.18 renamed, the DMN engine's build log group, the forgotten
+custom resources), and the plan was refused with `Error: Cycle`. A 0.6.18 deployment
+upgraded with Terraform 1.17.1 was refused the same way. Before every update,
+`idp-cli deploy --terraform` now removes two kinds of record, and pushes the state back
+when that changed: a kept resource's records of resources the module no longer
+declares, whose place the configuration takes, and the records a removed resource
+whose removal does nothing (a `time_sleep`, a `terraform_data`, or a resource a
+`removed` block forgets) holds of kept resources. That second kind is the one order
+this gives up: such a removal is no longer ordered against the kept resources it
+depended on, which changes nothing in AWS. Every other removed resource keeps its
+records, so its delete still comes before the destroy of a kept resource it depended
+on. The deploy logs how many it removed. A root configuration of your own does not
+get this: if its plan reports a cycle on such an upgrade, deploy through `idp-cli`.
 
 What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
 from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded

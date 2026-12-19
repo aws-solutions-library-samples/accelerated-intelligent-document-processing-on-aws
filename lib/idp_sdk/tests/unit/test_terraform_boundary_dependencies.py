@@ -123,6 +123,7 @@ class FakeRunner:
     def state_push(self, path):
         assert Path(path).stat().st_mode & 0o077 == 0
         self.pushed = json.loads(Path(path).read_text())
+        self.pushed_from = Path(path)
 
 
 def _declared_root(tmp_path: Path) -> Path:
@@ -148,7 +149,9 @@ def test_rewrite_pushes_the_rewritten_state_with_a_higher_serial(tmp_path):
     assert tf.rewrite_boundary_dependencies(runner, root) == 3
     assert runner.pushed["serial"] == 8
     assert runner.pushed["lineage"] == "abc"
-    assert not (root / tf.DEPENDENCY_REWRITE_FILE).exists()
+    # The copy of the state is written outside the deployment directory, and gone.
+    assert root not in runner.pushed_from.parents
+    assert not runner.pushed_from.exists()
 
 
 def test_rewrite_pushes_nothing_when_nothing_crosses(tmp_path):
@@ -164,3 +167,65 @@ def test_rewrite_pushes_nothing_without_state(tmp_path):
     runner = FakeRunner({})
     assert tf.rewrite_boundary_dependencies(runner, _declared_root(tmp_path)) == 0
     assert runner.pushed is None
+
+
+def test_a_removed_resource_that_acts_keeps_its_order_against_kept_ones():
+    """A removed resource whose delete does something (here an inline policy) keeps
+    its record of the kept role, so its delete still comes before the role's
+    destroy. Only inert removals lose theirs."""
+    state = {
+        "resources": [
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_iam_role_policy",
+                "name": "old_policy",
+                "instances": [
+                    {
+                        "dependencies": [
+                            "module.idp.aws_iam_role.kept",
+                            "module.idp.x.gone",
+                        ]
+                    }
+                ],
+            },
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_lambda_invocation",
+                "name": "old_cr",
+                "instances": [{"dependencies": ["module.idp.aws_iam_role.kept"]}],
+            },
+        ]
+    }
+    declared = {"module.idp.aws_iam_role.kept"}
+    forgotten = {"module.idp.aws_lambda_invocation.old_cr"}
+    assert tf.strip_boundary_dependencies(state, declared, forgotten) == 1
+    policy, cr = state["resources"]
+    assert policy["instances"][0]["dependencies"] == [
+        "module.idp.aws_iam_role.kept",
+        "module.idp.x.gone",
+    ]
+    # Forgotten: its forget changes nothing in AWS.
+    assert cr["instances"][0]["dependencies"] == []
+
+
+def test_removed_blocks_are_read_as_forgotten(tmp_path):
+    _write(tmp_path / "main.tf", 'module "idp" {\n  source = "./.idp-module"\n}\n')
+    _write(
+        tmp_path / ".idp-module" / "removed.tf",
+        "removed {\n  from = module.patternstack.aws_lambda_invocation.x[0]\n\n"
+        "  lifecycle {\n    destroy = false\n  }\n}\n",
+    )
+    found = tf.configuration_addresses(tmp_path)
+    assert found is not None
+    assert found[1] == {"module.idp.module.patternstack.aws_lambda_invocation.x"}
+
+
+def test_a_remote_module_is_logged_and_left_alone(tmp_path, caplog):
+    root = _root(tmp_path, module_source="https://example.com/idp.zip")
+    runner = FakeRunner(_state())
+    with caplog.at_level("INFO"):
+        assert tf.rewrite_boundary_dependencies(runner, root) == 0
+    assert runner.pushed is None
+    assert "Not rewriting the recorded dependencies" in caplog.text

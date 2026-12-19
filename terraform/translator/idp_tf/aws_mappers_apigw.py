@@ -131,6 +131,20 @@ def expand_execute_api_shorthand(x: Any) -> Any:
     if isinstance(x, str) and x.startswith(EXECUTE_API_SHORTHAND):
         rest = x[len(EXECUTE_API_SHORTHAND) :]
         return {"Fn::Sub": EXECUTE_API_EXPANDED + rest.replace("${", "${!")}
+    if isinstance(x, dict) and set(x) == {"Fn::Sub"}:
+        # A template already: expand at its head, and keep its variables as they are.
+        sub = x["Fn::Sub"]
+        if isinstance(sub, str) and sub.startswith(EXECUTE_API_SHORTHAND):
+            return {"Fn::Sub": EXECUTE_API_EXPANDED + sub[len(EXECUTE_API_SHORTHAND) :]}
+        if (
+            isinstance(sub, list)
+            and sub
+            and isinstance(sub[0], str)
+            and sub[0].startswith(EXECUTE_API_SHORTHAND)
+        ):
+            head = EXECUTE_API_EXPANDED + sub[0][len(EXECUTE_API_SHORTHAND) :]
+            return {"Fn::Sub": [head, *sub[1:]]}
+        return x
     if isinstance(x, list):
         return [expand_execute_api_shorthand(v) for v in x]
     if isinstance(x, dict):
