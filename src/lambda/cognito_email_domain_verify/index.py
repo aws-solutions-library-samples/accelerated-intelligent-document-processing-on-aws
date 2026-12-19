@@ -7,15 +7,19 @@ built into an image like every other handler.
 """
 
 import json
+import logging
 import os
 
 from log_sanitizer import sanitize_event_for_logging
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def lambda_handler(event, context):
     # The sign-up's attributes are the user's own data: redacted with the
     # usual secrets, so the log keeps only the trigger's shape.
-    print(
+    logger.info(
         json.dumps(
             sanitize_event_for_logging(
                 event,

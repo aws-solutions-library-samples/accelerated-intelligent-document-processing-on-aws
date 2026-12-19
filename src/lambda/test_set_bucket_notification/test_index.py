@@ -24,6 +24,7 @@ and exercised directly (same approach as webui_client_oauth_urls/test_index.py).
 from __future__ import annotations
 
 import importlib.util
+import logging
 import sys
 import types
 from pathlib import Path
@@ -466,3 +467,26 @@ def test_a_restore_that_fails_still_lets_the_rollback_finish(monkeypatch):
     mod.handler(_event("Delete", physical_id=pid), _Context())
     assert sent["status"] == "SUCCESS"
     assert s3.calls and s3.calls[0] == (_BUCKET, _OLD)
+
+
+@pytest.fixture
+def root_level():
+    root = logging.getLogger()
+    before = root.level
+    yield root
+    root.setLevel(before)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("WARN", logging.WARNING), ("DEBUG", logging.DEBUG), (None, logging.INFO)],
+)
+def test_the_log_level_comes_from_log_level(monkeypatch, root_level, value, expected):
+    """The function's LogLevel parameter, not a hardcoded INFO."""
+    if value is None:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("LOG_LEVEL", value)
+    _load_handler(_FakeS3())
+
+    assert root_level.level == expected

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -65,9 +66,45 @@ def test_an_empty_domain_is_refused():
         mod.lambda_handler(_event("a@"), None)
 
 
-def test_the_users_attributes_are_not_logged(capsys):
+def test_the_users_attributes_are_not_logged(caplog):
+    caplog.set_level(logging.INFO)
+
     mod.lambda_handler(_event("someone@example.com"), None)
 
-    logged = capsys.readouterr().out
-    assert "someone@example.com" not in logged
-    assert json.loads(logged)["triggerSource"] == "PreSignUp_SignUp"
+    [record] = [r for r in caplog.records if r.name == "root"]
+    assert record.levelno == logging.INFO
+    assert "someone@example.com" not in caplog.text
+    assert json.loads(record.getMessage())["triggerSource"] == "PreSignUp_SignUp"
+
+
+def test_the_event_goes_to_the_logger_not_stdout(capsys):
+    """Through the logger, so the function's LogLevel governs it; a print does not."""
+    mod.lambda_handler(_event("someone@example.com"), None)
+
+    assert capsys.readouterr().out == ""
+
+
+@pytest.fixture
+def root_level():
+    root = logging.getLogger()
+    before = root.level
+    yield root
+    root.setLevel(before)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("WARN", logging.WARNING), ("DEBUG", logging.DEBUG), (None, logging.INFO)],
+)
+def test_the_log_level_comes_from_log_level(monkeypatch, root_level, value, expected):
+    if value is None:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("LOG_LEVEL", value)
+    spec = importlib.util.spec_from_file_location(
+        "cognito_email_domain_verify_level", _HERE / "index.py"
+    )
+    assert spec and spec.loader
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+    assert root_level.level == expected

@@ -194,3 +194,30 @@ def test_a_delete_does_nothing_in_any_row(world, row, adopted):
 
     assert [s["status"] for s in world["sent"]] == [mod.custom_resource.SUCCESS]
     assert not world["clients"]
+
+
+@pytest.fixture
+def root_level():
+    root = logging.getLogger()
+    before = root.level
+    yield root
+    root.setLevel(before)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("WARN", logging.WARNING), ("DEBUG", logging.DEBUG), (None, logging.INFO)],
+)
+def test_the_log_level_comes_from_log_level(monkeypatch, root_level, value, expected):
+    """The function's LogLevel parameter, not a hardcoded INFO."""
+    if value is None:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("LOG_LEVEL", value)
+    spec = importlib.util.spec_from_file_location(
+        "configuration_copy_level", _HERE / "index.py"
+    )
+    assert spec and spec.loader
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+    assert root_level.level == expected

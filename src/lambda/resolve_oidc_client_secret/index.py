@@ -8,9 +8,15 @@ custom-resource contract (``idp_common.cfn.custom_resource``) a Delete removes
 nothing in any stack status, because the secret is the customer's.
 """
 
+import logging
+import os
+
 import boto3
 
 from idp_common.cfn import custom_resource
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def handler(event, context):

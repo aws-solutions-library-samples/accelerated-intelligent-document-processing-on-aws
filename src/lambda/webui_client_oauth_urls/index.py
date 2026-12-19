@@ -21,13 +21,14 @@ adds the API Gateway ``/api`` URLs to them. Under the custom-resource contract
 """
 
 import logging
+import os
 
 import boto3
 
 from idp_common.cfn import custom_resource
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 PLACEHOLDER = "https://localhost/apigw-placeholder"
 cognito = boto3.client("cognito-idp")

@@ -18,11 +18,16 @@ Under the custom-resource contract (``idp_common.cfn.custom_resource``):
   the domain belongs to ``UserPoolDomain``.
 """
 
+import logging
+import os
 import time
 
 import boto3
 
 from idp_common.cfn import custom_resource
+
+logger = logging.getLogger()
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def handler(event, context):

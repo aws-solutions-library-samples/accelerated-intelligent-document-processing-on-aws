@@ -26,6 +26,7 @@ trigger the bucket had. Under the custom-resource contract
 
 import json
 import logging
+import os
 import time
 
 import boto3
@@ -35,7 +36,7 @@ from idp_common.cfn import custom_resource
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # S3 allows only ONE conditional bucket-config operation at a time. A
 # CloudFormation rollback/delete tears down TestSetBucketPolicy,

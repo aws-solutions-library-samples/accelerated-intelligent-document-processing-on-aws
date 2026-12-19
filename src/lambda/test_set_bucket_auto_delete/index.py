@@ -16,6 +16,7 @@ Under the custom-resource contract (``idp_common.cfn.custom_resource``):
 
 import json
 import logging
+import os
 
 import boto3
 
@@ -23,7 +24,7 @@ from idp_common.cfn import custom_resource
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 
 def nothing(request):

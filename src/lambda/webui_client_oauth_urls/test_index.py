@@ -13,6 +13,7 @@ add-on-create, remove-on-delete, placeholder removal, and field preservation.
 """
 
 import importlib.util
+import logging
 import sys
 import types
 from pathlib import Path
@@ -391,3 +392,26 @@ def test_a_cleanup_delete_removes_the_urls_only_when_the_resource_is_gone(
     assert (fake.updated_with is not None) is (action is cr.DeleteAction.DESTROY), (
         cleanup
     )
+
+
+@pytest.fixture
+def root_level():
+    root = logging.getLogger()
+    before = root.level
+    yield root
+    root.setLevel(before)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("WARN", logging.WARNING), ("DEBUG", logging.DEBUG), (None, logging.INFO)],
+)
+def test_the_log_level_comes_from_log_level(monkeypatch, root_level, value, expected):
+    """The function's LogLevel parameter, not a hardcoded INFO."""
+    if value is None:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("LOG_LEVEL", value)
+    _load_handler_module(object(), monkeypatch)
+
+    assert root_level.level == expected

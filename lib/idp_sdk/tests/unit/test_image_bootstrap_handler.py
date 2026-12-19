@@ -18,6 +18,7 @@ behaviour depends on which digests two generations share, which a test must cont
 import hashlib
 import io
 import json
+import logging
 import shutil
 import threading
 import urllib.error
@@ -979,6 +980,26 @@ class TestPreflight:
 
         assert world.response["Status"] == "SUCCESS", world.response["Reason"]
         assert world.response["PhysicalResourceId"] == "IDP1-ImageBootstrap"
+
+    def test_a_long_name_refusal_is_logged_at_the_default_level(self, world, caplog):
+        """The stack name check's refusal reaches the log at the stack's default
+        LogLevel of WARN (it was StacknameCheckFunction's)."""
+        with caplog.at_level(logging.WARNING):
+            world.run(event("Create", preflight_props("a-stack-name-of-26-chars-x")))
+
+        assert world.response["Status"] == "FAILED"
+        assert any(
+            "too long" in r.getMessage() or "too long" in (r.exc_text or "")
+            for r in caplog.records
+            if r.levelno >= logging.WARNING
+        )
+
+    def test_an_accepted_name_logs_nothing_at_the_default_level(self, world, caplog):
+        with caplog.at_level(logging.WARNING):
+            world.run(event("Create", preflight_props("x" * 25)))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
     def test_an_upgraded_stack_is_not_refused_for_its_name(self, world):
         """The resource is new on an upgrade, so Create arrives during an update."""
@@ -2021,6 +2042,32 @@ class TestKmsKeyCheck:
         assert world.response["Status"] == "SUCCESS"
         assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
         assert world.kms.calls == []
+
+    def test_a_refused_key_change_is_logged_at_the_default_level(self, world, caplog):
+        """The verdict reaches the log at the stack's default LogLevel of WARN: the
+        response body, which carries the reason, is not logged."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+
+        with caplog.at_level(logging.WARNING):
+            world.run(key_event("Update", "", KEY, physical="IDP1-kms-key-check"))
+
+        assert world.response["Status"] == "FAILED"
+        warned = [
+            r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+        ]
+        assert any(
+            m.startswith("FAILED: ") and "fixed when the stack is created" in m
+            for m in warned
+        )
+
+    def test_an_accepted_key_is_not_logged_at_warning(self, world, caplog):
+        """A pass is logged at INFO, so the default LogLevel of WARN stays quiet."""
+        with caplog.at_level(logging.INFO):
+            world.run(key_event("Create", ""))
+
+        assert world.response["Status"] == "SUCCESS"
+        passes = [r for r in caplog.records if r.getMessage().startswith("SUCCESS: ")]
+        assert [r.levelno for r in passes] == [logging.INFO]
 
 
 class TestContract:

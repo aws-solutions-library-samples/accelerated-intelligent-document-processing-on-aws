@@ -10,6 +10,7 @@ id must not change on an Update (a new id reads as a replacement).
 from __future__ import annotations
 
 import importlib.util
+import logging
 import sys
 from pathlib import Path
 
@@ -191,3 +192,30 @@ def test_a_delete_does_nothing_in_any_row(sent, cognito, monkeypatch, row, adopt
 
     assert [c["status"] for c in sent] == [mod.custom_resource.SUCCESS]
     assert cognito.calls == []
+
+
+@pytest.fixture
+def root_level():
+    root = logging.getLogger()
+    before = root.level
+    yield root
+    root.setLevel(before)
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [("WARN", logging.WARNING), ("DEBUG", logging.DEBUG), (None, logging.INFO)],
+)
+def test_the_log_level_comes_from_log_level(monkeypatch, root_level, value, expected):
+    """The function's LogLevel parameter, not a hardcoded INFO."""
+    if value is None:
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+    else:
+        monkeypatch.setenv("LOG_LEVEL", value)
+    spec = importlib.util.spec_from_file_location(
+        "get_domain_level", _HERE / "index.py"
+    )
+    assert spec and spec.loader
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+    assert root_level.level == expected
