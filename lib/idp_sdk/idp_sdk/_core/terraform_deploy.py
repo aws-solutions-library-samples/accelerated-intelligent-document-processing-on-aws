@@ -3671,31 +3671,40 @@ class StateBeforePlan:
         return cls(state, files)
 
     def restore(self, runner: "TerraformRunner", directory: Path) -> bool:
-        """Put the captured state and files back. Returns whether the state was
-        pushed; False when it had not changed, or there was none."""
+        """Put the captured state back, then the files. Returns whether the state
+        was pushed; False when it had not changed, or there was none.
+
+        The state goes first: if its push fails, this raises with the adoption
+        file still naming every import, which is what the next deploy retries
+        from (the old addresses are then still out of state)."""
+        pushed = False
+        if self.state and self.state.get("resources"):
+            current = runner.state_pull()
+            if _without_serial(current) != _without_serial(self.state):
+                restored = json.loads(json.dumps(self.state))
+                restored["serial"] = (
+                    max(
+                        int(current.get("serial") or 0),
+                        int(self.state.get("serial") or 0),
+                    )
+                    + 1
+                )
+                _push_private_state(runner, restored)
+                pushed = True
         for name, text in self.files.items():
             path = Path(directory) / name
             if text is None:
                 path.unlink(missing_ok=True)
             else:
                 path.write_text(text)
-        if not self.state or not self.state.get("resources"):
-            return False
-        current = runner.state_pull()
-        if _without_serial(current) == _without_serial(self.state):
-            return False
-        restored = json.loads(json.dumps(self.state))
-        restored["serial"] = (
-            max(int(current.get("serial") or 0), int(self.state.get("serial") or 0)) + 1
-        )
-        _push_private_state(runner, restored)
-        logger.warning(
-            "Nothing was applied, so the state is put back as it was before this "
-            "deploy: every resource it took out of state for the adoption is in "
-            "state again, and a delete destroys it. The next deploy adopts them "
-            "again."
-        )
-        return True
+        if pushed:
+            logger.warning(
+                "Nothing was applied, so the state is put back as it was before "
+                "this deploy: every resource it took out of state for the adoption "
+                "is in state again, and a delete destroys it. The next deploy "
+                "adopts them again."
+            )
+        return pushed
 
 
 def _without_serial(state: Dict[str, Any]) -> Dict[str, Any]:

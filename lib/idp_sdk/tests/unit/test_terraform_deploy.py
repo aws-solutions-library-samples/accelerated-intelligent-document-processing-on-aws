@@ -1208,6 +1208,8 @@ class _StatefulCalls(_Calls):
             return subprocess.CompletedProcess(cmd, 0, "", "")
         if args[:2] == ["state", "push"]:
             self.cmds.append(args)
+            if self.fail == "push":
+                return subprocess.CompletedProcess(cmd, 1, "", "lock held")
             pushed = json.loads(Path(args[2]).read_text())
             if (
                 pushed["lineage"] != self.state["lineage"]
@@ -1538,6 +1540,29 @@ class TestDeployOperation:
             deploy()
         assert (tmp_path / adopt.ADOPTION_FILE).read_text() == earlier
         assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+
+    def test_a_restore_that_cannot_push_keeps_the_adoption_file_and_the_cause(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        """The state goes back first: when its push fails, the adoption file still
+        names every import for the next deploy, and the plan's failure is what is
+        raised."""
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        real = calls.__class__.__call__
+
+        def plan_then_push_fails(self, cmd, **kwargs):
+            if cmd[1:2] == ["plan"]:
+                self.fail = "plan"
+                out = real(self, cmd, **kwargs)
+                self.fail = "push"
+                return out
+            return real(self, cmd, **kwargs)
+
+        monkeypatch.setattr(_StatefulCalls, "__call__", plan_then_push_fails)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
+        assert "Could not put the state back" in caplog.text
 
     def test_a_failed_apply_keeps_the_state_terraform_wrote(
         self, monkeypatch, tmp_path, no_cfn_stack
