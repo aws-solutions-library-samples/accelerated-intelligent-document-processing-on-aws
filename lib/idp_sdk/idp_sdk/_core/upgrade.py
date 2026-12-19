@@ -100,10 +100,26 @@ MAX_GSI_CHANGES = 1
 #: stack on 0.6.13 or earlier needs two updates; 0.6.16 is the last release with only
 #: the first.
 INTERMEDIATE_RELEASE = {"TrackingTable": "0.6.16"}
-PUBLISHED_TEMPLATE = (
-    "https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/"
-    "idp-main_{version}.yaml"
-)
+#: The bucket each Region's published templates are in (the release's CHANGELOG
+#: ``Templates`` list); ca-central-1's is not named after the others.
+PUBLISHED_BUCKETS = {
+    "us-west-2": "aws-ml-blog-us-west-2",
+    "us-east-1": "aws-ml-blog-us-east-1",
+    "eu-central-1": "aws-ml-blog-eu-central-1",
+    "ca-central-1": "aws-bigdata-blog-replica-ca-central-1",
+}
+
+
+def published_template_url(version: str, region: str) -> Optional[str]:
+    """The published main template of ``version`` in ``region``, or None where the
+    project publishes none."""
+    bucket = PUBLISHED_BUCKETS.get(region)
+    if not bucket:
+        return None
+    return (
+        f"https://s3.{region}.amazonaws.com/{bucket}/artifacts/genai-idp/"
+        f"idp-main_{version}.yaml"
+    )
 
 
 def _table_indexes(document: Dict[str, Any], path: str) -> Dict[str, List[str]]:
@@ -145,7 +161,11 @@ def add_nested_tables(facts: TemplateFacts, reader: Any) -> List[str]:
 
 
 def gsi_refusal(
-    table: str, physical: str, created: List[str], deleted: List[str]
+    table: str,
+    physical: str,
+    created: List[str],
+    deleted: List[str],
+    region: str = "",
 ) -> str:
     """Why an update that changes several GSIs of one table fails, and the way round."""
 
@@ -167,10 +187,16 @@ def gsi_refusal(
     leaf = table.rsplit("/", 1)[-1]
     step = INTERMEDIATE_RELEASE.get(leaf)
     if step:
+        url = published_template_url(step, region)
+        where = (
+            f"its published template is {url}"
+            if url
+            else f"the project publishes no template in {region or 'this Region'}; "
+            f"use release {step}'s template as you deployed this stack"
+        )
         text += (
-            f" Update the stack to release {step} first (its published template is "
-            f"{PUBLISHED_TEMPLATE.format(version=step)}), which adds only one of them, "
-            "then to this release."
+            f" Update the stack to release {step} first ({where}), which adds only "
+            "one of them, then to this release."
         )
     else:
         text += (
@@ -612,8 +638,13 @@ def gsi_changes(
 
     The live table is the reference, not the deployed template: a table whose
     template changed by more than one index across releases fails only if the indexes
-    are really missing, and an index added out of band counts as present.
+    are really missing. An index added outside CloudFormation counts as one the update
+    would delete, which can make the check refuse an update that would succeed; it
+    never lets through one that fails. The Region in the remedy is the stack's.
     """
+    root_id = tree[0][1] if tree else ""
+    parts = root_id.split(":")
+    region = parts[3] if root_id.startswith("arn:") and len(parts) > 3 else ""
     for path, _stack_id, resources in tree:
         for resource in resources:
             if resource.get("ResourceType") != "AWS::DynamoDB::Table":
@@ -638,7 +669,9 @@ def gsi_changes(
             created = sorted(set(wanted) - set(live))
             deleted = sorted(set(live) - set(wanted))
             if len(created) + len(deleted) > MAX_GSI_CHANGES:
-                plan.refusals.append(gsi_refusal(table, physical, created, deleted))
+                plan.refusals.append(
+                    gsi_refusal(table, physical, created, deleted, region)
+                )
 
 
 def shimmed_functions(cfn: Any, lam: Any, stack_name: str) -> List[FunctionState]:

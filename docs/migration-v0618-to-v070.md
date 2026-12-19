@@ -116,8 +116,12 @@ instead:
 
 1. Update the stack to v0.6.16 with its published template,
    `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
-   (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`). This is an
-   ordinary update between two v0.6 releases, and it adds `TypeDateIndexV2` only.
+   (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`). It adds
+   `TypeDateIndexV2` only. Follow the migration pages of the releases this step crosses,
+   for example [v0.5 to v0.6](./migration-v05-to-v06.md) from a v0.5 stack and
+   [v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) from v0.6.12 or earlier; measured
+   from v0.5.16 and from v0.6.8, the step completed in 37 and 22 minutes and the stack
+   processed documents afterwards.
 2. Update it to v0.7.0 as described above. This adds `AttributeLookupIndex` only.
 
 `idp-cli upgrade check` and `idp-cli deploy` refuse the direct update before it is

@@ -66,6 +66,20 @@ def _denied() -> ClientError:
     )
 
 
+#: The refusal a reverted role produced, measured on a real rollback (identifiers
+#: shortened).
+REVERTED_ROLE_REFUSAL = (
+    "User: arn:aws:sts::123456789012:assumed-role/stack-FnRole-X/stack-Fn-Y is not "  # arn-partition-ok: a test fixture
+    "authorized to perform: cloudformation:DescribeStacks on resource: "
+    "arn:aws:cloudformation:us-east-1:123456789012:stack/test-stack/0f0e0d0c because "  # arn-partition-ok: a test fixture
+    "no identity-based policy allows the cloudformation:DescribeStacks action"
+)
+
+
+def _refused(code: str, message: str) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": message}}, "DescribeStacks")
+
+
 # --- the status and its classification ----------------------------------------------
 
 
@@ -166,9 +180,7 @@ def test_a_refused_status_read_is_an_update_rollback(cfn, code):
     """Measured: a rollback puts a role the update changed in place back to the previous
     release's policy before it sends the rollback Deletes, so the new handler's own
     DescribeStacks is refused at exactly the Delete that must run its rollback action."""
-    cfn.error = ClientError(
-        {"Error": {"Code": code, "Message": "no"}}, "DescribeStacks"
-    )
+    cfn.error = _refused(code, REVERTED_ROLE_REFUSAL)
     event = testing.event("Delete", physical_id="p")
     assert cr.stack_status(event) is None
     assert cr.status_denied(event)
@@ -181,6 +193,39 @@ def test_a_refused_status_read_is_an_update_rollback(cfn, code):
     assert not cr.status_denied(other)
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "User: x is not authorized to perform: cloudformation:DescribeStacks on "
+        "resource: y because no permissions boundary allows the "
+        "cloudformation:DescribeStacks action",
+        "User: x is not authorized to perform: cloudformation:DescribeStacks on "
+        "resource: y with an explicit deny in a service control policy",
+        "User: x is not authorized to perform: cloudformation:DescribeStacks on "
+        "resource: y because no service control policy allows the "
+        "cloudformation:DescribeStacks action",
+        "not authorized to DescribeStacks",
+    ],
+    ids=["boundary", "scp-deny", "scp-allow-missing", "unspecified"],
+)
+def test_a_refusal_that_is_not_the_roles_own_policy_keeps(monkeypatch, cfn, message):
+    """A boundary or a service control policy can refuse the read on any Delete, a
+    stack delete or a renamed resource's cleanup among them, so it is not a rollback."""
+    cfn.error = _refused("AccessDenied", message)
+    event = testing.event("Delete", physical_id="p")
+    assert cr.classify_delete(event) is cr.DeleteKind.UNKNOWN
+    assert not cr.status_denied(event)
+    seen: List[str] = []
+    monkeypatch.setattr(cr, "send", lambda event, response, context=None: None)
+    cr.run(
+        event,
+        None,
+        create=lambda r: None,
+        destroy=lambda r: seen.append("destroy"),
+    )
+    assert seen == []
+
+
 @pytest.mark.parametrize("adopted, expected", [(False, ["remove_created"]), (True, [])])
 def test_a_refused_status_read_runs_the_rollback_action_of_a_created_resource(
     monkeypatch, cfn, adopted, expected
@@ -189,7 +234,7 @@ def test_a_refused_status_read_runs_the_rollback_action_of_a_created_resource(
     monkeypatch.setattr(
         cr, "send", lambda event, response, context=None: sent.append(response)
     )
-    cfn.error = _denied()
+    cfn.error = _refused("AccessDenied", REVERTED_ROLE_REFUSAL)
     seen: List[str] = []
     physical = cr.physical_id_with("thing", adopted=adopted)
     event = testing.event("Delete", physical_id=physical)

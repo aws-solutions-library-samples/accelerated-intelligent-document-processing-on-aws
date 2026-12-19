@@ -41,14 +41,19 @@ callbacks according to this table:
 | any `UPDATE_ROLLBACK*` | nothing: the resource the rollback returns to owns the state | `remove_created` |
 | `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS` | `update_cleanup` (by default `destroy` unless renamed) | `update_cleanup` |
 | the Terraform bridge (`StackId` ending `/terraform`) | `destroy` | `destroy` |
-| a `DescribeStacks` that IAM refuses (`AccessDenied`) | nothing, as in any `UPDATE_ROLLBACK*` | `remove_created` |
-| any other status, or a status that cannot be reached | nothing | nothing |
+| a `DescribeStacks` the role's own policy refuses (`AccessDenied`, "no identity-based policy allows") | nothing, as in any `UPDATE_ROLLBACK*` | `remove_created` |
+| any other status, a status that cannot be reached, or a refusal by a permissions boundary or service control policy | nothing | nothing |
 
 A rollback reverts a role that the update changed in place before CloudFormation sends
 the rollback Delete, so a permission the update added can be gone when the Delete
 arrives. Every handler's role is granted `DescribeStacks` on its own stack (see "The
-grants" below), so a refused read means exactly that: the Delete is an update
-rollback's, and it is classified as one. Answering it without acting would skip the
+grants" below), so a read refused because no identity-based policy allows it means
+exactly that: the Delete is an update rollback's, and it is classified as one. A
+permissions boundary or a service control policy that leaves out `DescribeStacks`
+names itself in the refusal and can refuse any Delete, so that refusal is answered
+without acting; give the boundary `cloudformation:DescribeStacks` on the stack, or
+deletes and rollbacks leave behind what the handlers would remove. Answering the
+reverted-role case without acting would skip the
 rollback actions that exist for this case: measured on an upgrade from a zip release
 rolled back after the neutraliser, the renamed test-set notification resource then left
 the bucket's trigger naming a function the rollback had deleted. A handler that raised

@@ -53,9 +53,7 @@ INTERFACE_ENDPOINTS=(
   "bedrock-runtime"
   "textract"
   "events"
-  "codebuild"
   "ecr.api"
-  "ecr.dkr"
   # The image bootstrap's preflight reads the stack status and ListImports.
   "cloudformation"
   "glue"
@@ -89,7 +87,7 @@ run_cmd() {
 # Create gateway endpoints
 for svc in "${GATEWAY_ENDPOINTS[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
-  if echo "$EXISTING" | grep "$SVC_NAME"; then
+  if echo "$EXISTING" | grep -qx -F "$SVC_NAME"; then
     echo "SKIP  (exists) $SVC_NAME"
     skipped=$((skipped + 1))
     continue
@@ -112,7 +110,7 @@ done
 # Create interface endpoints
 for svc in "${ALL_INTERFACE[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
-  if echo "$EXISTING" | grep "$SVC_NAME"; then
+  if echo "$EXISTING" | grep -qx -F "$SVC_NAME"; then
     echo "SKIP  (exists) $SVC_NAME"
     skipped=$((skipped + 1))
     continue

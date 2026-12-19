@@ -23,10 +23,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "create_vpc_endpoints.sh"
 
+# Each call is one line of the log, its arguments separated by the ASCII unit
+# separator, so one argument holding a space is told apart from two arguments.
 STUB = """#!/bin/sh
-echo "$*" >> "$STUB_LOG"
+for a in "$@"; do printf '%s\\037' "$a" >> "$STUB_LOG"; done
+printf '\\n' >> "$STUB_LOG"
 case "$*" in
-  *describe-vpc-endpoints*) exit 0 ;;
+  *describe-vpc-endpoints*) printf '%s\\n' $STUB_EXISTING; exit 0 ;;
   *describe-route-tables*) printf 'rtb-0aaa\\trtb-0bbb\\n'; exit 0 ;;
   *create-vpc-endpoint*)
     for fail in $STUB_FAIL; do
@@ -44,7 +47,9 @@ def _listed(name: str) -> list:
     return re.findall(r'^\s*"([^"]+)"', body, re.M)
 
 
-def _run(tmp_path: Path, fail: str = ""):
+
+
+def _run(tmp_path: Path, fail: str = "", existing: str = ""):
     stub = tmp_path / "bin" / "aws"
     stub.parent.mkdir()
     stub.write_text(STUB)
@@ -56,6 +61,7 @@ def _run(tmp_path: Path, fail: str = ""):
             "PATH": f"{stub.parent}:{env['PATH']}",
             "STUB_LOG": str(log),
             "STUB_FAIL": fail,
+            "STUB_EXISTING": existing,
         }
     )
     proc = subprocess.run(
@@ -77,10 +83,13 @@ def _run(tmp_path: Path, fail: str = ""):
         timeout=60,
         check=False,
     )
-    creates = [
-        line for line in log.read_text().splitlines() if "create-vpc-endpoint" in line
-    ]
+    calls = [line.split("\x1f")[:-1] for line in log.read_text().splitlines()]
+    creates = [c for c in calls if "create-vpc-endpoint" in c]
     return proc, creates
+
+
+def _value(call: list, flag: str) -> str:
+    return call[call.index(flag) + 1]
 
 
 def test_every_listed_endpoint_is_created(tmp_path):
@@ -88,18 +97,47 @@ def test_every_listed_endpoint_is_created(tmp_path):
     assert gateways and interfaces
     proc, creates = _run(tmp_path)
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    services = [re.search(r"--service-name (\S+)", c).group(1) for c in creates]
+    services = [_value(c, "--service-name") for c in creates]
     assert services == [f"com.amazonaws.us-west-2.{s}" for s in gateways + interfaces]
     assert f"Done: {len(services)} created, 0 skipped" in proc.stdout
 
 
-def test_gateway_endpoints_receive_each_route_table_as_its_own_id(tmp_path):
+def test_gateway_endpoints_receive_each_route_table_as_its_own_argument(tmp_path):
     _, creates = _run(tmp_path)
-    gateway = [c for c in creates if "--vpc-endpoint-type Gateway" in c]
+    gateway = [c for c in creates if _value(c, "--vpc-endpoint-type") == "Gateway"]
     assert gateway
     for call in gateway:
-        assert "--route-table-ids rtb-0aaa rtb-0bbb " in call, call
-        assert "rtb-0aaa,rtb-0bbb" not in call
+        at = call.index("--route-table-ids")
+        assert call[at + 1 : at + 3] == ["rtb-0aaa", "rtb-0bbb"], call
+        assert call[at + 3].startswith("--"), call
+
+
+def test_interface_endpoints_receive_each_subnet_as_its_own_argument(tmp_path):
+    _, creates = _run(tmp_path)
+    interface = [c for c in creates if _value(c, "--vpc-endpoint-type") == "Interface"]
+    assert interface
+    for call in interface:
+        at = call.index("--subnet-ids")
+        assert call[at + 1 : at + 3] == ["subnet-0a", "subnet-0b"], call
+
+
+def test_an_existing_endpoint_of_a_longer_name_does_not_skip_a_shorter_one(tmp_path):
+    """s3express contains s3; only an exact service name means the endpoint exists."""
+    proc, creates = _run(
+        tmp_path, existing="com.amazonaws.us-west-2.s3express com.amazonaws.us-west-2.sqs"
+    )
+    services = [_value(c, "--service-name") for c in creates]
+    assert "com.amazonaws.us-west-2.s3" in services
+    assert "com.amazonaws.us-west-2.sqs" not in services
+    assert "1 skipped" in proc.stdout
+
+
+def test_no_endpoint_the_image_release_does_not_use_is_created():
+    """The stack builds nothing and Lambda pulls images outside the VPC, so neither
+    CodeBuild nor ecr.dkr is needed; both are billed per hour per Availability Zone."""
+    interfaces = _listed("INTERFACE_ENDPOINTS")
+    assert "codebuild" not in interfaces and "ecr.dkr" not in interfaces
+    assert "ecr.api" in interfaces and "cloudformation" in interfaces
 
 
 @pytest.mark.parametrize("failing", ["dynamodb", "sqs"])

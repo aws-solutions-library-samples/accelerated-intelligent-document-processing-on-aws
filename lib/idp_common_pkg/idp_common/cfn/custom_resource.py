@@ -32,9 +32,10 @@ update removed, renamed or replaced the resource)      ``update_cleanup``      `
                                                        (by default: destroy    (by default: destroy
                                                        unless renamed)         unless renamed)
 the Terraform bridge (``StackId`` ending ``/terraform``)  destroy              destroy
-a status read that IAM refuses (an update's rollback   keep: as any            remove what it
-has reverted the role; see below)                      ``UPDATE_ROLLBACK*``    created
-anything else, or a status that cannot be reached      keep                    keep
+a status read the role's own policy refuses (an       keep: as any            remove what it
+update's rollback has reverted the role; see below)    ``UPDATE_ROLLBACK*``    created
+anything else, a status that cannot be reached, or     keep                    keep
+a refusal by a boundary or service control policy
 =====================================================  ======================  ======================
 
 With the default ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided
@@ -62,13 +63,15 @@ changed in place before CloudFormation sends the rollback Delete, so a permissio
 update added (``cloudformation:DescribeStacks`` among them) can be gone when the
 Delete arrives; measured, that made a handler raise without responding and left its
 stack waiting an hour. A status the API cannot be reached for is answered without
-acting. A status read that IAM refuses is classified as an update rollback: every
-function this solution declares behind a custom resource may read its own stack, so
-the refusal means a rollback reverted the role, and treating it as unknown would skip
-exactly the rollback actions that exist for that case. Measured on an upgrade from
-0.6.16 rolled back after the neutraliser: the renamed test-set notification resource
-could not restore the bucket's previous trigger, which was left naming a function the
-rollback deleted.
+acting. A status read that the role's own policy refuses ("no identity-based policy
+allows") is classified as an update rollback: every function this solution declares
+behind a custom resource may read its own stack, so that refusal means a rollback
+reverted the role, and treating it as unknown would skip exactly the rollback actions
+that exist for that case. A refusal by a permissions boundary or a service control
+policy, which can arrive on any Delete, is answered without acting. Measured on an
+upgrade from 0.6.16 rolled back after the neutraliser: the renamed test-set
+notification resource could not restore the bucket's previous trigger, which was left
+naming a function the rollback deleted.
 
 Under the Terraform bridge (``terraform/bridge/index.py``) a Delete is sent by
 ``terraform destroy``, or after an Update that reported a new physical id; both are
@@ -261,17 +264,25 @@ _STATUS_CACHE: Dict[Tuple[str, str], Optional[str]] = {}
 _STATUS_DENIED: set = set()
 #: The error codes of a refused ``DescribeStacks``.
 DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
+#: What IAM says when the refusal is the role's own policy granting nothing, which is
+#: what a reverted role produces. A permissions boundary or a service control policy
+#: is named in its own message ("no permissions boundary allows", "explicit deny in a
+#: service control policy"), and such a refusal is not read as a rollback.
+REVERTED_ROLE_MESSAGE = "no identity-based policy allows"
 
 
 def status_denied(event: Mapping[str, Any]) -> bool:
-    """Whether reading this request's stack status was refused by IAM.
+    """Whether reading this request's stack status was refused by the role's own policy.
 
     Every function this solution declares behind a custom resource may call
     ``DescribeStacks`` on its own stack (``scripts/tests/test_custom_resource_contract.py``
-    fails a role that lacks it), so a refusal means the role in force is not the one
-    this release declared. That happens when an update's rollback has put a
-    role it changed in place back to the previous release's policy, which it does
-    before it sends the rollback Deletes.
+    fails a role that lacks it), so a refusal because no identity-based policy allows
+    it means the role in force is not the one this release declared. That happens when
+    an update's rollback has put a role it changed in place back to the previous
+    release's policy, which it does before it sends the rollback Deletes. A refusal by
+    a permissions boundary or a service control policy names that in its message and
+    is not counted here: it can arrive on any Delete, so it keeps, as an unreachable
+    status does.
     """
     return (
         str(event.get("StackId", "")),
@@ -312,7 +323,10 @@ def stack_status(event: Mapping[str, Any]) -> Optional[str]:
         except ClientError as error:
             message = str(error.response.get("Error", {}).get("Message", error))
             LOG.warning("cannot read the status of %s: %s", stack_id, message)
-            if error.response.get("Error", {}).get("Code") in DENIED_CODES:
+            if (
+                error.response.get("Error", {}).get("Code") in DENIED_CODES
+                and REVERTED_ROLE_MESSAGE in message
+            ):
                 _STATUS_DENIED.add(key)
         except BotoCoreError as error:
             LOG.warning("cannot reach the CloudFormation API: %s", error)

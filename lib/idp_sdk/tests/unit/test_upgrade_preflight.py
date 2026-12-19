@@ -662,7 +662,11 @@ def test_two_missing_indexes_on_one_table_are_refused_naming_the_intermediate_re
     )
     assert "TrackingTable (idp-Tracking)" in refusal
     assert "release 0.6.16 first" in refusal
-    assert "idp-main_0.6.16.yaml" in refusal
+    assert (
+        "https://s3.us-east-1.amazonaws.com/aws-ml-blog-us-east-1/artifacts/genai-idp/"
+        "idp-main_0.6.16.yaml" in refusal
+    )
+    assert "<region>" not in refusal
     # The table whose index list is an intrinsic is not read.
     assert "idp-Cond" not in ddb.described
 
@@ -724,3 +728,26 @@ def test_the_shipped_template_needs_two_updates_from_a_0_6_13_tracking_table():
     # After the intermediate release only one is left to create.
     live_0_6_16 = live_0_6_13 | {"TypeDateIndexV2"}
     assert len(set(wanted) - live_0_6_16) == upgrade.MAX_GSI_CHANGES
+
+
+def test_the_published_buckets_match_the_0_6_16_templates_in_the_changelog():
+    """The remedy names the Region's own URL; Canada's bucket is not named like the rest."""
+    import re
+
+    text = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    listed = dict(
+        re.findall(
+            r"- ([a-z]+-[a-z]+-\d): `(https://\S+/idp-main_0\.6\.16\.yaml)`", text
+        )
+    )
+    assert listed and set(listed) == set(upgrade.PUBLISHED_BUCKETS)
+    for region, url in listed.items():
+        assert upgrade.published_template_url("0.6.16", region) == url
+
+
+def test_a_region_with_no_published_template_is_told_so():
+    refusal = upgrade.gsi_refusal(
+        "TrackingTable", "t", ["A", "B"], [], region="ap-southeast-2"
+    )
+    assert "publishes no template in ap-southeast-2" in refusal
+    assert "https://" not in refusal
