@@ -545,8 +545,9 @@ def check(
         plan.refusals.append(
             f"the deployed release {version_text(plan.deployed_version)} is older "
             f"than {SUPPORTED_FROM}, the oldest an upgrade into this release is "
-            f"supported from. Upgrade to {SUPPORTED_FROM} or a later 0.6 release "
-            "first, then to this one."
+            "supported from. Upgrade to 0.6.16 first, then to this one: 0.6.16 is "
+            "supported and already adds one of the two tracking-table indexes this "
+            "release needs, which a single update cannot add together."
         )
     if (
         plan.deployed_version

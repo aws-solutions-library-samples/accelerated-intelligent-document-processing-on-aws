@@ -279,7 +279,8 @@ class FakeCloudFormation:
         return response
 
     def list_stack_resources(self, StackName, NextToken=None):
-        """``self.resources``: pages of ``(logical id, status)``, or an exception."""
+        """``self.resources``: pages of ``(logical id, status[, physical id])``, or an
+        exception."""
         self.calls.append(("ListStackResources", StackName, NextToken))
         resources = getattr(self, "resources", [[]])
         if isinstance(resources, Exception):
@@ -287,8 +288,12 @@ class FakeCloudFormation:
         index = int(NextToken or 0)
         response = {
             "StackResourceSummaries": [
-                {"LogicalResourceId": lid, "ResourceStatus": status}
-                for lid, status in resources[index]
+                {
+                    "LogicalResourceId": row[0],
+                    "ResourceStatus": row[1],
+                    "PhysicalResourceId": row[2] if len(row) > 2 else f"IDP1-{row[0]}",
+                }
+                for row in resources[index]
             ]
         }
         if index + 1 < len(resources):
@@ -334,6 +339,33 @@ class FakeKms:
         return {"KeyMetadata": dict(self.keys[KeyId], KeyId=KeyId)}
 
 
+class FakeDynamoDB:
+    """``DescribeTable``: ``self.tables[name]`` is the table's KMS key ARN ("" for
+    none), or an exception; a missing name is ``ResourceNotFoundException``."""
+
+    def __init__(self):
+        self.tables = {}
+        self.calls = []
+
+    def describe_table(self, TableName):
+        self.calls.append(TableName)
+        if TableName not in self.tables:
+            raise client_error(
+                "DescribeTable", "ResourceNotFoundException", f"{TableName} not found"
+            )
+        key = self.tables[TableName]
+        if isinstance(key, Exception):
+            raise key
+        table = {"TableName": TableName}
+        if key:
+            table["SSEDescription"] = {
+                "Status": "ENABLED",
+                "SSEType": "KMS",
+                "KMSMasterKeyArn": key,
+            }
+        return {"Table": table}
+
+
 class Context:
     """A Lambda context whose remaining time follows ``seconds`` (then its last value)."""
 
@@ -356,6 +388,7 @@ class World:
         self.cfn = FakeCloudFormation(status, imports)
         self.lam = FakeLambda()
         self.kms = FakeKms()
+        self.dynamodb = FakeDynamoDB()
         self.layouts = Layouts(self.s3)
         self.responses = []
         self.clock = [1_000_000.0]
@@ -365,6 +398,7 @@ class World:
             "cloudformation": self.cfn,
             "lambda": self.lam,
             "kms": self.kms,
+            "dynamodb": self.dynamodb,
         }
         monkeypatch.setattr(h, "client", lambda service, region: self.services[service])
         monkeypatch.setattr(h, "now", lambda: self.clock[0])
@@ -1651,6 +1685,19 @@ def key_event(request, new, old=None, physical=None, stack_id=STACK_ID):
     return body
 
 
+#: The stack's tracking table, which the template names as the key check's witness.
+WITNESS_TABLE = "IDP1-TrackingTable-ABC123"
+WITNESS = ("TrackingTable", "UPDATE_COMPLETE", WITNESS_TABLE)
+
+
+def upgrade_key_event(key):
+    """The renamed check's Create during an upgrade, with the template's properties."""
+    body = key_event("Create", key)
+    body["ResourceProperties"]["OwnKeyLogicalId"] = "CustomerManagedEncryptionKey"
+    body["ResourceProperties"]["KeyWitnessLogicalId"] = "TrackingTable"
+    return body
+
+
 def status_reads(world):
     return [c for c in world.cfn.calls if c[0] == "DescribeStacks"]
 
@@ -1718,15 +1765,22 @@ class TestKmsKeyCheck:
         assert world.response["Status"] == "FAILED"
         assert "fixed when the stack is created" in world.response["Reason"]
 
-    def test_the_empty_default_makes_no_call(self, world):
-        world.cfn.status = RuntimeError("must not be read")
-
+    def test_the_empty_default_on_a_new_stack_reads_only_the_status(self, world):
         world.run(key_event("Create", ""))
 
         assert world.response["Status"] == "SUCCESS"
         assert world.response["Data"] == {"KeyArn": ""}
         assert world.response["PhysicalResourceId"] == "IDP1-kms-key-check"
-        assert status_reads(world) == [] and world.kms.calls == []
+        assert [c[0] for c in world.cfn.calls] == ["DescribeStacks"]
+        assert world.kms.calls == [] and world.dynamodb.calls == []
+
+    def test_the_empty_default_under_terraform_makes_no_call(self, world):
+        world.cfn.status = RuntimeError("must not be read")
+
+        world.run(key_event("Create", "", stack_id=BRIDGE_STACK_ID))
+
+        assert world.response["Status"] == "SUCCESS"
+        assert world.cfn.calls == [] and world.kms.calls == []
 
     def test_a_key_given_to_an_existing_stack_on_upgrade_is_refused(self, world):
         world.cfn.status = "UPDATE_IN_PROGRESS"
@@ -1763,8 +1817,11 @@ class TestKmsKeyCheck:
     @pytest.mark.parametrize(
         "resources",
         [
-            [[("ImageRepository", "UPDATE_COMPLETE")], [("Other", "CREATE_COMPLETE")]],
-            [[("CustomerManagedEncryptionKey", "DELETE_COMPLETE")]],
+            [
+                [("ImageRepository", "UPDATE_COMPLETE")],
+                [("Other", "CREATE_COMPLETE"), WITNESS],
+            ],
+            [[("CustomerManagedEncryptionKey", "DELETE_COMPLETE"), WITNESS]],
         ],
         ids=["absent", "deleted"],
     )
@@ -1772,18 +1829,98 @@ class TestKmsKeyCheck:
         self, world, resources
     ):
         """7.6: the renamed check's Create arrives during UPDATE_IN_PROGRESS on a stack
-        created with this key; it is checked like a new stack's, not refused."""
+        created with this key; the key its data is encrypted with is the same, so it
+        is checked like a new stack's, not refused."""
         world.cfn.status = "UPDATE_IN_PROGRESS"
         world.cfn.resources = resources
+        world.dynamodb.tables[WITNESS_TABLE] = KEY
         world.kms.keys[KEY] = GOOD_KEY_META
-        body = key_event("Create", KEY)
-        body["ResourceProperties"]["OwnKeyLogicalId"] = "CustomerManagedEncryptionKey"
 
-        world.run(body)
+        world.run(upgrade_key_event(KEY))
 
         assert world.response["Status"] == "SUCCESS", world.response["Reason"]
         assert world.response["Data"] == {"KeyArn": KEY}
-        assert world.kms.calls
+        assert world.dynamodb.calls == [WITNESS_TABLE]
+        assert world.kms.calls == [KEY]
+
+    def test_an_upgrade_that_swaps_the_supplied_key_is_refused(self, world):
+        """The renamed check is created, so there is no OldResourceProperties to
+        compare; the stack's tracking table still names the key it was created with,
+        and a different key is refused as an Update would refuse it."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = [[("Other", "UPDATE_COMPLETE"), WITNESS]]
+        world.dynamodb.tables[WITNESS_TABLE] = KEY
+        world.kms.keys[OTHER_KEY] = GOOD_KEY_META
+
+        world.run(upgrade_key_event(OTHER_KEY))
+
+        assert world.response["Status"] == "FAILED"
+        reason = world.response["Reason"]
+        assert "fixed when the stack is created" in reason
+        assert KEY in reason and OTHER_KEY in reason
+        assert world.kms.calls == []
+
+    def test_an_upgrade_that_clears_the_supplied_key_is_refused(self, world):
+        """No own key resource: the stack was created with a supplied key, so an empty
+        value is a change, refused before the stack would create a key of its own."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = [[("Other", "UPDATE_COMPLETE"), WITNESS]]
+        world.dynamodb.tables[WITNESS_TABLE] = KEY
+
+        world.run(upgrade_key_event(""))
+
+        assert world.response["Status"] == "FAILED"
+        assert "fixed when the stack is created" in world.response["Reason"]
+        assert world.kms.calls == [] and world.dynamodb.calls == []
+
+    def test_an_upgrade_of_a_stack_holding_its_own_key_keeps_it(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = [
+            [("CustomerManagedEncryptionKey", "UPDATE_COMPLETE"), WITNESS]
+        ]
+
+        world.run(upgrade_key_event(""))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.response["Data"] == {"KeyArn": ""}
+        assert world.kms.calls == [] and world.dynamodb.calls == []
+
+    @pytest.mark.parametrize(
+        "resources,table",
+        [
+            ([[("Other", "UPDATE_COMPLETE")]], KEY),
+            ([[("Other", "UPDATE_COMPLETE"), WITNESS]], ""),
+            (
+                [[("Other", "UPDATE_COMPLETE"), WITNESS]],
+                client_error("DescribeTable", "AccessDeniedException", "denied"),
+            ),
+            (
+                [
+                    [
+                        ("Other", "UPDATE_COMPLETE"),
+                        ("TrackingTable", "UPDATE_COMPLETE", ""),
+                    ]
+                ],
+                KEY,
+            ),
+        ],
+        ids=["no-witness", "no-sse", "denied", "no-physical-id"],
+    )
+    def test_an_upgrade_whose_created_key_cannot_be_read_is_refused(
+        self, world, resources, table
+    ):
+        """Fail closed: a supplied key is accepted on upgrade only once the key the
+        stack's data is encrypted with has been read and matches."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = resources
+        world.dynamodb.tables[WITNESS_TABLE] = table
+        world.kms.keys[KEY] = GOOD_KEY_META
+
+        world.run(upgrade_key_event(KEY))
+
+        assert world.response["Status"] == "FAILED"
+        assert "Nothing was changed" in world.response["Reason"]
+        assert world.kms.calls == []
 
     def test_an_upgrade_whose_resources_cannot_be_listed_is_refused(self, world):
         world.cfn.status = "UPDATE_IN_PROGRESS"

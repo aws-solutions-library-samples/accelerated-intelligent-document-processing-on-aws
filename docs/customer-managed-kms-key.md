@@ -141,6 +141,12 @@ rather than the previous one; on a stack created with a supplied key that is the
 "clearing" case above, and it is refused. Pass the parameter with
 `UsePreviousValue`, or use `idp-cli`, which does.
 
+The same refusals apply on the upgrade from 0.6.18 or earlier. There the check is a
+renamed resource that the update creates, so it has no previous value to compare with;
+on a stack created with a supplied key it reads the key the stack's tracking table is
+encrypted with (`dynamodb:DescribeTable`) and refuses an empty value or a different
+key, and if it cannot read that key it refuses the update too.
+
 `idp-cli deploy` refuses a changed value itself, before calling CloudFormation or
 Terraform, and says why.
 

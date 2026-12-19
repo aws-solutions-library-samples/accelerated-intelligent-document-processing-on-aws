@@ -166,11 +166,14 @@ def test_the_stack_name_check_moved_into_the_preflight(resources) -> None:
     # Listed by the change that changes the export's value, and only then: listed
     # early, the refusal blocks every update of a stack with an importer for nothing.
     # The feature platform's host functions became images, which changes the three
-    # function-ARN exports.
+    # function-ARN exports. The workflows DMN engine became an image too, which
+    # replaces the function and its live alias, whose ARN DmnEngineFunctionArn
+    # exports (test_every_export_of_a_function_that_becomes_an_image_is_listed).
     assert props["ExportsChangingThisRelease"] == [
         {"Fn::Sub": "${AWS::StackName}-RegisterFeatureFunctionArn"},
         {"Fn::Sub": "${AWS::StackName}-RegisterFeatureHooksFunctionArn"},
         {"Fn::Sub": "${AWS::StackName}-ApplyFeatureConfigPresetFunctionArn"},
+        {"Fn::Sub": "${AWS::StackName}-DmnEngineFunctionArn"},
     ]
 
 
@@ -206,6 +209,108 @@ def test_every_changing_export_is_one_a_template_declares() -> None:
     )
     for export in props["ExportsChangingThisRelease"]:
         assert export["Fn::Sub"] in declared, export
+
+
+def _latest_released_version() -> str:
+    """The newest ``## [x.y.z]`` section of CHANGELOG.md: the release an upgrade
+    starts from. Derived, so the export rule below follows each release instead of
+    holding a later release's list to this one's changes."""
+    import re
+
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    match = re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE)
+    assert match, "CHANGELOG.md has no released section"
+    return match.group(1)
+
+
+#: The release an upgrade starts from, read from its git tag.
+PREVIOUS_RELEASE_TAG = f"v{_latest_released_version()}"
+#: The templates whose exports carry the main stack's name.
+EXPORTING_TEMPLATES = (
+    "template.yaml",
+    "feature-platform/main-stack-extensions/template.yaml",
+    "nested/workflows/template.yaml",
+)
+_FUNCTION_TYPES = ("AWS::Lambda::Function", "AWS::Serverless::Function")
+
+
+def _previous_template(path: str) -> dict | None:
+    """``path`` as the previous release tagged it, or None without the tag or file."""
+    import subprocess
+
+    shown = subprocess.run(
+        ["git", "show", f"{PREVIOUS_RELEASE_TAG}:{path}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if shown.returncode != 0:
+        return None
+    return yaml.load(shown.stdout, Loader=gate_premises.CfnLoader) or {}  # noqa: S506
+
+
+def _function_behind(value, resources: dict) -> str | None:
+    """The function an export's value names: itself, or the function of its alias."""
+    target = None
+    if isinstance(value, dict) and "Fn::Ref" in value:
+        target = value["Fn::Ref"]
+    elif isinstance(value, dict) and "Fn::GetAtt" in value:
+        got = value["Fn::GetAtt"]
+        target = (got if isinstance(got, str) else got[0]).split(".")[0]
+    resource = resources.get(target or "") or {}
+    if resource.get("Type") == "AWS::Lambda::Alias":
+        target = next(iter(_refs(resource["Properties"]["FunctionName"])), None)
+        resource = resources.get(target or "") or {}
+    return target if resource.get("Type") in _FUNCTION_TYPES else None
+
+
+def _is_image(resource: dict) -> bool:
+    return (resource.get("Properties") or {}).get("PackageType") == "Image"
+
+
+def test_every_export_of_a_function_that_becomes_an_image_is_listed() -> None:
+    """An export whose value is a function's ARN, or its alias's, changes value when
+    this release turns the function from a zip file into an image: a change of
+    PackageType replaces the function, so its generated name, the alias built on it
+    and the ARN all change. The preflight must list every such export, or a stack
+    that imports one fails the update late instead of being refused at its start.
+
+    It sees an export whose value is a ``Ref`` or ``GetAtt`` of the function or its
+    alias. An export built with ``Sub`` from a name (the three feature platform
+    exports) is outside it; test_feature_stack_host_contract.py holds those."""
+    listed = {
+        export["Fn::Sub"]
+        for export in gate_premises.load_template(TEMPLATE)["Resources"][
+            "ImageBootstrapPreflight"
+        ]["Properties"]["ExportsChangingThisRelease"]
+    }
+    checked, missing = [], []
+    for template in EXPORTING_TEMPLATES:
+        previous = _previous_template(template)
+        if previous is None:
+            continue
+        current = gate_premises.load_template(template)
+        now, before = current.get("Resources") or {}, previous.get("Resources") or {}
+        for output in (current.get("Outputs") or {}).values():
+            name = ((output.get("Export") or {}).get("Name") or {}).get("Fn::Sub")
+            function = _function_behind(output.get("Value"), now)
+            if not name or not function or function not in before:
+                continue
+            checked.append(name)
+            if _is_image(now[function]) and not _is_image(before[function]):
+                spelled = name.replace("${MainStackName}", "${AWS::StackName}").replace(
+                    "${StackName}", "${AWS::StackName}"
+                )
+                if spelled not in listed:
+                    missing.append(f"{template}: {spelled} ({function})")
+    if not checked:
+        pytest.skip(f"no {PREVIOUS_RELEASE_TAG} tag in this clone")
+    assert not missing, (
+        "these exports name a function this release turns into an image, so their "
+        "value changes, and ImageBootstrapPreflight's ExportsChangingThisRelease does "
+        f"not list them: {missing}"
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -328,6 +433,64 @@ def _all_statements(resources) -> list:
     return _statements(resources["ImageBootstrapRole"]) + _policy_statements(
         resources["ImageBootstrapCopyPolicy"]
     )
+
+
+def _supplied_key_branch(table: dict) -> object:
+    """The UseSuppliedKmsKey branch of a table's SSE key, or None."""
+    key = ((table.get("Properties") or {}).get("SSESpecification") or {}).get(
+        "KMSMasterKeyId"
+    )
+    if isinstance(key, dict) and key.get("Fn::If", [None])[0] == "UseSuppliedKmsKey":
+        return key["Fn::If"][1]
+    return None
+
+
+def test_the_key_checks_witness_is_encrypted_with_the_supplied_key(resources) -> None:
+    """On an upgrade the renamed key check is created, so it has no previous value;
+    it reads the key the stack was created with from KeyWitnessLogicalId's table.
+    That table must be encrypted with the supplied key, through the check, here and
+    in the release an upgrade starts from (where the check had its old name), so its
+    key is the value the stack was created with."""
+    props = resources["CustomerManagedKmsKeyCheckG2"]["Properties"]
+    witness = props["KeyWitnessLogicalId"]
+    table = resources[witness]
+    assert table["Type"] == "AWS::DynamoDB::Table"
+    assert "Condition" not in table, "the witness must exist on every stack"
+    assert "TableName" not in table["Properties"], (
+        "the role's DescribeTable grant assumes the generated name "
+        f"<stack>-{witness}-<suffix>"
+    )
+    assert _supplied_key_branch(table) == {
+        "Fn::GetAtt": "CustomerManagedKmsKeyCheckG2.KeyArn"
+    }
+    previous = _previous_template(TEMPLATE)
+    if previous is None:
+        pytest.skip(f"no {PREVIOUS_RELEASE_TAG} tag in this clone")
+    before = previous["Resources"][witness]
+    assert "Condition" not in before
+    assert _supplied_key_branch(before) == {
+        "Fn::GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"
+    }
+
+
+def test_the_role_may_read_only_the_witness_table(resources) -> None:
+    witness = resources["CustomerManagedKmsKeyCheckG2"]["Properties"][
+        "KeyWitnessLogicalId"
+    ]
+    dynamodb = [
+        s
+        for s in _all_statements(resources)
+        if any(a.startswith("dynamodb:") for a in _actions(s))
+    ]
+    assert [(_actions(s), s["Resource"]) for s in dynamodb] == [
+        (
+            ["dynamodb:DescribeTable"],
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:"
+                f"${{AWS::AccountId}}:table/${{AWS::StackName}}-{witness}-*"
+            },
+        )
+    ], dynamodb
 
 
 def test_the_role_has_no_permission_on_the_stack_key(resources) -> None:
