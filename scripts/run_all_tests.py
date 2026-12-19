@@ -243,6 +243,8 @@ RUN_ROOTS = [
     "src/lambda/webui_client_oauth_urls",
     # The prebuilt web UI's deployer (WebUIDeployment).
     "src/lambda/webui_deployer",
+    # The supplied key's CloudFront decrypt-grant check.
+    "src/lambda/customer_managed_kms_key_grant_check",
     "src/lambda/agentcore_gateway_manager",
     "src/lambda/api_handler",
     "src/lambda/batch_pre_processor",

@@ -56,6 +56,12 @@ GRANT_CHECK_TRIO = {GRANT_CHECK, GRANT_CHECK_FUNCTION, GRANT_CHECK_LOG_GROUP}
 # The one UseSuppliedKmsKey choice that is not a key reference: it orders the
 # UI deployment after the grant check, and is "" on the default branch.
 GRANT_CHECK_ORDERING = "Resources/WebUIDeployment/Properties/KmsKeyCloudFrontGrantCheck"
+# The upgrade neutraliser is ordered after every conditional resource with
+# ``!If [<that resource's condition>, !Ref <resource>, !Ref AWS::NoValue]``, a list
+# scripts/upgrade_neutraliser_targets.py generates. For the grant check's three
+# resources the condition is UseSuppliedKmsKey, which decides whether the resource
+# exists, not which key anything uses.
+NEUTRALISER_ORDERING = "Resources/UpgradeNeutraliser/Properties/OrderAfter["
 
 
 @pytest.fixture(scope="module")
@@ -67,6 +73,25 @@ def template() -> dict:
 
 def _names_key(node: Any) -> bool:
     return dk.is_key_arn(node) or dk.is_key_id(node)
+
+
+def _ref_target(node: Any) -> Any:
+    if not isinstance(node, dict) or len(node) != 1:
+        return None
+    ((key, value),) = node.items()
+    return value if key in ("Ref", "!Ref", "Fn::Ref") else None
+
+
+def _is_neutraliser_ordering(node: Any, path: str) -> bool:
+    """One entry of the neutraliser's ordering list naming a grant-check resource:
+    the supplied-key branch is a ``Ref`` to it, the other branch is no value."""
+    if not path.startswith(NEUTRALISER_ORDERING):
+        return False
+    supplied, default = dk.branches(node)
+    return (
+        _ref_target(supplied) in GRANT_CHECK_TRIO
+        and _ref_target(default) == "AWS::NoValue"
+    )
 
 
 def _walk(node: Any, path: str, out: list[tuple[str, Any]]) -> None:
@@ -81,6 +106,7 @@ def _walk(node: Any, path: str, out: list[tuple[str, Any]]) -> None:
         dk.branches(node) is not None
         and not path.startswith(f"Resources/{CHECK_ROLE}/")
         and path != GRANT_CHECK_ORDERING
+        and not _is_neutraliser_ordering(node, path)
     ):
         # Any other UseSuppliedKmsKey choice would change what the default
         # branch deploys, or what a supplied key replaces.
@@ -371,7 +397,9 @@ def test_the_cloudfront_grant_check_function_reads_only_the_key_policy(template)
     assert props["LoggingConfig"]["LogGroup"] == {"!Ref": GRANT_CHECK_LOG_GROUP}
     group = resources[GRANT_CHECK_LOG_GROUP]
     assert group["Condition"] == dk.USE_SUPPLIED
-    assert dk.is_checked_supplied_key(group["Properties"]["KmsKeyId"])
+    # The group exists only with a supplied key, and names it with the same
+    # deployment-key expression as every other log group.
+    assert dk.is_deployment_key_arn(group["Properties"]["KmsKeyId"])
     allows: list[tuple[Any, Any]] = []
     for policy in props["Policies"]:
         for s in policy["Statement"]:

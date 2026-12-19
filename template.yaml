@@ -2368,7 +2368,7 @@ Resources:
         ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref ImageBootstrapLogGroup
       VpcConfig: !If

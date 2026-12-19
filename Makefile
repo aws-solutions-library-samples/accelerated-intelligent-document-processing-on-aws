@@ -1162,6 +1162,9 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# The prebuilt web UI's deployer: cache classes, two-generation cleanup, features/,
 	@# re-encryption, invalidation, and the rollback Delete (moto S3, versioned bucket).
 	cd src/lambda/webui_deployer && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# The supplied key's CloudFront decrypt-grant check: verdicts against the key
+	@# policy, and the custom-resource contract's Delete table (botocore Stubber).
+	cd src/lambda/customer_managed_kms_key_grant_check && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@# MCP caller interceptor (token -> role and scope, signed caller block, listing
 	@# filters) and the custom resource that attaches it to the gateway. moto for
 	@# Cognito, DynamoDB and Secrets Manager; the gateway is a model-validated fake.

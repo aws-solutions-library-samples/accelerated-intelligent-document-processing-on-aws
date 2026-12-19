@@ -571,6 +571,35 @@ class TestReencryption:
         assert result["failed"] >= 1
         assert mod.marker_key(key) not in keys(s3)
 
+    def test_a_failed_listing_writes_no_marker(self, aws, monkeypatch):
+        from botocore.exceptions import ClientError
+
+        s3, _ = aws
+        key = boto3.client("kms", region_name=REGION).create_key()["KeyMetadata"]["Arn"]
+        s3.put_object(Bucket=WEBUI, Key="assets/index-OLDBUILD.js", Body=b"old")
+        real = mod.client("s3")
+
+        class FailingListing:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def get_paginator(self, name):
+                from botocore.exceptions import ClientError
+
+                raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectsV2")
+
+        monkeypatch.setitem(mod._CLIENTS, "s3", FailingListing())
+        with pytest.raises(ClientError):
+            mod.reencrypt(WEBUI, key)
+        assert mod.marker_key(key) not in keys(s3)
+
+    def test_the_marker_name_does_not_disclose_the_key(self):
+        key = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+        name = mod.marker_key(key)
+        assert name.startswith(mod.ENCRYPTION_MARKER_PREFIX)
+        assert "1234abcd" not in name
+        assert "123456789012" not in name
+
     def test_a_marker_from_the_codebuild_build_skips_the_walk(self, aws):
         s3, _ = aws
         key = "arn:aws:kms:us-east-1:123456789012:key/k"

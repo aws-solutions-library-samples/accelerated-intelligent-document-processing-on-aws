@@ -16,8 +16,9 @@ it. Two things have to hold for that, and this module asserts both, per function
    operator chose (issue #2612).
 
 2. **The code reads it.** An environment variable no code reads changes nothing.
-   For a Python function whose code is in this repository -- inline, or under
-   its ``CodeUri`` -- the code must name ``LOG_LEVEL``, or construct an
+   For a Python function whose code is in this repository -- inline, under its
+   ``CodeUri``, or, for a container image, under its ``Metadata.IdpImage.source``
+   -- the code must name ``LOG_LEVEL``, or construct an
    ``aws_lambda_powertools`` ``Logger``, which reads ``LOG_LEVEL`` itself, or call
    ``idp_common``'s ``configure_logging``, which does as well (that second claim
    is checked against the library's source below rather than taken on trust).
@@ -37,10 +38,19 @@ of this universe.
 
 What the code half cannot see, written out so a green run is not over-read:
 
-* A container-image function's code is built from a path the buildspec chooses,
-  so the positive "names ``LOG_LEVEL``" check is not applied per image function.
-  The negative checks (no literal level, no ``print()``) do run over the whole
-  tracked ``src/`` tree of any template that declares image functions.
+* Which functions are Python, and where their code is, is read the way the image
+  build reads it: ``scripts/image_inventory.py``'s ``function_code_dir`` gives the
+  directory (``Metadata.IdpImage.source`` for an image, ``CodeUri`` for a zip),
+  and ``idp_sdk``'s recipe module says which recipes are Python
+  (``PYTHON_RECIPES``). A ``dockerfile``-recipe image is a Python unit only when
+  its source directory holds tracked Python; one whose code is fetched from
+  another repository at build time has nothing here to read and is classified as
+  not in this repository. The inline ``ImageBootstrapFunction`` is the
+  publisher's token, so its unit is the two library modules the publisher
+  inlines in its place (``image_bootstrap_inline.source_paths``).
+* The negative checks (no literal level, no ``print()``) also run over the whole
+  tracked ``src/`` tree of any template that declares image functions, which
+  covers shared modules a function directory does not contain.
 * A non-Python function (the DMN engine, Java) has only its environment checked.
   It writes no application log lines of its own: ``slf4j-nop`` discards the
   engine library's logging and the handler writes nothing to stdout.
@@ -52,8 +62,11 @@ What the code half cannot see, written out so a green run is not over-read:
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import gate_premises
@@ -61,6 +74,35 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import image_inventory  # noqa: E402
+
+_SDK_CORE = REPO_ROOT / "lib" / "idp_sdk" / "idp_sdk" / "_core"
+
+
+def _module_by_path(name: str, path: Path) -> ModuleType:
+    """Load one stdlib-only ``idp_sdk`` module from this checkout, by path, so the
+    answer is this tree's whichever ``idp_sdk`` the interpreter would import."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None, f"cannot load {path}"
+    module = importlib.util.module_from_spec(spec)
+    # dataclasses resolves a class's module through sys.modules.
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_RECIPES = _module_by_path(
+    "_recipes_for_log_level", _SDK_CORE / "images" / "recipes.py"
+)
+_BOOTSTRAP_INLINE = _module_by_path(
+    "_bootstrap_inline_for_log_level", _SDK_CORE / "image_bootstrap_inline.py"
+)
+PYTHON_RECIPES = tuple(_RECIPES.PYTHON_RECIPES)
+DOCKERFILE_RECIPES = tuple(_RECIPES.DOCKERFILE_RECIPES)
+IMAGE_BOOTSTRAP_CODE_TOKEN = _BOOTSTRAP_INLINE.PLACEHOLDER
+
 ROOT_TEMPLATE = "template.yaml"
 LOG_LEVEL_PARAMETER = "LogLevel"
 FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
@@ -128,6 +170,10 @@ def _universe() -> list[str]:
 UNIVERSE = _universe()
 
 
+#: ``(template, logical id)`` -> the whole resource, for the image metadata.
+RESOURCES: dict[tuple[str, str], dict] = {}
+
+
 def _functions() -> list[tuple[str, str, dict, dict]]:
     """``(template, logical id, properties, Globals.Function)`` for every function."""
     found = []
@@ -136,6 +182,7 @@ def _functions() -> list[tuple[str, str, dict, dict]]:
         globals_fn = (doc.get("Globals") or {}).get("Function") or {}
         for name, body in (doc.get("Resources") or {}).items():
             if isinstance(body, dict) and body.get("Type") in FUNCTION_TYPES:
+                RESOURCES[(rel, name)] = body
                 found.append((rel, name, body.get("Properties") or {}, globals_fn))
     return found
 
@@ -176,38 +223,92 @@ def _tracked_python_under(rel_dir: str) -> list[str]:
     return [f for f in files if f.endswith(".py") and not _is_test_file(f)]
 
 
-def _code_uri_dir(template: str, props: dict) -> str | None:
-    uri = props.get("CodeUri")
-    if not isinstance(uri, str):
+def _code_dir(template: str, name: str) -> str | None:
+    """The function's code directory, relative to the repository root, resolved the
+    way the image build resolves it (``Metadata.IdpImage.source`` for an image,
+    ``CodeUri`` for a zip)."""
+    path = image_inventory.function_code_dir(
+        template, RESOURCES[(template, name)], REPO_ROOT
+    )
+    if path is None:
         return None
-    path = ((REPO_ROOT / template).parent / uri).resolve()
     try:
-        return path.relative_to(REPO_ROOT).as_posix()
+        return path.relative_to(REPO_ROOT.resolve()).as_posix()
     except ValueError:
         return None
 
 
+def _read(rel: str) -> tuple[str, str]:
+    return (rel, (REPO_ROOT / rel).read_text(encoding="utf-8"))
+
+
+def _bootstrap_sources() -> list[tuple[str, str]]:
+    """The modules the publisher inlines in place of the bootstrap token."""
+    return [
+        _read(path.resolve().relative_to(REPO_ROOT.resolve()).as_posix())
+        for path in _BOOTSTRAP_INLINE.source_paths(REPO_ROOT)
+    ]
+
+
+def _classify(
+    template: str, name: str, props: dict, globals_fn: dict
+) -> tuple[str, list[tuple[str, str]]]:
+    """``(kind, sources)`` for one function.
+
+    ``kind`` is ``python`` (sources is its code), ``not-python`` (a non-Python
+    runtime or recipe: only its environment is checked), ``external`` (a
+    ``dockerfile`` image whose code is not in this repository) or ``unknown``,
+    which :func:`test_every_function_is_classified` refuses.
+    """
+    if props.get("PackageType") == "Image":
+        idp_image = (RESOURCES[(template, name)].get("Metadata") or {}).get("IdpImage")
+        recipe = idp_image.get("recipe") if isinstance(idp_image, dict) else None
+        code_dir = _code_dir(template, name)
+        if recipe in PYTHON_RECIPES:
+            if code_dir is None:
+                return ("unknown", [])
+            return ("python", [_read(rel) for rel in _tracked_python_under(code_dir)])
+        if recipe in DOCKERFILE_RECIPES:
+            # The image's own Dockerfile decides what runs. Python tracked beside it
+            # is code this repository ships, so it is held to the same rule; a
+            # directory holding only the Dockerfile's pins (image.json) builds code
+            # fetched from elsewhere, which this repository cannot change.
+            tracked = _tracked_python_under(code_dir) if code_dir else []
+            if tracked:
+                return ("python", [_read(rel) for rel in tracked])
+            return ("external", [])
+        if recipe in _RECIPES.RECIPES:
+            return ("not-python", [])
+        return ("unknown", [])
+    runtime = str(props.get("Runtime") or globals_fn.get("Runtime") or "")
+    if not runtime.startswith("python"):
+        return ("not-python", [])
+    inline = _inline_code(props)
+    if inline is not None:
+        if inline.strip() == IMAGE_BOOTSTRAP_CODE_TOKEN:
+            return ("python", _bootstrap_sources())
+        return ("python", [(f"{template}#{name}", inline)])
+    code_dir = _code_dir(template, name)
+    if code_dir is None:
+        return ("unknown", [])
+    return ("python", [_read(rel) for rel in _tracked_python_under(code_dir)])
+
+
+CLASSIFIED = {
+    (template, name): _classify(template, name, props, globals_fn)
+    for template, name, props, globals_fn in FUNCTIONS
+}
+
+
 def _python_code_units() -> list[tuple[str, str, list[tuple[str, str]]]]:
     """``(template, function, [(label, source), ...])`` for every Python function
-    whose code is in this repository, inline or under its ``CodeUri``."""
-    units = []
-    for template, name, props, globals_fn in FUNCTIONS:
-        runtime = str(props.get("Runtime") or globals_fn.get("Runtime") or "")
-        if not runtime.startswith("python"):
-            continue
-        inline = _inline_code(props)
-        if inline is not None:
-            units.append((template, name, [(f"{template}#{name}", inline)]))
-            continue
-        code_dir = _code_uri_dir(template, props)
-        if code_dir is None:
-            continue
-        sources = [
-            (rel, (REPO_ROOT / rel).read_text(encoding="utf-8"))
-            for rel in _tracked_python_under(code_dir)
-        ]
-        units.append((template, name, sources))
-    return units
+    whose code is in this repository: inline, under its ``CodeUri``, or under its
+    image's ``Metadata.IdpImage.source``."""
+    return [
+        (template, name, sources)
+        for (template, name), (kind, sources) in CLASSIFIED.items()
+        if kind == "python"
+    ]
 
 
 PYTHON_UNITS = _python_code_units()
@@ -396,12 +497,58 @@ def test_function_code_does_not_override_the_level(label: str) -> None:
     )
 
 
+def test_every_function_is_classified() -> None:
+    """Closure: a function the classifier cannot place would silently drop out of
+    the code checks, so each one must be Python, non-Python or external."""
+    unknown = sorted(
+        f"{template}#{name}"
+        for (template, name), (kind, _sources) in CLASSIFIED.items()
+        if kind == "unknown"
+    )
+    assert not unknown, (
+        f"functions whose code this module cannot locate or whose recipe it does not "
+        f"know: {unknown}. Teach _classify about them rather than letting them pass."
+    )
+
+
+def _python_image_floor() -> int:
+    """Python-recipe image functions in the universe, counted through the image
+    inventory's own reader rather than through :func:`_classify`."""
+    return sum(
+        1
+        for template in UNIVERSE
+        for record in image_inventory.functions_in(
+            template, image_inventory.load_template(template, REPO_ROOT)
+        )
+        if record.packaging == "image" and record.recipe in PYTHON_RECIPES
+    )
+
+
 def test_the_code_checks_see_code() -> None:
-    """Non-vacuity: an empty parametrisation collects as nothing, not as a failure."""
-    assert PYTHON_UNITS, "no Python function code was found"
-    assert any(len(unit) > 0 for _t, _n, unit in PYTHON_UNITS)
+    """Non-vacuity: an empty parametrisation collects as nothing, not as a failure.
+
+    Every python-recipe image function in the templates is a unit, so the unit
+    count may not fall below the inventory's count of them; and that count must
+    itself be more than one, or the image route is what has gone blind.
+    """
+    floor = _python_image_floor()
+    assert floor > 1, (
+        f"the image inventory finds {floor} python-recipe image functions in "
+        f"{UNIVERSE}; the image route is reading nothing"
+    )
+    assert len(PYTHON_UNITS) >= floor, (
+        f"{len(PYTHON_UNITS)} Python units but {floor} python-recipe image functions; "
+        "some image functions are not being read"
+    )
+    assert all(unit for _t, _n, unit in PYTHON_UNITS)
     assert any(label.endswith(".py") for label in NEGATIVE_SOURCES)
-    assert any("#" in label for label in NEGATIVE_SOURCES), "no inline code was found"
+    bootstrap = [label for label, _ in _bootstrap_sources()]
+    assert len(bootstrap) == 2 and all(b in NEGATIVE_SOURCES for b in bootstrap), (
+        f"the bootstrap's inlined modules {bootstrap} are not in the code checks"
+    )
+    assert any(unit == _bootstrap_sources() for _t, _n, unit in PYTHON_UNITS), (
+        "no ImageBootstrapFunction was mapped to its library modules"
+    )
 
 
 @pytest.mark.parametrize(
