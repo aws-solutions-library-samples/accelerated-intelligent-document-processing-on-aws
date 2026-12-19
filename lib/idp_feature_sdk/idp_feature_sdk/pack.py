@@ -536,8 +536,13 @@ def create_or_update_stack(
     wait: bool = True,
     console: Optional[Console] = None,
     capabilities: Optional[List[str]] = None,
+    role_arn: Optional[str] = None,
 ) -> str:
     """Create the stack if absent, else update it. Returns the stack ARN.
+
+    ``role_arn`` is a CloudFormation service role for the stack operation
+    (``RoleARN``), as ``idp-cli deploy --role-arn`` passes for the host stack;
+    without it CloudFormation acts with the caller's own permissions.
 
     Self-contained (boto3 only — no idp_sdk dependency). Handles the
     "No updates are to be performed" no-op as success, refuses to update a
@@ -565,6 +570,7 @@ def create_or_update_stack(
                 TemplateURL=template_url,
                 Parameters=parameters,
                 Capabilities=caps,
+                **({"RoleARN": role_arn} if role_arn else {}),
             )
             stack_arn = resp["StackId"]
         else:
@@ -575,6 +581,7 @@ def create_or_update_stack(
                 Parameters=parameters,
                 Capabilities=caps,
                 OnFailure="DELETE",
+                **({"RoleARN": role_arn} if role_arn else {}),
             )
             stack_arn = resp["StackId"]
     except Exception as exc:  # botocore ClientError

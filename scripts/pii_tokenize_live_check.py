@@ -384,7 +384,9 @@ def _default_client(service: str, region: str) -> Any:
 FEATURE_CLI = (sys.executable, "-c", "from idp_feature_sdk.cli import main; main()")
 
 
-def _default_install(host: str, region: str, bucket_basename: str | None) -> None:
+def _default_install(
+    host: str, region: str, bucket_basename: str | None, identity: "HostIdentity"
+) -> None:
     command = [
         *FEATURE_CLI,
         "deploy",
@@ -398,8 +400,39 @@ def _default_install(host: str, region: str, bucket_basename: str | None) -> Non
     ]
     if bucket_basename:
         command += ["--bucket-basename", bucket_basename]
+    if identity.role_arn:
+        command += ["--role-arn", identity.role_arn]
+    if identity.permissions_boundary_arn:
+        command += ["--permissions-boundary-arn", identity.permissions_boundary_arn]
     print("Installing:", " ".join(command), flush=True)
     subprocess.run(command, check=True)  # nosec B603 - fixed argv, no shell
+
+
+@dataclass(frozen=True)
+class HostIdentity:
+    """How the host stack was deployed, which the extension is installed with too.
+
+    A host deployed with a CloudFormation service role (``idp-cli deploy
+    --role-arn``, as CI deploys every stack) records it as ``RoleARN``, and that
+    role usually requires its permissions boundary on every role it creates. The
+    deploying identity itself may be able to create neither the feature's
+    resources nor its roles, so the install uses the same role and boundary.
+    """
+
+    role_arn: str = ""
+    permissions_boundary_arn: str = ""
+
+
+def host_identity(cloudformation: Any, stack: str) -> HostIdentity:
+    described = cloudformation.describe_stacks(StackName=stack)["Stacks"][0]
+    parameters = {
+        p["ParameterKey"]: p.get("ParameterValue", "")
+        for p in described.get("Parameters") or []
+    }
+    return HostIdentity(
+        role_arn=described.get("RoleARN") or "",
+        permissions_boundary_arn=parameters.get("PermissionsBoundaryArn") or "",
+    )
 
 
 @dataclass
@@ -407,7 +440,7 @@ class Deps:
     """Everything that touches AWS, injectable for tests."""
 
     client: Callable[[str, str], Any] = _default_client
-    install: Callable[[str, str, "str | None"], None] = _default_install
+    install: Callable[[str, str, "str | None", HostIdentity], None] = _default_install
     upload_profile: Callable[..., None] = _default_upload_profile
     delete_profile: Callable[..., None] = _default_delete_profile
     document_status: Callable[..., tuple] = _default_document_status
@@ -523,7 +556,10 @@ class LiveCheck:
                     "checkout, or the check would measure other code"
                 )
             self.installed_here = extension is None
-            self.deps.install(self.stack, self.region, self.bucket_basename)
+            identity = host_identity(self.cfn, self.stack)
+            if identity.role_arn:
+                print(f"  installing with the host's service role {identity.role_arn}")
+            self.deps.install(self.stack, self.region, self.bucket_basename, identity)
             extension = stack_outputs(self.cfn, self.extension_stack)
             have = (extension or {}).get(EXTENSION_OUTPUTS["installed_version"], "")
             if extension is None or have != wanted:

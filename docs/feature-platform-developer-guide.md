@@ -1139,6 +1139,13 @@ deploys needs `cloudformation:CreateChangeSet` on the transform's own ARN,
 well as on the feature stack. A role scoped to stack ARNs alone is refused within
 seconds of the create, and with `--wait` the deploy stops with that refusal.
 
+Where the deploying identity cannot create the feature's resources itself, pass the
+host stack's CloudFormation service role with `--role-arn`, as `idp-cli deploy
+--role-arn` does for the host, and the host's `--permissions-boundary-arn` if that
+role requires one on every role it creates (the role in
+`iam-roles/cloudformation-management/` does). CloudFormation then creates, updates
+and deletes the feature stack with that role.
+
 With `--from-code` it publishes the feature (version-free layout, version +
 artifact-prefix tokens baked into the template); either way it then
 create-or-updates the feature stack
