@@ -273,7 +273,8 @@ def test_real_template_headless_ui_surface_fully_removed():
         "UI deployment": "WebUIDeployment",
         "UI REST API stack": "APIRESOLVERSTACK",
         "Cognito user pool": "UserPool",
-        "WAF web ACL": "WAFWebACL",
+        "UI deployer function": "WebUIDeployerFunction",
+        "Chat streaming function": "ChatStreamProcessorFunction",
         "Agent table": "AgentTable",
         "Feature platform stack": "FeaturePlatformStack",
         "Inbox table": "NotificationsTable",
@@ -318,58 +319,60 @@ def test_real_template_headless_ui_surface_fully_removed():
         assert core in resources, f"Headless transform dropped core resource {core}"
 
 
-def test_real_template_headless_passes_govcloud_region_cfn_lint():
-    """Transform template.yaml to headless and run REAL cfn-lint for GovCloud.
+@pytest.mark.parametrize("variant", ["headless", "headless-govcloud-config"])
+def test_real_template_headless_passes_govcloud_region_cfn_lint(
+    variant, transformed_variant
+):
+    """The headless template, stamped as the publisher stamps it, has no cfn-lint
+    Error for ``us-gov-west-1``.
 
-    Mirror of the GovCloud transform's region-lint probe (see
-    ``test_govcloud_template_transform.py::test_real_template_passes_govcloud_
-    region_cfn_lint`` and scripts/sdlc/docs/CI_TEST_COVERAGE.md). The headless
-    template is the API-only variant used for GovCloud batch deployments, so it
-    must also be free of GovCloud-unsupported resource types (CloudFront,
-    Lambda::Url, ...). This is strictly stronger than the dangling-ref tests:
-    cfn-lint ``--region us-gov-west-1`` flags E3006 for *any* unsupported type,
-    including a newly introduced one the transformer doesn't yet know to strip.
+    The headless template is the API-only variant used for GovCloud batch
+    deployments, so it must be free of GovCloud-unsupported resource types
+    (E3006: CloudFront, Lambda::Url, any type introduced later that the
+    transformer does not know to strip) and of every other Error a GovCloud
+    deploy would hit. ``headless-govcloud-config`` is the template the publisher
+    makes when the publish Region is a GovCloud one (the configuration maps are
+    rewritten too).
 
     No AWS credentials needed (cfn-lint's region check is offline). Skips
     cleanly if cfn-lint isn't installed.
     """
-    import json
     import shutil
-    import subprocess  # nosec B404 - fixed args, no user input
-    import tempfile
-
-    import yaml
 
     if shutil.which("cfn-lint") is None:
         pytest.skip("cfn-lint not installed")
 
-    result = HeadlessTemplateTransformer().apply_transforms(_load_real_template_plain())
+    errors = _cfn_lint_errors(transformed_variant(variant)[1], "us-gov-west-1")
+    assert errors == [], (
+        f"the {variant} template has cfn-lint Errors for us-gov-west-1; a "
+        "GovCloud deploy would fail on them (E3006: add the type to a strip set "
+        "in template_transform.py): " + "; ".join(errors)
+    )
+
+
+def _cfn_lint_errors(text: str, region: str) -> list:
+    """``cfn-lint --region <region>`` Error-level findings for a template body."""
+    import json
+    import subprocess  # nosec B404 - fixed args, no user input
+    import tempfile
 
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        yaml.safe_dump(result, fh)
+        fh.write(text)
         out_path = fh.name
-
     proc = subprocess.run(  # nosec B603 - fixed executable + args
-        ["cfn-lint", out_path, "--region", "us-gov-west-1", "--format", "json"],
+        ["cfn-lint", out_path, "--region", region, "--format", "json"],
         capture_output=True,
         text=True,
     )
-    try:
-        findings = json.loads(proc.stdout) if proc.stdout.strip() else []
-    except json.JSONDecodeError:
-        findings = []
-    # Only E3006 ("Resource type ... does not exist in <region>") is the
-    # GovCloud-support signal we gate on. Other cfn-lint findings (W-codes,
-    # unrelated E-codes from the round-tripped/plain-dumped template) are out of
-    # scope for THIS probe and would make it flaky.
-    e3006 = [f for f in findings if f.get("Rule", {}).get("Id") == "E3006"]
-    assert e3006 == [], (
-        "GovCloud-unsupported resource type(s) survived the headless transform "
-        "(cfn-lint E3006). Add them to a strip set in template_transform.py: "
-        + "; ".join(
-            f"{f.get('Location', {}).get('Path')}: {f.get('Message')}" for f in e3006
-        )
-    )
+    Path(out_path).unlink()
+    findings = json.loads(proc.stdout) if proc.stdout.strip() else []
+    assert isinstance(findings, list), proc.stderr
+    return [
+        f"{f.get('Rule', {}).get('Id')} at {f.get('Location', {}).get('Path')}: "
+        f"{f.get('Message')}"
+        for f in findings
+        if f.get("Level") == "Error"
+    ]
 
 
 def test_headless_transform_leaves_no_unresolved_parameter_reference():
@@ -743,3 +746,61 @@ def test_workflows_stack_is_removed_and_defaults_off():
     """WORKFLOWSSTACK reads the removed APIRESOLVERSTACK's output, so headless drops it."""
     t = HeadlessTemplateTransformer()
     assert "WORKFLOWSSTACK" in t.all_resources_to_remove
+
+
+# --------------------------------------------------------------------------
+# The headless id list of the image release
+# --------------------------------------------------------------------------
+
+#: What headless keeps of the image release: the bootstrap that copies the
+#: images, the repository it copies them into, the upgrade neutraliser, and the
+#: Jobs API (EnableJobsApi), which is headless mode's way in.
+HEADLESS_KEEPS = (
+    "ImageBootstrap",
+    "ImageBootstrapPreflight",
+    "ImageBootstrapFunction",
+    "ImageBootstrapRole",
+    "ImageBootstrapCopyPolicy",
+    "ImageBootstrapLogGroup",
+    "ImageRepository",
+    "UpgradeNeutraliser",
+    "UpgradeNeutraliserFunction",
+    "UpgradeNeutraliserFunctionLogGroup",
+    "ApiGateway",
+    "ApiHandlerFunction",
+    "ApiUserPool",
+    "ApiAppClient",
+)
+
+#: The prebuilt web UI and the custom resource that deploys it (WP7).
+WEB_UI_DEPLOYER = (
+    "WebUIBucket",
+    "WebUIBucketPolicy",
+    "WebUIDeployerRole",
+    "WebUIDeployerLogGroup",
+    "WebUIDeployerFunction",
+    "WebUIDeployment",
+)
+
+
+def test_headless_id_list_matches_the_image_release(transformed_variant):
+    """The UI and its deployer go; the API, the bootstrap and the neutraliser stay.
+
+    Every id in the UI set is one template.yaml declares (a renamed resource would
+    otherwise drop out of the set unnoticed and survive headless), none of the
+    kept ids is in any removal set, and the transformed template agrees.
+    """
+    source = _load_real_template_plain()["Resources"]
+    transformer = HeadlessTemplateTransformer()
+
+    assert set(WEB_UI_DEPLOYER) <= transformer.ui_resources
+    undeclared = sorted(transformer.ui_resources - set(source))
+    assert undeclared == [], f"the UI removal set names undeclared ids: {undeclared}"
+    assert not set(HEADLESS_KEEPS) & transformer.all_resources_to_remove
+
+    resources = transformed_variant("headless")[0]["Resources"]
+    assert [n for n in WEB_UI_DEPLOYER if n in resources] == []
+    assert [n for n in HEADLESS_KEEPS if n not in resources] == []
+    assert not [
+        n for n, r in resources.items() if r.get("Type") == "Custom::IdpWebUIDeployment"
+    ]
