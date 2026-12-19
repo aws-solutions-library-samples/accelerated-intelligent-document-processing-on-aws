@@ -22,6 +22,7 @@ checked without AWS is what decides whether a green run means anything:
   * the Makefile target refuses to run without the four values it needs.
 """
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
@@ -1480,6 +1481,24 @@ def test_verify_and_the_snapshot_use_the_record_ids():
 # key re-encrypts every earlier asset in place (new ETag, same size), and every save
 # of a Config row writes RequireLambdaHook, which 0.6.18's rows never had.
 
+_KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+#: Named the way template.yaml's web UI buildspec names it.
+MARKER_NAME = "assets/.encrypted-" + hashlib.sha256(_KEY_ARN.encode()).hexdigest()[:16]
+
+
+def test_the_marker_pattern_matches_the_name_the_build_writes():
+    """Read the buildspec's own MARKER line, so a rename of the marker fails here
+    instead of silently disabling the rule."""
+    template = (Path(__file__).resolve().parents[3] / "template.yaml").read_text()
+    line = next(
+        row for row in template.splitlines() if 'MARKER="assets/.encrypted-' in row
+    )
+    assert "sha256sum | cut -c1-16" in line, line
+    assert tut.WEB_UI_REENCRYPTION_MARKER.fullmatch(MARKER_NAME)
+    assert not tut.UPGRADE_REWRITES[
+        [r.name for r in tut.UPGRADE_REWRITES].index("web-ui-asset-reencrypted")
+    ].pattern.fullmatch(MARKER_NAME), "the marker itself is not an asset"
+
 
 def test_a_reencrypted_web_ui_asset_is_expected_and_a_resized_one_is_reported():
     before = {
@@ -1489,7 +1508,7 @@ def test_a_reencrypted_web_ui_asset_is_expected_and_a_resized_one_is_reported():
     after = {
         "assets/index-abc.js": {"etag": '"2"', "size": 100},
         "assets/index-def.css": {"etag": '"4"', "size": 41},
-        "assets/.encrypted-with-1234abcd": {"etag": '"5"', "size": 0},
+        MARKER_NAME: {"etag": '"5"', "size": 0},
     }
     cmp = tut.compare_bucket("web_ui_bucket", before, after)
     assert cmp["changed"] == ["assets/index-def.css"], "a resize is no re-encryption"
@@ -1501,7 +1520,7 @@ def test_a_reencrypted_web_ui_asset_is_expected_and_a_resized_one_is_reported():
 
 
 def test_reencryption_is_only_expected_under_assets_in_the_web_ui_bucket():
-    marker = "assets/.encrypted-with-1234abcd"
+    marker = MARKER_NAME
     for role, key in (
         ("web_ui_bucket", "extensions/x/bundle.js"),
         ("configuration_bucket", "assets/a.js"),
@@ -1522,7 +1541,7 @@ def test_without_the_marker_a_same_size_asset_change_is_still_reported():
 
 
 def test_a_marker_already_there_before_the_upgrade_accounts_for_nothing():
-    marker = "assets/.encrypted-with-1234abcd"
+    marker = MARKER_NAME
     before = {
         "assets/index-abc.js": {"etag": '"1"', "size": 100},
         marker: {"etag": '"9"', "size": 0},

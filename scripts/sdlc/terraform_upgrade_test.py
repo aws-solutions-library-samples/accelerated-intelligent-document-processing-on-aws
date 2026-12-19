@@ -183,9 +183,11 @@ class UpgradeRewrite:
 
 
 #: The object the web UI build writes once every earlier asset is under the
-#: deployment's key (``assets/.encrypted-with-<key id>``, template.yaml's web UI
-#: buildspec). Its appearance during the upgrade is what shows the pass ran.
-WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-with-[^/]+")
+#: deployment's key: ``assets/.encrypted-`` and the first 16 hexadecimal characters
+#: of the SHA-256 of the key ARN (template.yaml's web UI buildspec, which names it
+#: from a hash so the public assets/ path does not disclose the key). Its
+#: appearance during the upgrade is what shows the pass ran.
+WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
 
 #: Custom resources whose physical id is the id of the run they start, so an
 #: upgrade that runs them again records a new one, and whose old physical
@@ -265,7 +267,7 @@ UPGRADE_REWRITES = (
         "web-ui-asset-reencrypted",
         "web_ui_bucket",
         "reencrypted",
-        re.compile(r"assets/(?!\.encrypted-with-).+"),
+        re.compile(r"assets/(?!\.encrypted-[0-9a-f]{16}$).+"),
         "the web UI build copies each earlier build's asset in place under the "
         "deployment's KMS key, once per key (the re-encryption step in "
         "template.yaml's web UI buildspec), which gives it a new ETag and the same "
@@ -430,7 +432,9 @@ def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
 #: the stored configuration, its timestamp, the two revision counters, and
 #: ``RequireLambdaHook``, which every write of a ``Config`` row copies from the
 #: configuration (``ConfigurationManager``'s write path, ``requires_lambda_hook``),
-#: so a row saved before that attribute existed gains it on its next save.
+#: so a row saved before that attribute existed gains it on its next save. Being
+#: derived from the stored configuration, its value on a custom profile is bounded
+#: by ``keeps_every_setting`` on that configuration, not by this set.
 STACK_SAVE_ATTRIBUTES = frozenset(
     (
         "_compressed_config",

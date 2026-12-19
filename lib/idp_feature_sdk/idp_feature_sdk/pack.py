@@ -541,8 +541,9 @@ def create_or_update_stack(
     """Create the stack if absent, else update it. Returns the stack ARN.
 
     ``role_arn`` is a CloudFormation service role for the stack operation
-    (``RoleARN``), as ``idp-cli deploy --role-arn`` passes for the host stack;
-    without it CloudFormation acts with the caller's own permissions.
+    (``RoleARN``), as ``idp-cli deploy --role-arn`` passes for the host stack.
+    Without it a create acts with the caller's own permissions, and an update of a
+    stack already associated with a service role keeps using that role.
 
     Self-contained (boto3 only — no idp_sdk dependency). Handles the
     "No updates are to be performed" no-op as success, refuses to update a
