@@ -456,9 +456,7 @@ def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):
 def test_the_log_group_grant_reaches_only_this_stacks_codebuild_groups():
     """DeleteLogGroup on one pattern: CodeBuild's own groups under this stack's name,
     which every LegacyBuildProjects project and its nested stack's name start with."""
-    statements = [
-        s for s in _role_statements() if "logs:DeleteLogGroup" in _actions(s)
-    ]
+    statements = [s for s in _role_statements() if "logs:DeleteLogGroup" in _actions(s)]
     assert len(statements) == 1, statements
     (statement,) = statements
     assert statement["Effect"] == "Allow"
@@ -482,7 +480,9 @@ def test_the_legacy_build_projects_are_what_the_releases_say(result, current, sn
         "PATTERNSTACK/DockerBuildProject",
         "UICodeBuildProject",
     ]
-    assert result.unscoped_build_projects == ["MULTIDOCDISCOVERYSTACK/DockerBuildProject"]
+    assert result.unscoped_build_projects == [
+        "MULTIDOCDISCOVERYSTACK/DockerBuildProject"
+    ]
     for ident in result.legacy_build_projects:
         records = [
             r["buildProjects"][ident]
@@ -542,7 +542,10 @@ def test_a_build_project_is_classified_by_its_name_and_logs_in_every_release():
             {"LogsConfig": {"CloudWatchLogs": {"Status": "ENABLED", "GroupName": "g"}}},
             (None, False, False),
         ),
-        ({"LogsConfig": {"CloudWatchLogs": {"Status": "DISABLED"}}}, (None, False, False)),
+        (
+            {"LogsConfig": {"CloudWatchLogs": {"Status": "DISABLED"}}},
+            (None, False, False),
+        ),
         ({"LogsConfig": {"S3Logs": {"Status": "ENABLED"}}}, (None, False, True)),
     ],
 )

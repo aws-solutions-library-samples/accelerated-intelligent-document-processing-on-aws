@@ -395,7 +395,9 @@ class World:
             summary("PATTERNSTACK", "AWS::CloudFormation::Stack", PATTERN_ID),
             # The previous release's build projects, removed by this one and still
             # present until cleanup.
-            summary("UICodeBuildProject", "AWS::CodeBuild::Project", f"{ROOT}-webui-build"),
+            summary(
+                "UICodeBuildProject", "AWS::CodeBuild::Project", f"{ROOT}-webui-build"
+            ),
             summary(
                 "UpdateConfigurationFunction",
                 "AWS::Lambda::Function",
