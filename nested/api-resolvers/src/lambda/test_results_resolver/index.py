@@ -696,16 +696,17 @@ def _detail_default(key):
 
 # Ceiling on the uncompressed size of the detail a compressed write stores.
 # The item limit bounds only the compressed bytes, and per-field metric JSON
-# compresses several times over, so without this the detail alone could grow a
-# ``get_test_results`` response by several megabytes. It bounds that term only:
-# the same response also carries the run's captured configuration, and
-# ``compare_test_runs`` returns one response per run compared, so this keeps the
-# detail's share of one response to 1 MB, a sixth of the 6 MB synchronous Lambda
-# limit, and does not bound the whole response. That is more than the inline
-# form could hold: the item's 400 KB also carries the captured configuration and
-# the Files list. A detail over this size is treated as not fitting and goes to
-# the next omission step.
-_CACHE_DETAIL_MAX_BYTES = 1_000_000
+# compresses about thirty times over, so without this the detail alone could
+# grow a ``get_test_results`` response by tens of megabytes. It bounds that term
+# only: the same response also carries the run's captured configuration, and
+# ``compare_test_runs`` returns one response per run compared, so it does not
+# bound the whole response. 3 MB holds the detail of a full ExtractBench Pro run
+# (about 2.4 MB, of which ``fieldMetrics`` is most), which a lower ceiling dropped
+# although its compressed form fitted the item many times over; with that run's
+# captured configuration (about 1.9 MB) the response stays under the 6 MB
+# synchronous Lambda limit. A detail over this size is treated as not fitting and
+# goes to the next omission step.
+_CACHE_DETAIL_MAX_BYTES = 3_000_000
 
 # What the compressed form drops, cumulatively and in this order, when even it
 # does not fit: the two maps with one entry per field first, since they are
@@ -773,6 +774,9 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
     headline = {
         k: v for k, v in metrics_to_cache.items() if k not in _CACHE_DETAIL_KEYS
     }
+    # Which limit pushed the write past each omission step, so the log names the
+    # real cause: the response budget, the DynamoDB item, or both.
+    limits_hit = []
     for omitted in _CACHE_OMISSION_STEPS:
         cached = dict(headline)
         # Only the parts that held data are recorded as dropped: a run with no
@@ -789,6 +793,8 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
             "utf-8"
         )
         if len(encoded) > _CACHE_DETAIL_MAX_BYTES:
+            if "the response budget" not in limits_hit:
+                limits_hit.append("the response budget")
             logger.warning(
                 f"Cached metrics detail for test run {test_run_id} is "
                 f"{len(encoded)} bytes uncompressed omitting {list(omitted)}, over "
@@ -816,13 +822,14 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
                 f"item size limit compressed ({len(blob)} bytes) omitting "
                 f"{list(omitted)}"
             )
+            if "the DynamoDB item limit" not in limits_hit:
+                limits_hit.append("the DynamoDB item limit")
             continue
         if omitted:
             logger.warning(
                 f"Test run {test_run_id}: cached without "
-                f"{dropped or list(omitted)}, which "
-                "do not fit the DynamoDB item even compressed; headline figures "
-                "are kept"
+                f"{dropped or list(omitted)} to stay within "
+                f"{' and '.join(limits_hit)}; headline figures are kept"
             )
             return "compressed-omitting-" + "+".join(omitted)
         return "compressed"

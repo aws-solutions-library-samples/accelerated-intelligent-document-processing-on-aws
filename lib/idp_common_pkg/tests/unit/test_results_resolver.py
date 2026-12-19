@@ -4411,3 +4411,50 @@ def test_a_dropped_part_that_held_no_data_is_not_named():
     assert "gradedPacketMetrics" not in named
     assert "classificationErrors" not in named
     assert result["omittedDetail"] == named
+
+
+@pytest.mark.unit
+def test_detail_the_size_of_a_full_extractbench_pro_run_is_kept_whole():
+    """A full ExtractBench Pro run's detail is about 2.4 MB uncompressed and
+    compresses to a small fraction of the item; the response budget must not
+    drop it (#2687)."""
+    aggregation = _large_aggregation(13_500)
+    size = len(json.dumps(aggregation["field_metrics"])) + len(
+        json.dumps(aggregation["confidence_metrics"])
+    )
+    assert 2_000_000 < size < index._CACHE_DETAIL_MAX_BYTES
+
+    table, result, _ = _cache_then_read(aggregation, 400_000)
+
+    assert index._CACHE_OMITTED_KEY not in table.item["testRunResult"]
+    assert len(result["fieldMetrics"]) == 13_500
+
+
+@pytest.mark.unit
+def test_the_log_names_the_response_budget_when_it_caused_the_drop(caplog):
+    with patch.object(index, "_CACHE_DETAIL_MAX_BYTES", 100_000):
+        _cache_then_read(_large_aggregation(3000), 300_000)
+
+    line = next(
+        r.getMessage() for r in caplog.records if "cached without" in r.getMessage()
+    )
+    assert "to stay within the response budget;" in line
+    assert "DynamoDB" not in line
+
+
+@pytest.mark.unit
+def test_the_log_names_the_item_limit_when_it_caused_the_drop(caplog):
+    aggregation = _large_aggregation(3000)
+    without_fields = dict(aggregation, field_metrics={})
+    inline, _, _ = _cache_then_read(without_fields, 10_000_000)
+    compressed, _, _ = _cache_then_read(
+        without_fields, _SizeLimitedTable._size(inline.item) - 1
+    )
+    caplog.clear()
+    _cache_then_read(aggregation, _SizeLimitedTable._size(compressed.item) + 100)
+
+    line = next(
+        r.getMessage() for r in caplog.records if "cached without" in r.getMessage()
+    )
+    assert "to stay within the DynamoDB item limit;" in line
+    assert "response budget" not in line
