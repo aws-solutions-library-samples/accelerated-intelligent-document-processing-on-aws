@@ -19140,6 +19140,19 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*"
                 - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*/*"
+            # Deleting the CodeBuild-created log group of an older release's build
+            # project (LegacyBuildProjects): exactly those projects' names, in both
+            # ARN forms, from the releases' templates. A nested stack's project is
+            # named from that stack's name, <stack>-<nested logical id>-<suffix>.
+            - Effect: Allow
+              Action: logs:DeleteLogGroup
+              Resource:
+                # BEGIN upgrade-neutraliser legacy-build-log-group-arns
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-PATTERNSTACK-*-docker-build"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-PATTERNSTACK-*-docker-build:*"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build:*"
+                # END upgrade-neutraliser legacy-build-log-group-arns
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).
@@ -19469,6 +19482,23 @@ Resources:
         # BEGIN upgrade-neutraliser legacy-cleanup
         - EngineArtifactBucket
         # END upgrade-neutraliser legacy-cleanup
+      # <nested-stack path>/<logical id> of each CodeBuild project an older release
+      # declared, named from this stack's name, that wrote its builds to the group
+      # CodeBuild creates itself, /aws/codebuild/<project name>, outside the stack.
+      # That group survives the upgrade and a later stack delete, so the upgrade
+      # deletes it, named by the project's physical name in this stack.
+      LegacyBuildProjects:
+        # BEGIN upgrade-neutraliser legacy-build-projects
+        - PATTERNSTACK/DockerBuildProject
+        - UICodeBuildProject
+        # END upgrade-neutraliser legacy-build-projects
+      # The same for a project with a generated name (<logical id>-<random>), which no
+      # IAM pattern can tie to this stack: the upgrade only logs its group's name,
+      # and the migration page says how to delete it.
+      UnscopedBuildProjects:
+        # BEGIN upgrade-neutraliser unscoped-build-projects
+        - MULTIDOCDISCOVERYSTACK/DockerBuildProject
+        # END upgrade-neutraliser unscoped-build-projects
       # Where a rollback that could not remove the shim from every function says so
       # (the alerts topic mails AdminEmail).
       AlertsTopicArn: !Ref AlertsTopic

@@ -37,7 +37,11 @@ PLACEHOLDER = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
 INDENT = 2
 #: The root template without its comment lines, which is roughly what packaging
 #: uploads, was about 645 KB in December 2026, so 72 KB of inline code leaves it
-#: under 720 KB of the 1 MB limit. The code was 67.7 KB then.
+#: under 720 KB of the 1 MB limit. The code was 67.7 KB then. ``ZipFile`` itself is
+#: bounded only by the 4 MB zip CloudFormation builds from it (there is no 4,096-
+#: character limit any more), so the template body is the limit that binds. The root
+#: template uses the SAM transform, and the processed template has a 1 MB limit too;
+#: no gate measures that size.
 INLINE_BUDGET_BYTES = 72 * 1024
 BEGIN_MARKER = "# idp-inline: begin source-only imports"
 END_MARKER = "# idp-inline: end source-only imports"

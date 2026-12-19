@@ -79,6 +79,7 @@ ROOT_TEMPLATE = "template.yaml"
 CUSTOM_RESOURCE_GENERIC = "AWS::CloudFormation::CustomResource"
 FUNCTION_TYPES = ("AWS::Serverless::Function", "AWS::Lambda::Function")
 STACK_TYPE = "AWS::CloudFormation::Stack"
+BUILD_PROJECT_TYPE = "AWS::CodeBuild::Project"
 _NESTED_URL = re.compile(r"^\./(?P<dir>.+?)/\.aws-sam/packaged\.ya?ml$")
 _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -147,7 +148,46 @@ class Function:
 
 
 @dataclass
+class BuildProject:
+    """An ``AWS::CodeBuild::Project`` as one release declares it."""
+
+    #: the explicit ``Name`` text, or None for a generated one
+    name: str | None
+    #: whether the name starts with the root stack's name. A generated CodeBuild
+    #: project name is ``<logical id>-<random>`` and never does (measured), unlike a
+    #: generated function name.
+    name_has_stack_prefix: bool
+    #: whether the project has no ``LogsConfig`` CloudWatch group of its own, so
+    #: CodeBuild writes its builds to ``/aws/codebuild/<project name>``, a group it
+    #: creates itself, outside the stack
+    default_log_group: bool
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "nameHasStackPrefix": self.name_has_stack_prefix,
+            "defaultLogGroup": self.default_log_group,
+        }
+
+
+def _build_project(props: dict, stack_name_vars: set[str]) -> BuildProject:
+    value = props.get("Name")
+    name, prefixed = (
+        (None, False) if value is None else _explicit_name(value, stack_name_vars)
+    )
+    # CloudWatch logging is on by default; a GroupName sends it to that group, and
+    # Status DISABLED turns it off.
+    logs = (props.get("LogsConfig") or {}).get("CloudWatchLogs") or {}
+    default = logs.get("GroupName") is None and logs.get("Status") != "DISABLED"
+    return BuildProject(
+        name=name, name_has_stack_prefix=prefixed, default_log_group=default
+    )
+
+
+@dataclass
 class Tree:
+    #: ``identity -> AWS::CodeBuild::Project``, for every build project in the tree
+    build_projects: dict[str, BuildProject] = field(default_factory=dict)
     #: ``identity -> sorted backing-function identities``
     custom_resources: dict[str, list[str]] = field(default_factory=dict)
     #: ``identity -> custom-resource type``
@@ -362,6 +402,10 @@ def read_tree(read: Callable[[str], str | None]) -> Tree:
                 tree.functions[identity(stack_path, lid)] = _function(
                     rtype, props, globals_fn, stack_name_vars
                 )
+            elif rtype == BUILD_PROJECT_TYPE:
+                tree.build_projects[identity(stack_path, lid)] = _build_project(
+                    props, stack_name_vars
+                )
         for lid, body in resources.items():
             if not isinstance(body, dict):
                 continue
@@ -473,6 +517,44 @@ def nested_stacks(tree: Tree) -> list[str]:
     return sorted(p for p in tree.stack_templates if p and "/" not in p)
 
 
+def build_log_group_names(
+    snapshot: dict[str, Any], identities: Iterable[str]
+) -> list[str]:
+    """The ``/aws/codebuild/<project name>`` patterns of ``identities``, from every
+    release's ``Name`` of each, with ``${AWS::StackName}`` as the root stack's name.
+
+    A project in a nested stack is named from that stack's own name,
+    ``<root>-<nested logical id>-<suffix>``, so each nesting level becomes
+    ``-<logical id>-*``. The patterns name exactly these projects' groups, so another
+    stack whose name merely starts with this one's is out of the role's reach."""
+    names: set[str] = set()
+    for ident in identities:
+        *path, _logical_id = ident.split("/")
+        for record in snapshot["releases"].values():
+            project = (record.get("buildProjects") or {}).get(ident)
+            if not project:
+                continue
+            name = str(project["name"])
+            head = "${AWS::StackName}-"
+            if not name.startswith(head):
+                raise TargetError(f"{ident}: name {name!r} is not {head}...")
+            nesting = "".join(f"{segment}-*-" for segment in path)
+            names.add(
+                f"/aws/codebuild/${{AWS::StackName}}-{nesting}{name[len(head) :]}"
+            )
+    return sorted(names)
+
+
+def build_log_group_arns(names: Iterable[str]) -> list[str]:
+    """Both ARN forms of each log group: ``log-group:<name>`` and ``<name>:*``."""
+    return [
+        '!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}'
+        f':log-group:{name}{suffix}"'
+        for name in names
+        for suffix in ("", ":*")
+    ]
+
+
 def nested_stack_arn(logical_id: str) -> str:
     """The ARN pattern of a root's nested stack: CloudFormation names it
     ``<root>-<logical id>-<suffix>``, and a stack it nests in turn starts the same way.
@@ -498,6 +580,10 @@ def release_record(tree: Tree) -> dict[str, Any]:
         "backingFunctions": {b: tree.functions[b].as_json() for b in backers},
         "nestedStacks": nested_stacks(tree),
         "rootBuckets": dict(sorted(tree.root_buckets.items())),
+        "buildProjects": {
+            ident: tree.build_projects[ident].as_json()
+            for ident in sorted(tree.build_projects)
+        },
     }
 
 
@@ -564,6 +650,16 @@ class Classification:
     nested_stacks: list[str]
     #: zip functions this release still declares; never targets
     current_zip: list[str]
+    #: build projects of a supported release that this one removes, that wrote their
+    #: builds to CodeBuild's own ``/aws/codebuild/<name>`` group in at least one
+    #: release, and whose name starts with the root stack's: the upgrade deletes that
+    #: group (``LegacyBuildProjects``)
+    legacy_build_projects: list[str] = field(default_factory=list)
+    #: the same, but with a generated name (``<logical id>-<random>``), which no IAM
+    #: pattern can tie to one stack: left for the operator (the migration page)
+    unscoped_build_projects: list[str] = field(default_factory=list)
+    #: the ``/aws/codebuild/...`` name patterns of ``legacy_build_projects``
+    legacy_build_log_groups: list[str] = field(default_factory=list)
 
 
 def old_function_identity(entry: dict[str, Any], current: Tree) -> str:
@@ -605,9 +701,13 @@ def classify(
     releases: dict[str, list[str]] = {}
     functions: dict[str, dict[str, Any]] = {}
     old_buckets: dict[str, str] = {}
+    #: ``identity -> [record of that build project in each release declaring it]``
+    old_projects: dict[str, list[dict[str, Any]]] = {}
     nested: set[str] = set(nested_stacks(current))
     for version in sorted(snapshot["releases"], key=version_key):
         record = snapshot["releases"][version]
+        for ident, project in (record.get("buildProjects") or {}).items():
+            old_projects.setdefault(ident, []).append(project)
         for cr, body in record["customResources"].items():
             backers.setdefault(cr, set()).update(body["backers"])
             releases.setdefault(cr, []).append(version)
@@ -644,6 +744,22 @@ def classify(
         if lid not in current.root_buckets
         and policy not in ("Retain", "RetainExceptOnCreate")
     )
+    # A project whose default group exists only because some release built without a
+    # LogsConfig. The group is named by the project's physical name, read at run time,
+    # so a project counts only if every release that declares it names it from the
+    # root stack's name; one with a generated name in any release is unscoped.
+    removed_projects = {
+        ident: records
+        for ident, records in old_projects.items()
+        if ident not in current.build_projects
+        and any(r["defaultLogGroup"] for r in records)
+    }
+    legacy_projects = sorted(
+        i
+        for i, records in removed_projects.items()
+        if all(r["name"] and r["nameHasStackPrefix"] for r in records)
+    )
+    unscoped_projects = sorted(set(removed_projects) - set(legacy_projects))
     return Classification(
         classes=classes,
         backers={k: sorted(v) for k, v in backers.items()},
@@ -653,6 +769,9 @@ def classify(
         legacy_cleanup=legacy,
         nested_stacks=sorted(nested),
         current_zip=current_zip,
+        legacy_build_projects=legacy_projects,
+        unscoped_build_projects=unscoped_projects,
+        legacy_build_log_groups=build_log_group_names(snapshot, legacy_projects),
     )
 
 
@@ -688,6 +807,9 @@ BLOCKS = {
     "targets": 8,
     "pass-delete-logical-ids": 8,
     "legacy-cleanup": 8,
+    "legacy-build-projects": 8,
+    "unscoped-build-projects": 8,
+    "legacy-build-log-group-arns": 16,
     "nested-stack-arns-cfn": 16,
     "nested-stack-arns-tag": 20,
     "order-after": 8,
@@ -759,6 +881,16 @@ def render_blocks(result: Classification, current: Tree) -> dict[str, str]:
             pass_delete_logical_ids(), BLOCKS["pass-delete-logical-ids"]
         ),
         "legacy-cleanup": items(result.legacy_cleanup, BLOCKS["legacy-cleanup"]),
+        "legacy-build-projects": items(
+            result.legacy_build_projects, BLOCKS["legacy-build-projects"]
+        ),
+        "unscoped-build-projects": items(
+            result.unscoped_build_projects, BLOCKS["unscoped-build-projects"]
+        ),
+        "legacy-build-log-group-arns": items(
+            build_log_group_arns(result.legacy_build_log_groups),
+            BLOCKS["legacy-build-log-group-arns"],
+        ),
         "nested-stack-arns-cfn": items(
             (nested_stack_arn(n) for n in result.nested_stacks),
             BLOCKS["nested-stack-arns-cfn"],
@@ -834,6 +966,8 @@ def main(argv: list[str] | None = None) -> int:
                     "targets": result.targets,
                     "passDeleteLogicalIds": pass_delete_logical_ids(),
                     "legacyCleanup": result.legacy_cleanup,
+                    "legacyBuildProjects": result.legacy_build_projects,
+                    "unscopedBuildProjects": result.unscoped_build_projects,
                 },
                 indent=1,
                 sort_keys=True,
@@ -849,6 +983,14 @@ def main(argv: list[str] | None = None) -> int:
     for target in result.targets:
         print(f"  {target}")
     print(f"legacy cleanup: {', '.join(result.legacy_cleanup) or 'none'}")
+    print(
+        "legacy build log groups deleted: "
+        f"{', '.join(result.legacy_build_projects) or 'none'}"
+    )
+    print(
+        "legacy build log groups left to the operator: "
+        f"{', '.join(result.unscoped_build_projects) or 'none'}"
+    )
     return 0
 
 
