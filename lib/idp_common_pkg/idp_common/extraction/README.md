@@ -816,6 +816,13 @@ sorted: constrained decoding emits properties in schema order, and alphabetizing
 measurably changed what the model wrote. The client read timeout
 (`CONFIDENCE_READ_TIMEOUT_SECONDS`) is above the 120 s the user guide asks for.
 
+**Simple-mode extraction streams its Bedrock call** (`invoke_model(..., stream=True)`).
+A whole-document extraction with a long output can take longer to generate than the
+client's read timeout, which bounds a non-streaming response end to end and so fails
+every attempt the same way. Streamed, the timeout bounds only the gap between events.
+What is returned is the same as before; see "Streamed calls" in
+[the Bedrock README](../bedrock/README.md#streamed-calls-streamtrue).
+
 ## Page images over Bedrock's per-image limit (`metadata.image_downscale`)
 
 Bedrock enforces its 5 MiB per-image limit on the **base64-encoded** payload, so a

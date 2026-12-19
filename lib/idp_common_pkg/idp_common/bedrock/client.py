@@ -62,6 +62,7 @@ from idp_common.timeout_budget import (
     CONFIDENCE_READ_TIMEOUT_SECONDS,
 )
 
+from .converse_stream import assemble_converse_stream, normalize_stream_error
 from .guardrail import (  # noqa: F401 - re-exported for existing importers
     GUARDRAIL_ENV_VAR,
     guardrail_config_from_env,
@@ -1385,6 +1386,7 @@ class BedrockClient:
         tool_config: Optional[Dict[str, Any]] = None,
         tool_choice: Optional[Dict[str, Any]] = None,
         output_config: Optional[Dict[str, Any]] = None,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         """
         Make the instance callable with the same signature as the original function.
@@ -1404,6 +1406,7 @@ class BedrockClient:
             tool_config: Optional Converse toolConfig (see invoke_model)
             tool_choice: Optional Converse toolChoice (see invoke_model)
             output_config: Optional Converse outputConfig (see invoke_model)
+            stream: Stream the call (see invoke_model)
 
         Returns:
             Bedrock response object with metering information
@@ -1429,6 +1432,7 @@ class BedrockClient:
             tool_config=tool_config,
             tool_choice=tool_choice,
             output_config=output_config,
+            stream=stream,
         )
 
     def _preprocess_content_for_cachepoint(
@@ -1735,6 +1739,7 @@ class BedrockClient:
         tool_config: Optional[Dict[str, Any]] = None,
         tool_choice: Optional[Dict[str, Any]] = None,
         output_config: Optional[Dict[str, Any]] = None,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         """
         Invoke a Bedrock model or custom Lambda hook with retry logic.
@@ -1784,6 +1789,13 @@ class BedrockClient:
                 with ``structured_output.converse_output_config()`` from a schema
                 that has been through ``structured_output.prepare_schema()``.
                 Omitted from the request when None (the default).
+            stream: Call ``converse_stream`` instead of ``converse`` and assemble
+                the events into the response ``converse`` returns. The client's
+                read timeout then bounds the gap between events rather than the
+                whole response, so a long generation that keeps arriving does not
+                time out. Mid-stream error events are retried like the same
+                errors at request time. Ignored for a Lambda hook and an OpenAI
+                Responses model. Default False.
 
         Returns:
             Response object with metering information (same format for both Bedrock and Lambda)
@@ -2236,6 +2248,7 @@ class BedrockClient:
             max_retries=effective_max_retries,
             request_start_time=request_start_time,
             context=context,
+            stream=stream,
         )
 
         return result
@@ -2361,6 +2374,7 @@ class BedrockClient:
         last_exception: Optional[Exception] = None,
         context: str = "Unspecified",
         worst_attempt_seconds: float = 0.0,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         """
         Recursive helper method to handle retries for Bedrock invocation.
@@ -2437,7 +2451,15 @@ class BedrockClient:
             attempt_start_time = time.time()
 
             # Make the API call
-            response = self.client.converse(**converse_params)
+            # Streamed when the caller asks: ``converse`` is one HTTP response, so
+            # the client's read timeout bounds the whole generation, and an answer
+            # that takes longer than that to produce times out on every attempt.
+            # A stream's read timeout bounds only the gap between two events. The
+            # assembled response has the shape ``converse`` returns.
+            if stream:
+                response = self._converse_via_stream(converse_params)
+            else:
+                response = self.client.converse(**converse_params)
 
             # Calculate duration
             duration = time.time() - attempt_start_time
@@ -2708,7 +2730,29 @@ class BedrockClient:
             request_start_time=request_start_time,
             context=context,
             worst_attempt_seconds=worst,
+            stream=stream,
         )
+
+    def _converse_via_stream(self, converse_params: Dict[str, Any]) -> Dict[str, Any]:
+        """``converse_stream`` with the same parameters, assembled into the response
+        ``converse`` would have returned.
+
+        An error event inside the stream is re-raised with the code ``converse``
+        uses for it (``throttlingException`` becomes ``ThrottlingException``), so
+        the handlers in ``_invoke_with_retry`` classify it exactly as they classify
+        the same error at request time.
+        """
+        try:
+            raw = self.client.converse_stream(**converse_params)
+            response = assemble_converse_stream(raw["stream"])
+        except ClientError as e:
+            normalized = normalize_stream_error(e)
+            if normalized is e:
+                raise
+            raise normalized from e
+        if "ResponseMetadata" in raw:
+            response["ResponseMetadata"] = raw["ResponseMetadata"]
+        return response
 
     def get_guardrail_config(self) -> Optional[Dict[str, str]]:
         """

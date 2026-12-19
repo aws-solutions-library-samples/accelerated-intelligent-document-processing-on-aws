@@ -522,6 +522,29 @@ Both extraction helpers scan **every** content block rather than indexing
 extended thinking on) emit one or more `reasoningContent` blocks *before* the
 answer block, so `content[0]` is frequently not the answer.
 
+## Streamed calls (`stream=True`)
+
+`invoke_model(..., stream=True)` calls `converse_stream` with the same parameters
+and assembles the events into the response `converse` returns: the same
+`output.message.content` blocks (text, `toolUse` with its `input` parsed,
+`reasoningContent`), `stopReason`, `usage`, `metrics` and the optional fields. Callers
+and metering read it unchanged. The assembly is
+`idp_common.bedrock.converse_stream.assemble_converse_stream`.
+
+The reason to stream is the read timeout. `converse` is a single HTTP response, so
+the client's read timeout (`CONFIDENCE_READ_TIMEOUT_SECONDS`, 300 s) bounds the whole
+generation, and a request whose answer takes longer than that to produce times out on
+every attempt. In a stream the same timeout bounds only the gap between two events.
+
+An error event inside the stream (`throttlingException`, `serviceUnavailableException`,
+`modelStreamErrorException`, ...) reaches the retry ladder with the code `converse`
+uses for the same error (`ThrottlingException`), so it is retried, or not, exactly as
+it would be at request time. The message is kept, so the tool-use-sequence classifier
+in `idp_common.utils.transient_errors` still recognises its outcome.
+
+Simple-mode extraction streams; every other caller uses `converse` unless it passes
+`stream=True`. The flag is ignored for a Lambda hook and an OpenAI Responses model.
+
 ## Structured outputs (`outputConfig`)
 
 Bedrock structured outputs constrains decoding to a JSON Schema, so a reply that
