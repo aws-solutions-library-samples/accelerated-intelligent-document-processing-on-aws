@@ -464,6 +464,10 @@ class StackOperation:
         # The module installed before this deploy: a resource it retains that
         # the new module drops is deleted by the plan too.
         previous_manifest = tf.read_installed_manifest(directory)
+        # The module before an upgrade whose apply has not succeeded yet, recorded
+        # before the new module is installed (tf.PREVIOUS_MANIFEST_FILE).
+        tf.keep_previous_manifest(directory, previous_manifest, manifest)
+        before_upgrade = tf.read_previous_manifest(directory)
         previous_defaults = tf.read_module_defaults_from_dir(directory)
         # Before anything is written, so a refused bucket leaves the directory
         # as it was.
@@ -521,7 +525,7 @@ class StackOperation:
             values, manifest, defaults, previous_defaults
         ):
             logger.log(level, "%s", line)
-        protected = tf.protected_addresses(manifest, previous_manifest)
+        protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
         # An upgrade from a module that created resources through awscc adopts
         # them as hashicorp/aws ones: removed from state, imported at their new
@@ -533,6 +537,11 @@ class StackOperation:
             region=region,
             assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
         )
+        # On every update, not only when the module version changes: a retried
+        # upgrade finds the new module already installed by the attempt that
+        # failed, and a deployment whose records cross nothing is left unchanged.
+        if operation == "UPDATE":
+            tf.rewrite_boundary_dependencies(runner, directory)
         plan_path = directory / tf.PLAN_FILE
         try:
             runner.plan(tf.PLAN_FILE)
@@ -548,6 +557,7 @@ class StackOperation:
             runner.apply_plan(tf.PLAN_FILE)
         finally:
             plan_path.unlink(missing_ok=True)
+        tf.clear_previous_manifest(directory)
         tf.finish_adoption(directory, imports)
         tf.record_effective_parameters(directory, manifest, values, defaults)
         if tf.crosses_role_policy_rename(previous_manifest, manifest):

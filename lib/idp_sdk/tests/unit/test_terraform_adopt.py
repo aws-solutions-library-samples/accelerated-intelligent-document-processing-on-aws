@@ -468,6 +468,22 @@ def test_a_function_scoped_resource_follows_its_replaced_function():
     assert adopt.adoption_findings(plan, URL_IMPORT) == []
 
 
+def test_an_alias_follows_its_replaced_function():
+    """The workflows stack's DMN engine alias is adopted from awscc and replaced
+    with its function on the upgrade from 0.6.17, forced by ``function_name``."""
+    alias = "module.idp.module.workflowsstack[0].aws_lambda_alias.dmn_alias"
+    plan = {
+        "resource_changes": [
+            _function_deleted(),
+            _scoped(alias, "aws_lambda_alias", [["function_name"]]),
+        ]
+    }
+    assert (
+        adopt.adoption_findings(plan, [adopt.Import(to=alias, id="idp-Chat-1/live")])
+        == []
+    )
+
+
 @pytest.mark.parametrize(
     "rtype,paths,function,deleted",
     [
@@ -482,7 +498,7 @@ def test_a_function_scoped_resource_follows_its_replaced_function():
         ("aws_lambda_function_url", None, "idp-Chat-1", True),
         ("aws_lambda_function_url", [["function_name"]], "idp-Chat-1", False),
         ("aws_lambda_function_url", [["function_name"]], "idp-Other-1", True),
-        ("aws_lambda_alias", [["function_name"]], "idp-Chat-1", True),
+        ("aws_cloudwatch_log_group", [["function_name"]], "idp-Chat-1", True),
     ],
     ids=[
         "another-path-too",

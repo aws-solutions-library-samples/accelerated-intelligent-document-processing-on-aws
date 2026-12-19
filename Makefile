@@ -869,7 +869,8 @@ terraform-check: ## Translate template.yaml to Terraform offline, then init + va
 TERRAFORM_BINARY_TESTS_TRANSLATOR := tests/test_module_tags.py \
 	tests/test_offline_templates.py tests/test_upgrade_safety.py \
 	tests/test_forget_old.py
-TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py
+TERRAFORM_BINARY_TESTS_SCRIPTS := scripts/tests/test_terraform_assume_role_validate.py \
+	scripts/tests/test_terraform_stale_dependency_cycle.py
 TERRAFORM_BINARY_TESTS_ENV = IDP_REQUIRE_TERRAFORM_CACHE=1 \
 	TERRAFORM_CHECK_BINARIES="$(TERRAFORM_CHECK_BINARIES)" \
 	TERRAFORM_CHECK_CACHE="$(abspath $(TERRAFORM_CHECK_CACHE))" \

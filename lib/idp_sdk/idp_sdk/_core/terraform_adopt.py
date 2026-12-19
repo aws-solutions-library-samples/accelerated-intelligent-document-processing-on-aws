@@ -315,8 +315,14 @@ def _plan_state_resources(values: Any) -> Iterable[Dict[str, Any]]:
 
 #: The resource types that are a function's own configuration: Lambda deletes them
 #: with the function, so they hold nothing a replaced function does not lose anyway.
+#: An alias is one too: the workflows stack's DMN engine alias, adopted from awscc,
+#: is replaced with its function on the upgrade from 0.6.17 (measured).
 FUNCTION_SCOPED_TYPES = frozenset(
-    ("aws_lambda_function_url", "aws_lambda_function_event_invoke_config")
+    (
+        "aws_lambda_function_url",
+        "aws_lambda_function_event_invoke_config",
+        "aws_lambda_alias",
+    )
 )
 
 

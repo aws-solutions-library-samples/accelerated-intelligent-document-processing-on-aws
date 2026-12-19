@@ -3722,3 +3722,62 @@ class TestNoCloudFormationCallWithTheLabelOff:
     ):
         with pytest.raises(IDPConfigurationError, match="is a CloudFormation stack"):
             self._deploy(monkeypatch, tmp_path, stack={"Description": "IDP stack"})
+
+
+class TestRetriedUpgradeKeepsTheEarlierProtection:
+    """A deploy run again after its upgrade's plan was refused still refuses what
+    only the earlier module protected: the first attempt installs the new module
+    before it plans, so the module installed on the retry is already the new one.
+    Measured on an upgrade of a 0.6.17 deployment with EnableWorkflows=true, whose
+    retry planned the DMN engine's artifact bucket for deletion unrefused."""
+
+    BUCKET = "aws_s3_bucket.engine_artifact_bucket"
+
+    @staticmethod
+    def _manifest(version, stateful):
+        return {**MANIFEST, "version": version, "statefulAddresses": stateful}
+
+    def _deploy(self, monkeypatch, directory, data, plan=None, **kwargs):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        plan = plan or {"resource_changes": []}
+        monkeypatch.setattr(
+            tf.subprocess, "run", _LocalInit(directory, {SHOW_PLAN: json.dumps(plan)})
+        )
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+            **kwargs,
+        )
+
+    def test_the_retry_is_refused_too_until_an_apply_succeeds(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(
+            monkeypatch, tmp_path, _module_zip(self._manifest("0.6.17", [self.BUCKET]))
+        )
+        new = _module_zip(self._manifest("0.7.0", []))
+        plan = {"resource_changes": [_change(f"module.idp.{self.BUCKET}[0]", "delete")]}
+        for _attempt in range(2):
+            with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
+                self._deploy(monkeypatch, tmp_path, new, plan)
+        assert (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+        self._deploy(monkeypatch, tmp_path, new, plan, allow_replace_stateful=True)
+        assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+
+    def test_a_redeploy_of_the_same_version_records_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        data = _module_zip(self._manifest("0.7.0", []))
+        self._deploy(monkeypatch, tmp_path, data)
+        self._deploy(monkeypatch, tmp_path, data)
+        assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+
+    def test_an_unreadable_record_is_refused(self, monkeypatch, tmp_path, no_cfn_stack):
+        self._deploy(monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", [])))
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text("{not json")
+        with pytest.raises(IDPConfigurationError, match="cannot be read"):
+            self._deploy(
+                monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", []))
+            )
