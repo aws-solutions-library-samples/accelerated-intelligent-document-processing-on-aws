@@ -362,7 +362,9 @@ def handler(event, context):
         _assert_runs_in_scope(scope, [test_run_id])
         result = get_test_results(test_run_id)
         # One response, bounded like a comparison; see _fit_comparison_to_budget.
-        _fit_comparison_to_budget([result], keep_config=True)
+        _fit_comparison_to_budget(
+            [result], _TEST_RUN_RESPONSE_BUDGET_BYTES, keep_config=True
+        )
         return result
     elif field_name == "getTestRunStatus":
         test_run_id = event["arguments"]["testRunId"]
@@ -698,17 +700,14 @@ def _detail_default(key):
 
 
 # Ceiling on the uncompressed size of the detail a compressed write stores,
-# measured as compact JSON (the response serialises it with spaces, about an
-# eighth larger). The item limit bounds only the compressed bytes, and per-field
-# metric JSON compresses many times over, so without this the detail alone could
-# grow a ``get_test_results`` response by tens of megabytes. 3 MB holds the
-# detail of a full ExtractBench Pro run (about 2.4 MB, most of it
-# ``fieldMetrics``); a ceiling below that drops detail whose compressed form fits
-# the item many times over. A ``getTestRun`` response holding that much detail and
-# the run's captured configuration (about 1.9 MB) stays under the 6 MB
-# synchronous Lambda limit. ``compareTestRuns`` returns every compared run in ONE
-# response, so it is bounded separately: see ``_COMPARE_METRICS_BUDGET_BYTES``. A
-# detail over this size is treated as not fitting and goes to the next omission
+# measured as compact JSON. The item limit bounds only the compressed bytes, and
+# per-field metric JSON compresses many times over, so without this the cache could
+# hold far more detail than any reply can carry. 3 MB holds the detail of a full
+# ExtractBench Pro run (about 2.4 MB, most of it ``fieldMetrics``); a ceiling below
+# that drops detail whose compressed form fits the item many times over. It does
+# not bound a reply: ``getTestRun`` and ``compareTestRuns`` are each fitted to the
+# Lambda response limit when they are returned (``_TEST_RUN_RESPONSE_BUDGET_BYTES``).
+# A detail over this size is treated as not fitting and goes to the next omission
 # step.
 _CACHE_DETAIL_MAX_BYTES = 3_000_000
 
@@ -779,7 +778,7 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
         k: v for k, v in metrics_to_cache.items() if k not in _CACHE_DETAIL_KEYS
     }
     # Which limit pushed the write past each omission step, so the log names the
-    # real cause: the response budget, the DynamoDB item, or both.
+    # real cause: the cached-detail ceiling, the DynamoDB item, or both.
     limits_hit = []
     for omitted in _CACHE_OMISSION_STEPS:
         cached = dict(headline)
@@ -797,12 +796,12 @@ def _write_cached_metrics(table, test_run_id, metrics_to_cache):
             "utf-8"
         )
         if len(encoded) > _CACHE_DETAIL_MAX_BYTES:
-            if "the response budget" not in limits_hit:
-                limits_hit.append("the response budget")
+            if "the cached-detail ceiling" not in limits_hit:
+                limits_hit.append("the cached-detail ceiling")
             logger.warning(
                 f"Cached metrics detail for test run {test_run_id} is "
                 f"{len(encoded)} bytes uncompressed omitting {list(omitted)}, over "
-                f"the {_CACHE_DETAIL_MAX_BYTES}-byte response budget"
+                f"the {_CACHE_DETAIL_MAX_BYTES}-byte cached-detail ceiling"
             )
             continue
         blob = gzip.compress(encoded)
@@ -1260,42 +1259,50 @@ def _build_comparator_diff(runs_methods):
     return diff_rows
 
 
-# Ceiling on the compact JSON size of what one ``getTestRun`` or ``compareTestRuns``
-# response carries. Either is one synchronous Lambda response, under its 6 MB
-# limit, and the resolver's result is serialised with default separators, about an
-# eighth larger than compact; the dispatcher embeds it as nested JSON, not as an
-# escaped string. 4.5 MB compact is about 5.1 MB on the wire, which leaves room for
-# a comparison's configuration differences and the envelope. Two full ExtractBench
-# Pro runs carry about 1.9 MB of compact detail each, so a comparison of them fits.
-_COMPARE_METRICS_BUDGET_BYTES = 4_500_000
+# What a test results response costs at the limit that binds it: the dispatcher's
+# own reply, whose ``body`` is the payload serialised by ``json.dumps`` (default
+# separators) and which the Lambda runtime serialises again, escaping every quote
+# in that string. That reply carries the 6 MB (6,291,456-byte) synchronous Lambda
+# limit, and is larger than the resolver's reply to the dispatcher, so it is what is
+# measured. A ``getTestRun`` reply is the whole result; a comparison's ``metrics``
+# are measured, and its configuration differences and comparator diff, added after,
+# come out of the larger reserve below.
+_TEST_RUN_RESPONSE_BUDGET_BYTES = 6_000_000
+_COMPARE_METRICS_BUDGET_BYTES = 5_200_000
 
-#: What a comparison drops first when its runs are over the budget, run by run,
-#: largest first: the two maps with one entry per field.
-_COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics")
+#: What a response drops, run by run, largest first, when it is over its budget:
+#: the two maps with one entry per field, then the per-document scores.
+_COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics", "weightedOverallScores")
+
+
+def _wire_size(value):
+    """Bytes ``value`` occupies in the dispatcher's reply, as described above."""
+    return len(json.dumps(json.dumps(value, cls=DecimalEncoder)))
 
 
 def _compact_size(value):
     return len(json.dumps(value, cls=DecimalEncoder, separators=(",", ":")))
 
 
-def _fit_comparison_to_budget(results, budget=None, *, keep_config=False):
-    """Drop per-field detail from ``results`` until they fit the response budget.
+def _fit_comparison_to_budget(results, budget, *, keep_config=False):
+    """Drop detail from ``results`` until their reply fits ``budget``; returns the
+    reply size measured last (``_wire_size``).
 
     For a comparison, each run's captured ``config`` is removed first and always:
     the comparison returns the differences between the configurations separately,
     and no reader of its ``metrics`` uses the copy, which is about 1.9 MB per run
     on a profile with one class per document. ``getTestRun`` passes
     ``keep_config``, because the results page exports and re-runs from it. Then,
-    while the runs are over ``budget``, the largest remaining ``fieldMetrics``
-    (then ``confidenceMetrics``) is emptied and its name added to that run's
-    ``omittedDetail``, so the response names what it is missing instead of being
-    one the Lambda cannot return. Mutates ``results`` and returns it.
+    while the runs are over ``budget``, the largest remaining map of each
+    ``_COMPARE_SHEDDABLE_KEYS`` in turn is emptied and its name added to that
+    run's ``omittedDetail``, so the reply names what it is missing instead of being
+    one the Lambda cannot return. The data stays in the run's record. Mutates
+    ``results``.
     """
-    budget = _COMPARE_METRICS_BUDGET_BYTES if budget is None else budget
     if not keep_config:
         for result in results:
             result.pop("config", None)
-    size = _compact_size(results)
+    size = _wire_size(results)
     for key in _COMPARE_SHEDDABLE_KEYS:
         while size > budget:
             candidates = [r for r in results if r.get(key)]
@@ -1307,18 +1314,17 @@ def _fit_comparison_to_budget(results, budget=None, *, keep_config=False):
             if key not in omitted:
                 omitted.append(key)
             largest["omittedDetail"] = [k for k in _CACHE_DETAIL_KEYS if k in omitted]
-            size = _compact_size(results)
+            size = _wire_size(results)
             logger.warning(
                 f"Test results response: dropped {key} of test run "
-                f"{largest.get('testRunId')} to keep the response under "
-                f"{budget} bytes"
+                f"{largest.get('testRunId')} to keep the reply under {budget} bytes"
             )
     if size > budget:
         logger.error(
             f"Test results response: {size} bytes after dropping per-field "
             f"detail, over the {budget}-byte budget"
         )
-    return results
+    return size
 
 
 def compare_test_runs(test_run_ids):
@@ -1441,7 +1447,7 @@ def compare_test_runs(test_run_ids):
         logger.warning(f"Insufficient results for comparison: {len(results)}")
         return {"metrics": [], "configs": []}
 
-    _fit_comparison_to_budget(results)
+    metrics_size = _fit_comparison_to_budget(results, _COMPARE_METRICS_BUDGET_BYTES)
     metrics_comparison = {result["testRunId"]: result for result in results}
     # Plant the comparator diff inside the metrics AWSJSON payload under a
     # ``_``-prefixed key so it rides on the response without a new GraphQL
@@ -1479,7 +1485,7 @@ def compare_test_runs(test_run_ids):
 
     logger.info(
         f"Comparison result: {len(results)} run(s), "
-        f"{_compact_size(comparison_result)} bytes compact"
+        f"{metrics_size} bytes of metrics in the reply"
     )
 
     return comparison_result

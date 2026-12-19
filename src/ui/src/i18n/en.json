@@ -15884,7 +15884,7 @@
     "description": "Appended to the empty-predictions value when some sections were evaluated before this measure existed."
   },
   "testStudio.results.omittedDetail.body": {
-    "defaultMessage": "{count, plural, one {This run’s {parts} is not available because its data could not be stored in the run’s record, even compressed.} other {This run’s {parts} are not available because their data could not be stored in the run’s record, even compressed.}} Its accuracy, average confidence, average weighted score and total cost are complete.",
+    "defaultMessage": "{count, plural, one {This run’s {parts} is not shown because its data is too large to store or to return with the rest of the results.} other {This run’s {parts} are not shown because their data is too large to store or to return with the rest of the results.}} Its accuracy, average confidence, average weighted score and total cost are complete.",
     "description": "Body of the notice on a test run results page. {parts} is a list of the names of the results panels and metrics that were not stored, joined with \"and\"; {count} is how many there are. Average cost per page is deliberately not in the closing list: it needs the cost breakdown, which can be one of the parts not stored."
   },
   "testStudio.results.omittedDetail.classificationErrors": {
@@ -15908,8 +15908,8 @@
     "description": "Name of a group of results metrics in the notice about metrics that were not stored: scores for multi-document packets."
   },
   "testStudio.results.omittedDetail.header": {
-    "defaultMessage": "Some detailed metrics for this run were too large to store",
-    "description": "Header of a notice on a test run results page, shown when parts of the run’s metrics were not stored because of their size."
+    "defaultMessage": "Some detailed metrics for this run are too large to show",
+    "description": "Header of a notice on a test run results page, shown when parts of the run’s metrics are left out of the page because of their size: either they did not fit the run’s record, or they did not fit the response with the rest of the results."
   },
   "testStudio.results.omittedDetail.splitClassificationMetrics": {
     "defaultMessage": "split metrics",
