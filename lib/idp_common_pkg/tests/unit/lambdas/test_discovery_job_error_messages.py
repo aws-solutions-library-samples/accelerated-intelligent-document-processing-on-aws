@@ -154,3 +154,20 @@ def test_a_parser_error_in_the_wrapper_gets_the_generic_hint(processor):
     assert "Expecting value" not in message
     assert message.startswith("Discovery failed.")
     assert "job-10" in message
+
+
+def test_a_refused_hook_only_save_keeps_its_reason(processor):
+    """A save refused for a hook-only profile (#2611) is written for the person
+    who ran discovery, and classes discovery wraps every other failure in a
+    plain ``Exception``, so the refusal must be found in the chain and stored as
+    is, not replaced by the generic hint."""
+    from idp_common.config.configuration_manager import ConfigurationValidationError
+
+    refusal = ConfigurationValidationError(
+        "Configuration profile 'new' was not saved: This profile is hook-only ..."
+    )
+    wrapped = Exception(f"Failed to process document doc.pdf: {refusal}")
+    wrapped.__cause__ = refusal
+
+    assert processor._job_error_message(refusal, "job-1") == str(refusal)
+    assert processor._job_error_message(wrapped, "job-1") == str(refusal)

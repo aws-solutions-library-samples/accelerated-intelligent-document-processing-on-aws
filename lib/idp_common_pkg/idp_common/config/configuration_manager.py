@@ -655,6 +655,13 @@ class ConfigurationManager:
         if raw_read is None or not raw_read[0]:
             raise ValueError(f"No Version {version} configuration found")
         version_dict, stored_metadata = raw_read
+        from .hook_only import is_empty_profile_body
+
+        # A body with no setting of its own follows `default` in every respect,
+        # hook-only setting included (#2611). Writing its resolution back below
+        # would freeze `default`'s values of this moment into it, so a later
+        # change to `default` (making it hook-only, say) would stop reaching it.
+        nothing_of_its_own = is_empty_profile_body(version_dict)
 
         # ⚠️ `managed` is the one `IDPConfig` field stored as a head-item
         # attribute (`Managed`) rather than in the body, so the raw read above
@@ -677,7 +684,7 @@ class ConfigurationManager:
             default_config,
             unresolved=lambda: full_config_fallback,
         )
-        if merged_config is None or not resolved:
+        if merged_config is None or not resolved or nothing_of_its_own:
             return merged_config
 
         # ⚠️ Persist only when the resolution CHANGED something. Every read now
@@ -800,6 +807,8 @@ class ConfigurationManager:
         # A section without the key (`model_routing: {}`) gets it too.
         if isinstance(stored.get("model_routing"), dict):
             stored["model_routing"] = dict(stored["model_routing"])
+        # A body with no setting of its own is left as it is, so it takes
+        # `default`'s value (`is_empty_profile_body`).
         with_own_model_routing(stored)
 
         default_dict = default_config.model_dump(mode="python")
@@ -2220,10 +2229,18 @@ class ConfigurationManager:
                 "ExpressionAttributeValues": {
                     ":config_prefix": f"{CONFIG_TYPE_CONFIG}#"
                 },
-                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision, RequireLambdaHook",
+                "ProjectionExpression": "Configuration, IsActive, CreatedAt, UpdatedAt, Description, BdaProjectArn, BdaSyncStatus, BdaLastSyncedAt, Managed, LatestRevision, PublishedRevision, RequireLambdaHook, #storage, #format",
+                # The storage markers say whether a head holds a configuration at
+                # all: a record without either holds no settings, and follows
+                # default's hook-only setting (#2611, is_empty_profile_body).
+                "ExpressionAttributeNames": {
+                    "#storage": _COMPRESSED_STORAGE_MARKER,
+                    "#format": _FULL_CONFIG_MARKER,
+                },
             }
 
             versions = []
+            empty_heads: List[Dict[str, Any]] = []
             while True:
                 response = self.table.scan(**scan_kwargs)
                 for item in response.get("Items", []):
@@ -2273,17 +2290,37 @@ class ConfigurationManager:
                                 if published is not None
                                 else None,
                                 # Written by every save since hook-only profiles
-                                # exist; an older head has none and is not one.
+                                # exist; an older head with a configuration has
+                                # none and is not one. A head with no
+                                # configuration is resolved below.
                                 "requireLambdaHook": item.get("RequireLambdaHook")
                                 is True,
                             }
                         )
+                        if (
+                            "RequireLambdaHook" not in item
+                            and _COMPRESSED_STORAGE_MARKER not in item
+                            and _FULL_CONFIG_MARKER not in item
+                        ):
+                            empty_heads.append(versions[-1])
 
                 last_evaluated_key = response.get("LastEvaluatedKey")
                 if not last_evaluated_key:
                     break
                 scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
 
+            # A profile with nothing stored follows default's hook-only setting,
+            # as the Configuration page and the per-request check read it.
+            default_flag = next(
+                (
+                    v["requireLambdaHook"]
+                    for v in versions
+                    if v["versionName"] == DEFAULT_VERSION
+                ),
+                False,
+            )
+            for head in empty_heads:
+                head["requireLambdaHook"] = default_flag
             return versions
 
         except ClientError as e:
@@ -3095,6 +3132,25 @@ class ConfigurationManager:
             config.model_dump(mode="python"), delta, log=logger
         )
 
+    @classmethod
+    def _reject_hook_only_raw_write(cls, config: IDPConfig, version: str) -> None:
+        """`_reject_hook_only_violations` for `save_raw_configuration`'s writers.
+
+        Classes discovery, the BDA blueprint optimizer, the synthesis bootstrap
+        and discovery's replace-mode clear write through it. Their writes are
+        classes and a few step switches, so a hook-only profile can be refused
+        here only over a class-schema model override in what they write, or over
+        settings the profile already broke. The refusal names the profile and
+        is raised to the writer, which reports it: a write is never dropped and
+        a hook-only profile is never stored unchecked.
+        """
+        try:
+            cls._reject_hook_only_violations(config)
+        except ConfigurationValidationError as e:
+            raise ConfigurationValidationError(
+                f"Configuration profile '{version}' was not saved: {e}"
+            ) from e
+
     @staticmethod
     def _reject_hook_only_violations(config: IDPConfig) -> None:
         """Refuse a hook-only profile that selects a model call with no hook path.
@@ -3733,6 +3789,7 @@ class ConfigurationManager:
                 k: v for k, v in config_dict.items() if k != _FULL_CONFIG_MARKER
             }
             config = IDPConfig(**config_dict_clean)
+            self._reject_hook_only_raw_write(config, version)
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
@@ -3750,11 +3807,20 @@ class ConfigurationManager:
         if default_config and isinstance(default_config, IDPConfig):
             default_dict = default_config.model_dump(mode="python")
             merged = deepcopy(default_dict)
-            # Not inherited from default (#2611); see _resolve_against_default.
-            from .hook_only import with_own_model_routing
+            # #2611: the hook-only setting is not inherited from default by a
+            # profile with settings of its own (see _resolve_against_default). A
+            # profile with nothing stored yet is default in every respect, so its
+            # first save (a discovered class, a bootstrap) takes default's
+            # setting, as the Configuration page shows it, and is checked below.
+            from .hook_only import is_empty_profile_body, with_own_model_routing
 
-            deep_update(merged, with_own_model_routing(deepcopy(config_dict)))
+            update = deepcopy(config_dict)
+            stored = self.get_raw_configuration(CONFIG_TYPE_CONFIG, version)
+            if not is_empty_profile_body(stored):
+                with_own_model_routing(update)
+            deep_update(merged, update)
             config = IDPConfig(**merged)
+            self._reject_hook_only_raw_write(config, version)
             self.save_configuration(
                 CONFIG_TYPE_CONFIG,
                 config,
