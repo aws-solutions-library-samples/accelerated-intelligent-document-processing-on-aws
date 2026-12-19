@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""Every curl command in CI that saves a download to a file retries every error.
+"""Every curl download written in a CI configuration file retries every error.
 
 A single dropped connection while a job installs its tools fails the job before
 it checks anything: a scheduled run lost its ``deployment_validation`` result to
@@ -18,9 +18,11 @@ a shell segment of ``.gitlab-ci.yml``, ``.github/workflows/*.yml|*.yaml`` or
 environment assignment or inside ``$( )``), with backslash continuations joined,
 that writes a file through ``-o``/``-O`` (alone or in a short-option cluster such
 as ``-fsSLo`` or ``-oFILE``), ``--output``, ``--remote-name`` or a ``>``
-redirect to anything but ``/dev/null``. It does not read a curl piped into another program (``curl ... |
-bash``), which writes no file here, or a command split by a YAML folded scalar
-rather than a backslash.
+redirect to anything but ``/dev/null``. It does not read a curl piped into
+another program (``curl ... | bash``), which writes no file here, or a command
+split by a YAML folded scalar rather than a backslash. Nor does it read the
+scripts a CI job runs: a download inside one of those, such as the two in
+``scripts/ux_runner/install.sh``, is outside this gate.
 """
 
 import re
