@@ -7457,6 +7457,11 @@ Benefits: Faster, more accurate, handles OCR artifacts automatically.
                 "reasoning_effort": reasoning_effort,
                 "tool_config": tool_config,
                 "tool_choice": tool_choice,
+                # Streamed: a whole-document extraction can take longer to generate
+                # than the client's read timeout, which bounds a non-streaming
+                # response end to end and so fails every attempt the same way.
+                # Ignored for a Lambda hook or an OpenAI Responses model.
+                "stream": True,
             }
             if output_config is not None:
                 invoke_kwargs["output_config"] = output_config

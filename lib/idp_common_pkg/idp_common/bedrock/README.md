@@ -522,6 +522,48 @@ Both extraction helpers scan **every** content block rather than indexing
 extended thinking on) emit one or more `reasoningContent` blocks *before* the
 answer block, so `content[0]` is frequently not the answer.
 
+## Streamed calls (`stream=True`)
+
+`invoke_model(..., stream=True)` calls `converse_stream` with the same parameters
+and assembles the events into the response `converse` returns: the same
+`output.message.content` blocks (text, `toolUse` with its `input` parsed,
+`reasoningContent`), `stopReason`, `usage`, `metrics` and the optional fields. Callers
+and metering read it unchanged. The assembly is
+`idp_common.bedrock.converse_stream.assemble_converse_stream`.
+
+The reason to stream is the read timeout. `converse` is a single HTTP response, so
+the client's read timeout (`CONFIDENCE_READ_TIMEOUT_SECONDS`, 300 s) bounds the whole
+generation, and a request whose answer takes longer than that to produce times out on
+every attempt. In a stream the same timeout bounds only the gap between two events.
+
+An error event inside the stream reaches the retry ladder renamed to the spelling
+`converse` uses (`throttlingException` becomes `ThrottlingException`), so a code the
+ladder retries at request time, such as a throttle or `ServiceUnavailableException`,
+is retried the same way mid-stream. `ModelStreamErrorException` has no request-time
+counterpart and is not in the ladder's list: it is raised at once, and the extraction
+handler surfaces it as `TransientError`, so Step Functions retries the step, except
+when its message is the "invalid sequence as part of ToolUse" outcome, which
+`idp_common.utils.transient_errors` classifies as deterministic (#895) and which fails
+the section. The ladder does not retry it in-call because it cannot tell that outcome
+apart, and would spend the invocation on attempts that fail the same way.
+
+The call is also bounded by the Lambda invocation: it is not started inside
+`DEADLINE_RESERVE_SECONDS` of the deadline, and a stream still delivering events there
+is stopped, with a transient error. A stream that has stalled waits for the read
+timeout, which can end past the reserve. A model Bedrock does not serve on
+`ConverseStream` answers with a `ValidationException` naming streaming, and the call
+is then sent once unstreamed. The refusal is remembered for the life of the process
+under the model and the request features that can decide it (tools, structured output,
+a guardrail), so later calls of that shape go unstreamed directly, while a different
+shape for the same model still streams. A call
+stopped mid-stream is not metered, because Bedrock reports usage in the stream's last
+event.
+
+Simple-mode extraction streams; every other caller uses `converse` unless it passes
+`stream=True`. The flag is ignored for a Lambda hook and an OpenAI Responses model, and
+a structured-output request is sent unstreamed under a botocore whose `ConverseStream`
+does not take `outputConfig`.
+
 ## Structured outputs (`outputConfig`)
 
 Bedrock structured outputs constrains decoding to a JSON Schema, so a reply that

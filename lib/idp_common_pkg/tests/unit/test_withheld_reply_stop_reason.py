@@ -33,6 +33,7 @@ hand-framed event streams (the harness of ``test_validation_exception_retry_rule
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 from typing import Any, Callable, Dict, List, Optional
@@ -61,6 +62,10 @@ from idp_common.utils.bedrock_utils import (
     is_guardrail_intervention,
     raise_if_output_withheld,
     withheld_stop_reason,
+)
+from tests.unit._event_stream import (
+    EVENT_STREAM_CONTENT_TYPE,
+    frames_for_converse_response,
 )
 from tests.unit._handler_loading import load_with_xray_stubbed
 from tests.unit.utils import test_validation_exception_retry_rule as stream_harness
@@ -107,6 +112,20 @@ class _Body:
 
     def stream(self, **_kwargs):
         yield self._bytes
+
+
+class _RawBody:
+    """A raw body botocore reads an event stream from."""
+
+    def __init__(self, data: bytes):
+        self._io = io.BytesIO(data)
+
+    def read(self, amt=None, **_kwargs):
+        return self._io.read(amt)
+
+    def stream(self, **_kwargs):
+        while chunk := self._io.read(1024):
+            yield chunk
 
 
 def _guardrail_trace(policy: str, action: str) -> Dict[str, Any]:
@@ -198,11 +217,22 @@ def bedrock(monkeypatch):
             payload = _reply(content, reason, *trace)
         else:
             payload = _reply([{"text": holder["route"](system, text)}], "end_turn")
+        if request.url.endswith("/converse-stream"):
+            # Simple extraction streams its call; the same reply, as a stream.
+            return AWSResponse(
+                request.url,
+                200,
+                {"content-type": EVENT_STREAM_CONTENT_TYPE},
+                _RawBody(frames_for_converse_response(payload)),
+            )
         return AWSResponse(
             request.url, 200, {"content-type": "application/json"}, _Body(payload)
         )
 
     runtime.meta.events.register("before-send.bedrock-runtime.Converse", before_send)
+    runtime.meta.events.register(
+        "before-send.bedrock-runtime.ConverseStream", before_send
+    )
 
     def install(route: Callable[[str, str], str], withhold=(None, "", [])):
         holder["route"] = route
@@ -212,6 +242,9 @@ def bedrock(monkeypatch):
     install.sent = sent  # pyright: ignore[reportFunctionMemberAccess]
     yield install
     runtime.meta.events.unregister("before-send.bedrock-runtime.Converse", before_send)
+    runtime.meta.events.unregister(
+        "before-send.bedrock-runtime.ConverseStream", before_send
+    )
     set_lambda_deadline_epoch(None)
 
 

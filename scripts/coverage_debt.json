@@ -108,6 +108,7 @@
         "idp_common/bda/__init__.py": 100.0,
         "idp_common/bedrock/__init__.py": 100.0,
         "idp_common/bedrock/client.py": 83.91,
+        "idp_common/bedrock/converse_stream.py": 96.51,
         "idp_common/bedrock/guardrail.py": 100.0,
         "idp_common/bedrock/lambda_hook_protocol.py": 97.56,
         "idp_common/bedrock/model_utils.py": 91.1,

@@ -165,6 +165,56 @@ def test_bedrock_client_sends_no_guardrail_when_none_is_configured(monkeypatch, 
     assert "guardrailConfig" not in _converse_kwargs(monkeypatch, value)
 
 
+def _converse_stream_kwargs(monkeypatch, value) -> dict:
+    """The parameters a streamed ``invoke_model`` sends to ``converse_stream``."""
+    _set(monkeypatch, value)
+    client = BedrockClient(region="us-west-2", metrics_enabled=False)
+    client._client = MagicMock()
+    client._client.converse_stream.return_value = {
+        "stream": [
+            {"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "ok"}}},
+            {"messageStop": {"stopReason": "end_turn"}},
+            {
+                "metadata": {
+                    "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}
+                }
+            },
+        ]
+    }
+    client.invoke_model(
+        model_id="us.anthropic.claude-sonnet-4-6",
+        system_prompt="sys",
+        content=[{"text": "hello"}],
+        context="Extraction",
+        stream=True,
+    )
+    assert client._client.converse.call_count == 0
+    assert client._client.converse_stream.call_count == 1
+    return client._client.converse_stream.call_args.kwargs
+
+
+def test_a_streamed_bedrock_call_sends_the_configured_guardrail(monkeypatch):
+    """The same guardrail as the non-streaming call, in a shape botocore accepts
+    for ``ConverseStream`` (its guardrail parameter is a different shape,
+    ``GuardrailStreamConfiguration``)."""
+    from botocore.validate import validate_parameters
+
+    kwargs = _converse_stream_kwargs(monkeypatch, f"{GUARDRAIL_ID}:{GUARDRAIL_VERSION}")
+
+    sent = kwargs["guardrailConfig"]
+    assert sent["guardrailIdentifier"] == GUARDRAIL_ID
+    assert sent["guardrailVersion"] == GUARDRAIL_VERSION
+    model = botocore.session.get_session().get_service_model("bedrock-runtime")
+    validate_parameters(kwargs, model.operation_model("ConverseStream").input_shape)
+
+
+@pytest.mark.parametrize("value", UNCONFIGURED)
+def test_a_streamed_bedrock_call_sends_no_guardrail_when_none_is_configured(
+    monkeypatch, value
+):
+    assert "guardrailConfig" not in _converse_stream_kwargs(monkeypatch, value)
+
+
 # --------------------------------------------------------------------------- #
 # The Strands factory and agentic extraction
 # --------------------------------------------------------------------------- #
