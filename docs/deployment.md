@@ -501,8 +501,20 @@ If the main stack is updated first, its update is refused at its first step
 still imports a changing export, and rolls back with nothing changed. `idp-cli upgrade
 check` reports the same before you start. A stack that imports one of those exports and
 has no version in this release (an extension you wrote yourself, or another stack of
-yours) must be changed by you before the main stack's update: replace each such
-`Fn::ImportValue` with the value `aws cloudformation list-exports` shows, or remove it.
+yours) must be changed by you before the main stack's update. Replace each such
+`Fn::ImportValue` with the ARN the export takes after the upgrade, which is built from
+the function's new fixed name:
+`arn:<partition>:lambda:<region>:<account>:function:<StackName>-fp-register-feature`,
+`-fp-register-feature-hooks` or `-fp-apply-feature-config-preset`. Do not hardcode the
+value `aws cloudformation list-exports` shows today: it names the previous release's
+function, which the upgrade deletes. A stack importing `<StackName>-DmnEngineFunctionArn`
+must remove the import and read the export again after the upgrade.
+
+An extension of this release imports the host exports a 0.6.18 main stack has. The Test
+Set Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before
+0.6.14 do not export, so on a main stack older than 0.6.14 with that extension installed,
+upgrade the main stack to 0.6.18 first (its extension then updates as above), or uninstall
+the extension before the upgrade and install it again afterwards.
 
 If the main stack's update fails and rolls back after the extensions were updated, the
 extensions keep working against the previous main stack.

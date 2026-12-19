@@ -430,6 +430,16 @@ def test_the_ui_deployer_finds_the_host_functions_at_run_time(template):
         "RegisterFeatureHooksFunction",
         "ApplyFeatureConfigPresetFunction",
     ]
+    # Only this host's feature platform stack: another host whose name starts with
+    # this one's (IDP and IDP-WF) has functions with the same logical ids.
+    assert (
+        _sub_text(
+            older["Condition"]["StringLike"][
+                "aws:ResourceTag/aws:cloudformation:stack-name"
+            ]
+        )
+        == "${MainStackName}-FeaturePlatformStack-*"
+    )
     denies = [
         s
         for s in statements

@@ -153,7 +153,7 @@ _lambda = boto3.client("lambda")
 
 def _host() -> host_functions.HostFunctions:
     """The host's functions, through this module's Lambda client."""
-    return host_functions.HostFunctions(_MAIN_STACK_NAME, lambda_client=_lambda)
+    return host_functions.HostFunctions.shared(_MAIN_STACK_NAME, _lambda)
 
 
 def _invoke_register(field_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:

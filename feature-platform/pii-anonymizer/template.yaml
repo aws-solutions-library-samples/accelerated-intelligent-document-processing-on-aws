@@ -147,6 +147,8 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -226,6 +228,9 @@ Resources:
       MemorySize: 2048
       Timeout: 900
       Role: !GetAtt ImageBootstrapRole.Arn
+      # As the template's Globals trace every other function.
+      TracingConfig:
+        Mode: Active
       Code:
         ZipFile: <IMAGE_BOOTSTRAP_CODE_TOKEN>
       Environment:
@@ -962,6 +967,10 @@ Resources:
                       - RegisterFeatureFunction
                       - RegisterFeatureHooksFunction
                       - ApplyFeatureConfigPresetFunction
+                  # This host's own feature platform stack, not another host whose
+                  # name starts with this one's.
+                  StringLike:
+                    'aws:ResourceTag/aws:cloudformation:stack-name': !Sub '${MainStackName}-FeaturePlatformStack-*'
               # An API resolver takes its caller from the event, so no role but the
               # host's REST dispatcher may invoke one
               # (scripts/tests/test_resolver_invoke_grants.py).

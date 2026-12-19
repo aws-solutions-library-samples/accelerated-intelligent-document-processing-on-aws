@@ -21,11 +21,13 @@ them:
    ``ListExports``, which takes no import lock.
 
 The fixed name is tried by invoking it: ``ResourceNotFoundException`` means the host
-predates the fixed names. Both answers are cached for the life of the execution
-environment. The extension's role needs ``lambda:InvokeFunction`` on
-``function:<MainStackName>-*`` (which covers an older host's generated names, which
-start with the host stack's name, and the fixed ones) and ``cloudformation:ListExports``
-(which supports no resource-level scoping).
+predates the fixed names. :meth:`HostFunctions.shared` keeps one resolver per host and
+Lambda client, so both answers are kept for the life of the execution environment. The
+extension's role needs ``lambda:InvokeFunction`` on the three fixed names, and on an
+older host's generated names (``function:<MainStackName>-*``, narrowed by the
+functions' ``aws:cloudformation:logical-id`` tag and by the
+``aws:cloudformation:stack-name`` tag of the host's ``FeaturePlatformStack``), plus
+``cloudformation:ListExports`` (which supports no resource-level scoping).
 
 This module uses only the standard library and boto3.
 """
@@ -50,6 +52,9 @@ HOST_FUNCTIONS: Dict[str, str] = {
 
 #: The prefix between the host stack's name and the function, in the fixed names.
 FIXED_NAME_INFIX = "-fp-"
+
+
+_SHARED: Dict[Any, "HostFunctions"] = {}
 
 
 class HostFunctionMissing(RuntimeError):
@@ -90,6 +95,16 @@ class HostFunctions:
         self._cfn = cloudformation_client
         self._resolved: Dict[str, str] = {}
         self._exports: Optional[Dict[str, str]] = None
+
+    @classmethod
+    def shared(cls, main_stack_name: str, lambda_client: Any = None) -> "HostFunctions":
+        """One resolver per host stack and Lambda client, so a resolution is reused."""
+        key = (main_stack_name, id(lambda_client))
+        found = _SHARED.get(key)
+        if found is None or found._lambda is not lambda_client:
+            found = cls(main_stack_name, lambda_client=lambda_client)
+            _SHARED[key] = found
+        return found
 
     @property
     def lambda_client(self) -> Any:

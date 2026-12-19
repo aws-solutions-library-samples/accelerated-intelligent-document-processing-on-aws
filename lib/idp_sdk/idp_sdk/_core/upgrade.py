@@ -322,6 +322,12 @@ class UpgradePlan:
 #: An extension stack is named ``<main stack>-feature-<feature id>`` by the host's
 #: install link and by ``idp-feature-cli deploy``.
 EXTENSION_STACK_INFIX = "-feature-"
+#: The changing exports whose value this release builds from a fixed function name.
+FIXED_NAME_EXPORTS = {
+    "RegisterFeatureFunctionArn": "register-feature",
+    "RegisterFeatureHooksFunctionArn": "register-feature-hooks",
+    "ApplyFeatureConfigPresetFunctionArn": "apply-feature-config-preset",
+}
 
 
 def importer_refusal(export: str, names: List[str], stack_name: str) -> str:
@@ -347,12 +353,21 @@ def importer_refusal(export: str, names: List[str], stack_name: str) -> str:
             "and works on the current stack. Then update this stack."
         )
     if others:
+        fixed = FIXED_NAME_EXPORTS.get(export[len(stack_name) + 1 :])
+        remedy = (
+            f"replace its Fn::ImportValue of {export} with the ARN of the function this "
+            f"release names {stack_name}-fp-{fixed} (arn:<partition>:lambda:<region>:"
+            f"<account>:function:{stack_name}-fp-{fixed}), which is the value the export "
+            "takes after the upgrade; the value it shows today names a function the "
+            "upgrade deletes"
+            if fixed
+            else f"remove its Fn::ImportValue of {export}, which names a function the "
+            "upgrade replaces, and read the export's new value after the upgrade"
+        )
         parts.append(
             f"{', '.join(others)} {'is' if len(others) == 1 else 'are'} not an "
             "extension stack of this deployment, so no update of this release "
-            f"removes the import: replace its Fn::ImportValue of {export} with the "
-            "value `aws cloudformation list-exports` shows, or remove it, then update "
-            "this stack."
+            f"removes the import: {remedy}. Then update this stack."
         )
     return " ".join(parts)
 

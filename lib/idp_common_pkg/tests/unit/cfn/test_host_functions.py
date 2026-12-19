@@ -200,3 +200,24 @@ def test_invoke_resolver_raises_on_a_function_error():
 def test_an_empty_host_name_is_refused():
     with pytest.raises(ValueError):
         hf.HostFunctions("")
+
+
+def test_the_shared_resolver_keeps_an_older_hosts_resolution_across_calls():
+    lam = _Lambda({OLD_ARN})
+    cfn = _Cfn(_old_host_exports())
+    first = hf.HostFunctions.shared(HOST, lam)
+    first._cfn = cfn
+    hf.HostFunctions.shared(HOST, lam).invoke("register-feature", {})
+    hf.HostFunctions.shared(HOST, lam).invoke("register-feature", {})
+    assert hf.HostFunctions.shared(HOST, lam) is first
+    assert cfn.listed == 1
+    assert [c["name"] for c in lam.calls] == [
+        "idp-host-fp-register-feature",
+        OLD_ARN,
+        OLD_ARN,
+    ]
+
+
+def test_a_new_client_gets_a_new_resolver():
+    a, b = _Lambda(set()), _Lambda(set())
+    assert hf.HostFunctions.shared("h", a) is not hf.HostFunctions.shared("h", b)

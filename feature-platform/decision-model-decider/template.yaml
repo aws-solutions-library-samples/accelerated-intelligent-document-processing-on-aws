@@ -600,6 +600,10 @@ Resources:
                       - RegisterFeatureFunction
                       - RegisterFeatureHooksFunction
                       - ApplyFeatureConfigPresetFunction
+                  # This host's own feature platform stack, not another host whose
+                  # name starts with this one's.
+                  StringLike:
+                    'aws:ResourceTag/aws:cloudformation:stack-name': !Sub '${MainStackName}-FeaturePlatformStack-*'
               # An API resolver takes its caller from the event, so no role but the
               # host's REST dispatcher may invoke one
               # (scripts/tests/test_resolver_invoke_grants.py).

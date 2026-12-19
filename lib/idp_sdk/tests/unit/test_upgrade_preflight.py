@@ -276,7 +276,9 @@ def test_another_importer_is_told_to_remove_its_import(lam):
     )
     (refusal,) = plan.refusals
     assert "customer-stack is not an extension stack" in refusal
-    assert "list-exports" in refusal
+    # The value to hardcode is the one the export takes after the upgrade.
+    assert "function:idp-fp-register-feature" in refusal
+    assert "names a function the upgrade deletes" in refusal
     assert "Update the extension stack idp-feature-sample-feature" in refusal
     # Named after another main stack, it is not this one's extension.
     plan = _run(lam, importers={EXPORTS[0]: ["idpx-feature-pii-anonymizer"]})
@@ -524,3 +526,15 @@ def test_the_client_operation_reads_the_template_and_passes_the_stack(
     assert plan.ok and seen == {"name": "idp", "version": (0, 7, 0)}
     assert client.upgrade.shimmed_functions() == ["idp"]
     assert client.upgrade.restore_shims() == [{"name": "idp"}]
+
+
+def test_an_importer_of_an_export_without_a_fixed_name_is_told_to_remove_it(lam):
+    plan = _run(lam, importers={EXPORTS[0]: ["customer-stack"]})
+    assert "fp-register-feature" in plan.refusals[0]
+    from idp_sdk._core import upgrade
+
+    text = upgrade.importer_refusal(
+        "idp-DmnEngineFunctionArn", ["customer-stack"], "idp"
+    )
+    assert "remove its Fn::ImportValue of idp-DmnEngineFunctionArn" in text
+    assert "fp-" not in text
