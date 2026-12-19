@@ -34,8 +34,15 @@ before the tag exists it reports those as warnings instead of stopping. At a ter
 confirmation can be typed instead of passing `CONFIRM=`; the Bash tool and `!` commands
 have no terminal, so they must pass it.
 
-The publish took 17 minutes for 0.6.16: about 6 for the first Region, which builds, and
-3 to 5 for each later one, which reuses that build and only uploads. Isengard
+The publish builds every Lambda container image and the web UI on the host it runs
+on, so that terminal also needs the publish toolchain: Docker with a reachable daemon
+and the buildx plugin, the `idp-publish` builder, Node.js 26 or later and npm. `make
+check-build-tools` reports it and `make setup-build-tools` installs buildx and creates
+the builder; without them the publish stops at its prerequisite check in the first
+Region. The publish took 17 minutes for 0.6.16, whose functions were zip files: about 6
+for the first Region, which builds, and 3 to 5 for each later one, which reuses that
+build and only uploads. From 0.7.0 the first Region also builds every container image,
+so it takes longer; that duration has not been recorded here yet. Isengard
 credentials can expire during a long run; start with a fresh session.
 
 ## Procedure

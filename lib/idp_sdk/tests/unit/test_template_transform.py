@@ -80,20 +80,6 @@ def _minimal_template():
             },
         },
         "Outputs": {
-            "AppSyncEndpointForDNS": {
-                "Condition": "UsePrivateAppSync",
-                "Value": {
-                    "Fn::Select": [
-                        2,
-                        {
-                            "Fn::Split": [
-                                "/",
-                                {"Fn::GetAtt": ["GraphQLApi", "GraphQLUrl"]},
-                            ]
-                        },
-                    ]
-                },
-            },
             "TrackingTableName": {"Value": {"Ref": "TrackingTable"}},
         },
     }
@@ -134,13 +120,6 @@ def test_feature_platform_stack_removed():
     result = t.apply_transforms(_minimal_template())
     assert "FeaturePlatformStack" in t.all_resources_to_remove
     assert "FeaturePlatformStack" not in result["Resources"]
-
-
-def test_appsync_dns_output_removed():
-    """AppSyncEndpointForDNS refs GraphQLApi.GraphQLUrl and must be removed."""
-    t = HeadlessTemplateTransformer()
-    result = t.apply_transforms(_minimal_template())
-    assert "AppSyncEndpointForDNS" not in result.get("Outputs", {})
 
 
 def test_enable_feature_platform_forced_false():

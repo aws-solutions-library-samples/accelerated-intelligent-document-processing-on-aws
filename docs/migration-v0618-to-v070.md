@@ -1,0 +1,382 @@
+---
+title: "v0.6.18 → v0.7.0 Migration"
+---
+
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: MIT-0
+
+# v0.6.18 → v0.7.0 Migration
+
+In v0.7.0 every Lambda function of the solution is an arm64 container image that
+`idp-cli publish` builds, except the inline function that delivers the images
+(`ImageBootstrapFunction`, one per stack that has an image repository), and a
+deployed stack builds nothing: it contains no AWS
+CodeBuild project, no Lambda layer and no web UI build. The publish uploads the images
+as one OCI image layout to the artifacts bucket, and the stack's `ImageBootstrap`
+resource copies them into an Amazon ECR repository the stack owns before any function
+is created. The web UI is built once at publish time, and the stack writes its settings
+to a `runtime-config.json` file beside it.
+
+An existing stack upgrades with one ordinary stack update, from the console or with
+`idp-cli deploy`, from v0.5.16 or any later release, and keeps its configuration
+versions, documents, tracking records, test sets, knowledge base and issued MCP
+credentials. What you have to do depends on whether extensions are installed, whether
+you publish from source, and whether you deploy with Terraform. This page lists each
+case, the reasons an upgrade can be refused and how to resolve each one, and the
+names and values that change.
+
+## Before you upgrade
+
+Check each of these that applies to you:
+
+| If you … | Read |
+|---|---|
+| have any extension installed (PII Anonymization, the Strands Decider, the Test Set Generator, or another) | [Upgrade order](#upgrade-order) |
+| run another stack of your own that imports an export of the main stack | [Upgrade order](#upgrade-order) |
+| want to know before you start whether the update will be refused | [Check the upgrade first](#check-the-upgrade-first) |
+| publish the solution from source with `idp-cli publish` or `--from-code` | [Publishing from source](#publishing-from-source) |
+| deploy or update stacks with the example deployment service role | [The deployment service role](#the-deployment-service-role) |
+| pass `LambdaArchitecture` or `LambdaWebAdapterLayerArn` in a parameter file | [arm64 only](#arm64-only) |
+| deploy with `DeployInVPC` in subnets with no NAT route | [Deployments in a VPC](#deployments-in-a-vpc) |
+| want the stack to use an ECR repository you own | [Using your own image repository](#using-your-own-image-repository) |
+| have automation, alarms or policies that name the stack's functions, custom resources or layer outputs | [What changes name or value](#what-changes-name-or-value) |
+| deploy with `idp-cli deploy --headless` or `--govcloud` without `--from-code` | [Headless and GovCloud deployments with an older idp-cli](#headless-and-govcloud-deployments-with-an-older-idp-cli) |
+| deploy with Terraform or OpenTofu | [Terraform](#terraform) |
+
+## Upgrade order
+
+**With no extension installed and no stack of your own importing a main-stack export,**
+update the main stack to the v0.7.0 template. Nothing else is needed.
+
+**With extensions installed, update every extension first, then the main stack.** An
+extension of v0.6.18 or earlier imports one or more of three exports of the main stack
+whose value
+v0.7.0 changes (`<StackName>-RegisterFeatureFunctionArn`,
+`-RegisterFeatureHooksFunctionArn` and `-ApplyFeatureConfigPresetFunctionArn`), and
+CloudFormation cannot change an export while another stack imports it. The v0.7.0
+extensions import none of them and work against a v0.6.18 main stack as well as a v0.7.0
+one, so:
+
+1. Update each installed extension to v0.7.0, from its page in the web UI (**Update**)
+   or by updating its stack (`<StackName>-feature-<id>`) with the extension's v0.7.0
+   template. The extension's own upgrade neutraliser keeps its previous release's
+   uninstall from running during that update, so the extension stays registered and its
+   configuration preset is kept.
+2. Update the main stack.
+
+If the main stack is updated first, its update is refused by `ImageBootstrapPreflight`,
+which runs before every function and custom resource except the image bootstrap's own
+function and the key check, within a few minutes, naming each stack that still imports a
+changing export, and it rolls back with nothing changed. If the main stack's update
+fails later and rolls back after the extensions were updated, the extensions keep
+working against the v0.6.18 main stack.
+
+**A stack of your own that imports one of those exports** has no v0.7.0 version to update
+to, so change it yourself before the main stack's update: replace each such
+`Fn::ImportValue` with the ARN the export takes after the upgrade,
+`arn:<partition>:lambda:<region>:<account>:function:<StackName>-fp-register-feature`
+(or `-fp-register-feature-hooks`, `-fp-apply-feature-config-preset`). Do not copy the
+value `aws cloudformation list-exports` shows today: it names a v0.6.18 function the
+upgrade deletes.
+
+**A stack of your own that imports `<StackName>-DmnEngineFunctionArn`** (an export of
+the workflows stack, present with `EnableWorkflows=true`) must remove that import before
+the main stack's update, and read the export again afterwards: the DMN engine function
+is replaced, so the export changes value. Neither `idp-cli upgrade check` nor the
+stack's preflight checks this export, so nothing refuses the update at its start; the
+update would fail late, when the workflows stack tries to change the export, and roll
+back. (That last step is inferred from how CloudFormation locks an imported export; it
+was not run.)
+
+**The Test Set Generator on a main stack older than v0.6.14.** The v0.7.0 Test Set
+Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before v0.6.14
+do not export. On such a stack, upgrade the main stack to v0.6.18 first and then follow
+the order above, or uninstall the extension before the upgrade and install it again
+afterwards.
+
+**Use the published template.** Upgrade with the v0.7.0 template, never with a template
+downloaded from the deployed stack: CloudFormation's `GetTemplate` returns every
+non-ASCII character as `?`, so resubmitting it would rewrite stored values that
+contained one.
+
+[Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files)
+describes what the update does in more detail, including the neutraliser.
+
+## Check the upgrade first
+
+```bash
+idp-cli upgrade check --stack-name <your-stack> --template-url <the v0.7.0 template URL>
+```
+
+It reports the deployed and target releases, the previous-release functions the update
+will shim, and every reason the update would be refused, and exits non-zero if there is
+one. It changes nothing. Without `--template-url` (or `--template-path`) it runs only the
+checks that need no template: the stack's state, its release, and any function still
+carrying the upgrade shim. `idp-cli deploy` runs the same check before it updates an
+existing stack and submits nothing when the check refuses. A console update has no such
+step, but the stack's own preflight refuses the export case and the image repository
+case below before any other function is replaced.
+
+### Reasons an upgrade is refused, and what to do
+
+| Refusal | Reported by | What to do |
+|---|---|---|
+| The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_ROLLBACK_COMPLETE`, `IMPORT_COMPLETE` or `IMPORT_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
+| The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.5.16 or a later v0.6 release first, then to v0.7.0. |
+| An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
+| Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
+| Another stack imports `DmnEngineFunctionArn` | not checked in advance; CloudFormation fails the update late and rolls back | Remove the import before the update ([Upgrade order](#upgrade-order)). |
+| Functions still carry the upgrade shim from an earlier upgrade whose rollback did not remove it | `upgrade check` | Run `idp-cli upgrade restore-shims --stack-name <your-stack>` ([After a failed upgrade](#after-a-failed-upgrade)). |
+| A previous-release function already has five layers | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Remove a layer you added to that function, then upgrade. |
+| A previous-release function has a code signing configuration that enforces signatures | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Set that configuration's policy to `Warn` for the upgrade. |
+| A previous-release function's handler, once encoded for the shim, would be longer than Lambda's 128 characters | the neutraliser only (not `upgrade check`); it fails the update, which rolls back | None from the stack side: the functions of the supported releases are not expected to reach this. If an upgrade is refused for it, report it as an issue. |
+| `ExternalImageRepositoryUri` names the v0.6.18 pattern stack's image repository | `ImageBootstrapPreflight` | Push the images to a repository of your own with `idp-cli publish --ecr-repository`, or leave the parameter empty ([Using your own image repository](#using-your-own-image-repository)). |
+| `CustomerManagedKmsKeyArn` is set on a stack that was created with its own key | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter empty. The key is fixed when a stack is created; to use your own key, deploy a new stack. |
+
+A refusal from `ImageBootstrapPreflight` happens before any function other than the image
+bootstrap's, and any custom resource other than the key check, is created or updated, and the update rolls back with nothing changed; a refusal
+from the key check happens before anything that uses the key is changed.
+
+⚠️ **Keep `CustomerManagedKmsKeyArn` unchanged on this upgrade.** The key check is a
+renamed resource, so this update creates it rather than updating it, and its Create
+cannot compare the value with the one the stack was created with. On a stack created
+with a key you supplied, this upgrade therefore does **not** refuse a different key or
+an empty value, and data already written stays encrypted with the original key. From
+v0.7.0 on, a later update that changes the value is refused. A refusal from the neutraliser happens at the end of the update phase, and the
+rollback restores every function's handler and layers (the shim never changes a
+function's code).
+
+### After a failed upgrade
+
+If a rollback cannot restore a main-stack function, the neutraliser sends an alert to
+the stack's alerts topic naming each function it could not restore, and
+`idp-cli upgrade check` and `idp-cli deploy` refuse while any function of the main stack
+or its nested stacks still carries the shim. The alert covers a restore that failed; a
+neutraliser that fails before it reaches the restores sends none, so do not rely on the
+alert alone. CloudFormation shows nothing either way: the stack still reaches
+`UPDATE_ROLLBACK_COMPLETE`. While a function carries the shim, CloudFormation's Deletes
+to it are answered without acting (except for the few old resources whose Delete the
+shim passes through), so remove it before anything else:
+
+```bash
+idp-cli upgrade restore-shims --stack-name <your-stack>
+```
+
+It lists the functions that carry the shim, asks for confirmation (`--yes` skips it),
+restores each one's original handler and layers, and exits non-zero if any restore did
+not complete.
+
+These commands see only the main stack and its nested stacks. An extension stack has
+its own neutraliser, which also undoes its shim on rollback but sends no alert, and
+neither command reads an extension's functions. After a failed extension update, check
+that no function of the extension stack still lists a layer named
+`<extension stack name>-idp-upgrade-shim` and has a handler starting with
+`idp_upgrade_shim.`. If one does, restore it by hand with
+`aws lambda update-function-configuration`: remove that layer, and set the handler back
+to the original, which the shim's handler name encodes after `idp_upgrade_shim.h_`
+(`_d` stands for `.`, `_s` for `/`, `_m` for `-` and `__` for `_`, so
+`idp_upgrade_shim.h_index_dhandler` is `index.handler`).
+
+## Publishing from source
+
+Publishing now builds every container image and the web UI on the publishing host, so
+`idp-cli publish`, `idp-cli deploy --from-code` and `publish.py` need **Docker** with a
+reachable daemon and the **buildx** plugin, a docker-container builder named
+`idp-publish` running BuildKit 0.13 or later (created when it is missing), and
+**Node.js 26** or later with npm, in addition to `aws`, `sam`, `uv` and Python 3.12. Run
+`make check-build-tools` to see what your host lacks; `make setup` installs the buildx
+plugin for your user and creates the builder. Deploying a published template needs none
+of these. See [Dependencies](./deployment.md#dependencies).
+
+The publishing host need not be arm64. Almost every image only stacks files and builds
+for arm64 on an x86_64 host without emulation. The two images whose build runs arm64
+commands are the Strands Decider image and the Test Set Generator's container. On an
+x86_64 host the decider image, and the generator's unless QEMU is registered for
+arm64, are built by the **remote arm64 builder**, an AWS CodeBuild arm64 build that the
+publish creates on first use (a project, its role and its log group, kept for later
+publishes) and runs in the account it publishes to, only while it builds those
+images. Nothing is added to the stack you deploy. That needs CodeBuild, CloudWatch Logs,
+S3 staging and IAM permissions in the publishing account. To publish without them, set
+`IDP_SKIP_DOCKERFILE_IMAGES=1`, which leaves out those two images and the two extensions
+that use them. See
+[Images whose build runs arm64 code](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
+
+**A least-privilege publisher role.**
+[`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/IDP-Publisher-Role.yaml)
+(see its [README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md))
+holds what a publish calls and no action that creates or changes an IAM permission. It
+also creates the remote builder's service role with fixed policies; set
+`IDP_REMOTE_ARM64_ROLE_ARN` to that role's ARN and the publish makes no IAM call; the
+identity publishing still needs `iam:PassRole` of that role to CodeBuild.
+
+**Bucket size.** Each Region's artifacts bucket holds the release's image layout under
+`<prefix>/<version>/images/`, about 5 GB for a release that includes the Strands Decider
+(about 2.7 GB) and the Test Set Generator (about 0.6 GB). A re-publish of the same
+checkout uploads no image data, and a blob a later publish of the same version no longer
+uses is not deleted. See
+[What the publish uploads for the images](./deployment.md#what-the-publish-uploads-for-the-images).
+
+## The deployment service role
+
+The example deployment service role,
+[`iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml),
+no longer grants `codebuild:*`. It keeps the CodeBuild project lifecycle actions (create,
+update, read, delete and the webhook actions) that deleting, rolling back or redeploying a
+v0.6.18 or earlier stack's projects needs, because the upgrade deletes those projects,
+and no action that starts a build. **Redeploy the role from
+v0.7.0 before you upgrade a stack with it.** A role of your own needs the same: no
+CodeBuild permission for a new v0.7.0 stack, and the project lifecycle actions for an
+upgrade.
+
+## arm64 only
+
+Every function is arm64. `LambdaArchitecture` is still a parameter, so that existing
+parameter files keep working, but it is ignored: `x86_64` is accepted and changes nothing.
+`LambdaWebAdapterLayerArn` is ignored in the same way, because the chat streaming
+function's Lambda Web Adapter is part of its image. Both parameters will be removed in a
+later release; drop them from your parameter files.
+
+## Deployments in a VPC
+
+With `DeployInVPC`, the image bootstrap and the Web UI deployer run in the VPC's private
+subnets, and the bootstrap runs before any other function of the stack. Without a NAT
+route it needs the S3 gateway endpoint and the `ecr.api`, `cloudformation` and `lambda`
+interface endpoints, and `kms` when `CustomerManagedKmsKeyArn` is set, before the create
+or update starts; without them it fails at `ImageBootstrapPreflight` or `ImageBootstrap`.
+Lambda pulls each function's image itself, outside the VPC, so no `ecr.dkr` endpoint is
+needed for that, and no stack needs a `codebuild` endpoint any more. The endpoint
+template `scripts/vpc-endpoints.yaml` does not create the `ecr.api` endpoint and is
+deployed only after the stack; see
+[Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created)
+and [VPC Secured Mode](./vpc-secured-mode.md).
+
+## Using your own image repository
+
+By default the stack creates its own repository, `ImageRepository`, and fills it. To use
+an ECR repository you own instead, publish with `idp-cli publish --ecr-repository <uri>`
+and deploy with `idp-cli deploy --ecr-repository <the same uri>`, which sets
+`ExternalImageRepositoryUri`. The stack then creates no repository, and `ImageBootstrap`
+only checks that every image of the release is in yours, failing with the missing ones
+named. Before you set it:
+
+- The repository must be in the stack's Region, and its policy must let the stack's
+  account's Lambda functions pull (`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`);
+  for a repository in another account, it must also let the stack's account call
+  `ecr:DescribeImages` and `ecr:ListImages`.
+- Do not name another stack's own image repository: that stack deletes the images of its
+  older releases from it on its next update.
+- Do not name the v0.6.18 pattern stack's repository
+  (`<stack>-patternstack-...-ecrrepository-...`): the upgrade deletes it with every image
+  in it, so the preflight refuses it.
+- A publish made with `--ecr-repository` uploads no image blobs to the artifacts bucket,
+  so a stack deployed from it without `ExternalImageRepositoryUri` fails at
+  `ImageBootstrap`.
+
+An empty value switches an existing stack back to a repository of its own. See
+[Pushing the images to a repository you own](./deployment.md#pushing-the-images-to-a-repository-you-own---ecr-repository)
+and the `--ecr-repository` options in [IDP CLI](./idp-cli.md).
+
+## What changes name or value
+
+- **Function ARNs.** Every function whose package type changes from zip to image is
+  replaced, so it gets a new ARN, and the functions with an explicit name get a new name.
+  Update anything outside the stacks that stores a function's ARN or name: your own
+  automation, alarms or dashboards built by hand, and IAM policies in other accounts.
+  Log groups are separate resources and are kept, with their history.
+- **Custom resource logical ids.** Every custom resource whose function is replaced has a
+  new logical id ending in `G2` (for example `MergedDashboard` is now
+  `MergedDashboardG2`). Automation that names one, for example in
+  `aws cloudformation describe-stack-resource`, must use the new id.
+  `terraform/translator/renames.yaml` lists every rename.
+- **Exports.** The three feature platform function exports and `DmnEngineFunctionArn`
+  change value once, as described in [Upgrade order](#upgrade-order).
+- **Layer outputs.** The outputs `IDPCommonBaseLayerArn`, `IDPCommonReportingLayerArn`
+  and `IDPCommonAgentsLayerArn` are gone, and the update deletes those layer versions. A
+  function of yours that already uses one keeps it, but no new function can be given it.
+  Install the `idp_common` library into your own function instead.
+- **New outputs.** `ImageRepositoryUri` names the stack's image repository and
+  `WebUIRuntimeConfigUrl` links the deployed `runtime-config.json`.
+- **First invocation.** The first invocation of each function after the update is slower
+  once, while Lambda caches the function's new image.
+
+## Headless and GovCloud deployments with an older idp-cli
+
+`idp-cli deploy --headless` and `idp-cli deploy --govcloud` without `--from-code`
+download the latest published main template and transform it with the installed
+`idp-cli`. Those transforms remove resources by logical id, and v0.7.0 replaced or
+renamed many of the resources they name, so **use the v0.7.0 `idp-cli`** for these
+commands. Install it from a v0.7.0 checkout with `make setup` (see
+[Installation](./idp-cli.md#installation)).
+
+From v0.7.0 on, the main template declares the layout the transforms are written for
+(`IdpTransformFormat` in its `Metadata`), and the transforms refuse a template that
+declares another, or none, before they write anything, naming the upgrade. So a v0.7.0
+`idp-cli` meeting the template of a later release whose transforms differ stops with:
+
+```
+✗ Headless transformation failed: the template of release <version> declares transform
+format <n>, and this idp-cli reads format 1 only, so its --headless transform would remove
+the wrong resources. Upgrade idp-cli to the release of the template ...
+```
+
+An `idp-cli` of v0.6.18 or earlier predates that check and transforms the v0.7.0
+template without complaint. What it produces is a template CloudFormation does not
+accept: its transforms remove resources that the template's `UpgradeNeutraliser` still
+lists in its `DependsOn`, and the headless one also leaves resources it does not know
+in place, among them the web UI deployer and renamed `G2` custom resources, referring
+to resources it removed, such as the Web UI bucket. CloudFormation rejects a template
+with unresolved references when the stack is created or updated, so nothing is
+deployed. Running the v0.6.18 transforms over the v0.7.0 template offline produces
+those references (cfn-lint reports them, `E3005` among others); a create-stack call
+with such a template was not run. For `--headless`, the transformed template is
+uploaded to your artifacts bucket before the deploy is attempted, so the failed
+attempt leaves that one object behind. For `--govcloud`, the v0.6.18 `idp-cli` lints
+the result first when cfn-lint is installed, and that lint fails before anything is
+uploaded.
+
+An `idp-cli` of v0.6.18 or earlier running a plain `idp-cli deploy` (no transform) deploys
+the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the stack's own
+`ImageBootstrapPreflight` still refuses the export case at the start of the update.
+
+## Terraform
+
+- **OpenTofu 1.10 or later is required; Terraform 1.7 or later is unchanged.** v0.7.0
+  renames custom resources, and the module forgets each old one with a `removed` block
+  carrying `lifecycle { destroy = false }`, so Terraform drops it from the state without
+  running its previous release's Delete handler. OpenTofu before 1.10 cannot read that
+  block and fails at `init`. The module's `required_version` still admits 1.7, because
+  Terraform reads the same constraint, so `idp-cli deploy --terraform` and
+  `idp-cli delete --terraform` check the binary and refuse OpenTofu before 1.10 before
+  they run `init`. **Action:** if you deploy or delete the module with OpenTofu 1.7 to
+  1.9, upgrade OpenTofu.
+- **The module carries those `removed` blocks in every later release**, so a deployment
+  that skips releases is still covered, and a block naming an address that is not in the
+  state does nothing. The module's `idp-terraform.json` lists the forgotten addresses as
+  `forgottenAddresses`, and the plan check of `idp-cli deploy --terraform` refuses a
+  plan that deletes any of them, whatever the resource's type. If you apply the module
+  from your own root configuration, review a plan for deletions of those addresses
+  before you apply it.
+- A Terraform deployment sends no CloudFormation Deletes, so the upgrade neutraliser is
+  not part of the module.
+- **Every function is replaced**, and some are destroyed before their replacement is
+  created, so documents that arrive during the apply can fail. Upgrade while no
+  documents are being processed.
+- ⚠️ **With `EnableWorkflows=true`, the plan deletes the DMN engine's artifact bucket**
+  (`aws_s3_bucket.engine_artifact_bucket`), which the earlier module listed as stateful,
+  so `idp-cli deploy --terraform` refuses it and names it. Check that it is the only
+  address named, and run the same deploy again with `--terraform-allow-replace-stateful`;
+  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again. This step
+  is worked out from the two modules and has not been run.
+
+See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images),
+[Upgrading](./terraform.md#upgrading) and
+[What keeps an upgrade from replacing a resource](./terraform.md#what-keeps-an-upgrade-from-replacing-a-resource)
+in Terraform deployment.
+
+## See also
+
+- [Deployment: Updating an Existing Stack](./deployment.md#updating-an-existing-stack)
+- [Deployment: Container-Based Lambda Deployment](./deployment.md#container-based-lambda-deployment)
+- [IDP CLI](./idp-cli.md)
+- [Feature Platform developer guide](./feature-platform-developer-guide.md)
+- [CHANGELOG](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/CHANGELOG.md)

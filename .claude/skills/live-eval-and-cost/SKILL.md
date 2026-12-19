@@ -133,6 +133,10 @@ docs/configs. Recipe (as run for v0.5.16 → v0.6):
 3. Process the docs + capture baseline accuracy/cost/confidence (sections 1–3).
 4. **Update the same stack** to the new build
    (`idp-cli deploy --stack-name <baseline> --template-url <new> --wait`).
+   From a baseline whose functions were zip files, run
+   `idp-cli upgrade check --stack-name <baseline> --template-url <new>` first,
+   update any installed extensions before the main stack, and follow
+   `.claude/skills/test-upgrade/SKILL.md`.
 5. Verify migration: dump `Config#<version>` (`_compressed_config`) and check
    `config_format_version`, model fields, and that retired blocks are gone.
 6. Reprocess the SAME docs + SAME config versions; compare **with one harness**
@@ -144,12 +148,13 @@ docs/configs. Recipe (as run for v0.5.16 → v0.6):
 
 ## 5. Build/deploy gotchas that bite live testing
 
-- **`publish` checksum cache skips layer rebuilds for data-only edits.** Editing
-  a bundled YAML/JSON (e.g. `idp_common/config/system_defaults/*.yaml`) may NOT
-  rebuild the `idp-common-base` layer on an incremental publish, so a deployed
-  stack keeps the OLD default. Use `idp-cli publish --clean-build` for
-  data-only changes, and verify the new layer:
-  `unzip -p layers/idp-common-base-<hash>.zip python/idp_common/config/system_defaults/base-extraction.yaml | grep model:`.
+- **A data-only edit reaches the images only if git can see the file.** The
+  image build keys each first-party wheel on every file in the package that git
+  tracks or would track, so editing a bundled YAML/JSON (e.g.
+  `idp_common/config/system_defaults/*.yaml`) rebuilds every image that installs
+  `idp_common`, while a file a `.gitignore` rule covers is left out. To confirm a
+  deployed function runs the new build, compare its digest before and after the
+  update: `aws lambda get-function --function-name <fn> --query Code.ResolvedImageUri`.
 - **`--source-dir` must be ABSOLUTE.** Background tasks reset cwd; a relative
   `.` fails with `VERSION file not found`.
 - **Empty `units:` in `pricing.yaml` deadlocks stack update AND rollback.** The

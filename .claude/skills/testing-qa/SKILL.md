@@ -304,11 +304,12 @@ exactly that shape, so a fixture without it stops exercising the redactor.
 locally and in both CIs before a scanner reports it.
 
 ## Local Lambda Testing
-```bash
-cd patterns/unified/
-sam build
-sam local invoke OCRFunction -e ../../testing/OCRFunction-event.json --env-vars ../../testing/env.json
-```
+Every function is a container image that `idp-cli publish` builds, and its template
+`ImageUri` is a digest in the stack's own ECR repository, so `sam build` builds no
+function and `sam local invoke` has nothing to run from the source templates. Test
+a handler with its unit tests (the suites `scripts/run_all_tests.py` registers,
+such as `src/lambda/<name>/tests/` and `patterns/unified/tests/`), and the image
+build itself with `make images-smoke`.
 
 ## Sample Documents
 Available in `samples/` directory for testing document processing.

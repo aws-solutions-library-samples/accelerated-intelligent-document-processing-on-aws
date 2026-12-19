@@ -797,7 +797,7 @@ The two checks read one vocabulary, in `z3/smt_grammar.py`:
 
 `smt_grammar` holds the tokeniser and the operator vocabulary and imports **no
 solver**, which is what lets `RuleJSON` use it. `RuleJSON` is constructed on the
-configuration-resolver Lambda, whose layer ships `idp_common` without the
+configuration-resolver Lambda, whose image installs `idp_common` without the
 `rule_validation` extra and therefore without `z3-solver` — the reason
 `idp_common.rule_validation.z3` imports its solver-dependent modules lazily. A
 check written against the parser instead of the tokeniser would break that Lambda.

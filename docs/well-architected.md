@@ -653,11 +653,10 @@ mean work is smoothed rather than run against over-provisioned headroom. Lifecyc
 on twelve of thirteen buckets and the `LogRetentionDays` default keep stored data from
 growing without bound.
 
-Some Lambda functions already run on arm64 — four in `patterns/unified/template.yaml` and
-three in `template.yaml`, plus the feature-platform functions — while the remainder take
-the x86_64 default. Migrating a function is not always free, because container-image
-functions must be built for the target architecture and some Python wheels are not
-published for arm64.
+Every Lambda function runs on arm64 (AWS Graviton): each is an arm64 container image
+built when the release is published, except the image bootstrap's own inline function,
+which is arm64 too. The `LambdaArchitecture` parameter is deprecated and ignored, so
+there is no x86_64 option to choose.
 
 Region choice is the largest single lever available to you, and it is constrained: the
 region must offer the Bedrock models, Textract features and Bedrock Data Automation
@@ -674,7 +673,6 @@ requires that you separate it by account or cost allocation tag.
 |---|---|---|---|
 | Is your region choice compatible with a lower-carbon region, given the Bedrock and Textract features your configuration requires? | | | |
 | Have you archived or expired processed documents you no longer need, rather than relying on the 365-day default? | | | |
-| Have you evaluated arm64 for the functions still on x86_64 in your deployment, accounting for the container-image and wheel-availability constraints? | | | |
 | Are you re-processing documents unnecessarily — for example re-running OCR when only the extraction prompt changed? | | | |
 | Have you right-sized image preprocessing resolution, which drives both token count and compute? | | | |
 | Can you attribute this workload's footprint in the Customer Carbon Footprint Tool, or does it need its own account or tag to be separable? | | | |

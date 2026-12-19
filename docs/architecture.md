@@ -78,7 +78,10 @@ The main template handles all pattern-agnostic resources and infrastructure:
 - Web UI Infrastructure:
   - CloudFront Distribution (default) or API Gateway ([API Gateway Hosting](./apigateway-hosting.md))
   - S3 Bucket for static web assets
-  - CodeBuild project for UI deployment
+  - `WebUIDeployment` custom resource, which copies the release's prebuilt UI into that bucket and writes its `runtime-config.json`
+- Container image delivery:
+  - `ImageRepository`, the stack's own Amazon ECR repository (none when `ExternalImageRepositoryUri` names one you own)
+  - `ImageBootstrap`, the custom resource that copies the release's images from the artifacts bucket into it before any function is created. Every Lambda function is an arm64 container image built when the release is published, except the bootstrap's own `ImageBootstrapFunction`; see [Container-Based Lambda Deployment](./deployment.md#container-based-lambda-deployment)
 - Authentication:
   - Cognito User Pool and Client
   - Identity Pool for secure AWS resource access
@@ -88,8 +91,8 @@ The UI-facing API itself lives in the `nested/api-resolvers/` nested stack, desc
 ### Nested Stacks
 
 The main template stays under CloudFormation's per-template resource limit by
-delegating whole subsystems to nested stacks. Two of the five are conditional and
-the other three are created by every deployment:
+delegating whole subsystems to nested stacks. The `Created` column says which ones
+every deployment creates and which are conditional:
 
 | Logical id | Source | Created | Contents |
 |---|---|---|---|
@@ -98,6 +101,7 @@ the other three are created by every deployment:
 | `MULTIDOCDISCOVERYSTACK` | `nested/multi-doc-discovery/` | Always | The discovery workflow that infers blueprints from sample documents. The resources exist in every deployment and sit idle until someone starts a discovery job |
 | `DOCUMENTKB` | `nested/bedrockkb/` | `Condition: ShouldCreateDocumentKnowledgeBase` | The optional Bedrock Knowledge Base and its ingestion resources |
 | `FeaturePlatformStack` | `feature-platform/main-stack-extensions/` | `Condition: IsFeaturePlatformEnabled` | The `InstalledFeatures` table and the registration/hook resolver Lambdas that third-party features call at install time |
+| `WORKFLOWSSTACK` | `nested/workflows/` | `Condition: IsWorkflowsEnabled` | The [workflows](./workflows-design.md) feature: its API, trigger, step and document-signal Lambdas, its tables, the role of the state machines it creates per workflow, and the DMN decision engine (a Java 21 Lambda) |
 
 `APIRESOLVERSTACK` was historically named `nested/appsync/` with the logical id
 `APPSYNCSTACK`, from when the Web UI talked to AWS AppSync. AppSync has since been

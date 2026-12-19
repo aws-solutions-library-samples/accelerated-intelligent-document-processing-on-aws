@@ -111,10 +111,12 @@ and seller buckets permit `GetObject` only, not `ListObjectsV2`).
 
 ### Region availability
 
-Marketplace extensions are **Region-scoped**. `sam package` bakes an absolute,
-Region-specific `s3://bucket/key` `CodeUri` into the published template, and a
-Lambda's code bucket must live in the function's own Region — so each supported
-Region needs its own published copy. Catalog schema **1.1** therefore maps each
+Marketplace extensions are **Region-scoped**. The publish bakes Region-specific
+S3 locations into the published template: the artifacts bucket and image list the
+extension stack's `ImageBootstrap` copies its images from, and, for a function
+packaged as a zip, the absolute `s3://bucket/key` `CodeUri` that `sam package`
+writes, which must live in the function's own Region — so each supported Region
+needs its own published copy. `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. Catalog schema **1.1** therefore maps each
 Region to an *explicit* bucket + template key:
 
 ```yaml
@@ -150,7 +152,8 @@ under `<base>/<version>/` and the feature stack self-locates them from the
 Marketplace artifacts are **public-read**, which is forced rather than chosen:
 the registered Quick Launch template URL is fetched by AWS Seller Ops during
 listing review and by CloudFormation in an arbitrary buyer account, and the
-Lambda code zips are fetched from the buyer's account at deploy time. There is
+image blobs and manifests the extension stack's `ImageBootstrap` copies (and any
+Lambda code zips) are read from the buyer's account at deploy time. There is
 therefore **no presign** — it could only ever have covered the template, while
 its expiry broke long-running CFN "Update stack" sessions. The commercial gate is
 the Marketplace subscription plus the extension's own runtime entitlement check;
@@ -882,7 +885,7 @@ so each one appears on the **Browse catalog** page, ready to install. The list i
 | [PII Anonymization](extensions/pii-anonymizer.md) | `pii-anonymizer` | A `preprocessing` pipeline hook that redacts PII from source documents before the classification and extraction models see them, with a Config Pairing wizard and a Redaction Report API. Experimental. |
 | [Test Set Generator](extensions/idp-data-generator.md) | `idp-data-generator` | Generates labeled synthetic test sets with SEED on an AgentCore Runtime; powers Quick Start generation and Test Studio's **Generate Synthetic Data**. |
 | [Test Set - ConfBench](extensions/confbench-testset.md) | `confbench-testset` | Ingests the amazon/ConfBench benchmark into Test Studio on demand, by size tier or individual noise variant. |
-| [Decision Model: Strands Decider](extensions/decision-model-decider.md) | `decision-model-decider` | Builds the Strands Decider's Lambda image in your account with CodeBuild and installs an inactive configuration profile that selects it for section classification. |
+| [Decision Model: Strands Decider](extensions/decision-model-decider.md) | `decision-model-decider` | Installs the Strands Decider as a Lambda function, from the container image the publish built, and an inactive configuration profile that selects it for section classification. |
 
 The two whose display names start with `Sample:` are **samples** — reference
 implementations for feature authors, not production products. They set
