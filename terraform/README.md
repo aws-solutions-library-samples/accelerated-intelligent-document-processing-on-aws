@@ -365,6 +365,25 @@ it, a positional address in the previous manifest fails the translation. A
 zip or a module directory, not JSON) fails the translation with a `translation
 failed:` message naming the option.
 
+A role's managed-policy attachments are keyed by policy, not by position, for the
+same reason: IAM identifies an attachment by its role and its policy ARN. The
+`for_each` map of `aws_iam_role_policy_attachment.<role>` is keyed by the last
+segment of a literal ARN (`AWSLambdaBasicExecutionRole`), the label of a policy
+resource, or the name of a variable, read from the expression so the key is known
+at plan time; an `Fn::If` element contributes its key under its condition. Modules
+up to 0.6.18 keyed them `"0"`, `"1"`, … by position, and inserting an ARN gave
+every later one a new key: the upgrade destroyed the old key's attachment and
+created the new key's, both naming one policy, and when the detach ran last the
+role lost the policy and the re-plan wanted to create it again. Given
+`--previous-module`, the translator reads each positional attachment block
+(`moved.positional_attachments`) and writes an instance move from each index to
+the key that now names the same policy (`["1"]` to
+`["AWSLambdaSQSQueueExecutionRole"]`), which the manifest keeps in `moves` so a
+deployment that skips releases still follows it. An index that depends on a
+condition (an element after a conditional part of a different length) cannot be
+moved by a static block and is reported as a warning; no published module has
+that shape.
+
 A `moved` block is written in the module that holds both of its ends, as
 `modules/<name>/moved.tf` with module-relative addresses, and only a move
 between modules goes in the root `moved.tf`. A root block naming a resource

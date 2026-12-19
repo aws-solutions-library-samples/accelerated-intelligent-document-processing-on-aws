@@ -333,6 +333,17 @@ def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
     return out
 
 
+def tree_attachment_blocks(tr: Translator, prefix: str = "") -> dict[str, str]:
+    """Every managed-policy attachment block of the tree
+    (:func:`moved.attachment_blocks`), by its address from the root module."""
+    out: dict[str, str] = {}
+    for text in tr.emitted.values():
+        out.update(moved.attachment_blocks(text, prefix))
+    for name, child in tr.children.items():
+        out.update(tree_attachment_blocks(child, f"{prefix}module.{name}."))
+    return out
+
+
 def tree_instance_kinds(tr: Translator, prefix: str = "") -> dict[str, str]:
     """How every resource of the tree is keyed (:func:`moved.instance_kinds`),
     by its address from the root module."""
@@ -455,12 +466,17 @@ def load_manifest(source: str) -> dict:
 
 def read_previous_module(
     source: Path,
-) -> tuple[dict[str, str], dict[tuple[str, ...], bool]]:
-    """The previous module's inline policy names and module calls
-    (:func:`moved.module_policy_names`, :func:`moved.module_calls`). One that
-    cannot be read as a module tree is a :class:`TranslationError`."""
+) -> tuple[dict[str, str], dict[tuple[str, ...], bool], dict[str, str]]:
+    """The previous module's inline policy names, module calls and
+    managed-policy attachment blocks (:func:`moved.module_policy_names`,
+    :func:`moved.module_calls`, :func:`moved.module_attachment_blocks`). One
+    that cannot be read as a module tree is a :class:`TranslationError`."""
     try:
-        return moved.module_policy_names(source), moved.module_calls(source)
+        return (
+            moved.module_policy_names(source),
+            moved.module_calls(source),
+            moved.module_attachment_blocks(source),
+        )
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         # ValueError covers a .tf member that is not UTF-8 (UnicodeDecodeError).
         raise TranslationError(
@@ -607,14 +623,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         previous_policy_names = None
         previous_calls = None
+        previous_attachments: dict[str, str] = {}
         if args.previous_module:
-            previous_policy_names, previous_calls = read_previous_module(
-                args.previous_module
+            previous_policy_names, previous_calls, previous_attachments = (
+                read_previous_module(args.previous_module)
             )
         move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
-        moves, dropped = moved.carry_history(previous, move.moves, live)
-        warnings = move.warnings + dropped
+        # Managed-policy attachments the previous module keyed by position move
+        # to their policy keys. Kept in the manifest's moves, so a deployment
+        # that skips this release still follows them.
+        rekeyed_attachments = moved.attachment_key_moves(
+            previous_attachments,
+            tree_attachment_blocks(tr),
+            move.moves + [(m["from"], m["to"]) for m in previous.get("moves") or []],
+        )
+        moves, dropped = moved.carry_history(
+            previous, move.moves + rekeyed_attachments.moves, live
+        )
+        warnings = move.warnings + rekeyed_attachments.warnings + dropped
         if args.survey:
             errors = collect_errors(tr) + errors
             for e in errors:
