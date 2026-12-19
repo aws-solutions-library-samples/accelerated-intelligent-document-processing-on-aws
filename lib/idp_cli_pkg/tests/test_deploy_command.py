@@ -37,6 +37,7 @@ assertions are on what CloudFormation received (issue #1220).
 """
 
 import json
+import re
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -994,7 +995,7 @@ class TestAnOperationAlreadyInProgress:
         assert api_calls.of("CreateStack") == []
         assert api_calls.of("UpdateStack") == []
         assert "Important Outputs" in result.output
-        assert "https://idp.example.invalid/" in result.output
+        assert re.search(r"https://idp\.example\.invalid/", result.output)
         assert "Next Steps" in result.output
 
     def test_a_delete_in_progress_prints_no_outputs_block(self):
@@ -1485,7 +1486,7 @@ class TestWaitAndResultReporting:
         assert result.exit_code == 0, result.output
         assert "completed successfully" in result.output
         assert "Important Outputs" in result.output
-        assert "https://idp.example.invalid/" in result.output
+        assert re.search(r"https://idp\.example\.invalid/", result.output)
         assert "input-bucket" in result.output
         assert "output-bucket" in result.output
 

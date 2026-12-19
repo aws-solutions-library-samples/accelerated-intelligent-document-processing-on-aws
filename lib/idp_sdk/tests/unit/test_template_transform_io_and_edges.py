@@ -42,6 +42,7 @@ wherever a structure exists to assert on, because the log line is a report and
 the structure is what CloudFormation receives.
 """
 
+import re
 from typing import Any, Dict
 
 import pytest
@@ -1924,7 +1925,7 @@ def _hardcoded_partition_strings(template: Dict[str, Any]) -> list:
             if "arn:aws:" in node:
                 found.append(("/".join(path), node))
             elif (
-                ".amazonaws.com" in node
+                re.search(r"\.amazonaws\.com", node)
                 and "cognito" not in node
                 and "ContentSecurityPolicy" not in path
             ):

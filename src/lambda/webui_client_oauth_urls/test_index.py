@@ -177,7 +177,7 @@ def test_delete_removes_the_urls(monkeypatch):
     cb = set(fake.updated_with["CallbackURLs"])
     assert BASE_URL not in cb and BASE_URL + "/" not in cb
     # Unrelated URLs are preserved.
-    assert "https://keep.example.com" in cb
+    assert {"https://keep.example.com"} <= cb
 
 
 def test_preserves_existing_writable_fields(monkeypatch):

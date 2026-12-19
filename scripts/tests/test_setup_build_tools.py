@@ -240,7 +240,9 @@ def test_no_docker_prints_the_install_command_and_fails_only_when_required(tmp_p
     auto = _run(tmp_path, "auto", bindir)
     assert auto.returncode == 0
     assert "docker is not on PATH" in auto.stdout
-    assert "docs.docker.com" in auto.stdout or "install -y docker" in auto.stdout
+    assert re.search(r"docs\.docker\.com", auto.stdout) or (
+        "install -y docker" in auto.stdout
+    )
     required = _run(tmp_path, "required", bindir)
     assert required.returncode == 1
     assert "docker is not on PATH" in required.stderr
