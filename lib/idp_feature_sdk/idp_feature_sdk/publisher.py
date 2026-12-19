@@ -244,18 +244,6 @@ class FeaturePublisher:
         their environment defaults.
         """
         manifest = self.validate()
-        # Before the UI build, so that a refusal costs nothing and the mirror
-        # settings reach the UI's npm too.
-        images = self._prepare_images(manifest, image_request)
-        bundle_info = self.build(manifest)
-
-        s3 = self._s3_client(region)
-        # This account's default artifacts bucket is used only if this account
-        # owns it: every request below carries ExpectedBucketOwner, and the owner
-        # is confirmed before `sam package`, which uploads with its own client.
-        expected_owner = default_bucket_owner(feature_bucket, region)
-        if expected_owner:
-            bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
         # VERSION-FREE extension base; the template lives at the base and the
         # versioned artifacts under a <version>/ subkey. This matches the
         # bundled publisher (idp_sdk/_core/publish.py) exactly so both paths
@@ -278,6 +266,21 @@ class FeaturePublisher:
         )
         version_prefix = f"{extension_base}/{manifest.version}/"
         latest_key = f"{extension_base}/latest.json"
+
+        # Before the UI build, the SAM build and the image build, so that a
+        # template the publish could not complete costs nothing and uploads
+        # nothing, and the mirror settings reach the UI's npm too.
+        images = self._prepare_images(manifest, image_request)
+        self._precheck_template(manifest, images, extension_base, feature_bucket)
+        bundle_info = self.build(manifest)
+
+        s3 = self._s3_client(region)
+        # This account's default artifacts bucket is used only if this account
+        # owns it: every request below carries ExpectedBucketOwner, and the owner
+        # is confirmed before `sam package`, which uploads with its own client.
+        expected_owner = default_bucket_owner(feature_bucket, region)
+        if expected_owner:
+            bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
 
         # 0. SAM build + package the feature template so the Lambda functions'
         #    local `CodeUri:` paths are rewritten to `s3://...` URIs and the
@@ -429,6 +432,56 @@ class FeaturePublisher:
                 f"for {images.template}"
             )
         return images
+
+    @staticmethod
+    def _bake_feature_tokens(
+        text: str, manifest: FeatureManifest, extension_base: str, bucket: str
+    ) -> str:
+        """``text`` with the feature's own publish tokens written in.
+
+        ``<FEATURE_VERSION_TOKEN>``, ``<FEATURE_ARTIFACT_PREFIX_TOKEN>``,
+        ``<FEATURE_BUCKET_TOKEN>`` and the marketplace identity; see
+        ``_upload_version_artifacts`` for why each is baked rather than passed.
+        """
+        return bake_marketplace_identity(
+            text.replace("<FEATURE_VERSION_TOKEN>", manifest.version)
+            .replace("<FEATURE_ARTIFACT_PREFIX_TOKEN>", extension_base)
+            .replace("<FEATURE_BUCKET_TOKEN>", bucket),
+            manifest.marketplace,
+        )
+
+    def _precheck_template(
+        self,
+        manifest: FeatureManifest,
+        images: Any,
+        extension_base: str,
+        bucket: str,
+    ) -> None:
+        """Refuse, before anything is built or uploaded, a template the publish
+        could not complete.
+
+        The source template is baked as the upload will bake it, with placeholders
+        for what the builds have not produced yet (``images.precheck``), and then
+        given the same token check. That refuses a stray ``<..._TOKEN>``, a digest
+        token naming no image the plan builds, and a planned image no token names,
+        before the UI build, ``sam package`` (which uploads the code zips) and an
+        image build that can take an hour. ``_upload_version_artifacts`` checks the
+        real template again.
+        """
+        text = (self.project_dir / manifest.template.path).read_text(encoding="utf-8")
+        text = self._bake_feature_tokens(text, manifest, extension_base, bucket)
+        try:
+            if images is not None:
+                text = images.precheck(
+                    text, bucket=bucket, extension_base=extension_base
+                )
+            _publish_operations().refuse_unresolved_tokens(
+                text, f"{manifest.featureId} {manifest.template.path}"
+            )
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPValidationError
+            raise RuntimeError(str(exc)) from None
 
     def _print_remote_progress(self, line: str) -> None:
         """A remote build's progress and log lines, always shown: it can take an hour."""
@@ -602,11 +655,8 @@ class FeaturePublisher:
             # Shared with pack.py via one helper: these were two independent
             # replace-chains, and adding the third token taught only one of them,
             # which shipped an unbaked literal on this path.
-            baked_text = bake_marketplace_identity(
-                template_text.replace("<FEATURE_VERSION_TOKEN>", manifest.version)
-                .replace("<FEATURE_ARTIFACT_PREFIX_TOKEN>", extension_base)
-                .replace("<FEATURE_BUCKET_TOKEN>", bucket),
-                manifest.marketplace,
+            baked_text = self._bake_feature_tokens(
+                template_text, manifest, extension_base, bucket
             )
             if "<FEATURE_VERSION_TOKEN>" not in template_text:
                 self.console.log(
@@ -874,8 +924,9 @@ def _publish_operations() -> Any:
         raise RuntimeError(
             "idp-feature-cli publish needs the idp_sdk package of the IDP "
             "accelerator checkout, for the image build and the template checks it "
-            "shares with idp-cli publish. Install it from the checkout (`make "
-            f"setup`, or `pip install -e lib/idp_sdk`): {exc}"
+            "shares with idp-cli publish. Install it from the checkout with "
+            "`make setup`, or with `pip install -e lib/idp_common_pkg -e lib/idp_sdk` "
+            f"(both on one command, so pip never takes idp_common from an index): {exc}"
         ) from None
     return IDPClient().publish
 

@@ -19,6 +19,8 @@ from moto import mock_aws
 from idp_feature_sdk import cli as cli_mod
 from idp_feature_sdk.cli import main
 
+pytestmark = pytest.mark.unit
+
 _FLAGS = [
     "--remote-arm64-builder",
     "never",

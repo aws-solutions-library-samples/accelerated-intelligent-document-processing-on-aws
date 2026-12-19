@@ -35,7 +35,8 @@ the end-to-end authoring walkthrough see the
   fail fast with a clear message.
 - **Node.js** (only if the feature's `ui.build` steps run a bundler).
 - **The accelerator checkout's `idp_sdk`** (`make setup`, or
-  `pip install -e lib/idp_sdk`) for `publish`, `publish-pack` and
+  `pip install -e lib/idp_common_pkg -e lib/idp_sdk`, both on one command) for
+  `publish`, `publish-pack` and
   `deploy --from-code`, which share the image build and the template checks with
   `idp-cli publish`. The other commands do not need it. It is not a declared
   dependency, because it must come from the checkout, never by name from a
@@ -46,7 +47,10 @@ the end-to-end authoring walkthrough see the
 ## Install (editable)
 
 ```bash
+# Every command except publish, publish-pack and deploy --from-code
 pip install -e lib/idp_feature_sdk
+# All of them: the publishing commands also need the checkout's SDK
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 ```
 
 ## CLI

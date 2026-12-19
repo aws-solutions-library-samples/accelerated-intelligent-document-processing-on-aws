@@ -264,6 +264,28 @@ def test_a_project_outside_a_checkout_is_refused(tmp_path):
         _images(outside)
 
 
+def test_a_template_outside_the_checkout_is_refused(project, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "template.yaml").write_text(extension_template())
+    with pytest.raises(extension_images.ExtensionImageError, match="not inside the"):
+        extension_images.ExtensionImages(
+            project, elsewhere / "template.yaml", environ=ALLOW
+        )
+
+
+def test_a_template_of_the_main_stack_is_refused(project):
+    checkout = project.parent.parent
+    (checkout / "template.yaml").write_text(
+        "AWSTemplateFormatVersion: '2010-09-09'\nResources: {}\n"
+    )
+    images = extension_images.ExtensionImages(
+        checkout, checkout / "template.yaml", environ=ALLOW
+    )
+    with pytest.raises(extension_images.ExtensionImageError, match="main stack"):
+        images.plan()
+
+
 def test_an_idp_sdk_from_another_tree_is_refused_unless_the_override_is_set(project):
     # This test's idp_sdk is the repository's, not the throwaway checkout's.
     with pytest.raises(extension_images.ExtensionImageError, match="make setup"):
@@ -435,6 +457,31 @@ def test_the_bake_refuses_a_token_naming_no_built_image(project):
     text = (project / "template.yaml").read_text() + "# <IMAGE_DIGEST:missing>\n"
     with pytest.raises(extension_images.ExtensionImageError, match="my-ext/missing"):
         images.bake(text, bucket=BUCKET, extension_base=BASE, version=VERSION)
+
+
+def test_the_precheck_bakes_the_source_template_before_anything_is_built(project):
+    images = _images(project)
+    images.plan()  # no build: no layout, no digest yet
+    text = (project / "template.yaml").read_text()
+
+    prechecked = images.precheck(text, bucket=BUCKET, extension_base=BASE)
+
+    assert image_publish.unresolved_tokens(prechecked) == []
+    assert f"s3:::{BUCKET}/{BASE}/*/images/*" in prechecked
+    assert not (project / ".aws-sam").exists()
+
+
+def test_the_precheck_refuses_a_token_or_an_image_left_over(project):
+    images = _images(project)
+    images.plan()
+    text = (project / "template.yaml").read_text()
+    with pytest.raises(extension_images.ExtensionImageError, match="my-ext/stray"):
+        images.precheck(
+            text + "# <IMAGE_DIGEST:stray>\n", bucket=BUCKET, extension_base=BASE
+        )
+    without_worker = text.replace("@<IMAGE_DIGEST:worker>", "@sha256:pinned")
+    with pytest.raises(extension_images.ExtensionImageError, match="my-ext/worker"):
+        images.precheck(without_worker, bucket=BUCKET, extension_base=BASE)
 
 
 def test_the_upload_writes_the_list_the_baked_template_names(project, monkeypatch):

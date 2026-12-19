@@ -84,7 +84,8 @@ its own declared Region**. Prefer `regions`.
 ## 1. Scaffold
 
 ```bash
-pip install -e lib/idp_feature_sdk
+# publish needs the SDK too, so install all three from the checkout
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature --feature-id my-feature --display-name "My Feature"
 ```
 
@@ -1147,9 +1148,12 @@ extensions, with the same code:
    `ImageBootstrapFunction`, the bucket it copies from, and the content-addressed
    key and SHA-256 of the image list. It replaces every `<IMAGE_DIGEST:<key>>`
    with the image's manifest digest.
-3. It refuses to upload the template while it still holds any publish token, and
-   refuses an image that no token names. This check runs on every template,
-   including one with no image.
+3. It refuses to upload the template while it still holds any publish token, a
+   digest token that names no image it builds, or an image that no token names.
+   These checks run on every template, including one with no image, and they run
+   first on the source template, with placeholders for the digests, so a template
+   the publish could not complete is refused before the UI build, `sam package`
+   and the image build. They run again on the template that is uploaded.
 4. It uploads the layout to `<extension base>/<version>/images/` (every blob,
    then `images/manifests/sha256-<hex>.json`, then `images.json`), and only then
    the template.
@@ -1166,12 +1170,16 @@ What this needs:
 - **The project inside a checkout of the accelerator.** The build reads the image
   inventory (`scripts/image_inventory.py`), the pinned base images
   (`images/base-images.lock.json`), the first-party packages a `requirements.txt`
-  names by path (`../../../lib/idp_common_pkg[cfn]`), the bootstrap's source and
+  names by a path relative to the function's directory (for example
+  `../../../lib/idp_common_pkg[cfn]`), the bootstrap's source and
   the upgrade neutraliser's image source from the checkout, and
   `Metadata.IdpImage.source` is a path from its root. `idp-feature-cli init` run
   inside the checkout writes those paths, and the bootstrap's `Stacks` entry, for
   the new project. A project outside a checkout is refused.
-- **The checkout's `idp_sdk`** (`make setup`, or `pip install -e lib/idp_sdk`).
+- **The checkout's `idp_sdk`** (`make setup`, or
+  `pip install -e lib/idp_common_pkg -e lib/idp_sdk`, with both on one command
+  so that pip never resolves `idp_common` from an index; see
+  [Installing First-Party Packages Safely](dependency-confusion.md)).
   `publish` refuses an `idp_sdk` installed from another tree, because the images
   would then be built by one tree's engine and copied by another tree's
   bootstrap; `IDP_ALLOW_FOREIGN_FIRST_PARTY=1` turns the refusal into a note.

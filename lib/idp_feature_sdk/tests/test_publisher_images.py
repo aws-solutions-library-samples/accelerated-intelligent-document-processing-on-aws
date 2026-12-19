@@ -36,6 +36,8 @@ import pytest
 
 from idp_feature_sdk.publisher import FeaturePublisher
 
+pytestmark = pytest.mark.unit
+
 REPO = Path(__file__).resolve().parents[3]
 FEATURE_DIR = "feature-platform/demo-feature"
 TEMPLATE = f"{FEATURE_DIR}/template.yaml"
@@ -183,13 +185,25 @@ def _checkout_project(tmp_path: Path, demo: Path, template_text: str) -> Path:
 def no_sam(monkeypatch):
     """`sam build` and `sam package` skipped: the source template is the packaged one.
 
-    So these tests run in the offline gate, which has no SAM CLI.
+    So these tests run in the offline gate, which has no SAM CLI. The returned list
+    records each stage that ran (`ui` and `sam`), because `sam package` uploads the
+    code zips and a refusal must come before it.
     """
-    monkeypatch.setattr(
-        FeaturePublisher,
-        "_sam_build_and_package",
-        lambda self, **_kw: self.project_dir / "template.yaml",
-    )
+    stages: list[str] = []
+
+    def sam(self, **_kw):
+        stages.append("sam")
+        return self.project_dir / "template.yaml"
+
+    real_build = FeaturePublisher.build
+
+    def build(self, manifest=None):
+        stages.append("ui")
+        return real_build(self, manifest)
+
+    monkeypatch.setattr(FeaturePublisher, "_sam_build_and_package", sam)
+    monkeypatch.setattr(FeaturePublisher, "build", build)
+    return stages
 
 
 @pytest.fixture
@@ -261,10 +275,12 @@ def test_a_template_with_a_token_left_in_it_is_not_uploaded(
             feature_bucket=feature_bucket, region="us-east-1"
         )
     assert f"{BASE}/template.yaml" not in _objects(feature_bucket)
+    # Refused from the source template, before the UI build and `sam package`.
+    assert no_sam == []
 
 
 def test_an_image_extension_with_a_token_left_uploads_neither_layout_nor_template(
-    tmp_path, demo_feature_project, feature_bucket, engine
+    tmp_path, demo_feature_project, feature_bucket, engine, no_sam
 ):
     project = _checkout_project(
         tmp_path,
@@ -277,6 +293,51 @@ def test_an_image_extension_with_a_token_left_uploads_neither_layout_nor_templat
             feature_bucket=feature_bucket, region="us-east-1"
         )
     assert not [k for k in _objects(feature_bucket) if k.startswith(BASE)]
+    assert engine.calls == 0
+    assert no_sam == []
+
+
+def test_a_token_only_the_packaged_template_holds_is_refused_too(
+    demo_feature_project, feature_bucket, monkeypatch
+):
+    # The packaged template is what is uploaded, and it is not the source the
+    # pre-check read, so the template is checked again on the way out.
+    packaged = demo_feature_project / "packaged.yaml"
+    packaged.write_text(
+        (demo_feature_project / "template.yaml").read_text()
+        + "Outputs:\n  X:\n    Value: '<PACKAGED_ONLY_TOKEN>'\n"
+    )
+    monkeypatch.setattr(
+        FeaturePublisher, "_sam_build_and_package", lambda self, **_kw: packaged
+    )
+
+    with pytest.raises(RuntimeError, match="<PACKAGED_ONLY_TOKEN>"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert f"{BASE}/template.yaml" not in _objects(feature_bucket)
+
+
+def test_a_digest_token_naming_no_planned_image_is_refused_before_any_build(
+    tmp_path, demo_feature_project, feature_bucket, engine, no_sam
+):
+    # Outside an ImageUri the inventory plans no image for it, so nothing could
+    # ever stamp it.
+    project = _checkout_project(
+        tmp_path,
+        demo_feature_project,
+        _template(
+            extra="Outputs:\n  X:\n    Value: 'repo@<IMAGE_DIGEST:not-planned>'\n"
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="demo-feature/not-planned"):
+        FeaturePublisher(project).publish(
+            feature_bucket=feature_bucket, region="us-east-1"
+        )
+    assert engine.calls == 0
+    assert no_sam == []
+    assert _objects(feature_bucket) == {}
 
 
 def test_a_skipped_dockerfile_image_refuses_before_anything_is_built_or_uploaded(
@@ -338,7 +399,9 @@ def test_without_idp_sdk_publish_says_how_to_install_it(
 ):
     # A None entry makes `from idp_sdk import IDPClient` raise ImportError.
     monkeypatch.setitem(sys.modules, "idp_sdk", None)
-    with pytest.raises(RuntimeError, match="pip install -e lib/idp_sdk"):
+    with pytest.raises(
+        RuntimeError, match="pip install -e lib/idp_common_pkg -e lib/idp_sdk"
+    ):
         FeaturePublisher(demo_feature_project).publish(
             feature_bucket="unused", region="us-east-1"
         )

@@ -392,16 +392,43 @@ class ExtensionImages:
             bucket=bucket,
             prefix=extension_base,
         )
+        return self._stamp(text, self.digests, "were built")
+
+    def precheck(self, text: str, *, bucket: str, extension_base: str) -> str:
+        """``text`` baked as :meth:`bake` bakes it, with placeholders for what the
+        build has not produced yet: each planned image's digest, the image list's key
+        and hash, and the inline code.
+
+        So the caller can run the same refusals on the source template before
+        anything is built or uploaded: a digest token naming no planned image, a
+        planned image no token names, and (through the caller's token check) any
+        publish token the publish would leave in it. :meth:`bake` runs them again on
+        the template it uploads.
+        """
+        placeholder = "sha256:" + "0" * 64
+        text = image_publish.bake_bootstrap_tokens(
+            text,
+            code='"placeholder"',
+            manifest_key="placeholder",
+            manifest_sha256="0" * 64,
+            bucket=bucket,
+            prefix=extension_base,
+        )
+        planned = {spec.key: placeholder for spec in self.specs}
+        return self._stamp(text, planned, "are planned")
+
+    def _stamp(self, text: str, digests: Dict[str, str], verb: str) -> str:
+        """``text`` with every digest token replaced; refuses a token or image left over."""
         try:
             text, used = image_publish.stamp_image_digests(
-                text, self.digests, scope=self.scope, where=self.template
+                text, digests, scope=self.scope, where=self.template
             )
         except image_publish.ImagePublishError as error:
             raise ExtensionImageError(str(error)) from None
-        unused = image_publish.unused_images(self.digests, used)
+        unused = image_publish.unused_images(digests, used)
         if unused:
             raise ExtensionImageError(
-                f"These images were built but {self.template} names none of them: "
+                f"These images {verb} but {self.template} names none of them: "
                 + ", ".join(unused)
             )
         return text

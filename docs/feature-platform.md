@@ -1041,7 +1041,7 @@ dependency graph).
 Scaffold a new feature project from the bundled template with one CLI command:
 
 ```bash
-pip install -e lib/idp_feature_sdk
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature \
     --feature-id my-feature \
     --display-name "My Feature"
