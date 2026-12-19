@@ -80,7 +80,8 @@ def prune_upgrade_neutraliser_ordering(template: Dict[str, Any]) -> int:
         props["OrderAfter"] = kept_order
     if dropped:
         logger.info(
-            f"Dropped {dropped} upgrade-neutraliser ordering entries naming removed resources"
+            f"Dropped {dropped} upgrade-neutraliser ordering entries that name a "
+            "removed resource or order nothing"
         )
     return dropped
 

@@ -12,6 +12,7 @@ must leave NO dangling reference to a removed CloudFront resource or the removed
 while keeping the rest of the UI intact.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -817,11 +818,17 @@ def test_the_recipe_rule_removes_exactly_the_python_lwa_functions(
     assert {"ImageBootstrap", "ImageRepository"} <= set(resources)
 
 
-def test_no_template_names_the_lambda_web_adapter_layer():
-    """Every function is an image now, and the adapter ships inside the python-lwa
-    one. The recipe rule therefore covers every adapter user only while no template
-    layers the adapter in again; a layer ARN is a plain string to cfn-lint, so this
-    is what would notice one."""
+#: A ``Layers`` key anywhere in a template, or a name of the adapter's old layer.
+LAYER_REFERENCE = re.compile(r"^\s*Layers\s*:|LambdaAdapterLayer", re.MULTILINE)
+
+
+def test_no_template_layers_anything_in():
+    """Every function is a container image, which cannot take a Lambda layer, and
+    the adapter ships inside the python-lwa one. The recipe rule therefore covers
+    every adapter user only while no template declares a layer again, whether by the
+    adapter's ARN, by the deprecated ``LambdaWebAdapterLayerArn`` parameter or any
+    other way; a layer ARN is a plain string to cfn-lint, so this is what would
+    notice one."""
     repo = _repo_root()
     templates = [repo / "template.yaml"]
     for tree in ("nested", "patterns", "feature-platform"):
@@ -834,9 +841,25 @@ def test_no_template_names_the_lambda_web_adapter_layer():
     found = [
         str(path.relative_to(repo))
         for path in templates
-        if "LambdaAdapterLayer" in path.read_text(encoding="utf-8")
+        if LAYER_REFERENCE.search(path.read_text(encoding="utf-8"))
     ]
-    assert found == [], f"templates layering the Lambda Web Adapter in: {found}"
+    assert found == [], f"templates declaring a Lambda layer: {found}"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("      Layers:\n        - !Ref LambdaWebAdapterLayerArn\n", True),
+        ("  Globals:\n    Function:\n      Layers: [!Ref X]\n", True),
+        ("        - !Sub arn:aws:lambda:x:1:layer:LambdaAdapterLayerArm64:25\n", True),
+        ("      PackageType: Image\n      # no layer here\n", False),
+        ("  LambdaWebAdapterLayerArn:\n    Type: String\n", False),
+    ],
+)
+def test_the_layer_guard_sees_each_way_back(text, expected):
+    """Mutation: each spelling of a layer is seen; the deprecated parameter's own
+    declaration, which template.yaml keeps for one release, is not one."""
+    assert bool(LAYER_REFERENCE.search(text)) is expected
 
 
 # ---------------------------------------------------------------------------
