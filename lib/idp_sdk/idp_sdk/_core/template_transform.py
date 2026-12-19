@@ -19,6 +19,67 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
+#: The root template's upgrade neutraliser, ordered after every other resource by
+#: ``DependsOn`` and, for conditional resources, ``OrderAfter`` (``Fn::If`` entries
+#: holding a ``Ref``). A transform that removes resources or conditions removes them
+#: from that ordering too (:func:`prune_upgrade_neutraliser_ordering`).
+UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
+
+
+def _named_in(node: Any) -> Set[str]:
+    """Every resource or condition name ``node`` refers to through ``Ref``, ``GetAtt``
+    or the first argument of ``If``, in short or long form."""
+    found: Set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("Ref", "!Ref") and isinstance(value, str):
+                found.add(value)
+            elif key in ("Fn::GetAtt", "!GetAtt"):
+                target = value.split(".", 1)[0] if isinstance(value, str) else value[0]
+                found.add(str(target))
+            elif key in ("Fn::If", "!If") and isinstance(value, list) and value:
+                found.add(str(value[0]))
+                for item in value[1:]:
+                    found |= _named_in(item)
+            else:
+                found |= _named_in(value)
+    elif isinstance(node, list):
+        for item in node:
+            found |= _named_in(item)
+    return found
+
+
+def prune_upgrade_neutraliser_ordering(template: Dict[str, Any]) -> int:
+    """Drop the neutraliser's ordering entries that name what the template no longer
+    declares. Returns how many were dropped."""
+    resources = template.get("Resources") or {}
+    body = resources.get(UPGRADE_NEUTRALISER)
+    if not isinstance(body, dict):
+        return 0
+    known = set(resources) | set(template.get("Conditions") or {})
+    known |= set(template.get("Parameters") or {})
+    dropped = 0
+    deps = body.get("DependsOn")
+    if isinstance(deps, list):
+        kept = [d for d in deps if d in resources]
+        dropped += len(deps) - len(kept)
+        body["DependsOn"] = kept
+    props = body.get("Properties") or {}
+    order = props.get("OrderAfter")
+    if isinstance(order, list):
+        kept_order = [
+            entry
+            for entry in order
+            if all(n in known or n.startswith("AWS::") for n in _named_in(entry))
+        ]
+        dropped += len(order) - len(kept_order)
+        props["OrderAfter"] = kept_order
+    if dropped:
+        logger.info(
+            f"Dropped {dropped} upgrade-neutraliser ordering entries naming removed resources"
+        )
+    return dropped
+
 
 class PolicyStatementRemoval(NamedTuple):
     """Statements a transform dropped from one IAM or bucket policy document.
@@ -640,6 +701,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         template = self._remove_conditions(template)
         template = self._remove_rules(template)
         template = self._clean_for_headless_deployment(template)
+        prune_upgrade_neutraliser_ordering(template)
         template = self._clean_parameter_groups(template)
         if update_govcloud_config:
             template = self._update_configuration_maps_for_govcloud(template)
@@ -1632,6 +1694,7 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         #     AgentChatProcessorFunction / ChatWithDocumentProcessorFunction via
         #     the UI REST API — the streaming function is not in that path.
         template = self._remove_lwa_dependent_functions(template)
+        prune_upgrade_neutraliser_ordering(template)
         # 4. Force WebUIHosting=APIGateway.
         template = self._force_apigateway_hosting(template)
         # 5. Default the Knowledge Base vector store to OpenSearch Serverless —
@@ -1992,8 +2055,23 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
         """True if logical_id appears anywhere in the (already-pruned) template.
 
         The caller pops the resource's own definition first, so a hit here means
-        a genuine Ref/GetAtt/Sub/DependsOn from some other place.
+        a genuine Ref/GetAtt/Sub/DependsOn from some other place. The upgrade
+        neutraliser's ordering names every resource and needs none of them, so it is
+        not a reason to keep one (:func:`prune_upgrade_neutraliser_ordering` drops
+        the entries afterwards).
         """
+        resources = template.get("Resources") or {}
+        neutraliser = resources.get(UPGRADE_NEUTRALISER)
+        if isinstance(neutraliser, dict):
+            neutraliser = dict(neutraliser)
+            neutraliser.pop("DependsOn", None)
+            props = dict(neutraliser.get("Properties") or {})
+            props.pop("OrderAfter", None)
+            neutraliser["Properties"] = props
+            template = dict(template)
+            template["Resources"] = dict(
+                resources, **{UPGRADE_NEUTRALISER: neutraliser}
+            )
         return logical_id in yaml.dump(template, default_flow_style=False)
 
     def _prune_references_to(self, template: Dict[str, Any], removed: Set[str]) -> None:

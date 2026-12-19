@@ -18871,14 +18871,682 @@ Resources:
                   "kms:EncryptionContext:purpose": idp-page-token
 
 
+  ##########################################################################
+  # Upgrade neutraliser
+  #
+  # An upgrade from a release whose functions were zip files renames or removes
+  # every custom resource, and CloudFormation then sends each old one a Delete in
+  # UPDATE_COMPLETE_CLEANUP_IN_PROGRESS that runs the OLD release's code, which
+  # for many of them destroys what the renamed successor has adopted. This
+  # resource runs after every other resource of this stack (DependsOn, and
+  # OrderAfter for the conditional ones), so after every nested stack's update
+  # phase and before any cleanup Delete in the tree, and attaches a shim to each
+  # old function that answers those Deletes without acting
+  # (src/lambda/upgrade_neutraliser). A rollback removes the shim again. On a new
+  # stack, and on every update after the first upgrade, it finds nothing to do.
+  # The blocks between the BEGIN and END comments are written by
+  # `python3 scripts/upgrade_neutraliser_targets.py --write-template`, and
+  # scripts/tests/test_upgrade_neutraliser_targets.py fails when they differ from
+  # what the supported releases' templates and this one say.
+  ##########################################################################
 
+  UpgradeNeutraliserFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
+  UpgradeNeutraliserFunction:
+    Type: AWS::Serverless::Function
+    DependsOn:
+      - ImageBootstrap
+    Metadata:
+      IdpImage:
+        source: src/lambda/upgrade_neutraliser
+        recipe: python
+      cfn_nag:
+        rules_to_suppress:
+          - id: W89
+            reason: "Placed in the VPC when DeployInVPC is true"
+          - id: W92
+            reason: "Runs only during stack operations; reserved concurrency not needed"
+          - id: W11
+            reason: "lambda:ListFunctions and lambda:GetLayerVersion on the layers a target already carries (including AWS-owned layers in other accounts) support no narrower resource"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
+    Properties:
+      Description: !Sub "Stops the previous release's custom-resource Deletes during an upgrade of ${AWS::StackName}"
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:upgrade-neutraliser>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      PermissionsBoundary:
+        !If [
+          HasPermissionsBoundary,
+          !Ref PermissionsBoundaryArn,
+          !Ref AWS::NoValue,
+        ]
+      Timeout: 900
+      MemorySize: 512
+      VpcConfig:
+        !If
+          - DeployInVPC
+          - SecurityGroupIds:
+              - !Ref LambdaSecurityGroupId
+            SubnetIds: !Ref PrivateSubnetIds
+          - !Ref AWS::NoValue
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref UpgradeNeutraliserFunctionLogGroup
+      Policies:
+        - Statement:
+            # The custom-resource contract reads this stack's status, and the walk
+            # lists the resources of this stack and of every stack it nests, named
+            # <stack>-<nested logical id>-<suffix>, one entry per nested stack of
+            # any supported release.
+            - Effect: Allow
+              Action:
+                - cloudformation:DescribeStacks
+                - cloudformation:ListStackResources
+              Resource:
+                - !Ref AWS::StackId
+                # BEGIN upgrade-neutraliser nested-stack-arns-cfn
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-ALBHOSTINGSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APIRESOLVERSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APPSYNCSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DOCUMENTKB-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-FeaturePlatformStack-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-MULTIDOCDISCOVERYSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-PATTERNSTACK-*/*"
+                - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-WORKFLOWSSTACK-*/*"
+                # END upgrade-neutraliser nested-stack-arns-cfn
+            # Finding the previous release's functions: a replaced function is no
+            # longer in ListStackResources, so the functions are listed (an action
+            # with no resource scoping) and identified by the tags CloudFormation
+            # put on them, read only from the names this stack's functions carry.
+            - Effect: Allow
+              Action: lambda:ListFunctions
+              Resource: "*"
+            - Effect: Allow
+              Action: lambda:ListTags
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-*"
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-${AWS::StackName}-*"
+            # Shimming, probing and restoring: only functions of this stack's tree
+            # whose logical id is one of the targets (the old functions behind a
+            # custom resource of a supported release).
+            - Effect: Allow
+              Action:
+                - lambda:GetFunctionConfiguration
+                - lambda:GetFunctionCodeSigningConfig
+                - lambda:UpdateFunctionConfiguration
+                - lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-*"
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-${AWS::StackName}-*"
+              Condition:
+                StringLike:
+                  "aws:ResourceTag/aws:cloudformation:stack-id":
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+                    # BEGIN upgrade-neutraliser nested-stack-arns-tag
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-ALBHOSTINGSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APIRESOLVERSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-APPSYNCSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-DOCUMENTKB-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-FeaturePlatformStack-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-MULTIDOCDISCOVERYSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-PATTERNSTACK-*/*"
+                    - !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}-WORKFLOWSSTACK-*/*"
+                    # END upgrade-neutraliser nested-stack-arns-tag
+                StringEquals:
+                  "aws:ResourceTag/aws:cloudformation:logical-id":
+                    # BEGIN upgrade-neutraliser function-logical-ids
+                    - AgentCoreGatewayManagerFunction
+                    - BDAOCRProjectFunction
+                    - BackfillTriggerFunction
+                    - CodeBuildTrigger
+                    - ConfigurationCopyFunction
+                    - CreateOSSIndexLambdaFunction
+                    - CustomerManagedKmsKeyCheckFunction
+                    - DashboardMergerFunction
+                    - DataMartMigrationDispatcherFunction
+                    - DockerBuildRunFunction
+                    - EngineBuildFunction
+                    - ExtractBenchProDeployerFunction
+                    - FccDatasetDeployerFunction
+                    - GetAdjustedStackNameFunction
+                    - GetDomainLambda
+                    - GetSeedUrlsFunction
+                    - IPSetUpdaterFunction
+                    - InitializeConcurrencyTableLambda
+                    - McpCredentialManagerFunction
+                    - McpDefaultCredentialFunction
+                    - McpInterceptorAttachFunction
+                    - MeteringHourMigrationFunction
+                    - OcrBenchmarkDeployerFunction
+                    - ReadPreviousIDPPatternFunction
+                    - RegisterTargetsFunction
+                    - ResolveOIDCClientSecretFunction
+                    - RvlCdipNmpDeployerFunction
+                    - S3VectorManagerFunction
+                    - SGIngressManagerFunction
+                    - StacknameCheckFunction
+                    - StartIngestionJobFunction
+                    - StartUICodeBuild
+                    - TestSetBucketAutoDeleteFunction
+                    - TestSetBucketNotificationFunction
+                    - TextractInsightsOCRProjectFunction
+                    - UpdateConfigurationFunction
+                    - UpdateSettingsFunction
+                    - W2DatasetDeployerFunction
+                    - WebUIClientOAuthUrlsFunction
+                    # END upgrade-neutraliser function-logical-ids
+            # Alerting an operator when a rollback leaves the shim on a function.
+            - Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref AlertsTopic
+            - Effect: Allow
+              Action:
+                - kms:GenerateDataKey
+                - kms:Decrypt
+              Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+            # An API resolver takes its caller from the event, so no role but the
+            # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
+            # No resolver backs a custom resource, so none is a target either.
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
+            - Effect: Allow
+              Action: lambda:GetCodeSigningConfig
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*"
+            # The shim layer, published and deleted at run time.
+            - Effect: Allow
+              Action:
+                - lambda:PublishLayerVersion
+                - lambda:ListLayerVersions
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim"
+            - Effect: Allow
+              Action: lambda:DeleteLayerVersion
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:layer:${AWS::StackName}-idp-upgrade-shim:*"
+            # UpdateFunctionConfiguration with a Layers list needs GetLayerVersion on
+            # every layer in it: the target's own layers, which include an
+            # AWS-owned layer in another account, and the shim.
+            - Effect: Allow
+              Action: lambda:GetLayerVersion
+              Resource: "*"
+            # Emptying a bucket an older release declared and this one removes
+            # (LegacyCleanup), so that cleanup can delete it.
+            - Effect: Allow
+              Action:
+                - s3:ListBucketVersions
+                - s3:DeleteObjectVersion
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*"
+                - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*/*"
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UpgradeNeutraliserFunctionLogGroup}"
+                - !GetAtt UpgradeNeutraliserFunctionLogGroup.Arn
 
-
-
-
-
-
+  UpgradeNeutraliser:
+    Type: Custom::IdpUpgradeNeutraliser
+    DependsOn:
+      # BEGIN upgrade-neutraliser depends-on
+      - APIRESOLVERSTACK
+      - AdminGroup
+      - AdminUser
+      - AdminUserToGroupAttachment
+      - AgentChatProcessorFunction
+      - AgentChatProcessorLogGroup
+      - AgentProcessorFunction
+      - AgentProcessorLogGroup
+      - AgentTable
+      - AgentTranscriptDrainIncompleteAlarm
+      - AgentTranscriptMessageDroppedAlarm
+      - AnnotatorGroup
+      - AssessmentConfidenceUnavailableAlarm
+      - AttributeEvaluationsTable
+      - AttributeIndexSettingsLookupFailedAlarm
+      - AttributeLookupSyncFailedAlarm
+      - AttributeMappingLookupFailedAlarm
+      - AuthorGroup
+      - BackfillCustomResourceG2
+      - BackfillStateMachine
+      - BackfillStateMachineRole
+      - BackfillTriggerFunction
+      - BackfillTriggerFunctionLogGroup
+      - BackfillWorkerFunction
+      - BackfillWorkerFunctionLogGroup
+      - BedrockFinetuningRole
+      - BlueprintOptimizationFunction
+      - BlueprintOptimizationFunctionLogGroup
+      - BootstrapTrackingTable
+      - CalculateCapacityFunction
+      - CalculateCapacityFunctionLogGroup
+      - CalculateCapacityResolverFunction
+      - CalculateCapacityResolverFunctionLogGroup
+      - ChatMessagesTable
+      - ChatSessionOwnersTable
+      - ChatSessionsTable
+      - ChatStreamProcessorFunction
+      - ChatStreamProcessorLogGroup
+      - ChatStreamProcessorUrl
+      - ChatStreamProcessorUrlPermission
+      - ChatWithDocumentProcessorFunction
+      - ChatWithDocumentProcessorLogGroup
+      - CognitoAuthorizedRole
+      - CognitoIdentityPoolSetRole
+      - CognitoUserPoolEmailDomainVerifyPermissionReady
+      - CompleteSectionReviewFunction
+      - CompleteSectionReviewFunctionLogGroup
+      - ConcurrencyCounterDriftAlarm
+      - ConcurrencyCounterNegativeAlarm
+      - ConcurrencyCounterUnderflowAlarm
+      - ConcurrencyDecrementFailedAlarm
+      - ConcurrencyTable
+      - ConfigurationBucket
+      - ConfigurationBucketPolicy
+      - ConfigurationCopyFunction
+      - ConfigurationCopyFunctionLogGroup
+      - ConfigurationTable
+      - ControlPlaneHourlyTable
+      - CopyConfigurationFilesG2
+      - CopySampleFilesG2
+      - DashboardMergerFunction
+      - DataMartMigrationDispatcherFunction
+      - DataMartMigrationDispatcherFunctionLogGroup
+      - DataMartMigrationStateMachine
+      - DataMartMigrationStateMachineFailureAlarm
+      - DataMartMigrationStateMachineLogGroup
+      - DataMartMigrationStateMachineRole
+      - DataMartRollupAbsenceAlarm
+      - DataMartRollupDLQ
+      - DataMartRollupDLQAlarm
+      - DataMartRollupDLQPolicy
+      - DataMartRollupDailyPermission
+      - DataMartRollupDailySchedule
+      - DataMartRollupFunction
+      - DataMartRollupFunctionLogGroup
+      - DataMartRollupHourlyPermission
+      - DataMartRollupHourlySchedule
+      - DataMartRollupMigrationCustomResourceG2
+      - DataMartRollupReconcilePermission
+      - DataMartRollupReconcileSchedule
+      - DataPlaneLambdaHourlyTable
+      - DiscoveryBucket
+      - DiscoveryBucketPolicy
+      - DiscoveryDLQ
+      - DiscoveryDLQPolicy
+      - DiscoveryProcessorFunction
+      - DiscoveryProcessorFunctionLogGroup
+      - DiscoveryQueue
+      - DiscoveryQueuePolicy
+      - DiscoveryTrackingTable
+      - DocumentEvaluationsTable
+      - DocumentQueue
+      - DocumentQueueDLQ
+      - DocumentQueueDLQAlarm
+      - DocumentQueueDLQPolicy
+      - DocumentQueuePolicy
+      - DocumentQueueStalledAlarm
+      - DocumentReviewsTable
+      - DocumentSectionsCrawler
+      - DocumentSectionsCrawlerRole
+      - DocumentSectionsCrawlerSecurityConfigurationV2
+      - ExternalIdentityProviderReady
+      - ExternalMCPAgentsSecret
+      - FinetuningDataBucket
+      - FinetuningDataBucketPolicy
+      - FinetuningDeploymentHandlerFunction
+      - FinetuningDeploymentHandlerLogGroup
+      - FinetuningJobCreatorFunction
+      - FinetuningJobCreatorLogGroup
+      - FinetuningJobStatusCheckerFunction
+      - FinetuningJobStatusCheckerLogGroup
+      - FinetuningJobsResolverFunction
+      - FinetuningJobsResolverLogGroup
+      - FinetuningListDocumentsFunction
+      - FinetuningListDocumentsLogGroup
+      - FinetuningMergeDataFunction
+      - FinetuningMergeDataLogGroup
+      - FinetuningProcessDocumentFunction
+      - FinetuningProcessDocumentLogGroup
+      - FinetuningStateMachine
+      - FinetuningStateMachineLogGroup
+      - FinetuningStateMachineRole
+      - GetDomainG2
+      - GetDomainUserPoolReadPolicy
+      - HITLTable
+      - IdHelperChatMemoryTable
+      - IdentityPool
+      - InitializeConcurrencyTableCustomResourceG2
+      - InitializeConcurrencyTableLambda
+      - InputBucket
+      - InputBucketPolicy
+      - LoggingBucket
+      - LoggingBucketPolicy
+      - LookupFunction
+      - LookupFunctionLogGroup
+      - MCPContentBucket
+      - MCPContentBucketPolicy
+      - MULTIDOCDISCOVERYSTACK
+      - MainTemplateSubsetDashboard
+      - MergedDashboardG2
+      - MeteringDailyTable
+      - MeteringDocsDailyTable
+      - MeteringDocsHourlyTable
+      - MeteringHourMigrationCustomResourceG2
+      - MeteringHourMigrationFunction
+      - MeteringHourMigrationFunctionLogGroup
+      - MeteringHourlyTable
+      - MeteringTable
+      - MultiDocDiscoveryPrepareFunction
+      - MultiDocDiscoveryPrepareFunctionLogGroup
+      - MultiDocDiscoveryStateMachine
+      - MultiDocDiscoveryStateMachineRole
+      - NotificationsTable
+      - OutputBucket
+      - OutputBucketPolicy
+      - PATTERNSTACK
+      - PiiRevealerGroup
+      - PrefixMappingLookupFailedAlarm
+      - PrefixMappingRejectedAlarm
+      - PrefixMappingUnresolvableAlarm
+      - PreviousIDPPatternValueG2
+      - QueueProcessor
+      - QueueProcessorErrorsAlarm
+      - QueueProcessorLogGroup
+      - QueueSender
+      - QueueSenderDLQ
+      - QueueSenderDLQAlarm
+      - QueueSenderDLQPolicy
+      - QueueSenderLogGroup
+      - ReadPreviousIDPPatternFunction
+      - ReadPreviousIDPPatternFunctionLogGroup
+      - ReportingDatabase
+      - ReviewQueueSweepPermission
+      - ReviewQueueSweepRule
+      - ReviewQueueSweeperFunction
+      - ReviewQueueSweeperFunctionLogGroup
+      - ReviewerGroup
+      - SaveReportingDataFunctionV2
+      - SaveReportingDataFunctionV2LogGroup
+      - SectionEvaluationsTable
+      - SettingsParameter
+      - SlowExecutionsAlarm
+      - StaleOutputPurgeFailedAlarm
+      - TestFileCopierFunction
+      - TestFileCopierFunctionDLQ
+      - TestFileCopierFunctionDLQPolicy
+      - TestFileCopierFunctionLogGroup
+      - TestFileCopyQueue
+      - TestFileCopyQueueDLQ
+      - TestFileCopyQueueDLQPolicy
+      - TestFileCopyQueuePolicy
+      - TestResultCacheUpdateQueue
+      - TestResultCacheUpdateQueuePolicy
+      - TestRunSweepPermission
+      - TestRunSweepRule
+      - TestRunSweepUnclassifiedStatusAlarm
+      - TestRunSweeperFunction
+      - TestRunSweeperFunctionLogGroup
+      - TestSetBucket
+      - TestSetBucketAutoDeleteFunction
+      - TestSetBucketAutoDeleteFunctionLogGroup
+      - TestSetBucketAutoDeleteG2
+      - TestSetBucketNotificationConfigurationG2
+      - TestSetBucketNotificationFunction
+      - TestSetBucketPolicy
+      - TestSetFileCopierFunction
+      - TestSetFileCopierFunctionDLQ
+      - TestSetFileCopierFunctionDLQPolicy
+      - TestSetFileCopierFunctionLogGroup
+      - TestSetFileCopyQueue
+      - TestSetFileCopyQueueDLQ
+      - TestSetFileCopyQueueDLQPolicy
+      - TestSetFileCopyQueuePolicy
+      - TestSetZipExtractorFunction
+      - TestSetZipExtractorFunctionInvokePermission
+      - TestSetZipExtractorFunctionLogGroup
+      - TestSetZipExtractorS3Policy
+      - TrackingTable
+      - UpdateConfigurationFunction
+      - UpdateConfigurationFunctionLogGroup
+      - UpdateSettingsFunction
+      - UpdateSettingsFunctionLogGroup
+      - UpdateSettingsValuesG2
+      - UserManagementFunction
+      - UserManagementFunctionLogGroup
+      - UserPool
+      - UserPoolClient
+      - UserPoolDomain
+      - UserSyncFunction
+      - UserSyncFunctionLogGroup
+      - UsersTable
+      - VersionCheckResolverFunction
+      - VersionCheckResolverFunctionLogGroup
+      - ViewerGroup
+      - WebUIBucket
+      - WebUIBucketPolicy
+      - WebUIDeployerFunction
+      - WebUIDeployerLogGroup
+      - WebUIDeployerRole
+      - WebUIDeployment
+      - WorkflowErrorsAlarm
+      - WorkflowStateChangeRule
+      - WorkflowTimeoutsAlarm
+      - WorkflowTracker
+      - WorkflowTrackerDLQ
+      - WorkflowTrackerDLQAlarm
+      - WorkflowTrackerDLQPolicy
+      - WorkflowTrackerLogGroup
+      - WorkflowTrackerPermission
+      - WorkingBucket
+      - WorkingBucketPolicy
+      # END upgrade-neutraliser depends-on
+    Properties:
+      ServiceToken: !GetAtt UpgradeNeutraliserFunction.Arn
+      # Changes every release, so the resource runs on every update.
+      ReleaseVersion: "<VERSION>"
+      # <nested-stack path>/<function logical id> of every function that backs a
+      # custom resource in a supported release or in this one. Only a zip function
+      # is shimmed; every function this release declares is an image.
+      Targets:
+        # BEGIN upgrade-neutraliser targets
+        - ALBHOSTINGSTACK/RegisterTargetsFunction
+        - ALBHOSTINGSTACK/SGIngressManagerFunction
+        - AgentCoreGatewayManagerFunction
+        - BackfillTriggerFunction
+        - ConfigurationCopyFunction
+        - CustomerManagedKmsKeyCheckFunction
+        - DOCUMENTKB/CreateOSSIndexLambdaFunction
+        - DOCUMENTKB/GetAdjustedStackNameFunction
+        - DOCUMENTKB/GetSeedUrlsFunction
+        - DOCUMENTKB/S3VectorManagerFunction
+        - DOCUMENTKB/StartIngestionJobFunction
+        - DashboardMergerFunction
+        - DataMartMigrationDispatcherFunction
+        - ExtractBenchProDeployerFunction
+        - FccDatasetDeployerFunction
+        - GetDomainLambda
+        - IPSetUpdaterFunction
+        - InitializeConcurrencyTableLambda
+        - MULTIDOCDISCOVERYSTACK/DockerBuildRunFunction
+        - McpCredentialManagerFunction
+        - McpDefaultCredentialFunction
+        - McpInterceptorAttachFunction
+        - MeteringHourMigrationFunction
+        - OcrBenchmarkDeployerFunction
+        - PATTERNSTACK/BDAOCRProjectFunction
+        - PATTERNSTACK/CodeBuildTrigger
+        - PATTERNSTACK/TextractInsightsOCRProjectFunction
+        - ReadPreviousIDPPatternFunction
+        - ResolveOIDCClientSecretFunction
+        - RvlCdipNmpDeployerFunction
+        - StacknameCheckFunction
+        - StartUICodeBuild
+        - TestSetBucketAutoDeleteFunction
+        - TestSetBucketNotificationFunction
+        - UpdateConfigurationFunction
+        - UpdateSettingsFunction
+        - W2DatasetDeployerFunction
+        - WORKFLOWSSTACK/EngineBuildFunction
+        - WebUIClientOAuthUrlsFunction
+        # END upgrade-neutraliser targets
+      # The custom resources whose old Delete is a no-op or is wanted; each has its
+      # reason in PASS_DELETES in scripts/upgrade_neutraliser_targets.py.
+      PassDeleteLogicalIds:
+        # BEGIN upgrade-neutraliser pass-delete-logical-ids
+        - CodeBuildRun
+        - DmnEngineBuild
+        - DockerBuildRun
+        - EcrRepositoryCleanup
+        # END upgrade-neutraliser pass-delete-logical-ids
+      # Buckets an older release declared and this one removes: emptied, so that
+      # cleanup can delete them.
+      LegacyCleanup:
+        # BEGIN upgrade-neutraliser legacy-cleanup
+        - EngineArtifactBucket
+        # END upgrade-neutraliser legacy-cleanup
+      # Where a rollback that could not remove the shim from every function says so
+      # (the alerts topic mails AdminEmail).
+      AlertsTopicArn: !Ref AlertsTopic
+      # Orders this resource after every conditional resource of this stack, which
+      # DependsOn cannot name (a false condition makes the template invalid).
+      OrderAfter:
+        # BEGIN upgrade-neutraliser order-after
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayExecutionRole, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayG2, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayManagerFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreGatewayManagerLogGroup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreMCPHandlerFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref AgentCoreMCPHandlerLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldSubscribeAdminToAlerts, !Ref AlertsTopicAdminEmailSubscription, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiAppClient, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiGateway, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiHandlerFunction, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiHandlerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiResourceServer, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiUserPool, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref ApiUserPoolDomain, !Ref AWS::NoValue]
+        - !If [ShouldDeployBastionHost, !Ref BastionInstance, !Ref AWS::NoValue]
+        - !If [ShouldDeployBastionHost, !Ref BastionInstanceProfile, !Ref AWS::NoValue]
+        - !If [ShouldDeployBastionHost, !Ref BastionKey, !Ref AWS::NoValue]
+        - !If [ShouldDeployBastionHost, !Ref BastionLaunchTemplate, !Ref AWS::NoValue]
+        - !If [ShouldDeployBastionHost, !Ref BastionRole, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref BatchPreProcessorFunction, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref BatchPreProcessorFunctionLogGroup, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref BedrockServiceOutageAlarm, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerHealthCheckPermission, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerHealthCheckRule, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerManagerFunction, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerManagerFunctionLogGroup, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerManagerInvokePermission, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerTopic, !Ref AWS::NoValue]
+        - !If [CircuitBreakerEnabledCondition, !Ref CircuitBreakerTopicSubscription, !Ref AWS::NoValue]
+        - !If [UseCloudFrontHosting, !Ref CloudFrontDistribution, !Ref AWS::NoValue]
+        - !If [UseCloudFrontHosting, !Ref CloudFrontOriginAccessControl, !Ref AWS::NoValue]
+        - !If [ShouldAllowSignUpEmailDomain, !Ref CognitoUserPoolEmailDomainVerifyFunction, !Ref AWS::NoValue]
+        - !If [ShouldAllowSignUpEmailDomain, !Ref CognitoUserPoolEmailDomainVerifyFunctionLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldAllowSignUpEmailDomain, !Ref CognitoUserPoolEmailDomainVerifyPermission, !Ref AWS::NoValue]
+        - !If [ShouldCreateDocumentKnowledgeBase, !Ref DOCUMENTKB, !Ref AWS::NoValue]
+        - !If [ShouldCreateEvaluationBaselineBucket, !Ref EvaluationBaselineBucket, !Ref AWS::NoValue]
+        - !If [ShouldCreateEvaluationBaselineBucket, !Ref EvaluationBaselineBucketPolicy, !Ref AWS::NoValue]
+        - !If [CreateExternalAppClient, !Ref ExternalAppClient, !Ref AWS::NoValue]
+        - !If [ShouldMapExternalIdPGroups, !Ref ExternalIdPGroupMappingCognitoPolicy, !Ref AWS::NoValue]
+        - !If [ShouldMapExternalIdPGroups, !Ref ExternalIdPGroupMappingFunction, !Ref AWS::NoValue]
+        - !If [ShouldMapExternalIdPGroups, !Ref ExternalIdPGroupMappingFunctionLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldMapExternalIdPGroups, !Ref ExternalIdPGroupMappingPermission, !Ref AWS::NoValue]
+        - !If [HasExternalIdP, !Ref ExternalIdentityProvider, !Ref AWS::NoValue]
+        - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeployerFunction, !Ref AWS::NoValue]
+        - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeployerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployTestSetExtractBenchPro, !Ref ExtractBenchProDeploymentG2, !Ref AWS::NoValue]
+        - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeployerFunction, !Ref AWS::NoValue]
+        - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeployerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployTestSetRealKieFccVerified, !Ref FccDatasetDeploymentG2, !Ref AWS::NoValue]
+        - !If [IsFeaturePlatformEnabled, !Ref FeaturePlatformStack, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref JobTracker, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref JobTrackerDLQ, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref JobTrackerDLQPolicy, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref JobTrackerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref JobTrackerPermission, !Ref AWS::NoValue]
+        - !If [UsePrivateApi, !Ref LambdaVpcSecurityGroup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref MCPConnectorClient, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref MCPResourceServer, !Ref AWS::NoValue]
+        - !If [MalwareScanningCreatePlan, !Ref MalwareProtectionPlan, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanJobFinalizeFailedAlarm, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanNoVerdictsAlarm, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanResultRule, !Ref AWS::NoValue]
+        - !If [MalwareScanningCreatePlan, !Ref MalwareScanRole, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanThreatsFoundAlarm, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanUnappliedRefusalAlarm, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanUnscannableAlarm, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanVerdictDLQ, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanVerdictDLQAlarm, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanVerdictDLQPolicy, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref MalwareScanVerdictUnappliedAlarm, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCallerSigningSecret, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpConnectorClientSecret, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialManagerFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialManagerLogGroup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialSweepPermission, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialSweepSchedule, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialsCleanupG2, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpCredentialsTable, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpDefaultCredentialFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpDefaultCredentialG2, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpDefaultCredentialLogGroup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpGatewayInterceptorAttachmentG2, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpIdentityInterceptorFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpIdentityInterceptorLogGroup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpInterceptorAttachFunction, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpInterceptorAttachLogGroup, !Ref AWS::NoValue]
+        - !If [CreateAgentCoreLambda, !Ref McpUserClientSecret, !Ref AWS::NoValue]
+        - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeployerFunction, !Ref AWS::NoValue]
+        - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeployerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployTestSetOcrBenchmark, !Ref OcrBenchmarkDeploymentG2, !Ref AWS::NoValue]
+        - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressor, !Ref AWS::NoValue]
+        - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressorDLQ, !Ref AWS::NoValue]
+        - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressorDLQPolicy, !Ref AWS::NoValue]
+        - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressorLogGroup, !Ref AWS::NoValue]
+        - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingDecompressorPermission, !Ref AWS::NoValue]
+        - !If [ShouldEnablePostProcessingLambdaHook, !Ref PostProcessingLambdaHookRule, !Ref AWS::NoValue]
+        - !If [MalwareScanningEnabled, !Ref QueueSenderMalwareScanPermission, !Ref AWS::NoValue]
+        - !If [ShouldCreateReportingBucket, !Ref ReportingBucket, !Ref AWS::NoValue]
+        - !If [ShouldCreateReportingBucket, !Ref ReportingBucketPolicy, !Ref AWS::NoValue]
+        - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecretFunction, !Ref AWS::NoValue]
+        - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecretFunctionLogGroup, !Ref AWS::NoValue]
+        - !If [IsExternalIdPOIDC, !Ref ResolveOIDCClientSecretG2, !Ref AWS::NoValue]
+        - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerFunction, !Ref AWS::NoValue]
+        - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeployerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployTestSetDocSplit, !Ref RvlCdipNmpDeploymentG2, !Ref AWS::NoValue]
+        - !If [UseCloudFrontHosting, !Ref SecurityHeadersPolicy, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref StagingBucket, !Ref AWS::NoValue]
+        - !If [DeployApiGateway, !Ref StagingBucketPolicy, !Ref AWS::NoValue]
+        - !If [IsTenantIsolationStrict, !Ref TenantIsolationLookupFailedAlarm, !Ref AWS::NoValue]
+        - !If [DeployTestSetFakeW2, !Ref W2DatasetDeployerFunction, !Ref AWS::NoValue]
+        - !If [DeployTestSetFakeW2, !Ref W2DatasetDeployerLogGroup, !Ref AWS::NoValue]
+        - !If [DeployTestSetFakeW2, !Ref W2DatasetDeploymentG2, !Ref AWS::NoValue]
+        - !If [IsWorkflowsEnabled, !Ref WORKFLOWSSTACK, !Ref AWS::NoValue]
+        - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsFunction, !Ref AWS::NoValue]
+        - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsG2, !Ref AWS::NoValue]
+        - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsLogGroup, !Ref AWS::NoValue]
+        - !If [UseApiGatewayHosting, !Ref WebUIClientOAuthUrlsRole, !Ref AWS::NoValue]
+        - !If [UseApiGatewayHosting, !Ref WebUIProxyRole, !Ref AWS::NoValue]
+        # END upgrade-neutraliser order-after
 
 Outputs:
   ImageRepositoryUri:

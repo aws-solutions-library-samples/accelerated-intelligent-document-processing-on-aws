@@ -1155,6 +1155,9 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	cd src/lambda/test_set_bucket_auto_delete && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/test_set_bucket_notification && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	cd src/lambda/webui_client_oauth_urls && $(PYTEST_HERMETIC) -q -p no:cacheprovider
+	@# The upgrade neutraliser: shimming the previous release's functions, the
+	@# exact undo on rollback, and the fail-closed checks (model-validated fakes).
+	cd src/lambda/upgrade_neutraliser && $(PYTEST_HERMETIC) -q -p no:cacheprovider
 	@# The prebuilt web UI's deployer: cache classes, two-generation cleanup, features/,
 	@# re-encryption, invalidation, and the rollback Delete (moto S3, versioned bucket).
 	cd src/lambda/webui_deployer && $(PYTEST_HERMETIC) -q -p no:cacheprovider
