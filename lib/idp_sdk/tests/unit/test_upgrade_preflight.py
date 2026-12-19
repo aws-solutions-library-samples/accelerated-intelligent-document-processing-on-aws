@@ -13,6 +13,7 @@ from typing import Any, Dict, List
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from botocore.stub import ANY, Stubber
 
 from idp_common.cfn import upgrade_shim
@@ -512,7 +513,7 @@ def test_the_client_operation_reads_the_template_and_passes_the_stack(
     template.write_text("Description: x (v0.7.0)\nResources: {}\n", encoding="utf-8")
     seen = {}
 
-    def fake_check(cfn, lam, name, facts):
+    def fake_check(cfn, lam, name, facts, ddb=None):
         seen.update(name=name, version=facts.version)
         return upgrade.UpgradePlan(stack_name=name)
 
@@ -538,3 +539,176 @@ def test_an_importer_of_an_export_without_a_fixed_name_is_told_to_remove_it(lam)
     )
     assert "remove its Fn::ImportValue of idp-DmnEngineFunctionArn" in text
     assert "fp-" not in text
+
+
+# --- more than one GSI change on one table ----------------------------------------------
+
+TABLE_TEMPLATE = """\
+Description: x (v0.7.0)
+Resources:
+  TrackingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      GlobalSecondaryIndexes:
+        - IndexName: TypeDateIndex
+        - IndexName: TypeDateIndexV2
+        - IndexName: AttributeLookupIndex
+  ConditionalTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      GlobalSecondaryIndexes: !If [C, [], []]
+  WORKFLOWSSTACK:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: https://s3.us-east-1.amazonaws.com/b/workflows.yaml
+  LOCALSTACK:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: ./nested/local/template.yaml
+"""
+NESTED_TEMPLATE = """\
+Resources:
+  CaseTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      GlobalSecondaryIndexes:
+        - IndexName: A
+        - IndexName: B
+"""
+WORKFLOWS_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/idp-WORKFLOWSSTACK-Y/3c4d"  # arn-partition-ok: a test fixture
+
+
+class FakeDynamo:
+    def __init__(self, tables):
+        self.tables = tables
+        self.described = []
+
+    def describe_table(self, TableName):  # noqa: N803 - boto3's names
+        self.described.append(TableName)
+        if TableName not in self.tables:
+            raise ClientError(
+                {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}},
+                "DescribeTable",
+            )
+        return {
+            "Table": {
+                "GlobalSecondaryIndexes": [
+                    {"IndexName": n} for n in self.tables[TableName]
+                ]
+            }
+        }
+
+
+def _table_facts():
+    facts = upgrade.template_facts(TABLE_TEMPLATE, STACK)
+    notes = upgrade.add_nested_tables(facts, lambda url: NESTED_TEMPLATE)
+    return facts, notes
+
+
+def _run_tables(lam, ddb, facts):
+    cfn = _cfn()
+    with Stubber(cfn) as stub:
+        _stub_stack(stub, description="IDP (v0.5.16)")
+        stub.add_response(
+            "list_stack_resources",
+            {
+                "StackResourceSummaries": [
+                    _summary("TrackingTable", "AWS::DynamoDB::Table", "idp-Tracking"),
+                    _summary("ConditionalTable", "AWS::DynamoDB::Table", "idp-Cond"),
+                    _summary("WORKFLOWSSTACK", "AWS::CloudFormation::Stack", WORKFLOWS_ID),
+                ]
+            },
+            {"StackName": ROOT_ID},
+        )
+        stub.add_response(
+            "list_stack_resources",
+            {
+                "StackResourceSummaries": [
+                    _summary("CaseTable", "AWS::DynamoDB::Table", "idp-Case")
+                ]
+            },
+            {"StackName": WORKFLOWS_ID},
+        )
+        plan = upgrade.check(cfn, lam, STACK, facts, ddb=ddb)
+        stub.assert_no_pending_responses()
+    return plan
+
+
+def test_template_facts_read_literal_index_lists_and_nested_template_urls():
+    facts, notes = _table_facts()
+    assert notes == []
+    assert facts.table_indexes == {
+        "TrackingTable": ["AttributeLookupIndex", "TypeDateIndex", "TypeDateIndexV2"],
+        "WORKFLOWSSTACK/CaseTable": ["A", "B"],
+    }
+    # A local relative TemplateURL is recorded but never read.
+    assert facts.nested_templates["LOCALSTACK"] == "./nested/local/template.yaml"
+
+
+def test_two_missing_indexes_on_one_table_are_refused_naming_the_intermediate_release(
+    lam,
+):
+    facts, _ = _table_facts()
+    ddb = FakeDynamo(
+        {"idp-Tracking": ["TypeDateIndex"], "idp-Cond": [], "idp-Case": ["A", "B"]}
+    )
+    plan = _run_tables(lam, ddb, facts)
+    (refusal,) = plan.refusals
+    assert "create 2 global secondary indexes (AttributeLookupIndex, TypeDateIndexV2) on" in refusal
+    assert "TrackingTable (idp-Tracking)" in refusal
+    assert "release 0.6.16 first" in refusal
+    assert "idp-main_0.6.16.yaml" in refusal
+    # The table whose index list is an intrinsic is not read.
+    assert "idp-Cond" not in ddb.described
+
+
+def test_one_missing_index_is_not_refused(lam):
+    facts, _ = _table_facts()
+    ddb = FakeDynamo(
+        {"idp-Tracking": ["TypeDateIndex", "TypeDateIndexV2"], "idp-Case": ["A", "B"]}
+    )
+    assert _run_tables(lam, ddb, facts).ok
+
+
+def test_a_nested_table_and_a_deletion_count_too(lam):
+    facts, _ = _table_facts()
+    ddb = FakeDynamo(
+        {
+            "idp-Tracking": ["AttributeLookupIndex", "TypeDateIndex", "TypeDateIndexV2"],
+            "idp-Case": ["A", "C", "D"],
+        }
+    )
+    (refusal,) = _run_tables(lam, ddb, facts).refusals
+    assert "create 1 global secondary index (B) and delete 2 global secondary indexes (C, D)" in refusal
+    assert "WORKFLOWSSTACK/CaseTable" in refusal
+    assert "at most one of them" in refusal
+
+
+def test_an_unreadable_table_or_nested_template_is_a_note(lam):
+    facts = upgrade.template_facts(TABLE_TEMPLATE, STACK)
+
+    def unreadable(url):
+        raise OSError("no route")
+
+    notes = upgrade.add_nested_tables(facts, unreadable)
+    assert len(notes) == 1 and "WORKFLOWSSTACK" in notes[0] and "no route" in notes[0]
+    plan = _run_tables(lam, FakeDynamo({}), facts)
+    assert plan.ok
+    assert any("idp-Tracking" in n and "cannot be read" in n for n in plan.notes)
+
+
+def test_without_a_dynamodb_client_no_table_is_read(lam):
+    facts, _ = _table_facts()
+    plan = _run_tables(lam, None, facts)
+    assert plan.ok
+
+
+def test_the_shipped_template_needs_two_updates_from_a_0_6_13_tracking_table():
+    facts = upgrade.template_facts((REPO / "template.yaml").read_text(), STACK)
+    wanted = facts.table_indexes["TrackingTable"]
+    assert {"TypeDateIndexV2", "AttributeLookupIndex"} <= set(wanted)
+    live_0_6_13 = set(wanted) - {"TypeDateIndexV2", "AttributeLookupIndex"}
+    assert len(set(wanted) - live_0_6_13) > upgrade.MAX_GSI_CHANGES
+    # After the intermediate release only one is left to create.
+    live_0_6_16 = live_0_6_13 | {"TypeDateIndexV2"}
+    assert len(set(wanted) - live_0_6_16) == upgrade.MAX_GSI_CHANGES
