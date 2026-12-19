@@ -1133,6 +1133,12 @@ the [feature SDK README](../lib/idp_feature_sdk/README.md).
 > SAM transform server-side when deploying via TemplateURL and rejects local
 > paths). The `--template-url` path needs neither SAM nor Docker.
 
+Because CloudFormation runs that transform through a change set, the identity that
+deploys needs `cloudformation:CreateChangeSet` on the transform's own ARN,
+`arn:<partition>:cloudformation:<region>:aws:transform/Serverless-2016-10-31`, as
+well as on the feature stack. A role scoped to stack ARNs alone is refused within
+seconds of the create, and with `--wait` the deploy stops with that refusal.
+
 With `--from-code` it publishes the feature (version-free layout, version +
 artifact-prefix tokens baked into the template); either way it then
 create-or-updates the feature stack
