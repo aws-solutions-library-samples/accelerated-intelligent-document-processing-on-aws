@@ -281,7 +281,10 @@ def _python_helper_map() -> dict[str, str]:
             return {
                 k.value: v.value
                 for k, v in zip(node.value.keys, node.value.values)
-                if isinstance(k, ast.Constant) and isinstance(v, ast.Constant)
+                if isinstance(k, ast.Constant)
+                and isinstance(k.value, str)
+                and isinstance(v, ast.Constant)
+                and isinstance(v.value, str)
             }
     raise AssertionError(f"REQUIRED_ENDPOINTS not found in {_PY_HELPER.name}")
 

@@ -639,32 +639,20 @@ def created_with_key(
     """
     witness = str(props.get("KeyWitnessLogicalId") or "")
     table = str((resources.get(witness) or {}).get("PhysicalResourceId") or "")
-    if not table:
-        raise BootstrapError(
-            "Could not find the table this stack's data is encrypted with "
-            f"({witness or 'KeyWitnessLogicalId is not set'}) to check that "
-            "CustomerManagedKmsKeyArn is unchanged. Nothing was changed."
-        )
-    try:
-        described = client("dynamodb", stack.region).describe_table(TableName=table)
-    except ClientError as error:
-        code = error.response.get("Error", {}).get("Code", "error")
-        raise BootstrapError(
-            f"Could not read the encryption of {table} ({code}) to check that "
-            "CustomerManagedKmsKeyArn is unchanged. Nothing was changed."
-        ) from None
-    except BotoCoreError as error:
-        raise BootstrapError(
-            f"Could not reach DynamoDB ({error}) to check that CustomerManagedKmsKeyArn "
-            "is unchanged. In a VPC with no route to the internet, add the DynamoDB "
-            "gateway endpoint. Nothing was changed."
-        ) from None
-    sse = (described.get("Table") or {}).get("SSEDescription") or {}
-    key = str(sse.get("KMSMasterKeyArn") or "")
+    key, why = "", f"no table {witness!r} in this stack"
+    if table:
+        try:
+            described = client("dynamodb", stack.region).describe_table(TableName=table)
+            sse = (described.get("Table") or {}).get("SSEDescription") or {}
+            key, why = str(sse.get("KMSMasterKeyArn") or ""), f"{table} has no KMS key"
+        except (ClientError, BotoCoreError) as error:
+            why = f"DescribeTable {table}: {error}"
     if not key:
         raise BootstrapError(
-            f"{table} reports no KMS key, so the key this stack was created with "
-            "cannot be checked against CustomerManagedKmsKeyArn. Nothing was changed."
+            "Could not read the key this stack was created with, to check that "
+            f"CustomerManagedKmsKeyArn is unchanged ({why}). In a VPC with no route "
+            "to the internet this needs the DynamoDB gateway endpoint. Nothing was "
+            "changed."
         )
     return key
 
