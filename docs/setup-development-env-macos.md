@@ -288,10 +288,11 @@ Docker.app before you publish. To see the whole toolchain, run:
 make check-build-tools
 ```
 
-The publish builds the container-packaged Lambda functions' images on your Mac,
-for arm64. Two optional images, whose build steps need native arm64, are built in
-an AWS CodeBuild build in your account instead, which needs the permissions listed
-in [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+The publish builds every Lambda function's container image on your Mac, for arm64.
+On an Apple silicon Mac that includes the two optional images whose build steps need
+native arm64. On an Intel Mac those two are built in an AWS CodeBuild build in your
+account instead, which needs the permissions listed in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
 (or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`).
 
 **Troubleshooting Build Issues:**

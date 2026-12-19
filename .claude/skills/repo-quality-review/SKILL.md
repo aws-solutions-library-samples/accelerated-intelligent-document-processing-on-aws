@@ -459,9 +459,11 @@ Two things a line grep is *not* wrong about, so do not repeat them as criticisms
 matches `!If`-wrapped statements perfectly well, because it reads lines and does not
 care that the statement is a branch of a condition rather than a member of the
 `Statement` list — all six such statements here have plain scalar lines and all six
-match. And only one template in the tree contains a `ZipFile:` block at all, with no
-wildcard line inside it, so embedded Lambda source is a hazard in principle and not a
-present source of error.
+match. And only one template in the tree embeds Lambda source in a `ZipFile:` block,
+with no wildcard line inside it; every image-owning stack's `ImageBootstrapFunction`
+has a `ZipFile:` too, but in the source template it holds only the
+`<IMAGE_BOOTSTRAP_CODE_TOKEN>` the publish replaces. So embedded Lambda source is a
+hazard in principle and not a present source of error.
 
 ```bash
 python3 - <<'PY'

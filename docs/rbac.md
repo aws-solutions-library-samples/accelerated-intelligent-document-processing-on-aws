@@ -291,7 +291,7 @@ first folder of its key names a test run that has a `testrun#<id>` record in the
 tracking table. Only the test runner writes that record, so a customer folder that
 happens to look like a run id is not mistaken for one. The rule and the group list
 are in `idp_common/testrun_documents.py`, which the two document-list resolvers and
-the object-read resolver vendor because they carry no `idp_common` layer.
+the object-read resolver vendor because their images do not include `idp_common`.
 
 For a caller without Test Studio:
 
@@ -506,7 +506,7 @@ widen one's own access. New deployments should prefer one profile per use case w
 revisions for its history, and exact-name scope entries.
 
 The matcher lives in `idp_common/config_scope.py`. The two document-list resolvers
-carry no `idp_common` layer (they are on the hottest UI query and are kept
+do not include `idp_common` in their images (they are on the hottest UI query and are kept
 dependency-free), so they vendor that file verbatim; a unit test fails if the copies
 drift, because a scope matcher that differs between call sites is a
 privilege-escalation bug.
@@ -644,9 +644,9 @@ their own code instead:
 
 | Artifact | Files | Why it is not an import |
 |---|---|---|
-| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` layer — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
-| `src/lambda/user_management` | 1 | Has the layer and imports the key builders from it, but resolves its own-profile lookup in its own code, stating both key rules there, and is the **writer** for the `sub` pointer |
-| `feature-platform/pii-anonymizer/feature-api` | 1 | Ships as its own stack, so it cannot depend on the host's layer. States both key rules, the scope normaliser and the glob matcher |
+| Both document-list resolvers, and `get_file_contents_resolver` | 3 | No `idp_common` in their images — the document-list resolvers sit on the hottest UI query and are kept dependency-free, and the object-read resolver is kept as small — so each vendors `config_scope.py` byte-for-byte (`list_documents_gsi_resolver/test_config_scope_vendored.py` and `get_file_contents_resolver/test_scope_vendored.py` fail if a copy differs) |
+| `src/lambda/user_management` | 1 | Has `idp_common` in its image and imports the key builders from it, but resolves its own-profile lookup in its own code, stating both key rules there, and is the **writer** for the `sub` pointer |
+| `feature-platform/pii-anonymizer/feature-api` | 1 | Ships as its own stack, and its image does not include `idp_common`. States both key rules, the scope normaliser and the glob matcher |
 | The Chat-with-Document processor | 2 | Imports the matcher but implements its own lookup, and is vendored into the chat-streaming bundle |
 
 The vendored `config_scope.py` copies (in `list_documents_gsi_resolver`,
@@ -698,8 +698,8 @@ can be one of another surface that the page did not return; and `getTestSetDocum
 the test set, the `objectKey` and the `search`, so a token from a search is refused
 without it and one from the whole set is refused under a search. A position that
 opens but names another partition is refused too. `listAgentJobs` is served by the
-API dispatcher itself, and `listChatSessions` by a resolver with no `idp_common`
-layer, which carries a byte-identical copy of `idp_common.page_tokens` like the two
+API dispatcher itself, and `listChatSessions` by a resolver whose image has no `idp_common`,
+which carries a byte-identical copy of `idp_common.page_tokens` like the two
 document-list resolvers.
 
 - **A token names nothing outside the caller's scope.** It is unreadable to the caller,
@@ -1471,7 +1471,7 @@ resolver author happened to write.
 **To declare a per-object refusal, raise `ResourceAccessDenied`**
 (`idp_common.api_adapter`, a `PermissionError` subclass, so every mapping that keyed
 on `PermissionError` still applies). It is recognised by **class name** across the
-invoke boundary like `ResourceNotFound`, so a resolver with no `idp_common` layer may
+invoke boundary like `ResourceNotFound`, so a resolver whose image has no `idp_common` may
 declare its own class of that name — the read-path copy of the S3 helper does. Keep
 the `Unauthorized` message prefix, which is what maps the refusal to 403 rather than
 500 on a dispatcher that predates the class.

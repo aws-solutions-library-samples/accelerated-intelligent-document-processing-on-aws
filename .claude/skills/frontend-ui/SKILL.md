@@ -143,7 +143,8 @@ in-process from DynamoDB. See `docs/migration-appsync-to-rest.md`.
   left unchanged:
   `import { generateClient } from '@/api/client-shim'`, then
   `await client.graphql({ query, variables })`. The shim parses the field name
-  out of the query document and POSTs to `${VITE_API_BASE_URL}/op/<field>`.
+  out of the query document and POSTs to `${apiBaseUrl}/op/<field>`, with `apiBaseUrl`
+  read from `runtime-config.json` (`src/ui/src/runtime-config.ts`).
   Do **not** import `generateClient` from `aws-amplify/api` — no GraphQL
   endpoint is configured in Amplify, so it throws. Amplify is used for Cognito
   token retrieval only.

@@ -25,7 +25,7 @@ This document outlines the AWS services used by the GenAI Intelligent Document P
 | **Amazon EventBridge** | Triggers document processing workflows when files are uploaded | ✓ | ✓ |
 | **Amazon CloudFront** | Delivers the web UI with global distribution (default hosting mode) | ✓ | ✓ |
 | **Amazon API Gateway** | Backs the web UI's data API — a REST API with a Cognito User Pools authorizer in front of a dispatcher Lambda, which is how every UI query and mutation reaches the backend (see [AppSync → REST API Migration](./migration-appsync-to-rest.md)). Can alternatively serve the web UI itself (S3 proxy) for VPC-based deployments (see [API Gateway Hosting](./apigateway-hosting.md)) | ✓ | ✓ |
-| **Amazon ECR** | Stores container images for the pattern processing Lambda functions (OCR, classification, extraction, etc., which are deployed as container images) | ✓ | ✓ |
+| **Amazon ECR** | Holds the container image of every Lambda function (all except `ImageBootstrapFunction`) in the stack's own repository, `ImageRepository`, which the image bootstrap fills at deployment from the published release, or in a repository you own (`ExternalImageRepositoryUri`) | ✓ | ✓ |
 | **AWS CloudFormation** | Deploys and manages the solution infrastructure | ✓ | |
 | **AWS SAM** | Simplifies serverless application deployment | ✓ | |
 | **AWS CodeBuild** | Not used by a deployed stack: container images and the web UI are built when a release is published. A publish from source may use it in the publishing account for two optional images (see [Publishing from source](#publishing-from-source-not-part-of-a-deployed-stack)), and an in-place upgrade of a stack created before 0.7 deletes that stack's old CodeBuild projects (a Terraform re-apply of the previous module recreates them) | (upgrade only) | |
@@ -175,7 +175,7 @@ Deploying this solution requires an IAM role/user with the following permissions
 
 #### Feature-Specific Permissions
 * `bedrock:*` - Create and invoke Bedrock resources (all modes)
-* `ecr:*` - Create ECR repositories and push pattern container images
+* `ecr:*` - Create the stack's image repository and set its policies (the images are written into it by the image bootstrap's own role, not by the deployment role)
 * `glue:*` - Create the reporting database and tables (evaluation reporting).
   `athena:*` is needed to *query* that data, not to deploy it — no template
   declares an `AWS::Athena` resource, so the example service role does not grant it
@@ -185,15 +185,16 @@ Deploying this solution requires an IAM role/user with the following permissions
 * `ec2:*` - Create the VPC-attached resources used by the private/VPC hosting
   variants and the optional bastion host
 * `scheduler:*` / `secretsmanager:*` - Optional scheduled jobs and stored secrets
-* `glue:*` / `codebuild:*` / `ssm:*` - Supporting build, configuration, and reporting infrastructure
+* `ssm:*` - Configuration parameters
+* CodeBuild project lifecycle actions only (`codebuild:CreateProject`, `UpdateProject`, `BatchGetProjects`, `DeleteProject` and the visibility and webhook actions, no `codebuild:StartBuild`) - **Upgrade only.** No template declares a CodeBuild project; an in-place upgrade of a stack created before 0.7 deletes that stack's old projects, which needs these (see `LegacyCodeBuildProjectLifecycle` in `iam-roles/cloudformation-management/IDP-Cloudformation-Service-Role.yaml`)
 
 > **Runtime-only services are not deployment permissions.** `textract:*` and
-> `sagemaker:*` were previously listed here, but neither is needed to *create* the
-> stack: no template declares an `AWS::Textract` or `AWS::SageMaker` resource.
-> Textract is called at runtime by the OCR Lambda, and SageMaker (MLflow tracking)
-> at runtime by the evaluation path — both via the scoped Lambda execution roles
-> described under [Runtime Roles](#runtime-roles). They have been removed from the
-> example CloudFormation service role for the same reason.
+> `sagemaker:*` are not needed to *create* the stack: no template declares an
+> `AWS::Textract` or `AWS::SageMaker` resource. Textract is called at runtime by the
+> OCR Lambda, and SageMaker (MLflow tracking) at runtime by the evaluation path —
+> both via the scoped Lambda execution roles described under
+> [Runtime Roles](#runtime-roles) — so the example CloudFormation service role grants
+> neither.
 
 > **Note:** Earlier releases used Amazon SageMaker to host a UDOP classification endpoint (the former "Pattern 3"). The unified architecture no longer deploys a SageMaker inference endpoint; document classification is performed by Bedrock foundation models (with optional custom/fine-tuned model ARNs). SageMaker now appears only in the optional MLflow tracking integration.
 
@@ -579,7 +580,7 @@ The solution creates various IAM roles to run different components of the system
   * Accepts `PermissionsBoundaryArn` and attaches it when set.
   * Deploying operator additionally needs `marketplace-catalog:ListEntities` for the ownership preflight, plus the usual CloudFormation/IAM/KMS/DynamoDB create permissions.
 
-> **Container-image Lambdas:** The pattern processing functions (OCR, classification, extraction, assessment, summarization, BDA, evaluation, rule validation, etc.) are deployed as **container images** from Amazon ECR. Each function's execution role therefore also includes `ecr:GetDownloadUrlForLayer`, `ecr:BatchGetImage`, and `ecr:BatchCheckLayerAvailability` (via a shared managed policy).
+> **Container-image Lambdas:** Every Lambda function except `ImageBootstrapFunction` is an arm64 **container image** in the stack's Amazon ECR repository (`ImageRepository`, or the repository named by `ExternalImageRepositoryUri`). The repository policy of `ImageRepository` lets the Lambda service pull (`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`) for this account's functions, and the pattern stack's function roles also carry a shared managed policy (`LambdaECRAccessPolicy`) granting `ecr:GetDownloadUrlForLayer`, `ecr:BatchGetImage` and `ecr:BatchCheckLayerAvailability` on that repository only.
 
 ## Service Quotas Considerations
 

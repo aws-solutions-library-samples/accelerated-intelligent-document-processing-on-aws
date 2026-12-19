@@ -459,10 +459,12 @@ the check passes, then re-scan to confirm it flips to resolved.
   red in one day and each response added another marker. `make srt-scan` lists them
   under their own non-blocking heading. Everywhere that **ships** they still gate —
   fix the name, or justify that one line. Note where the boundary is, because path
-  shape alone gets it wrong: a `test_*.py` or a `tests/` directory inside a Lambda's
-  `CodeUri` is copied into the artifact verbatim by `sam build`, so it counts as
-  shipped and keeps gating even though it is a test. `ci_paths.is_test_only_path`
-  decides, from the `CodeUri`/`ContentUri` directories the templates declare, and
+  shape alone gets it wrong: a `test_*.py` or a `tests/` directory inside a
+  function's source directory (its `Metadata.IdpImage.source`, or a `CodeUri`)
+  counts as shipped and keeps gating even though it is a test. The image build
+  leaves `tests/` and `test_*.py` out of the image, but the scan does not rely on
+  that. `ci_paths.is_test_only_path` decides, from the `Metadata.IdpImage.source`,
+  `CodeUri` and `ContentUri` directories the templates declare, and
   the rationale — including why no Bandit rule can express this scope — is in
   `NAME_HEURISTIC_EXEMPT` there.
 - **Accepted architectural risk** — the flagged config is intentional and

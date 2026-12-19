@@ -875,8 +875,8 @@ class PublishOperation:
     ) -> TemplateTransformResult:
         """Transform a CloudFormation template for headless (no-UI) deployment.
 
-        Removes UI, AppSync, Cognito, WAF, Agent, HITL, and Knowledge Base
-        resources from the template.
+        Removes the web UI, the UI REST API, Cognito, Agent, HITL, and Knowledge
+        Base resources from the template.
 
         Args:
             source_template: Path to the source CloudFormation YAML template.

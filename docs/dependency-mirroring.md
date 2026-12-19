@@ -24,12 +24,14 @@ Output (gitignored, under `dist/manifests/`):
 `idp-cli publish` (and the SDK's `publish.build()`) takes one setting per mirror. Each
 defaults from the first non-empty standard environment variable listed, so a host or CI
 runner already configured for a mirror needs no flag at all. The values are exported to
-every tool the publish runs: `npm ci` for the UI, the `pip` and `uv` of the layer and
-SAM builds, and the container image build.
+every tool the publish runs: `npm ci` for the UI and the container image builds. All of
+them run on the publishing host (or, for two optional images, in the remote arm64
+builder described below); a deployed stack builds nothing and downloads no package, so
+only the publishing side needs these mirrors.
 
 | Flag | Default (first non-empty) | Used by |
 |---|---|---|
-| `--python-index-url` | `UV_INDEX_URL`, `PIP_INDEX_URL`, PyPI | `uv pip compile` and `uv pip install` in the image build; `pip`/`uv` in the layer and SAM builds |
+| `--python-index-url` | `UV_INDEX_URL`, `PIP_INDEX_URL`, PyPI | `uv pip compile` and `uv pip install` in the image build |
 | `--python-extra-index-url` (repeatable) | `UV_EXTRA_INDEX_URL`, `PIP_EXTRA_INDEX_URL` | the same |
 | `--npm-registry` | `npm_config_registry`, `NPM_CONFIG_REGISTRY` | every `npm ci` |
 | `--node-mirror` | `NODE_MIRROR`, `N_NODE_MIRROR`, `NVM_NODEJS_ORG_MIRROR` | exported as `NODE_MIRROR`, which `scripts/setup_node.sh` reads when it installs Node |

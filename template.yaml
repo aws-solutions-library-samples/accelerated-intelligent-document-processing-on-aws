@@ -887,8 +887,9 @@ Parameters:
     Description: >-
       (Optional) ARN of a KMS CMK used to encrypt the artifacts S3 bucket.
       When the artifacts bucket was pre-created with KMS encryption, provide
-      the key ARN here so that CodeBuild (Docker image builds) and Lambda
-      (configuration copy) can perform kms:Decrypt to read source artifacts.
+      the key ARN here so that the image bootstrap, the Web UI deployer and the
+      configuration copy can perform kms:Decrypt to read the published images,
+      web UI bundle and configuration.
       Leave empty if the artifacts bucket uses SSE-S3 (default AES256) encryption.
     AllowedPattern: "^(|arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/.+)$"
     ConstraintDescription: Must be empty or a valid KMS key ARN
@@ -1428,7 +1429,7 @@ Rules:
       # invalid subnet IDs are caught later by the Lambda CreateFunction
       # call with a clear error rather than a mid-deploy rollback.
 
-  # DeployInVPC=true places Lambdas and CodeBuild in the VPC. Without the
+  # DeployInVPC=true places the Lambdas in the VPC. Without the
   # required VPC params, creation fails deep in nested stacks with opaque errors.
   DeployInVPCRequiresParams:
     RuleCondition: !Equals [ !Ref DeployInVPC, "true" ]
@@ -1729,6 +1730,14 @@ Conditions:
   # is now the single source of truth and is passed through verbatim.
 
 Metadata:
+  # The layout idp-cli's --headless and --govcloud transforms are written for. The
+  # transforms refuse a template whose value is not the one they read, so an
+  # idp-cli older than the template stops with an error naming the upgrade instead
+  # of removing the wrong resources. (An idp-cli from before this key existed does
+  # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
+  # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
+  # template changes what either transform has to remove or rewrite.
+  IdpTransformFormat: 1
   cfn-lint:
     config:
       ignore_checks:
@@ -19739,7 +19748,7 @@ Outputs:
       - ConsoleDomain: !FindInMap [ConsoleDomainMap, !Ref "AWS::Partition", Domain]
   # NOTE: Federation VITE_ vars below will be empty when ExternalIdPName is not set.
   # This is expected - !Sub blocks cannot conditionally omit lines. Empty values are
-  # harmless in .env files. The CodeBuild section uses !If for build-time optimization.
+  # harmless in .env files.
   WebUITestEnvFile:
     Description: Copy to create .env file for local UI testing
     Value: !Join

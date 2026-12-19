@@ -386,6 +386,10 @@ export default defineConfig({
           label: "Migration",
           items: [
             {
+              label: "v0.6.18 → v0.7.0 Migration",
+              slug: "migration-v0618-to-v070",
+            },
+            {
               label: "v0.6.17 → v0.6.18 Migration",
               slug: "migration-v0617-to-v0618",
             },
