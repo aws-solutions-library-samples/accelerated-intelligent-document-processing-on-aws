@@ -68,7 +68,12 @@ def world(monkeypatch):
     monkeypatch.setattr(module, "_assert_replace_allowed", lambda version: None)
 
     hook_only.reset_cache()
-    state = {"active": False, "target": {}}
+    # Profile bodies as stored, by name; `default` is not hook-only unless a test
+    # makes it so. A name with no entry has no record.
+    state = {
+        "active": False,
+        "target": {"default": {"model_routing": {"require_lambda_hook": False}}},
+    }
     monkeypatch.setattr(
         hook_only,
         "active_profile_requires_lambda_hook",
@@ -80,6 +85,11 @@ def world(monkeypatch):
         ConfigurationManager,
         "get_merged_configuration",
         lambda self, version, revision=None: state["target"].get(version),
+    )
+    monkeypatch.setattr(
+        ConfigurationManager,
+        "get_raw_configuration",
+        lambda self, config_type, version: state["target"].get(version),
     )
 
     def start(version="mine"):
@@ -139,3 +149,57 @@ def test_an_unreadable_target_profile_does_not_refuse(world, monkeypatch):
     monkeypatch.setattr(ConfigurationManager, "get_merged_configuration", unreadable)
     world["start"]("mine")
     world["sfn"].start_execution.assert_called_once()
+
+
+@pytest.mark.parametrize("stored", [None, {}, {"config_format_version": "0.10"}])
+def test_a_target_with_nothing_stored_follows_a_hook_only_default(world, stored):
+    """The reviewer's case: a hook-only `default`, an unrestricted active
+    profile, and a target profile with no record or an empty one. The target is
+    `default` in every respect, so the start is refused, as the Configuration
+    page shows it."""
+    world["target"]["default"] = {"model_routing": {"require_lambda_hook": True}}
+    if stored is not None:
+        world["target"]["new"] = stored
+    with pytest.raises(ValueError) as refused:
+        world["start"]("new")
+    assert type(refused.value) is ValueError
+    assert "'new'" in str(refused.value)
+    _nothing_happened(world)
+
+
+def test_a_target_with_nothing_stored_starts_under_an_ordinary_default(world):
+    result = world["start"]("new")
+    assert result["status"] == "QUEUED"
+
+
+def test_a_refused_replace_mode_clear_is_a_400_with_its_message(monkeypatch):
+    """The clear's save can be refused (a hook-only profile that already breaks
+    the check). The dispatcher maps a resolver error by class name, so the
+    refusal must leave as a plain ValueError (400, message kept), not as
+    ConfigurationValidationError (a generic 500)."""
+    from idp_common.config.configuration_manager import ConfigurationValidationError
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    import index as module
+
+    importlib.reload(module)
+    refusal = "Configuration profile 'mine' was not saved: This profile is hook-only"
+    monkeypatch.setattr(ConfigurationManager, "__init__", lambda self, *a, **k: None)
+    monkeypatch.setattr(
+        ConfigurationManager, "read_profile_token", lambda self, v: None
+    )
+    monkeypatch.setattr(
+        ConfigurationManager,
+        "get_raw_configuration",
+        lambda self, config_type, version: {"classes": [{"$id": "Invoice"}]},
+    )
+
+    def refuse(self, *args, **kwargs):
+        raise ConfigurationValidationError(refusal)
+
+    monkeypatch.setattr(ConfigurationManager, "save_raw_configuration", refuse)
+
+    with pytest.raises(ValueError) as refused:
+        module._clear_version_schema("mine", "classes")
+    assert type(refused.value) is ValueError
+    assert str(refused.value) == refusal

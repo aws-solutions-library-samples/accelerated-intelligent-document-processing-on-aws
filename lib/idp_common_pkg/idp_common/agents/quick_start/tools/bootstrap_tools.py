@@ -315,11 +315,15 @@ def create_config_version_impl(schema_text: str, version_name: str = "") -> str:
 
     version = version_name or bootstrap_mod._default_version_name(schema)
     config_manager = ConfigurationManager()
+    from idp_common.config.configuration_manager import ConfigurationValidationError
+
     try:
         bootstrap_mod.merge_class_into_version(
             schema, version, config_manager=config_manager
         )
-    except bootstrap_mod.ProtectedProfileError as e:
+    except (bootstrap_mod.ProtectedProfileError, ConfigurationValidationError) as e:
+        # A refused save (a stack-managed profile, or a hook-only profile the
+        # class would break, #2611) is written for the user: pass it on.
         return json.dumps(
             {
                 "config_version": version,
