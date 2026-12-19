@@ -477,9 +477,11 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   --terraform` still destroys those resources, and keeps the ones the module retains
   (the customer managed key among them) under their earlier `awscc` addresses; before,
   they stayed out of state until a deploy succeeded, and a delete in between left them
-  standing. A deploy that is killed
-  between the adoption and its apply cannot put the state back. **Action:** after a
-  deploy that was killed, deploy again before you delete the deployment.
+  standing. Three cases are not put back: a deploy killed between the adoption and its
+  apply, a deploy whose apply started and failed (the state is then what the apply
+  wrote), and a state that another apply, from someone sharing the backend, changed in
+  between. **Action:** after a deploy that was killed, whose apply failed, or that logs
+  that it could not put the state back, deploy again before you delete the deployment.
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
   stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not
   size its own default of 256 KiB. A queue keeps the size it was created with, so an

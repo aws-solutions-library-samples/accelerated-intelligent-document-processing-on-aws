@@ -1443,10 +1443,11 @@ into `idp-awscc-leftovers.tf`, and the delete keeps a resource the module retain
 its earlier `awscc` address too (the customer managed key is one). Only a state the
 deploy itself changed is put back, and only while nothing else has written it since: if
 another apply (an operator sharing the backend) wrote it in between, the deploy leaves
-the state and the adoption file as they are and logs that. A deploy that is killed after step 3 and
-before its apply cannot put anything back: the next one finds the old addresses gone
-from state and the file still there, and retries the imports from it. Deploy again
-before you delete such a deployment. An import that an apply which failed part
+the state and the adoption file as they are and logs that. A deploy that is killed
+after step 3 and before its apply cannot put anything back, and one whose apply started
+and failed leaves the state as the apply wrote it: the next deploy finds the old
+addresses gone from state and the file still there, and retries the imports from it.
+Deploy again before you delete such a deployment. An import that an apply which failed part
 way already made is in state under its import id, and counts as done. One case the
 retry does not handle by itself: if the failed apply already deleted an object an
 import names (an asynchronous-invoke configuration, deleted with the function it

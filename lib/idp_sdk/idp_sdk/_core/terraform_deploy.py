@@ -3694,25 +3694,44 @@ class StateBeforePlan:
     ):
         self.state = state
         self.files = files
-        #: (lineage, serial) of the state as this deploy's last write left it, or
-        #: None while this deploy has written nothing (:meth:`track`).
-        self.written: Optional[Tuple[Any, int]] = None
+        #: (lineage, serial) of the state as this deploy expects to find it: the
+        #: captured one, then whatever each of this deploy's writes left.
+        self.expected: Optional[Tuple[Any, int]] = _lineage_serial(state)
+        #: Whether this deploy wrote the state (:meth:`track`).
+        self.wrote = False
+        #: Why the state is no longer only this deploy's to put back, or "".
+        self.foreign = ""
 
     def track(self, runner: "TerraformRunner") -> None:
         """Record every state write this deploy makes through ``runner``
         (``state rm``, ``state push``), so :meth:`restore` puts back only what
-        this deploy changed and refuses a state someone else has written since."""
+        this deploy changed, and refuses once anything else has written the
+        state: before each write the state must still be the one this deploy
+        expects, and after it the expectation moves to what the write left."""
+
+        def pulled() -> Optional[Tuple[Any, int]]:
+            try:
+                return _lineage_serial(runner.state_pull())
+            except Exception as e:  # noqa: BLE001 - recorded, never raised here
+                self.foreign = self.foreign or f"the state could not be read ({e})"
+                return None
 
         def recorded(write):
             def call(*args, **kwargs):
+                before = pulled()
+                if before is not None and before != self.expected:
+                    self.foreign = self.foreign or (
+                        "the state was written by something other than this "
+                        f"deploy (serial {_serial_of(self.expected)}, then "
+                        f"{before[1]})"
+                    )
                 try:
                     return write(*args, **kwargs)
                 finally:
-                    current = runner.state_pull()
-                    self.written = (
-                        current.get("lineage"),
-                        int(current.get("serial") or 0),
-                    )
+                    self.wrote = True
+                    after = pulled()
+                    if after is not None:
+                        self.expected = after
 
             return call
 
@@ -3765,15 +3784,17 @@ class StateBeforePlan:
         from idp_sdk._core import terraform_adopt as adopt
 
         pushed = False
-        if self.written is not None and self.state and self.state.get("resources"):
+        if self.wrote and self.state and self.state.get("resources"):
             current = runner.state_pull()
-            now = (current.get("lineage"), int(current.get("serial") or 0))
-            if now != self.written:
-                raise IDPStackError(
+            now = _lineage_serial(current)
+            if not self.foreign and now != self.expected:
+                self.foreign = (
                     "the state was written by something other than this deploy "
-                    f"after its last change (serial {self.written[1]}, now "
-                    f"{now[1]}), so it was not put back"
+                    f"after its last change (serial {_serial_of(self.expected)}, "
+                    f"now {_serial_of(now)})"
                 )
+            if self.foreign:
+                raise IDPStackError(f"{self.foreign}, so it was not put back")
             if _without_serial(current) != _without_serial(self.state):
                 restored = json.loads(json.dumps(self.state))
                 restored["serial"] = (
@@ -3801,6 +3822,16 @@ class StateBeforePlan:
                 "adopts them again."
             )
         return pushed
+
+
+def _lineage_serial(state: Optional[Dict[str, Any]]) -> Optional[Tuple[Any, int]]:
+    if not state:
+        return None
+    return state.get("lineage"), int(state.get("serial") or 0)
+
+
+def _serial_of(found: Optional[Tuple[Any, int]]) -> str:
+    return "none" if found is None else str(found[1])
 
 
 def _without_serial(state: Dict[str, Any]) -> Dict[str, Any]:
