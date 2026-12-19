@@ -147,8 +147,6 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
-      ManagedPolicyArns:
-        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -176,6 +174,13 @@ Resources:
               - Effect: Allow
                 Action: cloudformation:DescribeStacks
                 Resource: !Ref AWS::StackId
+              # Active tracing, as the template's Globals give every other function.
+              # The X-Ray write actions support no resource-level permissions.
+              - Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
               # The published image layout of this and earlier releases (an update
               # reads the previous generation's manifest to keep its images).
               - Effect: Allow

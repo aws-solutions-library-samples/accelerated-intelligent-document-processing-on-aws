@@ -388,6 +388,9 @@ def test_the_bootstrap_role_reaches_only_this_stack(template):
         "cloudformation:DescribeStacks",
         "s3:GetObject",
         "lambda:InvokeFunction",
+        # Active tracing where the template traces every function.
+        "xray:PutTraceSegments",
+        "xray:PutTelemetryRecords",
     }
     assert all(a.startswith("ecr:") for a in allowed), sorted(allowed)
 

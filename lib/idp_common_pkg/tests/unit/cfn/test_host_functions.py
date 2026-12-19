@@ -221,3 +221,24 @@ def test_the_shared_resolver_keeps_an_older_hosts_resolution_across_calls():
 def test_a_new_client_gets_a_new_resolver():
     a, b = _Lambda(set()), _Lambda(set())
     assert hf.HostFunctions.shared("h", a) is not hf.HostFunctions.shared("h", b)
+
+
+def test_a_cached_older_function_deleted_by_the_host_upgrade_is_resolved_again():
+    """The extension is updated first and resolves an older host's function from the
+    export; the host's upgrade then deletes that function and creates the fixed
+    name. A warm resolver must reach the fixed name, not fail on its cached ARN."""
+    lam = _Lambda({OLD_ARN})
+    cfn = _Cfn(_old_host_exports())
+    host = hf.HostFunctions(HOST, lambda_client=lam, cloudformation_client=cfn)
+    host.invoke("register-feature", {"n": 1})
+    # The host upgrade: the old function is gone, the fixed name exists.
+    lam.exists = {"idp-host-fp-register-feature"}
+    host.invoke("register-feature", {"n": 2})
+    host.invoke("register-feature", {"n": 3})
+    assert [c["name"] for c in lam.calls] == [
+        "idp-host-fp-register-feature",
+        OLD_ARN,
+        OLD_ARN,
+        "idp-host-fp-register-feature",
+        "idp-host-fp-register-feature",
+    ]

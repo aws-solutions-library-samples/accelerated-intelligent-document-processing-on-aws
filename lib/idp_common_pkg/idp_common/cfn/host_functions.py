@@ -148,29 +148,39 @@ class HostFunctions:
             self.main_stack_name, function
         )
 
+    def _call(self, target: str, body: bytes) -> Dict[str, Any]:
+        return self.lambda_client.invoke(
+            FunctionName=target, InvocationType="RequestResponse", Payload=body
+        )
+
     def invoke(self, function: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Invoke ``function`` synchronously; the raw ``Invoke`` response."""
+        """Invoke ``function`` synchronously; the raw ``Invoke`` response.
+
+        A cached answer is dropped when it stops existing, which is what the host's
+        upgrade does to an older host's function after an extension resolved it from
+        the export: the fixed name is tried again, then the export.
+        """
         body = json.dumps(payload).encode("utf-8")
-        target = self.resolve(function)
+        fixed = fixed_name(self.main_stack_name, function)
+        cached = self._resolved.get(function)
+        if cached and cached != fixed:
+            try:
+                return self._call(cached, body)
+            except ClientError as error:
+                if _code(error) != "ResourceNotFoundException":
+                    raise
+                LOG.info("%s no longer exists; resolving %s again", cached, function)
+                self._resolved.pop(function, None)
+                self._exports = None
         try:
-            response = self.lambda_client.invoke(
-                FunctionName=target, InvocationType="RequestResponse", Payload=body
-            )
+            response = self._call(fixed, body)
         except ClientError as error:
-            if (
-                _code(error) != "ResourceNotFoundException"
-                or function in self._resolved
-            ):
+            if _code(error) != "ResourceNotFoundException":
                 raise
-            LOG.info("%s does not exist; the host predates the fixed names", target)
+            LOG.info("%s does not exist; the host predates the fixed names", fixed)
             self._resolved[function] = self._from_export(function)
-            response = self.lambda_client.invoke(
-                FunctionName=self._resolved[function],
-                InvocationType="RequestResponse",
-                Payload=body,
-            )
-        else:
-            self._resolved.setdefault(function, target)
+            return self._call(self._resolved[function], body)
+        self._resolved[function] = fixed
         return response
 
     def invoke_resolver(

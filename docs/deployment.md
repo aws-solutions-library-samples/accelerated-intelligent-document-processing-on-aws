@@ -507,7 +507,8 @@ the function's new fixed name:
 `arn:<partition>:lambda:<region>:<account>:function:<StackName>-fp-register-feature`,
 `-fp-register-feature-hooks` or `-fp-apply-feature-config-preset`. Do not hardcode the
 value `aws cloudformation list-exports` shows today: it names the previous release's
-function, which the upgrade deletes. A stack importing `<StackName>-DmnEngineFunctionArn`
+function, which the upgrade deletes. The fixed-name function exists only once the main
+stack's update has created it, so the importer cannot call it in between. A stack importing `<StackName>-DmnEngineFunctionArn`
 must remove the import and read the export again after the upgrade.
 
 An extension of this release imports the host exports a 0.6.18 main stack has. The Test
