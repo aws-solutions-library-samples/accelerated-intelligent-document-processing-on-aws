@@ -74,7 +74,7 @@ EXISTING=$(aws ec2 describe-vpc-endpoints \
 ROUTE_TABLES=$(aws ec2 describe-route-tables \
   --filters "Name=vpc-id,Values=$VPC_ID" \
   --query 'RouteTables[].RouteTableId' \
-  --output text --region "$REGION" | tr '\t' ',')
+  --output text --region "$REGION" | tr '\t' ' ')
 
 created=0 skipped=0 failed=0
 
@@ -91,7 +91,7 @@ for svc in "${GATEWAY_ENDPOINTS[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
   if echo "$EXISTING" | grep "$SVC_NAME"; then
     echo "SKIP  (exists) $SVC_NAME"
-    ((skipped++))
+    skipped=$((skipped + 1))
     continue
   fi
   echo "CREATE gateway  $SVC_NAME"
@@ -102,10 +102,10 @@ for svc in "${GATEWAY_ENDPOINTS[@]}"; do
     --vpc-endpoint-type Gateway \
     --region "$REGION" \
     --output text --query 'VpcEndpoint.VpcEndpointId' 2>&1; then
-    ((created++))
+    created=$((created + 1))
   else
     echo "  FAILED to create $SVC_NAME"
-    ((failed++))
+    failed=$((failed + 1))
   fi
 done
 
@@ -114,7 +114,7 @@ for svc in "${ALL_INTERFACE[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
   if echo "$EXISTING" | grep "$SVC_NAME"; then
     echo "SKIP  (exists) $SVC_NAME"
-    ((skipped++))
+    skipped=$((skipped + 1))
     continue
   fi
   echo "CREATE interface $SVC_NAME"
@@ -127,12 +127,17 @@ for svc in "${ALL_INTERFACE[@]}"; do
     --private-dns-enabled \
     --region "$REGION" \
     --output text --query 'VpcEndpoint.VpcEndpointId' 2>&1; then
-    ((created++))
+    created=$((created + 1))
   else
     echo "  FAILED to create $SVC_NAME"
-    ((failed++))
+    failed=$((failed + 1))
   fi
 done
 
 echo ""
 echo "Done: $created created, $skipped skipped (already exist), $failed failed"
+
+# A failed endpoint fails the run, so a caller (or a pipeline) cannot read a partial set as done.
+if [ "$failed" -gt 0 ]; then
+  exit 1
+fi
