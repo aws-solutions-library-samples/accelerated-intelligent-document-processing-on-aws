@@ -58,7 +58,10 @@ physical id is the group name alone) is read with that identifier, built from
 the type's primary identifier and the resource's template properties; one it
 cannot be built for is listed with the unreadable types; one Cloud Control
 refuses is listed as refused and fails the comparison, since the tool built it
-wrong.
+wrong. A type in ``JOINED_IDENTIFIERS`` (a gateway response, ``<RestApiId>:<type>``)
+has a one-property primary identifier whose value is still made of template
+properties, and Terraform's physical id is another shape, so it is built the same
+way on both sides.
 A per-target policy (``AWS::SQS::QueuePolicy``, ``AWS::IAM::Policy``) has no
 single Terraform resource, so it is compared through its targets: the queue's
 ``Policy`` attribute and the role's inline ``Policies``. It counts as compared
@@ -638,6 +641,17 @@ def read(cc: Any, cfn_type: str, ident: str | None) -> dict | None:
     return found if isinstance(found, dict) else None
 
 
+#: Types whose Cloud Control id is made of template properties joined by a
+#: separator, although their primary identifier is one property (``Id``), so it
+#: is built rather than taken from the physical id. A gateway response's is
+#: ``<RestApiId>:<ResponseType>``, which is CloudFormation's physical id too;
+#: Terraform's is the provider's ``aggr-<api>-<type>``, which the handler refuses
+#: as ``Invalid Id for GatewayResponse resource`` (both measured).
+JOINED_IDENTIFIERS: dict[str, tuple[tuple[str, ...], str]] = {
+    "AWS::ApiGateway::GatewayResponse": (("RestApiId", "ResponseType"), ":"),
+}
+
+
 class Identifiers:
     """Cloud Control identifiers for one side of the comparison.
 
@@ -734,7 +748,22 @@ class Identifiers:
             return self._attributes[key]
         return None
 
+    def joined(self, res: Resource, names: tuple[str, ...], sep: str) -> str | None:
+        """``names``' values from the resource's template properties, resolved
+        against this side, joined with ``sep``; None when one cannot be resolved."""
+        template = self.templates(res.stack).get("Resources", {}).get(res.logical_id)
+        props = (template or {}).get("Properties", {})
+        values = [
+            self.resolve(res.stack, props[n]) if n in props else None for n in names
+        ]
+        if any(v is None for v in values):
+            return None
+        return sep.join(str(v) for v in values)
+
     def identifier(self, res: Resource) -> str | None:
+        shape = JOINED_IDENTIFIERS.get(res.cfn_type)
+        if shape is not None:
+            return self.joined(res, *shape)
         names = self.primary(res.cfn_type)
         if not names or len(names) == 1:
             return res.physical_id
@@ -1195,6 +1224,10 @@ def compare(
                 f"{a.identity} ({a.cfn_type}, identifier not built)"
             )
             continue
+        if a.cfn_type in JOINED_IDENTIFIERS:
+            # The built id names the resource as its physical id does, and the
+            # resource's own Id property holds it.
+            subs.extend((built, f"<{a.identity}>") for built in ids)
         left, right = (
             read_or_refused(cc, a.cfn_type, ids[0]),
             read_or_refused(cc, b.cfn_type, ids[1]),

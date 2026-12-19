@@ -410,6 +410,76 @@ def test_a_compound_identifier_is_built_from_the_template(parity):
     assert report.ok
 
 
+def test_a_gateway_response_is_read_by_its_api_and_type(parity):
+    """Measured: Cloud Control reads a gateway response by ``<api>:<type>``, which
+    is CloudFormation's physical id, and refuses the provider's ``aggr-<api>-<type>``
+    with ``Invalid Id``; both sides are read by the id built from the template."""
+    template = {
+        "Resources": {
+            "Response4xx": {
+                "Type": "AWS::ApiGateway::GatewayResponse",
+                "Properties": {
+                    "RestApiId": {"Ref": "Api"},
+                    "ResponseType": "DEFAULT_4XX",
+                },
+            }
+        }
+    }
+    cfn = SchemaCfn(
+        {
+            "AWS::ApiGateway::GatewayResponse": ["Id"],
+            "AWS::ApiGateway::RestApi": ["RestApiId"],
+        },
+        {"idp": template},
+    )
+    response = {"ResponseType": "DEFAULT_4XX", "StatusCode": "400"}
+    cc = ReadingCloudControl(
+        {
+            ("AWS::ApiGateway::RestApi", "apicfn"): {"Name": "a"},
+            ("AWS::ApiGateway::RestApi", "apitf"): {"Name": "a"},
+            ("AWS::ApiGateway::GatewayResponse", "apicfn:DEFAULT_4XX"): {
+                **response,
+                "RestApiId": "apicfn",
+                "Id": "apicfn:DEFAULT_4XX",
+            },
+            ("AWS::ApiGateway::GatewayResponse", "apitf:DEFAULT_4XX"): {
+                **response,
+                "RestApiId": "apitf",
+                "Id": "apitf:DEFAULT_4XX",
+            },
+        }
+    )
+    report = compare_sides(
+        parity,
+        side(
+            "idp",
+            ("", "Api", "AWS::ApiGateway::RestApi", "apicfn"),
+            (
+                "",
+                "Response4xx",
+                "AWS::ApiGateway::GatewayResponse",
+                "apicfn:DEFAULT_4XX",
+            ),
+        ),
+        side(
+            "tfidp",
+            ("", "Api", "AWS::ApiGateway::RestApi", "apitf"),
+            (
+                "",
+                "Response4xx",
+                "AWS::ApiGateway::GatewayResponse",
+                "aggr-apitf-DEFAULT_4XX",
+            ),
+        ),
+        cc,
+        cfn=cfn,
+    )
+    assert ("AWS::ApiGateway::GatewayResponse", "apitf:DEFAULT_4XX") in cc.asked
+    assert report.refused == [] and report.unreadable == []
+    assert report.compared == 2
+    assert report.ok
+
+
 def test_a_service_assigned_identifier_part_is_the_physical_id(parity):
     """An API Gateway resource is read by ``RestApiId|ResourceId``: the template
     sets the API (here through a nested stack parameter and a GetAtt the parent
