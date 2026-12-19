@@ -139,8 +139,10 @@ CODEBUILD_LOG_GROUP_PREFIX = "/aws/codebuild/"
 BUILD_PROJECT_TYPE = "AWS::CodeBuild::Project"
 
 _CONFIG = Config(retries={"max_attempts": 10, "mode": "standard"})
-#: The log-group step is best effort and runs after every function is shimmed, so a
-#: CloudWatch Logs endpoint that cannot be reached must cost seconds, not the budget.
+#: The log-group step is best effort and runs after every function is shimmed, so an
+#: unreachable CloudWatch Logs endpoint must cost at most about 80 s per group (4
+#: attempts of 5 s to connect and 15 s to read). The deadline is checked before each
+#: group, so that stays inside the 120 s reserve.
 _LOGS_CONFIG = Config(
     connect_timeout=5, read_timeout=15, retries={"max_attempts": 3, "mode": "standard"}
 )

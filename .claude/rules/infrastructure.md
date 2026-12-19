@@ -33,10 +33,10 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
     the image is in the repository first; in a nested template, the parent's
     nested-stack resource carries that dependency
   - no `Runtime`, `Handler`, `CodeUri` or `Layers`
-  - the one exception is each image-owning stack's inline `ImageBootstrapFunction`,
-    which copies the images and so cannot be one
   - conditional tracing, and the `LOG_LEVEL`, `METRIC_NAMESPACE` and `STACK_NAME`
     environment variables
+- The one Lambda outside that pattern is each image-owning stack's inline
+  `ImageBootstrapFunction`, which copies the images and so cannot be one.
 - When a custom resource's function is replaced, rename the custom resource with a
   `G2` suffix (CloudFormation refuses a changed `ServiceToken`), and add the rename to
   `terraform/translator/renames.yaml`.
