@@ -1109,6 +1109,7 @@ def _clients(caller_arn, cloudtrail=None):
         "cognito-idp": _Client(pages={"list_user_pools": [{"UserPools": []}]}),
         "kms": _Client(),
         "bedrock-data-automation": _Client(),
+        "ec2": _Client({"describe_network_interfaces": {"NetworkInterfaces": []}}),
     }
 
 

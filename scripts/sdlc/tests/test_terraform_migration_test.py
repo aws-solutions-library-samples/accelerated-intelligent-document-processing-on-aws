@@ -751,6 +751,9 @@ class _FakeClients:
     def describe_log_groups(self, **kwargs):
         return {"logGroups": []}
 
+    def describe_network_interfaces(self, **kwargs):
+        return {"NetworkInterfaces": []}
+
     def delete_bucket(self, Bucket):
         self.deleted.append(Bucket)
 
@@ -3080,6 +3083,7 @@ def test_the_inventory_rides_out_a_throttled_log_group_listing(tmp_path, monkeyp
         "_keys",
         "_bda",
         "_gateways",
+        "_enis",
     ):
         monkeypatch.setattr(tmt.Sweeper, name, lambda self: [])
     attempts = []
@@ -3610,6 +3614,9 @@ class _LeftAccount:
     def describe_stacks(self, StackName):
         raise _stack_missing(StackName)
 
+    def describe_network_interfaces(self, **kwargs):
+        return {"NetworkInterfaces": []}
+
     def delete_log_group(self, logGroupName):
         self.deleted.append(("log group", logGroupName))
         self.log_groups.discard(logGroupName)
@@ -3879,3 +3886,120 @@ def test_a_saved_old_state_that_is_not_this_runs_is_not_read(
 ):
     run, _ = _resumed_run(tmp_path, monkeypatch, targets)
     assert run.recorded_names().get("kms_aliases", []) == []
+
+
+# -- Lambda VPC network interfaces --------------------------------------------
+
+UUID = "0123abcd-4567-89ef-0123-456789abcdef"
+
+
+class _Enis:
+    """EC2 holding Lambda network interfaces; ``release_after`` describes before an
+    in-use one becomes available, as Lambda releases them some minutes after the
+    function is deleted. Records every delete."""
+
+    def __init__(self, enis, release_after=0):
+        self.enis = {e["NetworkInterfaceId"]: dict(e) for e in enis}
+        self.release_after = release_after
+        self.describes = 0
+        self.deleted = []
+
+    def describe_network_interfaces(self, **kwargs):
+        assert kwargs["Filters"] == [
+            {"Name": "description", "Values": ["AWS Lambda VPC ENI-*"]}
+        ]
+        self.describes += 1
+        if self.describes > self.release_after:
+            for eni in self.enis.values():
+                eni["Status"] = "available"
+        return {"NetworkInterfaces": [dict(e) for e in self.enis.values()]}
+
+    def delete_network_interface(self, NetworkInterfaceId):
+        assert self.enis[NetworkInterfaceId]["Status"] == "available"
+        self.deleted.append(NetworkInterfaceId)
+        del self.enis[NetworkInterfaceId]
+
+
+def _eni(eni_id, function, status="available"):
+    return {
+        "NetworkInterfaceId": eni_id,
+        "Description": f"AWS Lambda VPC ENI-{function}-{UUID}",
+        "Status": status,
+    }
+
+
+def _eni_run(tmp_path, monkeypatch, ec2):
+    run = tmt.Run(_settings(tmp_path))
+    fake = _FakeClients()
+    monkeypatch.setattr(
+        run, "boto", lambda service: ec2 if service == "ec2" else fake(service)
+    )
+    monkeypatch.setattr(tmt.time, "sleep", lambda s: None)
+    monkeypatch.setattr(tmt.teardown_sweeps.time, "sleep", lambda s: None)
+    return run
+
+
+def test_the_leftover_check_lists_the_runs_lambda_network_interfaces(
+    tmp_path, monkeypatch
+):
+    """Two available interfaces of a run's VPC functions blocked a VPC stack's
+    deletion after the leftover check had passed: it did not look at them."""
+    ec2 = _Enis(
+        [
+            _eni("eni-1", "gitf2-QueueSender-abc"),
+            _eni("eni-2", "recorded-fn", "in-use"),
+            _eni("eni-3", "someone-else-fn"),
+        ],
+        release_after=10**6,
+    )
+    run = _eni_run(tmp_path, monkeypatch, ec2)
+    left = [
+        x
+        for x in tmt.Sweeper(run, {"functions": ["recorded-fn"]}).inventory()
+        if x.startswith("lambda")
+    ]
+    assert left == [
+        "lambda network interface eni-1 (gitf2-QueueSender-abc, available)",
+        "lambda network interface eni-2 (recorded-fn, in-use)",
+    ]
+
+
+def test_the_sweep_deletes_the_runs_interfaces_once_lambda_releases_them(
+    tmp_path, monkeypatch
+):
+    ec2 = _Enis(
+        [
+            _eni("eni-1", "gitf2-QueueSender-abc", "in-use"),
+            _eni("eni-3", "someone-else-fn", "in-use"),
+        ],
+        release_after=2,
+    )
+    run = _eni_run(tmp_path, monkeypatch, ec2)
+    deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert errors == []
+    assert ec2.deleted == ["eni-1"]
+    assert "lambda network interface eni-1" in deleted
+    assert "eni-3" in ec2.enis
+
+
+def test_an_interface_lambda_never_releases_is_an_error(tmp_path, monkeypatch):
+    ec2 = _Enis([_eni("eni-1", "gitf2-fn", "in-use")], release_after=10**6)
+    run = _eni_run(tmp_path, monkeypatch, ec2)
+    monkeypatch.setattr(tmt, "ENI_SWEEP_WAIT_SECONDS", 0)
+    _deleted, errors = tmt.Sweeper(run, {}).sweep()
+    assert any("eni-1" in e for e in errors), errors
+    assert ec2.deleted == []
+
+
+def test_a_state_records_its_functions_for_the_interface_sweep():
+    state = {
+        "resources": [
+            {
+                "mode": "managed",
+                "type": "aws_lambda_function",
+                "name": "f",
+                "instances": [{"attributes": {"function_name": "recorded-fn"}}],
+            }
+        ]
+    }
+    assert tmt.physical_names(state)["functions"] == ["recorded-fn"]
