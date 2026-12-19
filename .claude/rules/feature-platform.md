@@ -29,7 +29,7 @@ General template rules are in [infrastructure.md](infrastructure.md).
 - Discover other host resources from `<MainStackName>-*` exports, and authorize a
   feature API against the host's Cognito User Pool.
 - Make every feature function an arm64 container image. The feature stack carries
-  its own `ImageRepository`, `ImageBootstrap` and `UpgradeNeutraliser`; regenerate
+  its own image repository, `ImageBootstrap` and `UpgradeNeutraliser`; regenerate
   the neutraliser with `python3 scripts/feature_upgrade_neutraliser.py --write`
   after adding a custom resource.
 - Make every feature release install, update and uninstall against the previous

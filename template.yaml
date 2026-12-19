@@ -19131,14 +19131,18 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*"
                 - !Sub "arn:${AWS::Partition}:s3:::${GetLowercaseG2.Lowercase}-engineartifactbucket-*/*"
             # Deleting the CodeBuild-created log group of an older release's build
-            # project (LegacyBuildProjects). Every such project was named
-            # <stack>-..., and its nested stacks' names start with this stack's, so
-            # the groups are /aws/codebuild/<stack>-...; the function deletes only
-            # the group named by a LegacyBuildProjects project's physical name in
-            # this stack's tree.
+            # project (LegacyBuildProjects): exactly those projects' names, in both
+            # ARN forms, from the releases' templates. A nested stack's project is
+            # named from that stack's name, <stack>-<nested logical id>-<suffix>.
             - Effect: Allow
               Action: logs:DeleteLogGroup
-              Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-*"
+              Resource:
+                # BEGIN upgrade-neutraliser legacy-build-log-group-arns
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-PATTERNSTACK-*-docker-build"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-PATTERNSTACK-*-docker-build:*"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build"
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/${AWS::StackName}-webui-build:*"
+                # END upgrade-neutraliser legacy-build-log-group-arns
         - Statement:
             # Lambda delivers an invocation's last log lines after the stack delete
             # has removed this group; denying the create keeps it deleted (#1754).

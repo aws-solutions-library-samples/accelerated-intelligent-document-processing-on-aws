@@ -453,18 +453,44 @@ def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):
         assert any(f"-{lid.lower()}-" in r for r in resources), lid
 
 
-def test_the_log_group_grant_reaches_only_this_stacks_codebuild_groups():
-    """DeleteLogGroup on one pattern: CodeBuild's own groups under this stack's name,
-    which every LegacyBuildProjects project and its nested stack's name start with."""
+def test_the_log_group_grant_names_exactly_the_legacy_projects_groups():
+    """DeleteLogGroup on each LegacyBuildProjects project's group, in both ARN forms,
+    and nothing broader: no pattern that a stack whose name merely starts with this
+    one's would also match."""
     statements = [s for s in _role_statements() if "logs:DeleteLogGroup" in _actions(s)]
     assert len(statements) == 1, statements
     (statement,) = statements
     assert statement["Effect"] == "Allow"
     assert _actions(statement) == ["logs:DeleteLogGroup"]
-    assert statement["Resource"] == {
-        "!Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:"
-        "log-group:/aws/codebuild/${AWS::StackName}-*"
+    prefix = "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:"
+    assert sorted(r["!Sub"] for r in statement["Resource"]) == sorted(
+        prefix + name + suffix
+        for name in (
+            "/aws/codebuild/${AWS::StackName}-PATTERNSTACK-*-docker-build",
+            "/aws/codebuild/${AWS::StackName}-webui-build",
+        )
+        for suffix in ("", ":*")
+    )
+
+
+def test_a_nested_projects_group_pattern_names_each_nesting_level():
+    snapshot = {
+        "releases": {
+            "1": {
+                "buildProjects": {
+                    "A/B/P": _project("${AWS::StackName}-build", True, True),
+                    "R": _project("${AWS::StackName}-ui", True, True),
+                }
+            }
+        }
     }
+    assert unt.build_log_group_names(snapshot, ["A/B/P", "R"]) == [
+        "/aws/codebuild/${AWS::StackName}-A-*-B-*-build",
+        "/aws/codebuild/${AWS::StackName}-ui",
+    ]
+    snapshot["releases"]["1"]["buildProjects"]["X"] = _project("fixed", False, True)
+    with pytest.raises(unt.TargetError):
+        unt.build_log_group_names(snapshot, ["X"])
 
 
 # --- the CodeBuild projects of older releases ---------------------------------------------------

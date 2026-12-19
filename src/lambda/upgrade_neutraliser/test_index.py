@@ -238,6 +238,32 @@ def test_a_listed_project_named_outside_the_stacks_prefix_is_not_deleted(
     assert "delete by hand /aws/codebuild/elsewhere-webui-build" in response.reason
 
 
+def test_a_name_that_only_extends_the_stacks_name_is_not_deleted(world, monkeypatch):
+    """The guard is the stack's name and a dash: <stack>x-... is another stack's."""
+    world.cfn.stacks[ROOT_ID].append(
+        summary_of("Sibling", "AWS::CodeBuild::Project", f"{ROOT}x-webui-build")
+    )
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler,
+        _event(world, props={"LegacyBuildProjects": ["Sibling"]}),
+    )
+    assert response.status == cr.SUCCESS
+    assert _deleted_groups(world) == []
+    assert f"/aws/codebuild/{ROOT}x-webui-build" in world.logs.groups
+
+
+def test_a_deadline_already_passed_deletes_nothing_and_says_so(world):
+    tree = index.walk(world.cfn, ROOT_ID)
+    report = index.Report()
+    index.legacy_build_log_groups(
+        world.logs, tree, ["UICodeBuildProject"], [], report, until=0.0
+    )
+    assert _deleted_groups(world) == []
+    assert report.log_group_errors == [
+        f"/aws/codebuild/{ROOT}-webui-build: not reached in time"
+    ]
+
+
 def test_a_group_that_never_existed_is_not_an_error(world, monkeypatch):
     """A project that always had a LogsConfig group, or never built, has none."""
     world.logs.groups.clear()

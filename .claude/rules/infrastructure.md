@@ -29,7 +29,9 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
   - an `ImageUri` of the stack's repository with the digest token,
     `<IMAGE_DIGEST:<image name>>`, which publishing stamps
   - `Metadata.IdpImage` naming the image's `source` and `recipe`
-  - `DependsOn: ImageBootstrap`, so the image is in the repository first
+  - `DependsOn: ImageBootstrap` in the template that declares `ImageBootstrap`, so
+    the image is in the repository first; in a nested template, the parent's
+    nested-stack resource carries that dependency
   - no `Runtime`, `Handler`, `CodeUri` or `Layers`
   - conditional tracing, and the `LOG_LEVEL`, `METRIC_NAMESPACE` and `STACK_NAME`
     environment variables
@@ -70,8 +72,8 @@ definitions and the example IAM roles. Rules specific to feature stacks are in
 ## Must not
 - Add a CodeBuild project, a Lambda layer or any other build to a deployed stack.
   Images and the web UI are built when the release is published.
-- Put a non-ASCII character in a template value. CloudFormation's `GetTemplate`
-  returns it as `?`.
+- Put a non-ASCII character anywhere in a template, comments included.
+  CloudFormation's `GetTemplate` returns it as `?`.
 - Name a log group after its function (`!Sub "/aws/lambda/${MyFunction}"`). That
   reverses the creation order and leaves orphaned groups that never expire.
 - "Fix" existing compliant log-group shapes, or flatten nested stacks into the

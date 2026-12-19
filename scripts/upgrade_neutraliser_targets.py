@@ -517,6 +517,44 @@ def nested_stacks(tree: Tree) -> list[str]:
     return sorted(p for p in tree.stack_templates if p and "/" not in p)
 
 
+def build_log_group_names(
+    snapshot: dict[str, Any], identities: Iterable[str]
+) -> list[str]:
+    """The ``/aws/codebuild/<project name>`` patterns of ``identities``, from every
+    release's ``Name`` of each, with ``${AWS::StackName}`` as the root stack's name.
+
+    A project in a nested stack is named from that stack's own name,
+    ``<root>-<nested logical id>-<suffix>``, so each nesting level becomes
+    ``-<logical id>-*``. The patterns name exactly these projects' groups, so another
+    stack whose name merely starts with this one's is out of the role's reach."""
+    names: set[str] = set()
+    for ident in identities:
+        *path, _logical_id = ident.split("/")
+        for record in snapshot["releases"].values():
+            project = (record.get("buildProjects") or {}).get(ident)
+            if not project:
+                continue
+            name = str(project["name"])
+            head = "${AWS::StackName}-"
+            if not name.startswith(head):
+                raise TargetError(f"{ident}: name {name!r} is not {head}...")
+            nesting = "".join(f"{segment}-*-" for segment in path)
+            names.add(
+                f"/aws/codebuild/${{AWS::StackName}}-{nesting}{name[len(head) :]}"
+            )
+    return sorted(names)
+
+
+def build_log_group_arns(names: Iterable[str]) -> list[str]:
+    """Both ARN forms of each log group: ``log-group:<name>`` and ``<name>:*``."""
+    return [
+        '!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}'
+        f':log-group:{name}{suffix}"'
+        for name in names
+        for suffix in ("", ":*")
+    ]
+
+
 def nested_stack_arn(logical_id: str) -> str:
     """The ARN pattern of a root's nested stack: CloudFormation names it
     ``<root>-<logical id>-<suffix>``, and a stack it nests in turn starts the same way.
@@ -620,6 +658,8 @@ class Classification:
     #: the same, but with a generated name (``<logical id>-<random>``), which no IAM
     #: pattern can tie to one stack: left for the operator (the migration page)
     unscoped_build_projects: list[str] = field(default_factory=list)
+    #: the ``/aws/codebuild/...`` name patterns of ``legacy_build_projects``
+    legacy_build_log_groups: list[str] = field(default_factory=list)
 
 
 def old_function_identity(entry: dict[str, Any], current: Tree) -> str:
@@ -731,6 +771,7 @@ def classify(
         current_zip=current_zip,
         legacy_build_projects=legacy_projects,
         unscoped_build_projects=unscoped_projects,
+        legacy_build_log_groups=build_log_group_names(snapshot, legacy_projects),
     )
 
 
@@ -768,6 +809,7 @@ BLOCKS = {
     "legacy-cleanup": 8,
     "legacy-build-projects": 8,
     "unscoped-build-projects": 8,
+    "legacy-build-log-group-arns": 16,
     "nested-stack-arns-cfn": 16,
     "nested-stack-arns-tag": 20,
     "order-after": 8,
@@ -844,6 +886,10 @@ def render_blocks(result: Classification, current: Tree) -> dict[str, str]:
         ),
         "unscoped-build-projects": items(
             result.unscoped_build_projects, BLOCKS["unscoped-build-projects"]
+        ),
+        "legacy-build-log-group-arns": items(
+            build_log_group_arns(result.legacy_build_log_groups),
+            BLOCKS["legacy-build-log-group-arns"],
         ),
         "nested-stack-arns-cfn": items(
             (nested_stack_arn(n) for n in result.nested_stacks),
