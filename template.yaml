@@ -4772,7 +4772,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Condition: UseSuppliedKmsKey
     Properties:
-      KmsKeyId: !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   CustomerManagedKmsKeyCloudFrontGrantCheck:
