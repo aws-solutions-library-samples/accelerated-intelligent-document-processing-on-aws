@@ -138,7 +138,7 @@ All core document-processing functionality is retained:
 ### Images and upgrades
 
 - ✅ The image bootstrap (`ImageBootstrap`) and the stack's image repository:
-  every function is a container image, and the bootstrap copies the release's
+  every function except the bootstrap's own is a container image, and the bootstrap copies the release's
   images into the repository before any function that runs one is created
 - ✅ The upgrade neutraliser (`UpgradeNeutraliser`), which keeps an in-place
   upgrade from a release that packaged its functions as zip files from deleting

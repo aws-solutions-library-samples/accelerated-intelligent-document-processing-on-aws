@@ -103,7 +103,8 @@ there (`E3006 Resource type 'AWS::CloudFront::Distribution' does not exist in
   to serve that Function URL, so the transform removes every function built by
   that recipe. The deprecated `LambdaWebAdapterLayerArn` parameter, which
   nothing reads, is dropped from the GovCloud template too. Every other function
-  is an arm64 container image like the commercial one, and the image bootstrap
+  is an arm64 container image as in the commercial template (except the image
+  bootstrap's own function, which is inline code because it copies the images), and the image bootstrap
   and the stack's image repository are kept. This does **not** disable chat: the polling transport
   is served by the retained `AgentChatProcessorFunction` /
   `ChatWithDocumentProcessorFunction` via the UI REST API, and the streaming

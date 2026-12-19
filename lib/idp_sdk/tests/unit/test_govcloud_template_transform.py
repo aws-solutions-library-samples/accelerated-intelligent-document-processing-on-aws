@@ -819,7 +819,7 @@ def test_the_recipe_rule_removes_exactly_the_python_lwa_functions(
 
 
 #: A ``Layers`` key anywhere in a template, or a name of the adapter's old layer.
-LAYER_REFERENCE = re.compile(r"^\s*Layers\s*:|LambdaAdapterLayer", re.MULTILINE)
+LAYER_REFERENCE = re.compile(r"""\bLayers["']?\s*:|LambdaAdapterLayer""")
 
 
 def test_no_template_layers_anything_in():
@@ -852,6 +852,8 @@ def test_no_template_layers_anything_in():
         ("      Layers:\n        - !Ref LambdaWebAdapterLayerArn\n", True),
         ("  Globals:\n    Function:\n      Layers: [!Ref X]\n", True),
         ("        - !Sub arn:aws:lambda:x:1:layer:LambdaAdapterLayerArm64:25\n", True),
+        ("      Properties: {Layers: [!Ref X], Handler: h}\n", True),
+        ('      "Layers": ["arn:x"]\n', True),
         ("      PackageType: Image\n      # no layer here\n", False),
         ("  LambdaWebAdapterLayerArn:\n    Type: String\n", False),
     ],
