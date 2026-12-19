@@ -474,8 +474,10 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   deployment's `awscc` resources by taking them out of state and importing them in the
   plan. When the plan fails, or the deploy's check refuses it, `idp-cli deploy
   --terraform` now puts the state back as it was before it started, so `idp-cli delete
-  --terraform` still destroys those resources; before, they stayed out of state until a
-  deploy succeeded, and a delete in between left them standing. A deploy that is killed
+  --terraform` still destroys those resources, and keeps the ones the module retains
+  (the customer managed key among them) under their earlier `awscc` addresses; before,
+  they stayed out of state until a deploy succeeded, and a delete in between left them
+  standing. A deploy that is killed
   between the adoption and its apply cannot put the state back. **Action:** after a
   deploy that was killed, deploy again before you delete the deployment.
 - **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation

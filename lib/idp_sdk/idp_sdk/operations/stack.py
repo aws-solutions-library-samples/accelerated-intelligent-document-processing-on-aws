@@ -578,7 +578,13 @@ class StackOperation:
         except BaseException:
             if not applying:
                 try:
-                    before_plan.restore(runner, directory)
+                    before_plan.restore(
+                        runner,
+                        directory,
+                        awscc_provider=tf.awscc_provider_block(
+                            manifest, region, tf.check_assume_role_arn(assume_role_arn)
+                        ),
+                    )
                 except Exception as restore_error:  # noqa: BLE001 - the cause first
                     from idp_sdk._core import terraform_adopt as adopt
 
@@ -698,9 +704,14 @@ class StackOperation:
         runner.init()
         manifest = tf.read_manifest_from_dir(directory)
         state = runner.show_state()
-        remove, absent = tf.retained_state_addresses(
-            manifest.get("retainedAddresses") or [], runner.state_list()
+        listed = runner.state_list()
+        retained = manifest.get("retainedAddresses") or []
+        # A retained resource the module adopts may still be in state under its
+        # earlier awscc address, when an upgrade has not applied yet.
+        remove, _ = tf.retained_state_addresses(
+            tf.retained_with_adopted_sources(retained, manifest), listed
         )
+        _, absent = tf.retained_state_addresses(retained, listed)
         for addr in absent:
             logger.info("Retained address not in state, skipped: %s", addr)
 

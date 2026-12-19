@@ -1309,7 +1309,9 @@ class TestDeployOperation:
             # The OpenTofu floor check, before init (TerraformRunner.check_version).
             ["version"],
             ["init", "-input=false", "-upgrade"],
-            # Read for awscc resources to adopt (none: there is no state yet).
+            # The state before this deploy changes it (tf.StateBeforePlan), then
+            # the read for awscc resources to adopt (none: there is no state yet).
+            ["state", "pull"],
             ["state", "pull"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
             ["show", "-json", tf.PLAN_FILE],
@@ -1516,6 +1518,10 @@ class TestDeployOperation:
         # Pushed above the serial the state rm left, so Terraform accepts it.
         assert calls.state["serial"] == 9
         assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+        # This deploy wrote main.tf for a module with no awscc provider, so the
+        # restored awscc resources get one, which a delete destroys them through.
+        leftover = (tmp_path / adopt.LEFTOVER_PROVIDER_FILE).read_text()
+        assert 'provider "awscc" {' in leftover and '"us-west-2"' in leftover
         # The next deploy adopts it again and applies.
         calls.fail = None
         deploy()
@@ -2848,6 +2854,76 @@ class TestDeleteOperation:
         assert result.success
         assert [r["physical_id"] for r in result.retained_resources["s3_buckets"]] == [
             "tfidp-logging"
+        ]
+
+    def test_a_retained_resource_still_under_its_awscc_address_is_kept(
+        self, monkeypatch, tmp_path
+    ):
+        """After an upgrade whose plan failed, the state is the earlier release's
+        and holds the retained key under its awscc address, while the installed
+        module names only the adopted one. Matching the new address alone destroyed
+        the key the module retains; the old address is retained too."""
+        manifest = dict(
+            MANIFEST,
+            retainedAddresses=["aws_kms_key.customer_managed_encryption_key"],
+            adoptions=[
+                {
+                    "logicalId": "CustomerManagedEncryptionKey",
+                    "cfnType": "AWS::KMS::Key",
+                    "from": "awscc_kms_key.customer_managed_encryption_key",
+                    "to": [
+                        {
+                            "address": "aws_kms_key.customer_managed_encryption_key",
+                            "importId": "{key_id}",
+                        }
+                    ],
+                },
+                {
+                    "logicalId": "Queue",
+                    "cfnType": "AWS::SQS::Queue",
+                    "from": "awscc_sqs_queue.queue",
+                    "to": [{"address": "aws_sqs_queue.queue", "importId": "{q}"}],
+                },
+            ],
+        )
+        self._initialised(tmp_path)
+        mod = tmp_path / ".terraform" / "modules" / "idp"
+        (mod / tf.MANIFEST_NAME).write_text(json.dumps(manifest))
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        listed = [
+            "module.idp.awscc_kms_key.customer_managed_encryption_key",
+            "module.idp.awscc_sqs_queue.queue",
+        ]
+        calls = _Calls({"show -json": json.dumps({}), "state list": "\n".join(listed)})
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.delete_terraform(
+            terraform_dir=str(tmp_path)
+        )
+        assert [
+            "state",
+            "rm",
+            "module.idp.awscc_kms_key.customer_managed_encryption_key",
+        ] in calls.cmds
+        assert calls.cmds[-1] == ["destroy", "-auto-approve", "-input=false"]
+
+    def test_only_a_retained_resources_adopted_source_is_retained(self):
+        manifest = {
+            "adoptions": [
+                {"from": "awscc_kms_key.k", "to": [{"address": "aws_kms_key.k"}]},
+                {"from": "awscc_sqs_queue.q", "to": [{"address": "aws_sqs_queue.q"}]},
+                {
+                    "from": "module.m.awscc_x.y",
+                    "to": [{"address": "module.m.aws_x.y[0]"}],
+                },
+            ]
+        }
+        assert tf.retained_with_adopted_sources(
+            ["aws_kms_key.k", "module.m.aws_x.y"], manifest
+        ) == [
+            "aws_kms_key.k",
+            "awscc_kms_key.k",
+            "module.m.aws_x.y",
+            "module.m.awscc_x.y",
         ]
 
     def _deployed(self, monkeypatch, directory: Path) -> None:

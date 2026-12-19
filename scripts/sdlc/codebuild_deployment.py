@@ -6827,7 +6827,10 @@ def _terraform_retained_resources(terraform):
     manifest = tf.read_manifest_from_dir(Path(terraform.directory))
     state = runner.show_state()
     remove, _absent = tf.retained_state_addresses(
-        manifest.get("retainedAddresses") or [], runner.state_list()
+        tf.retained_with_adopted_sources(
+            manifest.get("retainedAddresses") or [], manifest
+        ),
+        runner.state_list(),
     )
     return tf.retained_report(state, remove)
 

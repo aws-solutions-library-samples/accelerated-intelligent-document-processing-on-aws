@@ -2345,6 +2345,23 @@ def refuse_protected_deletions(
 refuse_retained_deletions = refuse_protected_deletions
 
 
+def _awscc_block(region: str, assume_role_arn: Optional[str]) -> str:
+    blocks = render_provider_blocks(region, assume_role_arn, awscc=True)
+    return blocks[blocks.index('provider "awscc"') :]
+
+
+def awscc_provider_block(
+    manifest: Dict[str, Any],
+    region: Optional[str] = None,
+    assume_role_arn: Optional[str] = None,
+) -> Optional[str]:
+    """The ``awscc`` provider block a module without one needs to reach awscc
+    resources left in its state, or None for a module that configures awscc."""
+    if manifest.get("usesAwscc", True):
+        return None
+    return _awscc_block(region or "", assume_role_arn)
+
+
 def prepare_adoption(
     runner: "TerraformRunner",
     directory: Path,
@@ -2400,9 +2417,9 @@ def prepare_adoption(
             adopt.LEFTOVER_PROVIDER_FILE,
             ", ".join(leftovers),
         )
-        blocks = render_provider_blocks(region or "", assume_role_arn, awscc=True)
-        awscc_block = blocks[blocks.index('provider "awscc"') :]
-        adopt.write_leftover_provider(directory, awscc_block)
+        adopt.write_leftover_provider(
+            directory, _awscc_block(region or "", assume_role_arn)
+        )
     else:
         adopt.write_leftover_provider(directory, None)
     return adopt.read_adoption_file(directory)
@@ -2600,6 +2617,31 @@ def retained_state_addresses(
         else:
             absent.append(full)
     return remove, absent
+
+
+def retained_with_adopted_sources(
+    retained: Iterable[str], manifest: Dict[str, Any]
+) -> List[str]:
+    """``retained`` plus the old ``awscc`` address of every retained resource the
+    module adopts (the manifest's ``adoptions``), all module-relative and without
+    instance keys.
+
+    A deployment whose upgrade has not applied yet still holds a retained resource
+    under its earlier ``awscc`` address (the customer managed key is one), while
+    the installed module names only the new one: a delete that matched the new
+    address alone would destroy the resource the module retains.
+    """
+    wanted = {strip_instance_keys(a) for a in retained}
+    out = set(wanted)
+    for adoption in manifest.get("adoptions") or []:
+        targets = {
+            strip_instance_keys(t.get("address") or "")
+            for t in adoption.get("to") or []
+        }
+        source = adoption.get("from")
+        if isinstance(source, str) and targets & wanted:
+            out.add(strip_instance_keys(source))
+    return sorted(out)
 
 
 def _state_resources(state: Dict[str, Any]) -> Iterable[Dict[str, Any]]:
@@ -3670,13 +3712,28 @@ class StateBeforePlan:
             files[name] = path.read_text() if path.is_file() else None
         return cls(state, files)
 
-    def restore(self, runner: "TerraformRunner", directory: Path) -> bool:
+    def restore(
+        self,
+        runner: "TerraformRunner",
+        directory: Path,
+        awscc_provider: Optional[str] = None,
+    ) -> bool:
         """Put the captured state back, then the files. Returns whether the state
         was pushed; False when it had not changed, or there was none.
 
         The state goes first: if its push fails, this raises with the adoption
         file still naming every import, which is what the next deploy retries
-        from (the old addresses are then still out of state)."""
+        from (the old addresses are then still out of state).
+
+        ``awscc_provider`` is the ``awscc`` provider block for a module that has
+        none (``usesAwscc`` false). This deploy has already written such a
+        module's ``main.tf``, so a restored state's ``awscc`` resources would have
+        no provider to destroy them through; the block is written into the
+        leftover-provider file, as :func:`prepare_adoption` writes it for awscc
+        resources a module no longer has, so a delete or the next plan reaches
+        them."""
+        from idp_sdk._core import terraform_adopt as adopt
+
         pushed = False
         if self.state and self.state.get("resources"):
             current = runner.state_pull()
@@ -3697,6 +3754,8 @@ class StateBeforePlan:
                 path.unlink(missing_ok=True)
             else:
                 path.write_text(text)
+        if awscc_provider and adopt.leftover_awscc_addresses(self.state, []):
+            adopt.write_leftover_provider(directory, awscc_provider)
         if pushed:
             logger.warning(
                 "Nothing was applied, so the state is put back as it was before "

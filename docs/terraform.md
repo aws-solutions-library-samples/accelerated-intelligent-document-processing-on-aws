@@ -1437,7 +1437,10 @@ adoption file is deleted after the apply that performs the imports. When the pla
 fails, or the guard refuses it, nothing has been applied, and the deploy puts the
 state back as it was before it started, along with the adoption file: the old
 addresses are in state again, so `idp-cli delete --terraform` still destroys those
-resources, and the next deploy adopts them again. (Before this, a failed plan left
+resources, and the next deploy adopts them again. The deploy has already installed the
+new module by then, so it also writes the `awscc` provider block those resources need
+into `idp-awscc-leftovers.tf`, and the delete keeps a resource the module retains under
+its earlier `awscc` address too (the customer managed key is one). (Before this, a failed plan left
 them out of state, and a delete in between left them standing; a Cognito domain left
 that way stopped its user pool's deletion.) A deploy that is killed after step 3 and
 before its apply cannot put anything back: the next one finds the old addresses gone
