@@ -118,6 +118,63 @@ def test_rest_api_renders_every_property_the_templates_set(vendored):
     assert _adoptions(tr, "Api") == [("aws_api_gateway_rest_api.api", "{rest_api_id}")]
 
 
+def test_the_policy_names_its_api_by_a_full_arn(vendored):
+    """API Gateway stores ``execute-api:/...`` expanded to the API's ARN, so a
+    policy rendered with the shorthand never converges: every plan after the apply
+    updates it again. The rendered policy names the ARN with a wildcard API id,
+    which API Gateway stores as given."""
+    t = _template({})
+    t["Resources"]["Api"] = _private_api()
+    t["Resources"]["Api"]["Properties"]["Policy"]["Fn::If"][1]["Statement"][0][
+        "Resource"
+    ] = "execute-api:/*/POST/op/*"
+    _, main = _translate(t, vendored)
+    api = _block(main, 'resource "aws_api_gateway_rest_api" "api"')
+    assert "execute-api:/" not in api
+    assert (
+        '"Resource" = "arn:${local.pseudo.partition}:execute-api:'
+        '${local.pseudo.region}:${local.pseudo.account_id}:*/*/POST/op/*"'
+    ) in api
+
+
+def test_the_shorthand_is_expanded_only_where_it_leads_a_string():
+    from idp_tf.aws_mappers_apigw import expand_execute_api_shorthand
+
+    doc = {
+        "Statement": [
+            {"Resource": ["execute-api:/*", "arn:aws:s3:::b/execute-api:/x"]},
+            {"Condition": {"Fn::If": ["C", "execute-api:/a", {"Ref": "X"}]}},
+        ]
+    }
+    out = expand_execute_api_shorthand(doc)
+    assert out["Statement"][0]["Resource"] == [
+        {
+            "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:"
+            "${AWS::AccountId}:*/*"
+        },
+        "arn:aws:s3:::b/execute-api:/x",
+    ]
+    assert out["Statement"][1]["Condition"]["Fn::If"][2] == {"Ref": "X"}
+    # A Sub template keeps its variables, in either form.
+    assert expand_execute_api_shorthand(
+        {"Fn::Sub": "execute-api:/${Stage}/POST/a"}
+    ) == {
+        "Fn::Sub": "arn:${AWS::Partition}:execute-api:${AWS::Region}:"
+        "${AWS::AccountId}:*/${Stage}/POST/a"
+    }
+    assert expand_execute_api_shorthand(
+        {"Fn::Sub": ["execute-api:/${S}/x", {"S": "v"}]}
+    ) == {
+        "Fn::Sub": [
+            "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/${S}/x",
+            {"S": "v"},
+        ]
+    }
+    assert expand_execute_api_shorthand({"Fn::Sub": "arn:${X}"}) == {
+        "Fn::Sub": "arn:${X}"
+    }
+
+
 def test_a_body_defined_api_is_named_after_its_title(vendored):
     """SAM's AWS::Serverless::Api sets Body and no Name."""
     t = _template({})

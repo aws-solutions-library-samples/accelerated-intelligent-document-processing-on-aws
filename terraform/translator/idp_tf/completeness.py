@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterator
 
 from . import hcl
+from .aws_mappers_apigw import EXECUTE_API_SHORTHAND
 
 if TYPE_CHECKING:
     from .translate import Translator
@@ -103,6 +104,13 @@ def _literal_forms(v: Any) -> list[str]:
     forms.append(hcl.escape_template(json.dumps(text)[1:-1]))
     if text.lower() in ("true", "false"):
         forms.append(text.lower())
+    if text.startswith(EXECUTE_API_SHORTHAND):
+        # A REST API's policy names its API by the full ARN instead
+        # (aws_mappers_apigw.expand_execute_api_shorthand); what follows the
+        # shorthand appears after the account and the wildcard API id.
+        forms.append(
+            "${local.pseudo.account_id}:*/" + text[len(EXECUTE_API_SHORTHAND) :]
+        )
     return [f for f in forms if f]
 
 

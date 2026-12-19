@@ -506,6 +506,10 @@ class StackOperation:
             except OSError as cleanup:
                 logger.warning("Could not clean up %s: %s", directory, cleanup)
             raise
+        # The module before an upgrade whose apply has not succeeded yet, recorded
+        # before the new module is installed (tf.PREVIOUS_MANIFEST_FILE).
+        tf.keep_previous_manifest(directory, previous_manifest, manifest)
+        before_upgrade = tf.read_previous_manifest(directory)
         tf.activate_staged_module(directory)
         if backend is not None:
             tf.write_backend_tf(directory, backend)
@@ -521,7 +525,7 @@ class StackOperation:
             values, manifest, defaults, previous_defaults
         ):
             logger.log(level, "%s", line)
-        protected = tf.protected_addresses(manifest, previous_manifest)
+        protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
         # An upgrade from a module that created resources through awscc adopts
         # them as hashicorp/aws ones: removed from state, imported at their new
@@ -535,7 +539,27 @@ class StackOperation:
         )
         plan_path = directory / tf.PLAN_FILE
         try:
-            runner.plan(tf.PLAN_FILE)
+            # A plan refused for a cycle that the state's recorded dependencies make
+            # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
+            if runner.plan_or_cycle(tf.PLAN_FILE):
+                if operation != "UPDATE" or not tf.rewrite_boundary_dependencies(
+                    runner, directory
+                ):
+                    raise IDPStackError(
+                        "`terraform plan` was refused with Error: Cycle"
+                        + (
+                            ", and no recorded dependency was found to rewrite"
+                            if operation == "UPDATE"
+                            else " on a first deploy, which has no recorded "
+                            "dependency to rewrite"
+                        )
+                        + "; see docs/terraform.md"
+                    )
+                logger.warning(
+                    "The plan was refused with Error: Cycle; planning again with the "
+                    "rewritten dependencies"
+                )
+                runner.plan(tf.PLAN_FILE)
             plan_json = runner.show_plan(tf.PLAN_FILE)
             tf.refuse_incomplete_adoption(plan_json, imports, directory)
             blocked = tf.protected_deletions(plan_json, protected)
@@ -548,12 +572,15 @@ class StackOperation:
             runner.apply_plan(tf.PLAN_FILE)
         finally:
             plan_path.unlink(missing_ok=True)
+        tf.clear_previous_manifest(directory)
         tf.finish_adoption(directory, imports)
         tf.record_effective_parameters(directory, manifest, values, defaults)
-        if tf.crosses_role_policy_rename(previous_manifest, manifest):
+        # The module before the upgrade, not the one a refused attempt installed.
+        upgraded_from = before_upgrade or previous_manifest
+        if tf.crosses_role_policy_rename(upgraded_from, manifest):
             tf.check_role_policies_converged(runner, directory)
         elif operation == "UPDATE" and tf.role_policy_check_undecided(
-            previous_manifest, manifest
+            upgraded_from, manifest
         ):
             tf.warn_role_policy_check_undecided(directory)
 

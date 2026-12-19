@@ -3722,3 +3722,217 @@ class TestNoCloudFormationCallWithTheLabelOff:
     ):
         with pytest.raises(IDPConfigurationError, match="is a CloudFormation stack"):
             self._deploy(monkeypatch, tmp_path, stack={"Description": "IDP stack"})
+
+
+class TestRetriedUpgradeKeepsTheEarlierProtection:
+    """A deploy run again after its upgrade's plan was refused still refuses what
+    only the earlier module protected: the first attempt installs the new module
+    before it plans, so the module installed on the retry is already the new one.
+    Measured on an upgrade of a 0.6.17 deployment with EnableWorkflows=true, whose
+    retry planned the DMN engine's artifact bucket for deletion unrefused."""
+
+    BUCKET = "aws_s3_bucket.engine_artifact_bucket"
+
+    @staticmethod
+    def _manifest(version, stateful):
+        return {**MANIFEST, "version": version, "statefulAddresses": stateful}
+
+    def _deploy(self, monkeypatch, directory, data, plan=None, **kwargs):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: data)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        plan = plan or {"resource_changes": []}
+        monkeypatch.setattr(
+            tf.subprocess, "run", _LocalInit(directory, {SHOW_PLAN: json.dumps(plan)})
+        )
+        return IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+            **kwargs,
+        )
+
+    def test_the_retry_is_refused_too_until_an_apply_succeeds(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(
+            monkeypatch, tmp_path, _module_zip(self._manifest("0.6.17", [self.BUCKET]))
+        )
+        new = _module_zip(self._manifest("0.7.0", []))
+        plan = {"resource_changes": [_change(f"module.idp.{self.BUCKET}[0]", "delete")]}
+        for _attempt in range(2):
+            with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
+                self._deploy(monkeypatch, tmp_path, new, plan)
+        assert (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+        # A record of another shape is refused, never read as no protection.
+        good = (tmp_path / tf.PREVIOUS_MANIFEST_FILE).read_text()
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text('{"statefulAddresses": "x"}')
+        with pytest.raises(IDPConfigurationError, match="not a list of addresses"):
+            self._deploy(monkeypatch, tmp_path, new, plan)
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text(good)
+        self._deploy(monkeypatch, tmp_path, new, plan, allow_replace_stateful=True)
+        assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+
+    def test_a_redeploy_of_the_same_version_records_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        data = _module_zip(self._manifest("0.7.0", []))
+        self._deploy(monkeypatch, tmp_path, data)
+        self._deploy(monkeypatch, tmp_path, data)
+        assert not (tmp_path / tf.PREVIOUS_MANIFEST_FILE).exists()
+
+    def test_an_unreadable_record_is_refused(self, monkeypatch, tmp_path, no_cfn_stack):
+        self._deploy(monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", [])))
+        (tmp_path / tf.PREVIOUS_MANIFEST_FILE).write_text("{not json")
+        with pytest.raises(IDPConfigurationError, match="cannot be read"):
+            self._deploy(
+                monkeypatch, tmp_path, _module_zip(self._manifest("0.7.0", []))
+            )
+
+
+class _CyclingPlan(_LocalInit):
+    """``_LocalInit`` whose first ``plan`` is refused, with ``first_plan`` as its
+    output, and whose later ones succeed."""
+
+    def __init__(self, directory, outputs, first_plan):
+        super().__init__(directory, outputs)
+        self.first_plan = first_plan
+        self.plans = 0
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[1:2] == ["plan"]:
+            self.plans += 1
+            # The streamed plan, then the captured one that classifies its failure.
+            if self.plans <= 2:
+                self.cmds.append(cmd[1:])
+                return subprocess.CompletedProcess(cmd, 1, self.first_plan, "")
+        return super().__call__(cmd, **kwargs)
+
+
+class TestBoundaryRewriteAtDeploy:
+    """``deploy --terraform`` rewrites the recorded dependencies only when an
+    update's plan is refused with ``Error: Cycle``, and then plans again."""
+
+    STATE = {
+        "version": 4,
+        "serial": 3,
+        "lineage": "l",
+        "resources": [
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "aws_lambda_function",
+                "name": "f",
+                "instances": [{"dependencies": ["module.idp.time_sleep.gone"]}],
+            },
+            {
+                "module": "module.idp",
+                "mode": "managed",
+                "type": "time_sleep",
+                "name": "gone",
+                "instances": [{"dependencies": []}],
+            },
+        ],
+    }
+    CYCLE = "\x1b[31mError: \x1b[0mCycle: module.idp.aws_lambda_function.f, ...\n"
+
+    @staticmethod
+    def _zip() -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                zipfile.ZipInfo("main.tf"), 'resource "aws_lambda_function" "f" {\n}\n'
+            )
+            zf.writestr(zipfile.ZipInfo(tf.MANIFEST_NAME), json.dumps(MANIFEST))
+        return buf.getvalue()
+
+    def _deploy(self, monkeypatch, directory, state, first_plan=None):
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: self._zip())
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        outputs = {
+            SHOW_PLAN: json.dumps({"resource_changes": []}),
+            "state pull": json.dumps(state),
+        }
+        calls = (
+            _LocalInit(directory, outputs)
+            if first_plan is None
+            else _CyclingPlan(directory, outputs, first_plan)
+        )
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        self.calls = calls
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(directory),
+        )
+        return [c[:2] for c in calls.cmds]
+
+    def test_a_cycle_is_rewritten_and_planned_again(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        plans = [i for i, c in enumerate(cmds) if c[:1] == ["plan"]]
+        assert len(plans) == 3
+        push = cmds.index(["state", "push"])
+        assert plans[1] < push < plans[2]
+        assert cmds[-1][:1] == ["apply"]
+
+    def test_a_plan_that_does_not_cycle_rewrites_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        cmds = self._deploy(monkeypatch, tmp_path, self.STATE)
+        assert ["state", "push"] not in cmds
+        assert len([c for c in cmds if c[:1] == ["plan"]]) == 1
+
+    def test_another_plan_failure_is_raised_without_a_rewrite(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        with pytest.raises(IDPStackError, match="exit code 1"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, "Error: Invalid value\n")
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+    def test_a_cycle_with_nothing_to_rewrite_is_refused(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        (tmp_path / tf.LOCAL_STATE_FILE).write_text("{}")
+        state = json.loads(json.dumps(self.STATE))
+        state["resources"][0]["instances"][0]["dependencies"] = []
+        with pytest.raises(IDPStackError, match="no recorded dependency"):
+            self._deploy(monkeypatch, tmp_path, state, self.CYCLE)
+
+    def test_a_first_deploy_rewrites_nothing(self, monkeypatch, tmp_path, no_cfn_stack):
+        with pytest.raises(IDPStackError, match="Error: Cycle"):
+            self._deploy(monkeypatch, tmp_path, self.STATE, self.CYCLE)
+        assert ["state", "push"] not in [c[:2] for c in self.calls.cmds]
+
+
+class TestRetriedUpgradeKeepsTheRolePolicyCheck(
+    TestRetriedUpgradeKeepsTheEarlierProtection
+):
+    """The role-policy convergence check of an upgrade across 0.6.16 reads the module
+    before the upgrade, also on the retry that applies after a refused attempt."""
+
+    def test_the_retry_that_applies_runs_the_follow_up_plan(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        self._deploy(
+            monkeypatch, tmp_path, _module_zip(self._manifest("0.6.15", [self.BUCKET]))
+        )
+        new = _module_zip(self._manifest("0.7.0", []))
+        plan = {"resource_changes": [_change(f"module.idp.{self.BUCKET}[0]", "delete")]}
+        with pytest.raises(IDPStackError, match="engine_artifact_bucket"):
+            self._deploy(monkeypatch, tmp_path, new, plan)
+        calls = _LocalInit(tmp_path, {SHOW_PLAN: json.dumps(plan)})
+        monkeypatch.setattr(tf, "fetch_url", lambda url, s3_factory=None: new)
+        monkeypatch.setattr(tf.shutil, "which", lambda b: "/usr/bin/terraform")
+        monkeypatch.setattr(tf.subprocess, "run", calls)
+        IDPClient(stack_name="tfidp", region=REGION).stack.deploy_terraform(
+            admin_email="a@example.com",
+            module_url=MODULE_URL,
+            terraform_dir=str(tmp_path),
+            allow_replace_stateful=True,
+        )
+        # The deploy's plan, then the follow-up plan of the 0.6.16 check.
+        assert len([c for c in calls.cmds if c[:1] == ["plan"]]) == 2

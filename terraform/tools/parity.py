@@ -133,6 +133,11 @@ REFUSED_CODES = (
     "InvalidRequestException",
     "ResourceNotFoundException",
 )
+#: A refusal some resource handlers report under ``GeneralServiceException``
+#: instead: the API Gateway gateway-response handler answers
+#: ``Invalid Id for GatewayResponse resource`` for the id a Terraform deployment
+#: records (measured). Any other ``GeneralServiceException`` still stops the run.
+REFUSED_MESSAGE = re.compile(r"\bInvalid Id for \S+ resource\b")
 #: DescribeType's codes for a type that has no schema to read.
 SCHEMA_ABSENT_CODES = ("TypeNotFoundException", "ValidationException")
 #: The marker read_or_refused returns for a refused identifier.
@@ -506,6 +511,8 @@ def read_or_refused(cc: Any, cfn_type: str, ident: str | None) -> dict | str | N
         if code in UNREADABLE_CODES:
             return None
         if code in REFUSED_CODES:
+            return REFUSED
+        if code == "GeneralServiceException" and REFUSED_MESSAGE.search(str(exc)):
             return REFUSED
         raise
     return json.loads(resp["ResourceDescription"]["Properties"])

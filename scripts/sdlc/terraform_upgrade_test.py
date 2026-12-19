@@ -605,8 +605,14 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$")
 _MODULE_URL_RE = re.compile(
     r"idp-terraform-(?:(?P<variant>headless|govcloud)-)?(?P<version>[^/]+?)\.zip$"
 )
+#: A plan's summary line. It leads with ``N to import, `` when the plan imports
+#: (every upgrade that adopts awscc resources does) and ends with ``, N to forget``
+#: when it forgets (every upgrade through a ``removed`` block does), under both
+#: Terraform and OpenTofu.
 _PLAN_LINE_RE = re.compile(
-    r"^Plan: (?P<add>\d+) to add, (?P<change>\d+) to change, (?P<destroy>\d+) to destroy",
+    r"^Plan: (?:(?P<import>\d+) to import, )?(?P<add>\d+) to add, "
+    r"(?P<change>\d+) to change, (?P<destroy>\d+) to destroy"
+    r"(?:, (?P<forget>\d+) to forget)?",
     re.MULTILINE,
 )
 _REFUSED_RE = re.compile(r"^\s+- (?P<address>module\.idp\.\S+)", re.MULTILINE)
@@ -707,8 +713,14 @@ def plain_text(text: Optional[str]) -> str:
     return tmt._ANSI.sub("", text or "")
 
 
+#: The counts a plan line can carry, in the order Terraform prints them. ``import``
+#: and ``forget`` are present only when the plan line has them.
+PLAN_COUNTS = ("import", "add", "change", "destroy", "forget")
+
+
 def plan_summary(text: str) -> Optional[Dict[str, int]]:
-    """The last ``Plan: N to add, M to change, K to destroy`` of a deploy log.
+    """The last ``Plan: N to add, M to change, K to destroy`` of a deploy log,
+    with its import and forget counts when the line has them.
 
     The last one, not the first: ``idp-cli deploy --terraform`` plans once, and a
     log that holds an earlier plan too (a resumed work directory's log is appended
@@ -718,11 +730,10 @@ def plan_summary(text: str) -> Optional[Dict[str, int]]:
     if not matches:
         return None
     last = matches[-1]
-    return {
-        "add": int(last.group("add")),
-        "change": int(last.group("change")),
-        "destroy": int(last.group("destroy")),
+    summary = {
+        key: int(last.group(key)) for key in PLAN_COUNTS if last.group(key) is not None
     }
+    return summary
 
 
 def refused_addresses(text: str) -> List[str]:
@@ -824,8 +835,8 @@ def summarise(result: Dict[str, Any]) -> str:
     if result.get("upgradePlan"):
         p = result["upgradePlan"]
         lines.append(
-            f"\nUpgrade plan: {p['add']} to add, {p['change']} to change, "
-            f"{p['destroy']} to destroy"
+            "\nUpgrade plan: "
+            + ", ".join(f"{p[k]} to {k}" for k in PLAN_COUNTS if k in p)
         )
     removed = result.get("upgradeDestructive") or {}
     for key, label in (("replace", "Replaced"), ("destroy", "Destroyed")):
