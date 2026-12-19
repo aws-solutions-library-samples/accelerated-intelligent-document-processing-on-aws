@@ -135,7 +135,7 @@ EXISTING=$(aws ec2 describe-vpc-endpoints \
 ROUTE_TABLES=$(aws ec2 describe-route-tables \
   --filters "Name=vpc-id,Values=$VPC_ID" \
   --query 'RouteTables[].RouteTableId' \
-  --output text --region "$REGION" | tr '\t' ',')
+  --output text --region "$REGION" | tr '\t' ' ')
 
 created=0 skipped=0 failed=0
 

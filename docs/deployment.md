@@ -446,10 +446,13 @@ To update an existing GenAIIDP deployment to a new version:
 ### Upgrading from a release whose functions were zip files
 
 Releases up to 0.6 packaged their Lambda functions as zip files; this release packages
-every function as a container image. An upgrade from 0.5.16 or any later release is still
+every function as a container image. An upgrade from 0.6.14 or any later release is still
 one ordinary stack update, from the console as above or with `idp-cli deploy` on the
 existing stack, and it keeps your configuration versions, documents, tracking records,
-test sets, knowledge base and issued MCP credentials.
+test sets, knowledge base and issued MCP credentials. From 0.5.16 through 0.6.13 it takes
+two updates, first to 0.6.16 and then to this release, because the tracking table lacks
+two indexes this release declares and DynamoDB adds only one per update; see
+[From v0.6.13 or earlier: two updates](./migration-v0618-to-v070.md#from-v0613-or-earlier-two-updates).
 
 Replacing a function gives it a new ARN, and CloudFormation cannot change the function
 behind an existing custom resource, so the release gives each custom resource a new
@@ -473,8 +476,9 @@ idp-cli upgrade check --stack-name <your-stack> --template-url <the new template
 
 It reports the deployed and target releases, the previous-release functions the update
 will shim, and every reason the update would be refused: a stack that is not in a state
-an update can start from, a release older than 0.5.16, another stack importing an export
-this release changes, a function that still carries the shim from an earlier failed
+an update can start from, a release older than 0.5.16, a table that would gain or lose
+more than one index in the update, another stack importing an export this release
+changes, a function that still carries the shim from an earlier failed
 rollback, or a function that cannot carry it (five layers, or a code signing
 configuration that enforces signatures). `idp-cli deploy` runs the same check before it
 updates an existing stack and submits nothing when the check refuses.

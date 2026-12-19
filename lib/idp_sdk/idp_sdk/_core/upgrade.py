@@ -13,6 +13,9 @@ otherwise arrive as a failed update minutes or an hour later:
 * is the stack in a state an update can start from;
 * is the deployed release one an upgrade is supported from (``SUPPORTED_FROM`` on);
 * does any stack import an export this release changes (the bootstrap would refuse);
+* would the update create or delete more than one global secondary index of a table,
+  which DynamoDB refuses within one update (a stack on 0.6.13 or earlier, whose
+  ``TrackingTable`` lacks both indexes 0.6.14 and 0.6.17 added);
 * does any function of the tree still carry the upgrade shim, which a rollback whose
   undo failed would leave behind (``restore_shims`` removes it);
 * can every previous-release function the neutraliser will shim carry the shim (a
@@ -79,6 +82,160 @@ class TemplateFacts:
     targets: List[str] = field(default_factory=list)
     pass_delete_logical_ids: List[str] = field(default_factory=list)
     has_neutraliser: bool = False
+    #: ``identity -> GSI names`` for every DynamoDB table the template (and each nested
+    #: template read through ``add_nested_tables``) declares with a literal index list
+    table_indexes: Dict[str, List[str]] = field(default_factory=dict)
+    #: ``nested stack logical id -> TemplateURL`` for nested stacks with a literal URL
+    nested_templates: Dict[str, str] = field(default_factory=dict)
+
+
+#: DynamoDB creates or deletes at most one global secondary index per UpdateTable
+#: call, and CloudFormation makes one call per table update, so an update that adds two
+#: to the same table fails at that table ("Cannot perform more than one GSI creation or
+#: deletion in a single update") and rolls back.
+MAX_GSI_CHANGES = 1
+#: For a table whose GSIs arrived over several releases, supported published releases
+#: an older stack can update through, oldest first, each with the indexes its template
+#: declares. ``TrackingTable`` had none before 0.5.1, gained ``TypeDateIndex`` in 0.5.1,
+#: ``TypeDateIndexV2`` in 0.6.14 and ``AttributeLookupIndex`` in 0.6.17 (read from every
+#: release's template), so 0.5.16 and 0.6.16 are the steps.
+INTERMEDIATE_RELEASES = {
+    "TrackingTable": (
+        ("0.5.16", frozenset({"TypeDateIndex"})),
+        ("0.6.16", frozenset({"TypeDateIndex", "TypeDateIndexV2"})),
+    )
+}
+
+
+def intermediate_steps(
+    table: str, live: List[str], wanted: List[str]
+) -> Optional[List[str]]:
+    """The releases to update through, in order, so that no update changes more than one
+    index of ``table``, ending with the one to this release; None when there is none."""
+    steps: List[str] = []
+    current = set(live)
+    for release, declared in INTERMEDIATE_RELEASES.get(table.rsplit("/", 1)[-1], ()):
+        if not declared <= set(wanted) or declared <= current:
+            continue
+        if len(declared ^ current) > MAX_GSI_CHANGES:
+            return None
+        steps.append(release)
+        current = set(declared)
+    if not steps or len(set(wanted) ^ current) > MAX_GSI_CHANGES:
+        return None
+    return steps
+
+
+#: The bucket each Region's published templates are in (the release's CHANGELOG
+#: ``Templates`` list); ca-central-1's is not named after the others.
+PUBLISHED_BUCKETS = {
+    "us-west-2": "aws-ml-blog-us-west-2",
+    "us-east-1": "aws-ml-blog-us-east-1",
+    "eu-central-1": "aws-ml-blog-eu-central-1",
+    "ca-central-1": "aws-bigdata-blog-replica-ca-central-1",
+}
+
+
+def published_template_url(version: str, region: str) -> Optional[str]:
+    """The published main template of ``version`` in ``region``, or None where the
+    project publishes none."""
+    bucket = PUBLISHED_BUCKETS.get(region)
+    if not bucket:
+        return None
+    return (
+        f"https://s3.{region}.amazonaws.com/{bucket}/artifacts/genai-idp/"
+        f"idp-main_{version}.yaml"
+    )
+
+
+def _table_indexes(document: Dict[str, Any], path: str) -> Dict[str, List[str]]:
+    out: Dict[str, List[str]] = {}
+    for logical_id, resource in (document.get("Resources") or {}).items():
+        if not isinstance(resource, dict):
+            continue
+        if resource.get("Type") != "AWS::DynamoDB::Table":
+            continue
+        indexes = (resource.get("Properties") or {}).get("GlobalSecondaryIndexes") or []
+        if not isinstance(indexes, list):
+            continue  # an intrinsic: what it resolves to is not known here
+        names = [i.get("IndexName") for i in indexes if isinstance(i, dict)]
+        if all(isinstance(n, str) for n in names):
+            out[identity(path, logical_id)] = sorted(names)  # type: ignore[arg-type]
+    return out
+
+
+def add_nested_tables(facts: TemplateFacts, reader: Any) -> List[str]:
+    """Add the tables of each nested template; ``reader(url)`` returns its text.
+
+    Returns a note for each nested template that could not be read.
+    """
+    from idp_sdk._core.cfn_yaml import load_cfn_yaml
+
+    notes = []
+    for logical_id, url in sorted(facts.nested_templates.items()):
+        if not url.startswith("https://"):
+            continue  # a source template's relative path: only a packaged one is read
+        try:
+            document = load_cfn_yaml(reader(url)) or {}
+        except Exception as error:  # noqa: BLE001 - any read failure is only a note
+            notes.append(
+                f"the nested template {logical_id} ({url}) cannot be read: {error}"
+            )
+            continue
+        facts.table_indexes.update(_table_indexes(document, logical_id))
+    return notes
+
+
+def gsi_refusal(
+    table: str,
+    physical: str,
+    created: List[str],
+    deleted: List[str],
+    region: str = "",
+    steps: Optional[List[str]] = None,
+) -> str:
+    """Why an update that changes several GSIs of one table fails, and the way round.
+
+    ``steps`` are the releases to update through first (:func:`intermediate_steps`);
+    without them the remedy is stated in general terms.
+    """
+
+    def count(verb: str, names: List[str]) -> str:
+        noun = (
+            "global secondary index" if len(names) == 1 else "global secondary indexes"
+        )
+        return f"{verb} {len(names)} {noun} ({', '.join(names)})"
+
+    changes = [count("create", created)] if created else []
+    if deleted:
+        changes.append(count("delete", deleted))
+    text = (
+        f"the update would {' and '.join(changes)} on "
+        f"{table} ({physical}), and DynamoDB allows one index creation or deletion per "
+        "table update, so CloudFormation would fail the update at that table and roll "
+        "it back."
+    )
+    if steps:
+        wheres = []
+        for step in steps:
+            url = published_template_url(step, region)
+            wheres.append(
+                f"{step} ({url})"
+                if url
+                else f"{step} (the project publishes no template in "
+                f"{region or 'this Region'}; use that release's template as you "
+                "deployed this stack)"
+            )
+        text += (
+            f" Update the stack to release {', then '.join(wheres)} first, each of "
+            "which adds one index, then to this release."
+        )
+    else:
+        text += (
+            " Update first through releases that each add or remove at most one of "
+            "them, then to this release."
+        )
+    return text
 
 
 def _sub_text(value: Any) -> Optional[str]:
@@ -111,6 +268,15 @@ def template_facts(text: str, stack_name: str) -> TemplateFacts:
         facts.pass_delete_logical_ids = [
             str(t) for t in props.get("PassDeleteLogicalIds") or []
         ]
+    facts.table_indexes = _table_indexes(document, "")
+    for logical_id, resource in resources.items():
+        if not isinstance(resource, dict):
+            continue
+        url = (resource.get("Properties") or {}).get("TemplateURL")
+        if resource.get("Type") == "AWS::CloudFormation::Stack" and isinstance(
+            url, str
+        ):
+            facts.nested_templates[logical_id] = url
     return facts
 
 
@@ -377,8 +543,13 @@ def check(
     lam: Any,
     stack_name: str,
     facts: Optional[TemplateFacts] = None,
+    ddb: Any = None,
 ) -> UpgradePlan:
-    """Run every pre-flight check against the deployed stack. Changes nothing."""
+    """Run every pre-flight check against the deployed stack. Changes nothing.
+
+    With a DynamoDB client, each table of the tree that the template declares is
+    compared with the live table's indexes (``gsi_changes``).
+    """
     plan = UpgradePlan(stack_name=stack_name)
     try:
         stack = cfn.describe_stacks(StackName=stack_name)["Stacks"][0]
@@ -406,8 +577,9 @@ def check(
         plan.refusals.append(
             f"the deployed release {version_text(plan.deployed_version)} is older "
             f"than {SUPPORTED_FROM}, the oldest an upgrade into this release is "
-            f"supported from. Upgrade to {SUPPORTED_FROM} or a later 0.6 release "
-            "first, then to this one."
+            "supported from. Update it through releases that each add at most one "
+            "tracking-table index: from 0.5.1 or later to 0.6.16, from 0.5.0 or "
+            "earlier to 0.5.16 and then 0.6.16, then to this one."
         )
     if (
         plan.deployed_version
@@ -432,6 +604,15 @@ def check(
         plan.refusals.append(importer_refusal(export, names, stack_name))
     try:
         tree = walk(cfn, stack["StackId"])
+    except (ClientError, BotoCoreError) as error:
+        plan.notes.append(
+            f"the stack's resources cannot be listed ({error}); the shim and index "
+            "checks were not run"
+        )
+        return plan
+    if ddb is not None and facts.table_indexes:
+        gsi_changes(ddb, tree, facts, plan)
+    try:
         functions = tree_functions(lam, tree, stack_name)
     except (ClientError, BotoCoreError) as error:
         plan.notes.append(
@@ -478,6 +659,59 @@ def check(
     if wanted and not facts.has_neutraliser:
         plan.notes.append("the template declares no upgrade neutraliser")
     return plan
+
+
+def gsi_changes(
+    ddb: Any,
+    tree: List[Tuple[str, str, List[Dict[str, Any]]]],
+    facts: TemplateFacts,
+    plan: UpgradePlan,
+) -> None:
+    """Refuse an update that would change more than one GSI of a live table.
+
+    The live table is the reference, not the deployed template: a table whose
+    template changed by more than one index across releases fails only if the indexes
+    are really missing. An index added outside CloudFormation counts as one the update
+    would delete, which can make the check refuse an update that would succeed; it
+    never lets through one that fails. The Region in the remedy is the stack's.
+    """
+    root_id = tree[0][1] if tree else ""
+    parts = root_id.split(":")
+    region = parts[3] if root_id.startswith("arn:") and len(parts) > 3 else ""
+    for path, _stack_id, resources in tree:
+        for resource in resources:
+            if resource.get("ResourceType") != "AWS::DynamoDB::Table":
+                continue
+            table = identity(path, resource["LogicalResourceId"])
+            wanted = facts.table_indexes.get(table)
+            physical = str(resource.get("PhysicalResourceId") or "")
+            if wanted is None or not physical:
+                continue
+            try:
+                described = ddb.describe_table(TableName=physical)["Table"]
+            except (ClientError, BotoCoreError) as error:
+                plan.notes.append(
+                    f"the indexes of {table} ({physical}) cannot be read ({error}); "
+                    "whether the update changes more than one of them is not checked"
+                )
+                continue
+            live = sorted(
+                str(i.get("IndexName"))
+                for i in described.get("GlobalSecondaryIndexes") or []
+            )
+            created = sorted(set(wanted) - set(live))
+            deleted = sorted(set(live) - set(wanted))
+            if len(created) + len(deleted) > MAX_GSI_CHANGES:
+                plan.refusals.append(
+                    gsi_refusal(
+                        table,
+                        physical,
+                        created,
+                        deleted,
+                        region,
+                        intermediate_steps(table, live, wanted),
+                    )
+                )
 
 
 def shimmed_functions(cfn: Any, lam: Any, stack_name: str) -> List[FunctionState]:

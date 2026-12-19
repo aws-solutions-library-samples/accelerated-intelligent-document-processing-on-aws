@@ -21,7 +21,7 @@ TERRAFORM_STACK_ID = "arn:aws:cloudformation:us-east-1:123456789012:stack/test-s
 #: ``(stack status, stack id, the kind it is classified as)``, one per row of the
 #: contract's table, including both rollback statuses (the one rollback Deletes arrive
 #: in, and the one a handler must not key on alone), the Terraform bridge, and a status
-#: that cannot be read.
+#: that cannot be reached (a refused read is classified as an update rollback).
 DELETE_ROWS: Tuple[Tuple[Optional[str], str, cr.DeleteKind], ...] = (
     ("DELETE_IN_PROGRESS", STACK_ID, cr.DeleteKind.STACK_DELETE),
     ("ROLLBACK_IN_PROGRESS", STACK_ID, cr.DeleteKind.CREATE_ROLLBACK),
@@ -104,7 +104,8 @@ class Harness:
     """A stack status of the test's choosing, and the responses a handler sends.
 
     ``status`` is what ``DescribeStacks`` would report; ``None`` stands for a status
-    that cannot be read. Pass ``monkeypatch`` from pytest.
+    that cannot be reached (a refused one is a rollback, see ``status_denied``).
+    Pass ``monkeypatch`` from pytest.
     """
 
     def __init__(
