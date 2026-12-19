@@ -193,6 +193,19 @@ must have `DependsOn: ImageBootstrap`. The bootstrap's Lambda permission is scop
 to the stack's own function by the `aws:cloudformation:stack-id` tag rather than by
 name, because CloudFormation shortens a long stack name in the names it generates.
 
+**Upgrade neutraliser** — the scaffold also carries `UpgradeNeutraliser`, written by
+`python3 scripts/feature_upgrade_neutraliser.py --write` between its BEGIN and END
+lines, and run last in every update. When an extension stack is updated from a release
+whose functions were zip files, CloudFormation renames `RegisterFeatureResource` to
+`RegisterFeatureResourceG2` and sends the old one a Delete that runs the previous
+release's uninstall. The neutraliser attaches a shim to that previous release's
+`UiDeployerFunction` (and to any other function that served a custom resource) so the
+Delete is answered without acting, and removes the shim again if the update rolls back.
+It finds the stack's functions by their `aws:cloudformation:stack-id` tag and may change
+only those whose logical id is one of its `Targets`. On a new stack it has nothing to do.
+After adding a custom resource, run the script and commit the result;
+`scripts/tests/test_feature_stack_host_contract.py` fails while the block is stale.
+
 Validate the manifest against the schema any time:
 
 ```bash

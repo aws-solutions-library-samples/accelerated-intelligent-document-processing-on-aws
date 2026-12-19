@@ -69,10 +69,11 @@ NEW_IN_THIS_RELEASE = frozenset(
         (ROOT, "WebUIDeployment"),
         (ROOT, "UpgradeNeutraliser"),
     }
-    # Each extension stack's own image bootstrap.
+    # Each extension stack's own image bootstrap and upgrade neutraliser.
     | {
-        (f"feature-platform/{f}/template.yaml", "ImageBootstrap")
+        (f"feature-platform/{f}/template.yaml", resource)
         for f in EXTENSIONS_WITH_IMAGES
+        for resource in ("ImageBootstrap", "UpgradeNeutraliser")
     }
 )
 

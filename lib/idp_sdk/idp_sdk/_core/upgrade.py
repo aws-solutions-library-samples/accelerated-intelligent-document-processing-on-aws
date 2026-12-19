@@ -319,6 +319,44 @@ class UpgradePlan:
         return out
 
 
+#: An extension stack is named ``<main stack>-feature-<feature id>`` by the host's
+#: install link and by ``idp-feature-cli deploy``.
+EXTENSION_STACK_INFIX = "-feature-"
+
+
+def importer_refusal(export: str, names: List[str], stack_name: str) -> str:
+    """Why an importer of a changing export stops the upgrade, and what to do.
+
+    An extension of this release imports none of the changing exports and works on
+    a host of the previous release, so an extension stack is updated first. Any other
+    importer has no update in this release and must be changed by its owner.
+    """
+    extensions = [n for n in names if n.startswith(stack_name + EXTENSION_STACK_INFIX)]
+    others = [n for n in names if n not in extensions]
+    parts = [
+        f"{export} is imported by {', '.join(names)}. This release changes that "
+        "export's value, and CloudFormation cannot update an export while it is "
+        "imported, so the stack's preflight would refuse the update."
+    ]
+    if extensions:
+        parts.append(
+            f"Update the extension stack{'s' if len(extensions) > 1 else ''} "
+            f"{', '.join(extensions)} to this release first (the extension's Update "
+            "in the web UI, or a stack update with this release's extension "
+            "template); an extension of this release imports none of these exports "
+            "and works on the current stack. Then update this stack."
+        )
+    if others:
+        parts.append(
+            f"{', '.join(others)} {'is' if len(others) == 1 else 'are'} not an "
+            "extension stack of this deployment, so no update of this release "
+            f"removes the import: replace its Fn::ImportValue of {export} with the "
+            "value `aws cloudformation list-exports` shows, or remove it, then update "
+            "this stack."
+        )
+    return " ".join(parts)
+
+
 def check(
     cfn: Any,
     lam: Any,
@@ -376,14 +414,7 @@ def check(
                 "the update"
             )
     for export, names in sorted(plan.importers.items()):
-        plan.refusals.append(
-            f"{export} is imported by {', '.join(names)}. This release changes that "
-            "export's value, and CloudFormation cannot update an export while it "
-            "is imported, so the stack's preflight would refuse the update. Update "
-            "those stacks to this release first (an extension's own update), then "
-            "this stack. Upgrading a stack that has extensions installed needs "
-            "extensions of this release, which are not published yet."
-        )
+        plan.refusals.append(importer_refusal(export, names, stack_name))
     try:
         tree = walk(cfn, stack["StackId"])
         functions = tree_functions(lam, tree, stack_name)

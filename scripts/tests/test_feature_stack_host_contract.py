@@ -512,6 +512,126 @@ def test_the_generator_runtime_role_pulls_its_container_with_ecr_actions_only():
 
 
 # --------------------------------------------------------------------------- #
+# The extension's upgrade neutraliser
+# --------------------------------------------------------------------------- #
+
+import feature_upgrade_neutraliser as fun  # noqa: E402
+
+RENAMES = REPO / "terraform" / "translator" / "renames.yaml"
+
+
+def _neutralise_entries() -> List[Dict[str, Any]]:
+    import yaml
+
+    data = yaml.safe_load(RENAMES.read_text(encoding="utf-8")) or {}
+    return [e for e in data.get("neutralise") or [] if e.get("stack") is None]
+
+
+def test_the_generated_neutraliser_blocks_are_current():
+    assert fun.main(["--check"]) == 0, (
+        "an extension template's neutraliser block is stale; run "
+        "python3 scripts/feature_upgrade_neutraliser.py --write"
+    )
+
+
+def test_the_released_backers_snapshot_matches_the_tags():
+    live = fun.released_backers()
+    if live is None:
+        pytest.skip("no release tags in this clone; the snapshot is used")
+    assert live == fun.snapshot(), (
+        "run python3 scripts/feature_upgrade_neutraliser.py --write-snapshot"
+    )
+
+
+def test_every_feature_neutralise_entry_is_a_target_of_its_templates_neutraliser():
+    entries = _neutralise_entries()
+    assert len(entries) >= 8, entries
+    for entry in entries:
+        template = entry["template"]
+        old_template, _, function = entry["oldFunction"].partition("#")
+        assert old_template == template, entry
+        props = _resources(template)["UpgradeNeutraliser"]["Properties"]
+        assert function in props["Targets"], (
+            f"{template}: the old {function} serves {entry['from']}, whose Delete "
+            "runs the previous release's code, but the neutraliser does not shim it"
+        )
+
+
+@pytest.mark.parametrize("template", WITH_FUNCTIONS)
+def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(template):
+    resources = _resources(template)
+    neutraliser = resources["UpgradeNeutraliser"]
+    assert neutraliser["Type"] == "Custom::IdpUpgradeNeutraliser"
+    props = neutraliser["Properties"]
+    assert props["ServiceToken"] == {"!GetAtt": "UpgradeNeutraliserFunction.Arn"}
+    assert props["FindFunctionsBy"] == "stack-id-tag"
+    assert props["PassDeleteLogicalIds"] == []
+    assert props["ReleaseVersion"] == "<FEATURE_VERSION_TOKEN>"
+    ordered = set(_depends_on(neutraliser))
+    for item in props.get("OrderAfter") or []:
+        branches = _arg(item, "If")
+        ordered.add(_arg(branches[1], "Ref"))
+    # Its own function, role and log group come first through ServiceToken; the
+    # renamed custom resources come after it.
+    renamed = {e["to"] for e in _neutralise_entries() if e["template"] == template}
+    waiting = {n for n, b in resources.items() if fun.waits_for(b)}
+    assert renamed and waiting == renamed, (
+        f"{template}: the renamed custom resources {sorted(renamed)} must wait for "
+        f"the neutraliser, so a failure rolls back before they re-register; "
+        f"waiting are {sorted(waiting)}"
+    )
+    others = (
+        set(resources)
+        - set(fun.NEUTRALISER_RESOURCES)
+        - fun.after_neutraliser(resources)
+    )
+    assert ordered == others, (
+        f"{template}: the neutraliser must wait for every other resource; missing "
+        f"{sorted(others - ordered)}, unknown {sorted(ordered - others)}"
+    )
+    function = resources["UpgradeNeutraliserFunction"]
+    assert (
+        function["Metadata"]["IdpImage"]["source"] == "src/lambda/upgrade_neutraliser"
+    )
+    assert BOOTSTRAP in _depends_on(function)
+
+
+@pytest.mark.parametrize("template", WITH_FUNCTIONS)
+def test_the_neutraliser_may_change_only_this_stacks_target_functions(template):
+    resources = _resources(template)
+    targets = resources["UpgradeNeutraliser"]["Properties"]["Targets"]
+    statements = _statements(resources["UpgradeNeutraliserRole"])
+    changing = [
+        s
+        for s in statements
+        if s.get("Effect") == "Allow"
+        and "lambda:UpdateFunctionConfiguration" in _as_list(s["Action"])
+    ]
+    assert len(changing) == 1
+    condition = changing[0]["Condition"]["StringEquals"]
+    assert condition["aws:ResourceTag/aws:cloudformation:stack-id"] == {
+        "!Ref": "AWS::StackId"
+    }
+    assert condition["aws:ResourceTag/aws:cloudformation:logical-id"] == targets
+    assert set(_as_list(changing[0]["Action"])) == {
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:InvokeFunction",
+    }
+    for statement in statements:
+        if statement.get("Effect") != "Allow":
+            continue
+        for action in _as_list(statement["Action"]):
+            if action.startswith("lambda:") and statement is not changing[0]:
+                assert "function:" not in str(statement["Resource"]), (
+                    action,
+                    statement,
+                )
+            assert not action.startswith(("kms:", "iam:", "s3:")), action
+
+
+# --------------------------------------------------------------------------- #
 # Regenerating the snapshot
 # --------------------------------------------------------------------------- #
 

@@ -479,10 +479,33 @@ rollback, or a function that cannot carry it (five layers, or a code signing
 configuration that enforces signatures). `idp-cli deploy` runs the same check before it
 updates an existing stack and submits nothing when the check refuses.
 
-> **Note**: A stack with extensions installed cannot be upgraded yet. The extensions
-> import exports this release changes, and the update is refused at its first step
-> (`ImageBootstrapPreflight`), naming the extension stacks, until extensions of this
-> release are published. Nothing is changed by the refusal.
+#### A stack with extensions installed: update the extensions first
+
+An extension of 0.6.18 or earlier imports three exports of the main stack
+(`<StackName>-RegisterFeatureFunctionArn`, `-RegisterFeatureHooksFunctionArn` and
+`-ApplyFeatureConfigPresetFunctionArn`) whose value this release changes, and
+CloudFormation cannot change an export while another stack imports it. The extensions
+of this release import none of them, and they install, update and uninstall on a 0.6.18
+main stack as well as on one of this release. So upgrade in this order:
+
+1. Update each installed extension to this release: from its page in the web UI
+   (**Update**), or by updating its stack (`<StackName>-feature-<id>`) with the
+   extension's template from this release. The extension's own `UpgradeNeutraliser`
+   stops its previous release's uninstall from running during that update, so the
+   extension stays registered and its configuration preset is kept (the update does
+   re-save the preset, and records a new install time and installer).
+2. Update the main stack.
+
+If the main stack is updated first, its update is refused at its first step
+(`ImageBootstrapPreflight`), within a few minutes, naming each extension stack that
+still imports a changing export, and rolls back with nothing changed. `idp-cli upgrade
+check` reports the same before you start. A stack that imports one of those exports and
+has no version in this release (an extension you wrote yourself, or another stack of
+yours) must be changed by you before the main stack's update: replace each such
+`Fn::ImportValue` with the value `aws cloudformation list-exports` shows, or remove it.
+
+If the main stack's update fails and rolls back after the extensions were updated, the
+extensions keep working against the previous main stack.
 
 > **Note**: Upgrade with the published template, never with a template downloaded from
 > the deployed stack. CloudFormation's `GetTemplate` returns every non-ASCII character
