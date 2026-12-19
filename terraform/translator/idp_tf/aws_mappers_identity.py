@@ -293,15 +293,32 @@ USER_POOL_CLIENT = UserPoolClientMapper(
 # -------------------------------------------------------------------- domain
 # The prefix domain. Ref is the domain itself, which is the provider's id and
 # its import id. ``UserPoolDomain.Domain`` takes a custom resource's output
-# (GetDomainG2); the awscc path emitted it as a plain attribute, the edge being
-# reported as not stateful (a domain holds nothing a re-creation loses), and so
-# does this mapping: ``translator_lifecycle`` applies a STABLE_CUSTOM_OUTPUTS
-# entry if one is ever added for it.
+# (GetDomainG2), which Terraform cannot know at plan whenever that custom resource
+# is new, as it is on the upgrade that renamed it. ``domain`` is create-only, so an
+# unknown value would plan a replacement, and a replacement deletes the domain
+# before GetDomainG2 runs, which then finds the pool without a domain and mints a
+# new prefix: the hosted-UI and token URLs would change. CloudFormation sees the
+# result and changes nothing, because GetDomainG2 returns the pool's existing
+# prefix. So the domain is emitted with ``ignore_changes``; a new user pool still
+# replaces it through ``user_pool_id``, with the value the new pool's GetDomainG2
+# returns. The mapping also serves ApiUserPoolDomain, whose domain is made from
+# the stack name and the account id and so never changes either. Not a
+# STABLE_CUSTOM_OUTPUTS entry: its replacement key would be a new
+# resource on this upgrade, and OpenTofu 1.13 replaces a resource whose
+# ``replace_triggered_by`` target is being created (Terraform and OpenTofu 1.10 do
+# not), so it would replace the domain there.
 USER_POOL_DOMAIN = SpecMapper(
     tf_type="aws_cognito_user_pool_domain",
     ref_attr="domain",
     attrs={"CloudFrontDistribution": "cloudfront_distribution"},
     import_id="{domain}",
+    ignore_changes=("domain",),
+    ignore_reason=(
+        "domain: create-only, and kept for the life of the user pool (a new pool "
+        "replaces it through user_pool_id); UserPoolDomain's comes from GetDomainG2, "
+        "which returns the pool's existing prefix, so a value unknown at plan must "
+        "not replace it"
+    ),
     spec={
         "Domain": ("attr", "domain"),
         "UserPoolId": ("attr", "user_pool_id"),

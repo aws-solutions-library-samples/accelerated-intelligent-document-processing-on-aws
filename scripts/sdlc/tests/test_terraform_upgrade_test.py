@@ -1472,3 +1472,61 @@ def test_verify_and_the_snapshot_use_the_record_ids():
     assert 'self.ctx["bridgeRecordIds"]' in inspect.getsource(
         tut.Run.phase_snapshot_before
     )
+
+
+def test_a_bridge_bucket_the_release_removes_is_retired_and_no_other():
+    """The image release leaves the multi-document stack without a custom resource,
+    so its module has no bridge and the bridge's bucket goes with it. That bucket is
+    retired from the comparison; a data bucket or a bridge bucket still present is
+    not, and a missing data bucket stays a finding."""
+    roles = {
+        "idp-multidoc-cfnbridge": "cfn_bridge",
+        "idp-root-cfnbridge": "cfn_bridge",
+        "idp-input": "input_bucket",
+    }
+    modules = {
+        "idp-multidoc-cfnbridge": "module.idp.module.multidocdiscoverystack",
+        "idp-root-cfnbridge": "module.idp",
+        "idp-input": "module.idp",
+    }
+    after = _bucket_state(("cfn_bridge", "idp-root-cfnbridge"))
+    retired = tut.retired_bridge_buckets(list(roles), roles, modules, after)
+    assert retired == ["idp-multidoc-cfnbridge"]
+    # The root module's bridge bucket is never retired, nor one no record places.
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, _bucket_state()) == [
+        "idp-multidoc-cfnbridge"
+    ]
+    assert tut.retired_bridge_buckets(list(roles), roles, {}, after) == []
+
+
+@pytest.mark.parametrize(
+    "key,covered",
+    [
+        ("browserconfig.xml", True),
+        ("index.html", True),
+        ("features/pii-anonymizer/remoteEntry.js", False),
+        ("assets/index-abc123.js", False),
+    ],
+)
+def test_the_web_ui_deployer_may_rewrite_only_top_level_bundle_files(key, covered):
+    rule = tut.upgrade_rewrite("web_ui_bucket", key, "changed", [])
+    assert (rule is not None) == covered, rule
+
+
+def test_a_replaced_nested_bridge_bucket_is_not_retired():
+    """The pattern stack still has custom resources after the upgrade, so its bridge
+    bucket being gone and another in its place is a replacement, not a retirement."""
+    roles = {"idp-pattern-cfnbridge-old": "cfn_bridge"}
+    modules = {"idp-pattern-cfnbridge-old": "module.idp.module.patternstack"}
+    after = {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": "module.idp.module.patternstack",
+                "type": "aws_s3_bucket",
+                "name": "cfn_bridge",
+                "instances": [{"attributes": {"bucket": "idp-pattern-cfnbridge-new"}}],
+            }
+        ]
+    }
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, after) == []

@@ -781,7 +781,7 @@ def test_managed_policy_keeps_the_name_the_awscc_path_generated(vendored):
     assert 'description = "Allows pulls"' in p
     assert "policy = jsonencode(" in p
     assert '"Action" = [\n "ecr:BatchGetImage",' in p or '"ecr:BatchGetImage"' in p
-    assert "ignore_changes = [name]" in p
+    assert "ignore_changes = [name, description]" in p
     assert (
         ref(tr, "LambdaECRAccessPolicy")
         == "aws_iam_policy.lambda_ecr_access_policy.arn"

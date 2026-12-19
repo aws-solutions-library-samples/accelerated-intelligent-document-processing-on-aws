@@ -64,6 +64,15 @@ are reproduced by a small bridge Lambda function that the module creates. It cal
 handler the way CloudFormation would and passes the handler's answer back to Terraform.
 You do not interact with it, but you will see it among the deployment's resources.
 
+Every other function the module deploys is an `arm64` container image, pulled by
+digest from an ECR repository the module creates for the deployment. The images are
+built when the release is published, not when it is deployed: the module's image
+bootstrap copies them from the release's published image layout into that
+repository at the start of the apply. The module has no CodeBuild project and no
+Lambda layer. See
+[Upgrading to the release whose functions are container images](#upgrading-to-the-release-whose-functions-are-container-images)
+for what an upgrade from an earlier module changes.
+
 ## Prerequisites
 
 You need the following before you deploy:
@@ -93,8 +102,10 @@ You need the following before you deploy:
   whatever `lib/idp_common_pkg/idp_common/config/system_defaults/` names, plus any
   model your own configuration names.
 - Read access to the S3 bucket the module was published to. The module refers to the
-  Lambda code and other artifacts that the CloudFormation publish uploaded beside it,
-  exactly as the CloudFormation template does.
+  container image layout, the web UI bundle and the other artifacts that the
+  CloudFormation publish uploaded beside it, exactly as the CloudFormation template
+  does; the deployment's image bootstrap copies the images from that layout into the
+  deployment's own ECR repository during the apply. Docker is not needed.
 - For the `idp-cli` route, `idp-cli` installed from a checkout of this repository, as
   described in [IDP CLI](./idp-cli.md#installation).
 
@@ -981,10 +992,10 @@ module's bridge function calls their handlers itself. Nor do the deployment's La
 functions at run time, which matters where a service control policy denies
 `cloudformation:*` to every principal in the account, the functions' roles included:
 
-- The handlers that read their own stack's status on CloudFormation (the
-  customer-managed KMS key check, and the container-image build's rollback check)
-  recognise the stack id the bridge sends, which ends in `/terraform`, and do not
-  call CloudFormation for it.
+- The handlers that read their own stack's status on CloudFormation (the image
+  bootstrap, which also runs the customer-managed KMS key check, and every handler
+  built on the custom-resource contract in `idp_common.cfn`) recognise the stack id
+  the bridge sends, which ends in `/terraform`, and do not call CloudFormation for it.
 - `DataMartRollupFunction`, which walks the stack tree on CloudFormation, and the MCP
   handler (`AgentCoreMCPHandlerFunction`), whose batch tools read the stack's resources
   through the IDP SDK, read the deployment's resource directory from S3 instead. That object is written whether or
@@ -1251,6 +1262,113 @@ changed, and refuses the plan if it would delete or replace a stateful
 or retained resource (see
 [With `idp-cli deploy --terraform`](#with-idp-cli-deploy---terraform)).
 
+### Upgrading to the release whose functions are container images
+
+From this release every Lambda function of the module is a container image, and the
+upgrade from an earlier module is an ordinary `terraform apply` of the new module (or
+`idp-cli deploy --terraform` with the new module URL), with nothing to run before it.
+What the plan does, and why it is safe:
+
+- **Every function is replaced.** Each function becomes an `arm64` image
+  (`package_type = "Image"`) whose `image_uri` names the deployment's own image
+  repository and the image's digest, so each `aws_lambda_function` of the earlier
+  module is destroyed and a new one created. A function whose name the module
+  generates gets a new name for it (the hash at its end changes), as CloudFormation
+  gives a replaced function a new name, so the new function never collides with the
+  one it replaces, and every permission, event source mapping and reference that
+  names the function moves to the new one in the same apply. Most functions are
+  created before the earlier one is destroyed; some are destroyed first, so for a
+  short time during the apply they are absent, and documents that arrive then can
+  fail. Upgrade while no documents are being processed. A function URL belongs to
+  its function, so the chat stream's URL gets a new host name; the web UI deployer
+  writes it into the UI's runtime configuration in the same apply. The two functions
+  that are
+  not images are the custom-resource bridge and the image bootstrap. The Lambda
+  layer versions, the CodeBuild projects that built the web UI and the container
+  images during deployment, their ECR repositories and the custom resources that
+  ran those builds are destroyed and not replaced, because nothing is built at
+  deployment any more.
+- **The image bootstrap fills the repository first.** A new
+  `aws_ecr_repository.image_repository` is created, and
+  `aws_lambda_invocation.image_bootstrap` copies the release's images into it from
+  the image layout published beside the module (`<prefix>/<version>/images/` in the
+  artifact bucket), byte for byte, before any function that uses them is created.
+  On a later upgrade it copies only what the repository does not already hold, and
+  deletes the images
+  that are in neither the new release nor the one before it, so a deployment
+  holds two releases' images at most. The bootstrap is a zip function with inline
+  code, because it cannot be an image from the repository it fills. Docker is not
+  needed on the machine that runs Terraform.
+- **The web UI is deployed by a custom resource.** `aws_lambda_invocation.web_ui_deployment`
+  copies the UI bundle published with the release into the web UI bucket and writes
+  the deployment's runtime configuration, `runtime-config.json`, next to it, where the earlier module
+  built the UI in CodeBuild.
+- **Custom resources whose function was replaced are forgotten, not destroyed.**
+  Their logical ids gain a `G2` suffix in this release, and the module carries a
+  `removed` block with `lifecycle { destroy = false }` for each old one (see
+  [What keeps an upgrade from replacing a resource](#what-keeps-an-upgrade-from-replacing-a-resource)),
+  so Terraform drops the old invocation from the state without sending the earlier
+  release's handler its Delete, and creates the renamed one, which adopts what the
+  old one managed. Several of those old Deletes are destructive (one empties the test
+  set bucket, one revokes every MCP credential), so do not remove these blocks. The
+  plan lists them as `forget`, and `idp-cli deploy --terraform` refuses a plan that
+  would delete one. This is why the module needs OpenTofu 1.10 or later.
+- **The upgrade neutraliser is not in the module.** The CloudFormation template's
+  upgrade neutraliser (`UpgradeNeutraliser`, with its function and log group) is the
+  custom resource that stops the same old Deletes during a stack update. Terraform
+  sends none, so the translation leaves the three resources out.
+
+With `DeployInVPC=true` the image bootstrap and the web UI deployer run in the
+VPC's private subnets, like the other functions, and need the same endpoints (or a
+NAT route); the list is in [VPC secured mode](./vpc-secured-mode.md). Under Terraform the bootstrap makes no
+CloudFormation call: the stack id the bridge sends names no stack, and the bootstrap
+recognises it, so the CloudFormation endpoint is not needed for it and a service
+control policy that denies every `cloudformation:` action does not stop it.
+
+Two resources keep a create-only setting across this upgrade where a plain
+translation would replace them:
+
+- The Cognito user pool's domain takes its value from the renamed `GetDomainG2`
+  custom resource, whose result Terraform does not know at plan. Replacing the
+  domain would delete it before `GetDomainG2` runs, and `GetDomainG2` would then find
+  the pool without a domain and choose a new prefix, changing the hosted-UI and token
+  URLs that identity providers and MCP clients use. The module keeps the domain the
+  deployment has (`ignore_changes`), which is the value `GetDomainG2` returns for a
+  pool that already has one. A new user pool still gets a new domain.
+- A managed IAM policy whose description a release changes. The description forces
+  a new policy, and the module keeps a policy's name for its life, so the new policy
+  could only be created under the name the old one holds. The module keeps the
+  deployed policy's description, and still updates its statements.
+
+⚠️ **A deployment with `EnableWorkflows=true` has one more step.** This release no
+longer has the DMN engine's artifact bucket (`aws_s3_bucket.engine_artifact_bucket`),
+which held only the engine package the earlier release built, so the plan deletes
+it. The earlier release listed the bucket in `statefulAddresses`, so
+`idp-cli deploy --terraform` refuses that plan and names it. Check that it is the only
+address the refusal names, and run the same deploy again with
+`--terraform-allow-replace-stateful`. The bucket is not created with
+`force_destroy`, so if the apply stops with `BucketNotEmpty`, empty that bucket and
+apply again. This follows from reading the two modules; it has not been run.
+
+What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
+from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded
+documents, two users, an edited configuration profile, a test set, an evaluation
+baseline, an MCP credential and an ingested knowledge base, was upgraded with one
+`idp-cli deploy --terraform` to a module published from a development build of this
+release, with Terraform 1.7.5. The apply completed in one run; the plan after it was
+empty; every bucket, table, user pool and key kept its identity and its data, both
+users signed in with their earlier passwords, the MCP credential still issued tokens,
+the knowledge base kept its id and every vector, the Cognito domain kept its prefix,
+and a new document was processed. No earlier custom-resource handler that the release
+renames received an event: the bridge sent none for an old logical id, the handlers
+logged none, and Lambda recorded no invocation of those functions during the upgrade.
+The five custom resources the release removes (the web UI and image builds, the image
+repository cleanup and the stack-name check) received their Delete, which is what a
+CloudFormation update sends them too. The upgraded deployment was then destroyed with
+`idp-cli delete --terraform`, leaving nothing behind. OpenTofu, a hand-written root
+configuration, `DeployInVPC=true` and a customer-managed KMS key have not been run
+through this upgrade.
+
 ### Upgrading from a module that used awscc
 
 Releases of the module before this change created some resource types (the KMS key,
@@ -1276,9 +1394,20 @@ upgrade adopts each of them instead, and nothing is recreated:
 
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an
-adopted resource, applying nothing. The adoption file is deleted after the apply that
-performs the imports. If a deploy stops after step 3, the next one finds the old
-addresses gone from state and the file still there, and retries the imports from it.
+adopted resource, applying nothing. One replacement is accepted: a function's own
+configuration (its URL, its asynchronous-invoke settings) whose replacement is forced
+by its `function_name` alone, which happens when the plan replaces that function
+under a new name, as the upgrade to the release whose functions are container images
+does. Lambda deletes such a configuration with the function it belongs to. The
+adoption file is deleted after the apply that performs the imports. If a deploy stops
+after step 3, the next one finds the old addresses gone from state and the file still
+there, and retries the imports from it. An import that an apply which failed part
+way already made is in state under its import id, and counts as done. One case the
+retry does not handle by itself: if the failed apply already deleted an object an
+import names (an asynchronous-invoke configuration, deleted with the function it
+replaced), the retry refuses it as `planned as ['create'], not as an import`.
+Delete that one `import` block from `idp-adopt-awscc.tf` and deploy again; the
+module then creates the configuration on the new function.
 The output names every adoption. Three kinds of `awscc` resource are not adopted:
 
 - The Lambda layer versions (the `idp_common` layers) are destroyed and published
@@ -1661,6 +1790,18 @@ CloudFormation deployment of the same version, but these things differ:
   module with `WebUIHosting=CloudFront` also creates that custom resource's function,
   role and log group, which a CloudFormation stack creates only for API Gateway
   hosting. See [API Gateway hosting](apigateway-hosting.md#oauth--cognito-callbacks).
+- On the upgrade to the release whose functions are container images, the functions
+  that were already images (the pattern stack's and the multi-document stack's) are
+  replaced once under a new generated name, where CloudFormation updates them in
+  place; every other function is replaced on both.
+- The Cognito user pool's domain is kept for the life of the user pool, where
+  CloudFormation would replace it if `GetDomainG2` returned a different value; it
+  returns the pool's existing prefix, so the two agree.
+- A managed IAM policy keeps the description it was created with. A description
+  forces a new policy, which CloudFormation creates under a new generated name; the
+  module keeps a policy's name for its life, so it keeps the description too (see
+  [Upgrading to the release whose functions are container images](#upgrading-to-the-release-whose-functions-are-container-images)).
+  The policy's statements are updated as usual.
 - A failed apply is not rolled back, as described under [Deploying](#deploying).
 - The template's `Rules` are checked at plan rather than at submit, and a rule whose
   inputs are not known until apply is checked during the apply; see

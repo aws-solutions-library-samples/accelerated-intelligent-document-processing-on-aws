@@ -87,8 +87,10 @@ resource, so an ``AccessDenied`` on a Create is retried for ``IAM_RETRY_SECONDS`
 before it is reported, as the Terraform bridge does for its own role.
 
 Terraform. The bridge that runs custom resources under Terraform passes a
-``StackId`` naming no real stack. ``DescribeStacks`` then reports that it does not
-exist, and the handler skips what needs a CloudFormation stack (the import check) and
+``StackId`` naming no real stack (``arn:...:stack/<name>/terraform``). The handler
+recognises it and makes no CloudFormation call for it, in any mode, so it also works
+where every ``cloudformation:`` action is denied; it skips what needs a
+CloudFormation stack (the import check, the status checks of a continuation) and
 still checks the stack name on Create.
 
 Stack lookups use ``DescribeStacks`` on the owning stack only; nothing here calls
@@ -283,9 +285,19 @@ class Stack:
 
         With ``required=False`` an unreadable status is also ``None`` (for Delete,
         where it is only logged).
+
+        The Terraform bridge's stack id names no stack, so it is answered as ``None``
+        without a call: a Terraform deployment may run where a service control
+        policy denies every ``cloudformation:`` action, the functions' roles
+        included, and a refused read here would fail the preflight and with it the
+        whole apply.
         """
         if self._read:
             return self._status
+        if self.stack_id.endswith(TERRAFORM_STACK_ID_SUFFIX):
+            self._status, self._updated, self.unreadable = None, "", False
+            self._read = True
+            return None
         try:
             response = client("cloudformation", self.region).describe_stacks(
                 StackName=self.stack_id

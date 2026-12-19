@@ -86,7 +86,10 @@ NOT_STATEFUL: dict[str, str] = {
         "transient messages; a replacement loses only messages in flight, as "
         "it does under CloudFormation"
     ),
-    "AWS::ECR::Repository": "images, which the DockerBuild custom resource rebuilds",
+    "AWS::ECR::Repository": (
+        "images, which the image bootstrap re-copies from the published layout on "
+        "its next Update"
+    ),
     "AWS::Glue::Table": "metadata over objects in S3, recreated from the template",
     "AWS::Glue::Database": "metadata, recreated from the template",
     "AWS::SSM::Parameter": (
