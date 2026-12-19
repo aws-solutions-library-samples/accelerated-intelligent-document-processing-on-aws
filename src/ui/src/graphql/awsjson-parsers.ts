@@ -125,6 +125,16 @@ export function averageWeightedScoreOf(run: { avgWeightedOverallScore?: unknown;
   return values.length > 0 ? values.reduce((sum, score) => sum + score, 0) / values.length : null;
 }
 
+/**
+ * Whether a run carries any field metrics. A run whose field metrics were left out
+ * of the reply because of its size (#2687) has them as an empty map, which is
+ * truthy, so a presence check alone would draw an empty field comparison.
+ */
+export function hasFieldMetricEntries(run: { fieldMetrics?: unknown }): boolean {
+  const fm = run.fieldMetrics;
+  return Boolean(fm) && typeof fm === 'object' && Object.keys(fm as Record<string, unknown>).length > 0;
+}
+
 export function parseSplitClassificationMetrics(json: unknown): SplitClassificationMetrics {
   return safeParse<SplitClassificationMetrics>(json, {});
 }

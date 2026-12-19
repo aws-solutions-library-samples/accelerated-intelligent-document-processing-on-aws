@@ -4308,11 +4308,11 @@ def test_a_write_refused_for_another_reason_is_not_retried_in_a_smaller_form():
 
 
 @pytest.mark.unit
-def test_compressed_detail_is_bounded_by_the_response_budget():
+def test_cached_detail_is_bounded_by_the_cached_detail_ceiling():
     """The item limit bounds only the compressed bytes. Detail that fits the
-    item compressed but is over the uncompressed budget is dropped like detail
-    that does not fit, so ``get_test_results`` stays under the Lambda response
-    limit."""
+    item compressed but is over ``_CACHE_DETAIL_MAX_BYTES`` uncompressed is
+    dropped like detail that does not fit. This bounds what the cache holds, not
+    a reply; replies are fitted separately (``_fit_comparison_to_budget``)."""
     aggregation = _large_aggregation(3000)
     with patch.object(index, "_CACHE_DETAIL_MAX_BYTES", 100_000):
         table, result, _ = _cache_then_read(aggregation, 300_000)

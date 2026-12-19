@@ -17,6 +17,7 @@ import {
   parseStepFunctionPayload,
   parseBedrockModelsQuota,
   averageWeightedScoreOf,
+  hasFieldMetricEntries,
 } from '../awsjson-parsers';
 
 // ---------------------------------------------------------------------------
@@ -283,5 +284,17 @@ describe('averageWeightedScoreOf', () => {
   it('is null with neither', () => {
     expect(averageWeightedScoreOf({})).toBeNull();
     expect(averageWeightedScoreOf({ weightedOverallScores: '{}' })).toBeNull();
+  });
+});
+
+describe('hasFieldMetricEntries', () => {
+  it('is false for field metrics left out of the reply, which arrive as an empty map', () => {
+    expect(hasFieldMetricEntries({ fieldMetrics: {} })).toBe(false);
+    expect(hasFieldMetricEntries({})).toBe(false);
+    expect(hasFieldMetricEntries({ fieldMetrics: null })).toBe(false);
+  });
+
+  it('is true for a run with any field metric', () => {
+    expect(hasFieldMetricEntries({ fieldMetrics: { 'Invoice.Total': { accuracy: 1 } } })).toBe(true);
   });
 });
