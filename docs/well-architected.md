@@ -363,7 +363,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 142 IAM policy statements are written against `Resource: "*"` — 55 in
+extensions and the example IAM roles, 151 IAM policy statements are written against `Resource: "*"` — 57 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -477,7 +477,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 383 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 386 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more

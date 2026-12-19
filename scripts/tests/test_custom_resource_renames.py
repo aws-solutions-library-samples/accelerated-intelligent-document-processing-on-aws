@@ -67,6 +67,7 @@ NEW_IN_THIS_RELEASE = frozenset(
         (ROOT, "ImageBootstrapPreflight"),
         (ROOT, "ImageBootstrap"),
         (ROOT, "WebUIDeployment"),
+        (ROOT, "UpgradeNeutraliser"),
     }
     # Each extension stack's own image bootstrap.
     | {

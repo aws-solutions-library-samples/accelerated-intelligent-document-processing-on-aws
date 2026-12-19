@@ -173,6 +173,11 @@ client.manifest.validate(...)
 # Terraform-only operations (genai-idp-terraform migration)
 client.terraform.migrate_from_genai_idp_terraform.plan(...)
 
+# In-place upgrade pre-flight and recovery
+client.upgrade.check(...)
+client.upgrade.shimmed_functions(...)
+client.upgrade.restore_shims(...)
+
 # Fit check (sample documents against the stack)
 client.fit_check.run(...)
 
@@ -1543,6 +1548,25 @@ if result.success:
     print(f"Stack deployed: {result.stack_name}")
     print(f"Outputs: {result.outputs}")
 ```
+
+### upgrade.check()
+
+The pre-flight for an in-place upgrade: what the update will do to the previous release's functions, and every reason it would be refused. `client.stack.deploy` does not call it; `idp-cli deploy` does before it updates an existing stack.
+
+**Parameters:**
+- `stack_name` (str, optional): the deployed stack (uses the client default if not provided)
+- `template_path` (str, optional) or `template_url` (str, optional): the template the update will deploy, a local file or an S3 or HTTPS URL. Without one only the stack-side checks run
+
+**Returns:** an `UpgradePlan` (`idp_sdk._core.upgrade`) with `ok` (False when the update would be refused), `is_upgrade` (the update replaces previous-release zip functions), `refusals`, `notes`, `to_shim` (the previous-release functions `UpgradeNeutraliser` will shim), `shimmed` (functions that carry the shim now), `importers`, `deployed_version`, `target_version`, and `lines()`, the printable report.
+
+```python
+plan = client.upgrade.check(stack_name="my-idp", template_url=new_template_url)
+print("\n".join(plan.lines()))
+if plan.ok:
+    client.stack.deploy(stack_name="my-idp", template_url=new_template_url)
+```
+
+`upgrade.shimmed_functions(stack_name)` lists the functions of the stack's tree that carry the upgrade shim now, and `upgrade.restore_shims(stack_name)` removes it from each (the handler encoded in the shimmed one, and the layer list without the shim layer; the code is never touched), refusing while the stack is being updated. See [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files).
 
 ### stack.delete()
 

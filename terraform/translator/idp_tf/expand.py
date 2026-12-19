@@ -201,9 +201,26 @@ def offline_placeholders(template: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: The root template's resources that exist for CloudFormation's update alone. The
+#: upgrade neutraliser stops the Deletes a CloudFormation update sends a renamed custom
+#: resource's old handler during cleanup; Terraform sends none (its ``removed`` blocks
+#: forget a renamed custom resource without invoking it), and its functions carry no
+#: ``aws:cloudformation:stack-id`` tag for the neutraliser to find. So the translation
+#: leaves the neutraliser, its function and its log group out.
+CLOUDFORMATION_UPDATE_RESOURCES = (
+    "UpgradeNeutraliser",
+    "UpgradeNeutraliserFunction",
+    "UpgradeNeutraliserFunctionLogGroup",
+)
+
+
 def load_template(path: Path) -> dict[str, Any]:
-    template = yaml_parse(path.read_text())
-    return _normalise(template)
+    template = _normalise(yaml_parse(path.read_text()))
+    resources = template.get("Resources") if isinstance(template, dict) else None
+    if isinstance(resources, dict):
+        for logical_id in CLOUDFORMATION_UPDATE_RESOURCES:
+            resources.pop(logical_id, None)
+    return template
 
 
 #: The region SAM's session is given; see :func:`expand`.
