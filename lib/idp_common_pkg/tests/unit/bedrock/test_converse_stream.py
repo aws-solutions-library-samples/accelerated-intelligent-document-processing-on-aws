@@ -451,16 +451,55 @@ def test_a_tool_use_cut_short_returns_its_fragment_as_text():
 
 
 @pytest.mark.unit
-def test_structured_outputs_are_offered_only_when_both_operations_accept_them(
+def test_the_installed_botocore_accepts_output_config_on_both_operations():
+    """The fact the streamed structured-output path depends on, read from the
+    service model this checkout runs against."""
+    model = _session().get_service_model("bedrock-runtime")
+    for operation in ("Converse", "ConverseStream"):
+        members = model.operation_model(operation).input_shape.members
+        assert "outputConfig" in members, operation
+
+
+@pytest.mark.unit
+def test_a_structured_output_call_is_unstreamed_where_converse_stream_lacks_it(
     monkeypatch,
 ):
+    """A botocore that takes ``outputConfig`` on Converse but not on
+    ConverseStream keeps structured outputs, sent without streaming, rather than
+    losing them for every caller."""
     from idp_common.bedrock import client as client_mod
 
-    monkeypatch.setattr(client_mod, "_OUTPUT_CONFIG_IN_BOTOCORE", None)
-    model = _session().get_service_model("bedrock-runtime")
-    expected = all(
-        "outputConfig" in model.operation_model(op).input_shape.members
-        for op in ("Converse", "ConverseStream")
+    real = client_mod._botocore_operation_accepts
+    monkeypatch.setattr(
+        client_mod,
+        "_botocore_operation_accepts",
+        lambda op, member: False if op == "ConverseStream" else real(op, member),
     )
+    monkeypatch.setattr(client_mod, "_OUTPUT_CONFIG_IN_BOTOCORE", None)
+    converse_ok = Reply(
+        200,
+        json.dumps(
+            {
+                "output": {
+                    "message": {"role": "assistant", "content": [{"text": "{}"}]}
+                },
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+                "metrics": {"latencyMs": 1},
+            }
+        ).encode(),
+        (("content-type", "application/json"),),
+        "200",
+    )
+    bedrock, _, urls = _bedrock_with([converse_ok])
+    output_config = {
+        "textFormat": {
+            "type": "json_schema",
+            "structure": {"jsonSchema": {"name": "x", "schema": '{"type": "object"}'}},
+        }
+    }
 
-    assert client_mod._botocore_supports_output_config() is expected
+    _invoke(bedrock, stream=True, output_config=output_config)
+
+    assert client_mod._botocore_supports_output_config() is True
+    assert urls[0].endswith("/converse")

@@ -536,14 +536,26 @@ the client's read timeout (`CONFIDENCE_READ_TIMEOUT_SECONDS`, 300 s) bounds the 
 generation, and a request whose answer takes longer than that to produce times out on
 every attempt. In a stream the same timeout bounds only the gap between two events.
 
-An error event inside the stream (`throttlingException`, `serviceUnavailableException`,
-`modelStreamErrorException`, ...) reaches the retry ladder with the code `converse`
-uses for the same error (`ThrottlingException`), so it is retried, or not, exactly as
-it would be at request time. The message is kept, so the tool-use-sequence classifier
-in `idp_common.utils.transient_errors` still recognises its outcome.
+An error event inside the stream reaches the retry ladder renamed to the spelling
+`converse` uses (`throttlingException` becomes `ThrottlingException`), so a code the
+ladder retries at request time, such as a throttle or `ServiceUnavailableException`,
+is retried the same way mid-stream. `ModelStreamErrorException` has no request-time
+counterpart and is not in the ladder's list: it is raised at once, and the extraction
+handler surfaces it as `TransientError`, so Step Functions retries the step, except
+when its message is the "invalid sequence as part of ToolUse" outcome, which
+`idp_common.utils.transient_errors` classifies as deterministic (#895) and which fails
+the section. The ladder does not retry it in-call because it cannot tell that outcome
+apart, and would spend the invocation on attempts that fail the same way.
+
+The call is also bounded by the Lambda invocation: it is not started, and is stopped,
+inside `DEADLINE_RESERVE_SECONDS` of the deadline, with a transient error. A call
+stopped mid-stream is not metered, because Bedrock reports usage in the stream's last
+event.
 
 Simple-mode extraction streams; every other caller uses `converse` unless it passes
-`stream=True`. The flag is ignored for a Lambda hook and an OpenAI Responses model.
+`stream=True`. The flag is ignored for a Lambda hook and an OpenAI Responses model, and
+a structured-output request is sent unstreamed under a botocore whose `ConverseStream`
+does not take `outputConfig`.
 
 ## Structured outputs (`outputConfig`)
 

@@ -1056,32 +1056,41 @@ STRUCTURED_OUTPUT_BASE_NAMES = (
 
 
 def _botocore_supports_output_config() -> bool:
-    """True if the installed botocore knows Converse's and ConverseStream's
-    ``outputConfig`` member.
+    """True if the installed botocore knows Converse's ``outputConfig`` member.
 
     An older botocore refuses the parameter client-side (``ParamValidationError:
     Unknown parameter in input``) before any request is made, so the capability
     is a property of this runtime as well as of the model. Read from botocore's own
-    service model rather than from a version number.
+    service model rather than from a version number. A streamed call checks
+    ``ConverseStream`` separately (``_botocore_operation_accepts``), so this gate
+    stays about the operation every caller uses.
     """
     global _OUTPUT_CONFIG_IN_BOTOCORE
     if _OUTPUT_CONFIG_IN_BOTOCORE is None:
-        try:
-            import botocore.session
-
-            model = botocore.session.get_session().get_service_model("bedrock-runtime")
-            # Both operations: a streamed call (``invoke_model(stream=True)``)
-            # sends the same parameters to ConverseStream.
-            _OUTPUT_CONFIG_IN_BOTOCORE = all(
-                "outputConfig" in model.operation_model(op).input_shape.members
-                for op in ("Converse", "ConverseStream")
-            )
-        except Exception:  # noqa: BLE001 - a capability probe must not raise
-            _OUTPUT_CONFIG_IN_BOTOCORE = False
+        _OUTPUT_CONFIG_IN_BOTOCORE = _botocore_operation_accepts(
+            "Converse", "outputConfig"
+        )
     return _OUTPUT_CONFIG_IN_BOTOCORE
 
 
 _OUTPUT_CONFIG_IN_BOTOCORE: Optional[bool] = None
+
+
+def _botocore_operation_accepts(operation: str, member: str) -> bool:
+    """True if the installed botocore's ``bedrock-runtime`` ``operation`` takes the
+    input ``member``. False, never an exception, when it cannot be read."""
+    try:
+        import botocore.session
+
+        shape = (
+            botocore.session.get_session()
+            .get_service_model("bedrock-runtime")
+            .operation_model(operation)
+            .input_shape
+        )
+        return member in shape.members
+    except Exception:  # noqa: BLE001 - a capability probe must not raise
+        return False
 
 
 def structured_output_unsupported_reason(model_id: str) -> Optional[str]:
@@ -2249,6 +2258,20 @@ class BedrockClient:
 
         # Start timing the entire request
         request_start_time = time.time()
+
+        # A streamed call sends the same parameters to ConverseStream. A botocore
+        # that takes ``outputConfig`` on Converse but not on ConverseStream would
+        # refuse the request client-side, so such a call is sent unstreamed.
+        if (
+            stream
+            and "outputConfig" in converse_params
+            and not _botocore_operation_accepts("ConverseStream", "outputConfig")
+        ):
+            logger.warning(
+                "This botocore does not accept outputConfig on ConverseStream; "
+                "sending the structured-output request without streaming"
+            )
+            stream = False
 
         # Call the recursive retry function
         result = self._invoke_with_retry(
