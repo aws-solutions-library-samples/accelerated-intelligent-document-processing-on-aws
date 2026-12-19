@@ -1624,6 +1624,333 @@ def test_positional_moves_from_a_previous_module_validate(standard, tmp_path):
     assert report["valid"] and not errors, errors[:5]
 
 
+# ------------------------------------- managed-policy attachments, keyed by policy
+def _managed(name: str, path: str = "service-role/") -> dict:
+    return {"Fn::Sub": f"arn:${{AWS::Partition}}:iam::aws:policy/{path}{name}"}
+
+
+BASIC = _managed("AWSLambdaBasicExecutionRole")
+SQS = _managed("AWSLambdaSQSQueueExecutionRole")
+VPC = _managed("AWSLambdaVPCAccessExecutionRole")
+XRAY = _managed("AWSXrayWriteOnlyAccess", "")
+
+
+def _managed_role_template(arns: list) -> dict:
+    return {
+        "Parameters": {"InVpc": {"Type": "String", "Default": "false"}},
+        "Conditions": {"DeployInVPC": {"Fn::Equals": [{"Ref": "InVpc"}, "true"]}},
+        "Resources": {
+            "SmRole": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {"Version": "2012-10-17"},
+                    "ManagedPolicyArns": arns,
+                },
+            }
+        },
+    }
+
+
+def _attachments(tr: Translator) -> dict[str, str]:
+    """``{instance key: ARN expression}`` of the role's attachments, every
+    condition taken as true. Reads both the positional form releases up to
+    0.6.18 wrote and the keyed form, so the comparison below is the same
+    whichever the translator emits."""
+    (body,) = moved.attachment_blocks(tr.emitted["SmRole"]).values()
+    items = moved.positional_attachments(body)
+    if items is not None:
+        return {str(i): expr for expr, i in items}
+    return dict(re.findall(r'^\s*"([\w-]+)"\s*=\s*(.+?)\s*$', body, re.M))
+
+
+def _detached_after_attach(before: dict[str, str], after: dict[str, str]) -> set:
+    """The ARNs an upgrade from ``before`` to ``after`` both detaches (an
+    instance destroyed or replaced) and attaches (an instance created or
+    replaced). IAM holds one attachment per role and ARN, and Terraform does not
+    order one instance's destroy against another's create, so the detach can
+    run last and leave the role without the policy (the non-converging re-plan
+    after upgrading a 0.6.18 deployment to a develop build)."""
+    gone = {v for k, v in before.items() if after.get(k) != v}
+    made = {v for k, v in after.items() if before.get(k) != v}
+    return gone & made
+
+
+def test_an_inserted_managed_policy_keeps_every_other_attachment(schema):
+    """The shape that failed the weekly Terraform upgrade: SAM inserted the VPC
+    execution policy ahead of the SQS one, so keyed by position the SQS
+    attachment moved from ["1"] to ["2"] and the upgrade detached it."""
+    before = _attachments(translated(_managed_role_template([BASIC, SQS]), schema))
+    after = _attachments(
+        translated(_managed_role_template([BASIC, VPC, SQS]), schema),
+    )
+    assert _detached_after_attach(before, after) == set()
+    assert set(after) == {
+        "AWSLambdaBasicExecutionRole",
+        "AWSLambdaVPCAccessExecutionRole",
+        "AWSLambdaSQSQueueExecutionRole",
+    }
+    # Reordering and removing change nothing else either.
+    again = _attachments(translated(_managed_role_template([SQS, XRAY]), schema))
+    assert _detached_after_attach(after, again) == set()
+
+
+def test_a_conditional_managed_policy_is_keyed_under_its_condition(schema):
+    t = _managed_role_template(
+        [BASIC, {"Fn::If": ["DeployInVPC", VPC, {"Ref": "AWS::NoValue"}]}, SQS]
+    )
+    tr = translated(t, schema)
+    (body,) = moved.attachment_blocks(tr.emitted["SmRole"]).values()
+    assert "tostring(i)" not in body
+    assert (
+        '(local.c_deploy_in_vpc ? tomap({\n    "AWSLambdaVPCAccessExecutionRole"'
+        in (body)
+    )
+    assert set(_attachments(tr)) == {
+        "AWSLambdaBasicExecutionRole",
+        "AWSLambdaVPCAccessExecutionRole",
+        "AWSLambdaSQSQueueExecutionRole",
+    }
+
+
+def test_two_managed_policies_with_one_key_are_refused(schema):
+    t = _managed_role_template([BASIC, _managed("AWSLambdaBasicExecutionRole", "x/")])
+    with pytest.raises(translate.TranslationError, match="share an attachment key"):
+        translated(t, schema)
+
+
+#: The attachment blocks as release 0.6.18 wrote them (copied from its published
+#: module): a plain list, and a list whose only element is conditional.
+POSITIONAL_0618 = """\
+resource "aws_iam_role_policy_attachment" "sm_role" {
+  for_each = { for i, a in [
+    "arn:${local.pseudo.partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+    "arn:${local.pseudo.partition}:iam::aws:policy/service-role/AWSLambdaSQSQueueExecutionRole",
+  ] : tostring(i) => a }
+  role       = aws_iam_role.sm_role.name
+  policy_arn = each.value
+}
+
+resource "aws_iam_role_policy_attachment" "build_role" {
+  for_each = { for i, a in concat((local.c_deploy_in_vpc ? [
+    "arn:${local.pseudo.partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
+  ] : [])) : tostring(i) => a }
+  role       = aws_iam_role.build_role.name
+  policy_arn = each.value
+}
+"""
+
+
+def test_positional_attachments_move_to_their_policy_keys(schema, tmp_path):
+    """Upgrading a deployment of the positional module: each ARN moves from the
+    index it holds to its policy's key, so the plan replaces nothing and the
+    SQS attachment is neither detached nor created."""
+    (tmp_path / "main.tf").write_text(POSITIONAL_0618)
+    previous = moved.module_attachment_blocks(tmp_path)
+    t = _managed_role_template([BASIC, VPC, SQS])
+    t["Resources"]["BuildRole"] = _managed_role_template(
+        [{"Fn::If": ["DeployInVPC", VPC, {"Ref": "AWS::NoValue"}]}]
+    )["Resources"]["SmRole"]
+    tr = translated(t, schema)
+    current: dict[str, str] = {}
+    for text in tr.emitted.values():
+        current.update(moved.attachment_blocks(text))
+    result = moved.attachment_key_moves(previous, current, [])
+    a = "aws_iam_role_policy_attachment"
+    assert result.warnings == []
+    assert result.moves == [
+        (f'{a}.build_role["0"]', f'{a}.build_role["AWSLambdaVPCAccessExecutionRole"]'),
+        (f'{a}.sm_role["0"]', f'{a}.sm_role["AWSLambdaBasicExecutionRole"]'),
+        (f'{a}.sm_role["1"]', f'{a}.sm_role["AWSLambdaSQSQueueExecutionRole"]'),
+    ]
+    items = moved.positional_attachments(previous[f"{a}.sm_role"])
+    assert items is not None
+    old = {str(i): e for e, i in items}
+    renamed = {
+        dst.split('"')[1]: old[src.split('"')[1]]
+        for src, dst in result.moves
+        if ".sm_role[" in src
+    }
+    after = _attachments(translated(_managed_role_template([BASIC, VPC, SQS]), schema))
+    assert _detached_after_attach(renamed, after) == set()
+    assert set(after) - set(renamed) == {"AWSLambdaVPCAccessExecutionRole"}
+    # The moves are kept in the manifest and carried by the next release, whose
+    # previous module is already keyed by policy.
+    manifest = {"moves": [{"from": s, "to": d} for s, d in result.moves]}
+    assert moved.manifest_errors(manifest) == []
+    live = {f"{a}.sm_role", f"{a}.build_role"}
+    kept, dropped = moved.carry_history(manifest, [], live)
+    assert kept == result.moves and dropped == []
+    kept, dropped = moved.carry_history(manifest, [], {f"{a}.sm_role"})
+    assert all(".build_role[" not in s for s, _ in kept) and len(dropped) == 1
+
+
+def test_an_index_after_a_conditional_part_is_reported_not_moved():
+    body = (
+        "  for_each = { for i, a in concat((local.c ? [\n"
+        '    "arn:x:policy/V",\n'
+        '  ] : []), ["arn:x:policy/S"]) : tostring(i) => a }\n'
+    )
+    assert moved.positional_attachments(body) == [
+        ('"arn:x:policy/V"', 0),
+        ('"arn:x:policy/S"', None),
+    ]
+    previous = {"aws_iam_role_policy_attachment.r": body}
+    current = {
+        "aws_iam_role_policy_attachment.r": '  for_each = tomap({\n    "S" = "arn:x:policy/S"\n    "V" = x\n  })\n'
+    }
+    result = moved.attachment_key_moves(previous, current, [])
+    assert result.moves == [
+        (
+            'aws_iam_role_policy_attachment.r["0"]',
+            'aws_iam_role_policy_attachment.r["V"]',
+        )
+    ]
+    assert len(result.warnings) == 1 and '["S"]' in result.warnings[0]
+
+
+_KEYED = '  for_each = tomap({\n    "S" = "arn:x:policy/S"\n  })\n'
+
+
+@pytest.mark.parametrize(
+    ("old_body", "match"),
+    [
+        # A for_each of neither the positional nor the keyed form.
+        ('  for_each = toset(["arn:x:policy/S"])\n', "cannot read"),
+        # Positional, but over an expression that is not a list.
+        ("  for_each = { for i, a in var.arns : tostring(i) => a }\n", "cannot read"),
+        # Positional, with an ARN expression that yields no policy key.
+        (
+            "  for_each = { for i, a in [\n    local.arns[0],\n"
+            "  ] : tostring(i) => a }\n",
+            "no policy key",
+        ),
+        # Positional, with a part of no shape positional_attachments reads.
+        (
+            '  for_each = { for i, a in concat(["arn:x:policy/S"], local.more)'
+            " : tostring(i) => a }\n",
+            "cannot read the part",
+        ),
+    ],
+)
+def test_a_previous_attachment_block_that_cannot_be_read_fails(old_body, match):
+    """A block whose instances get no move is detached by the upgrade, so not
+    reading one is an error naming it rather than a silent omission."""
+    address = "aws_iam_role_policy_attachment.r"
+    result = moved.attachment_key_moves({address: old_body}, {address: _KEYED}, [])
+    assert len(result.errors) == 1, result.errors
+    assert address in result.errors[0] and match in result.errors[0]
+
+
+def test_a_keyed_previous_attachment_block_moves_nothing_and_is_no_error():
+    address = "aws_iam_role_policy_attachment.r"
+    result = moved.attachment_key_moves({address: _KEYED}, {address: _KEYED}, [])
+    assert result.errors == [] and result.moves == [] and result.warnings == []
+
+
+def test_an_attachment_block_in_an_unread_layout_fails_the_translation(tmp_path):
+    """A declared block the block pattern does not match is refused when the
+    previous module is read, naming it, instead of being left out."""
+    prev = tmp_path / "prev"
+    prev.mkdir()
+    (prev / "main.tf").write_text(
+        POSITIONAL_0618
+        + 'resource "aws_iam_role_policy_attachment" "one_line" { role = "x" }\n'
+    )
+    with pytest.raises(ValueError, match="one_line"):
+        moved.module_attachment_blocks(prev)
+    out = tmp_path / "m"
+    template = tmp_path / "t.json"
+    template.write_text(json.dumps(_managed_role_template([BASIC, SQS])))
+    args = [str(template), "--offline", "--out", str(out)]
+    assert main(args + ["--previous-module", str(prev)]) == 1
+    # A block that is read but whose for_each is not: the translation fails too,
+    # and a readable positional one translates.
+    (prev / "main.tf").write_text(
+        'resource "aws_iam_role_policy_attachment" "sm_role" {\n'
+        "  for_each   = { for i, a in local.arns : tostring(i) => a }\n"
+        "  role       = aws_iam_role.sm_role.name\n"
+        "  policy_arn = each.value\n"
+        "}\n"
+    )
+    assert main(args + ["--previous-module", str(prev)]) == 1
+    (prev / "main.tf").write_text(POSITIONAL_0618)
+    assert main(args + ["--previous-module", str(prev)]) == 0
+
+
+def test_the_published_0618_attachments_move_to_policy_keys_and_validate(
+    standard, tmp_path
+):
+    """The standard template's attachments rewritten into the positional form
+    with each list rotated by one, so no ARN keeps the index the current order
+    would give it; every instance moves to its policy's key, and ``terraform
+    validate`` accepts the string-keyed blocks."""
+    prev_module = tmp_path / "prev"
+    shutil.copytree(standard, prev_module, ignore=shutil.ignore_patterns("zips"))
+    expected: dict[str, str] = {}
+    entry_re = re.compile(r'^\s*"([\w-]+)"\s*=\s*(.+?)\s*$', re.M)
+    for f in prev_module.rglob("*.tf"):
+        rel = _module_path(f.relative_to(prev_module).as_posix())
+        if rel is None:
+            continue
+        prefix = "".join(f"module.{n}." for n in rel)
+        text = f.read_text()
+        for label, body in re.findall(
+            r'^resource "aws_iam_role_policy_attachment" "(\w+)" \{\n(.*?)^\}',
+            text,
+            re.M | re.S,
+        ):
+            each = body.split("\n  role ")[0]
+            if "?" in each:
+                continue  # conditional lists are covered above
+            entries = entry_re.findall(each)
+            entries = entries[1:] + entries[:1]
+            listed = "".join(f"    {v},\n" for _, v in entries)
+            positional = (
+                f"  for_each = {{ for i, a in [\n{listed}  ] : tostring(i) => a }}\n"
+            )
+            text = text.replace(
+                body, positional + "  role " + body.split("\n  role ", 1)[1]
+            )
+            for i, (k, _) in enumerate(entries):
+                address = f"{prefix}aws_iam_role_policy_attachment.{label}"
+                expected[f'{address}["{i}"]'] = f'{address}["{k}"]'
+        f.write_text(text)
+    assert expected, "the standard template has managed-policy attachments"
+    prev_path = tmp_path / "previous.json"
+    meta = json.loads((standard / "idp-terraform.json").read_text())
+    prev_path.write_text(json.dumps({"resources": meta["resources"], "moves": []}))
+    out = tmp_path / "m"
+    args = [
+        str(REPO / "template.yaml"),
+        "--offline",
+        "--out",
+        str(out),
+        "--label-template",
+        str(REPO / "template.yaml"),
+        "--version",
+        "0.0.1",
+        "--previous-manifest",
+        str(prev_path),
+        "--previous-module",
+        str(prev_module),
+    ]
+    assert main(args) == 0
+    moves = {}
+    for f in out.rglob("moved.tf"):
+        prefix = "".join(
+            f"module.{n}." for n in _module_path(f.relative_to(out).as_posix()) or ()
+        )
+        for src, dst in _MOVED.findall(f.read_text()):
+            if "aws_iam_role_policy_attachment." in src:
+                moves[prefix + src] = prefix + dst
+    assert moves == expected
+    carried = json.loads((out / "idp-terraform.json").read_text())["moves"]
+    assert {m["from"]: m["to"] for m in carried if m["from"] in expected} == expected
+    report = _validate(out)
+    errors = [d for d in report["diagnostics"] if d["severity"] == "error"]
+    assert report["valid"] and not errors, errors[:5]
+
+
 # --------------------------- C3: moves Terraform applies, in every module
 FIXTURE_0616 = Path(__file__).parent / "fixtures" / "0.6.16-inline-policies.json"
 _MODULE_CALL = re.compile(r'^module "(\w+)" \{\n(.*?)^\}', re.M | re.S)
