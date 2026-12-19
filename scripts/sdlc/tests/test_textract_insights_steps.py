@@ -46,8 +46,10 @@ class TestTheAvailabilityProbe:
         assert "endpoint" in cbd.textract_insights_unavailable(client)
 
     def test_a_permissions_denial_is_raised_not_skipped(self, cbd):
-        """The CI role missing a grant is a defect; reporting it as a skip would
-        hide every Textract Insights regression behind a green mark."""
+        """An AccessDenied that is neither the service's access-list answer nor
+        an IAM refusal (those raise TextractInsightsRefusedByIam, tested below) is
+        re-raised as it came; reporting it as a skip would hide every Textract
+        Insights regression behind a green mark."""
         client = MagicMock()
         client.list_blueprints.side_effect = _denied("User is not authorized")
         with pytest.raises(ClientError):
