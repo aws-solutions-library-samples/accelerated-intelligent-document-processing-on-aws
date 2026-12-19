@@ -1084,10 +1084,20 @@ def _streaming_unsupported(error: ClientError) -> bool:
     ConverseStream: a ``ValidationException`` whose message names streaming. Read
     from the error's own message, which does not echo the request."""
     details = (error.response or {}).get("Error", {})
+    message = str(details.get("Message", "")).lower()
+    # Both words, so a validation error about the request itself that happens to
+    # mention a stream is not sent a second time unstreamed.
     return (
         details.get("Code") == "ValidationException"
-        and "stream" in str(details.get("Message", "")).lower()
+        and "stream" in message
+        and "support" in message
     )
+
+
+#: Model ids Bedrock refused to stream in this process. A refusal is a property of
+#: the model, so later calls go unstreamed directly instead of paying a refused
+#: ConverseStream each time.
+_UNSTREAMABLE_MODELS: set = set()
 
 
 @functools.lru_cache(maxsize=None)
@@ -2820,6 +2830,8 @@ class BedrockClient:
         the stream's last event.
         """
         refuse_if_out_of_time()
+        if converse_params.get("modelId") in _UNSTREAMABLE_MODELS:
+            return self.client.converse(**converse_params)
         unstreamed = False
         try:
             raw = self.client.converse_stream(**converse_params)
@@ -2834,6 +2846,7 @@ class BedrockClient:
             # from this handler's exception, so it is released and the unstreamed
             # call is made after the handler has exited (#1678).
             _drop_failed_attempt(e)
+            _UNSTREAMABLE_MODELS.add(converse_params.get("modelId"))
             unstreamed = True
         if unstreamed:
             return self.client.converse(**converse_params)

@@ -38,6 +38,9 @@ _MODEL = "us.anthropic.claude-sonnet-5-5"
 
 @pytest.fixture(autouse=True)
 def _no_sleep_no_deadline(monkeypatch):
+    from idp_common.bedrock import client as client_mod
+
+    monkeypatch.setattr(client_mod, "_UNSTREAMABLE_MODELS", set())
     set_lambda_deadline_epoch(None)
     monkeypatch.setattr(
         BedrockClient, "_backoff_within_invocation", lambda self, n: 0.0
@@ -597,3 +600,43 @@ def test_the_unstreamed_fallback_is_sent_after_the_refusal_is_released(monkeypat
     _invoke(bedrock, stream=True)
 
     assert handling == [None]
+
+
+@pytest.mark.unit
+def test_a_model_refused_once_is_not_offered_a_stream_again():
+    from tests.unit._botocore_errors import named_reply
+
+    refused = named_reply(
+        "ValidationException", message="This model doesn't support streaming."
+    )
+    bedrock, served, urls = _bedrock_with(
+        [refused, _converse_ok_reply(), _converse_ok_reply()]
+    )
+
+    _invoke(bedrock, stream=True)
+    _invoke(bedrock, stream=True)
+
+    assert len(served) == 3
+    assert [u.rsplit("/", 1)[1] for u in urls] == [
+        "converse-stream",
+        "converse",
+        "converse",
+    ]
+
+
+@pytest.mark.unit
+def test_a_validation_error_that_only_mentions_a_stream_is_not_sent_again():
+    from tests.unit._botocore_errors import named_reply
+
+    bedrock, served, _ = _bedrock_with(
+        [
+            named_reply(
+                "ValidationException", message="Malformed stream of bytes in image."
+            )
+        ]
+    )
+
+    with pytest.raises(ClientError):
+        _invoke(bedrock, stream=True)
+
+    assert len(served) == 1
