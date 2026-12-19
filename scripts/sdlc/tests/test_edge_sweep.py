@@ -14,6 +14,7 @@ the files they are.
 
 from __future__ import annotations
 
+import atexit
 import datetime
 import json
 import os
@@ -505,8 +506,14 @@ def test_the_verdict_line_is_read_from_the_review() -> None:
 #: and a CI job running in a container owns the workspace as another user: git
 #: refuses such a repository ("dubious ownership") unless ``safe.directory`` allows
 #: it, and the job sets that in the global config the isolation replaces.
-_ISOLATED_GITCONFIG = Path(tempfile.gettempdir()) / "idp-edge-sweep-tests.gitconfig"
-_ISOLATED_GITCONFIG.write_text("[safe]\n\tdirectory = *\n", encoding="utf-8")
+#: One file per process, created by mkstemp: a fixed path in the shared temp
+#: directory could already belong to another user, or be rewritten by a
+#: concurrent run.
+_fd, _path = tempfile.mkstemp(prefix="idp-edge-sweep-", suffix=".gitconfig")
+with os.fdopen(_fd, "w", encoding="utf-8") as _config:
+    _config.write("[safe]\n\tdirectory = *\n")
+_ISOLATED_GITCONFIG = Path(_path)
+atexit.register(_ISOLATED_GITCONFIG.unlink, missing_ok=True)
 
 #: No system or user git configuration: a managed machine's ``core.hooksPath`` or
 #: commit signing would otherwise run inside these throwaway repositories. The
@@ -1907,13 +1914,28 @@ def test_the_isolation_still_reads_a_checkout_owned_by_another_user():
     isolation in force git must still list this checkout's files, because the
     Slack summary does exactly that; with an empty global config it refused, and
     the summary reported a CalledProcessError instead of the post's outcome."""
-    env = {**os.environ, **GIT_ISOLATION, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
-    listed = subprocess.run(
-        ["git", "ls-files", "CHANGELOG.md"],
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
+
+    def ls_files(global_config: str) -> subprocess.CompletedProcess:
+        env = {
+            **os.environ,
+            **GIT_ISOLATION,
+            "GIT_CONFIG_GLOBAL": global_config,
+            "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+        }
+        return subprocess.run(
+            ["git", "ls-files", "CHANGELOG.md"],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    # The negative control: an empty global config must be refused, or this git
+    # does not honour the switch and the assertion below would prove nothing.
+    refused = ls_files(os.devnull)
+    assert refused.returncode != 0 and "dubious ownership" in refused.stderr, (
+        "this git ignores GIT_TEST_ASSUME_DIFFERENT_OWNER, so the test is vacuous"
     )
+    listed = ls_files(GIT_ISOLATION["GIT_CONFIG_GLOBAL"])
     assert listed.returncode == 0, listed.stderr
     assert listed.stdout.strip() == "CHANGELOG.md"
