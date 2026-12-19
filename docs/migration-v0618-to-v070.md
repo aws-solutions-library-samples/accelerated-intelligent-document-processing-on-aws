@@ -192,6 +192,14 @@ It lists the functions that carry the shim, asks for confirmation (`--yes` skips
 restores each one's original handler and layers, and exits non-zero if any restore did
 not complete.
 
+A rollback does not return the stack-managed configuration profiles to their previous
+content. The update saves v0.7.0's version of the `default` profile, of every other
+stack-managed profile and of the schema as a new published revision, and the rollback
+leaves that revision in place, because the previous release's configuration resource is
+not run again. Each profile keeps its earlier revisions, and profiles you created are
+not touched. To return a stack-managed profile to exactly what it held before the
+upgrade, publish its previous revision again in the configuration editor.
+
 These commands see only the main stack and its nested stacks. An extension stack has
 its own neutraliser, which also undoes its shim on rollback but sends no alert, and
 neither command reads an extension's functions. After a failed extension update, check
