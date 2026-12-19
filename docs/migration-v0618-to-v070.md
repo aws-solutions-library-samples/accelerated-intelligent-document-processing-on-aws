@@ -390,6 +390,26 @@ and the `--ecr-repository` options in [IDP CLI](./idp-cli.md).
   `WebUIRuntimeConfigUrl` links the deployed `runtime-config.json`.
 - **First invocation.** The first invocation of each function after the update is slower
   once, while Lambda caches the function's new image.
+- **Cognito group precedence.** The `Admin`, `Author`, `Reviewer`, `Annotator` and
+  `Viewer` groups' precedence values move from 0 to 4 to 1 to 5; `PiiRevealer` keeps 10.
+  Their order is the same, and the solution decides roles by group name, not by
+  precedence. The update changes the groups in place. The values changed because a
+  Terraform deployment cannot give a group a precedence of 0: the Terraform module's
+  `Admin` group had none, and Cognito ranks such a group below every other. **Action:**
+  only if you created groups of your own in the user pool and ordered them against these
+  by precedence: a group of yours at 0 now ranks above `Admin`, and one at 1 to 4 ties
+  with or ranks above a different group than before. Renumber yours if that matters to
+  your tokens' `cognito:groups` order or `cognito:preferred_role` claim.
+- **The installed-features table's encryption key.** With the Feature Platform on, the
+  `InstalledFeatures` table is encrypted with the deployment's key (the stack's own, or
+  the one `CustomerManagedKmsKeyArn` supplies) instead of the AWS managed DynamoDB key,
+  as every other table of the deployment is. The update re-encrypts it in place:
+  DynamoDB keeps the table and its items, and the table stays available. A key you
+  supplied must already grant DynamoDB its use, as
+  [Customer managed KMS key](./customer-managed-kms-key.md) lists, because the other
+  tables use it the same way. **Action:** none.
+- **The web UI's `X-XSS-Protection` header policy** names `ModeBlock: false`. The header
+  is unchanged, `X-XSS-Protection: 0`.
 
 ## Headless and GovCloud deployments with an older idp-cli
 
@@ -450,6 +470,22 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   before you apply it.
 - A Terraform deployment sends no CloudFormation Deletes, so the upgrade neutraliser is
   not part of the module.
+- **A failed upgrade plan leaves the state as it was.** The upgrade adopts the
+  deployment's `awscc` resources by taking them out of state and importing them in the
+  plan. When the plan fails, or the deploy's check refuses it, `idp-cli deploy
+  --terraform` now puts the state back as it was before it started, so `idp-cli delete
+  --terraform` still destroys those resources, and keeps the ones the module retains
+  (the customer managed key among them) under their earlier `awscc` addresses; before,
+  they stayed out of state until a deploy succeeded, and a delete in between left them
+  standing. Three cases are not put back: a deploy killed between the adoption and its
+  apply, a deploy whose apply started and failed (the state is then what the apply
+  wrote), and a state that another apply, from someone sharing the backend, changed in
+  between. **Action:** after a deploy that was killed, whose apply failed, or that logs
+  that it could not put the state back, deploy again before you delete the deployment.
+- **New queues are created with SQS's 1 MiB maximum message size**, as a CloudFormation
+  stack's are. Before, the `hashicorp/aws` provider gave a queue the template does not
+  size its own default of 256 KiB. A queue keeps the size it was created with, so an
+  upgrade changes no existing queue, as under CloudFormation.
 - **Every function is replaced**, and some are destroyed before their replacement is
   created, so documents that arrive during the apply can fail. Upgrade while no
   documents are being processed.

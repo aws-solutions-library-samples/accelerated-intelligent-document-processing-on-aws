@@ -24,9 +24,13 @@ cannot move a resource from one type to another, so an upgrade adopts each one:
    (:func:`adoption_findings`) refuses a plan that leaves an expected import out
    or that deletes or replaces an adopted resource.
 
-The adoption file stays until an apply succeeds, so a deploy that stops after
-step 3 is picked up by the next one: the old addresses are gone from state, but
-the file still names every import.
+A deploy whose plan fails, or whose plan a guard refuses, puts the state and
+this file back as they were before it (``terraform_deploy.StateBeforePlan``), so
+the old addresses are in state again and a delete destroys them; the next deploy
+adopts them again. A deploy killed between step 3 and its apply cannot put
+anything back, so the adoption file stays until an apply succeeds: the next
+deploy is picked up from it, since the old addresses are gone from state but the
+file still names every import.
 
 Nothing here calls AWS.
 """

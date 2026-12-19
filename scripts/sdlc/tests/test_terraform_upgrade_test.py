@@ -703,6 +703,7 @@ def _preflight_clients(account="123456789012", roles=None, buckets=()):
         # never built: every service the preflight touches is a fake.
         "kms": _Client(),
         "bedrock-data-automation": _Client(),
+        "ec2": _Client({"describe_network_interfaces": {"NetworkInterfaces": []}}),
     }
 
 
@@ -1576,3 +1577,79 @@ def test_a_replaced_nested_bridge_bucket_is_not_retired():
         ]
     }
     assert tut.retired_bridge_buckets(list(roles), roles, modules, after) == []
+
+
+def _module_buckets(*rows):
+    """A state holding ``(module, resource name, bucket)`` S3 buckets."""
+    return {
+        "resources": [
+            {
+                "mode": "managed",
+                "module": module,
+                "type": "aws_s3_bucket",
+                "name": name,
+                "instances": [{"attributes": {"bucket": bucket}}],
+            }
+            for module, name, bucket in rows
+        ]
+    }
+
+
+#: The bridge and data buckets of a 0.6.17 deployment with workflows on, as its
+#: state held them before the upgrade (measured on the workflows upgrade run):
+#: the workflows stack is a counted module, the multi-document stack is not.
+BEFORE_0617 = _module_buckets(
+    ("module.idp", "cfn_bridge", "wf-cfnbridge"),
+    ("module.idp", "engine_artifact_bucket", "wf-engineartifactbucket"),
+    ("module.idp", "input_bucket", "wf-inputbucket"),
+    ("module.idp.module.documentkb[0]", "cfn_bridge", "wf-documentk-cfnbridge"),
+    (
+        "module.idp.module.multidocdiscoverystack",
+        "cfn_bridge",
+        "wf-multidocd-cfnbridge",
+    ),
+    ("module.idp.module.patternstack", "cfn_bridge", "wf-patternst-cfnbridge"),
+    ("module.idp.module.workflowsstack[0]", "cfn_bridge", "wf-workflows-cfnbridge"),
+)
+#: After the upgrade: the multi-document and workflows stacks have no custom
+#: resource left, so no bridge, and the engine's artifact bucket was deleted (the
+#: documented --terraform-allow-replace-stateful step).
+AFTER_0617 = _module_buckets(
+    ("module.idp", "cfn_bridge", "wf-cfnbridge"),
+    ("module.idp", "input_bucket", "wf-inputbucket"),
+    ("module.idp.module.documentkb[0]", "cfn_bridge", "wf-documentk-cfnbridge"),
+    ("module.idp.module.patternstack", "cfn_bridge", "wf-patternst-cfnbridge"),
+)
+
+
+def test_a_0617_deployments_retired_nested_bridges_are_recognised():
+    """Both nested stacks' bridge buckets, the counted module's included, are
+    retired; the root, knowledge base and pattern bridges are kept, and the
+    deleted artifact bucket, which is no bridge, is not retired."""
+    roles = tut.bucket_roles(BEFORE_0617)
+    modules = tut.bucket_modules(BEFORE_0617)
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, AFTER_0617) == [
+        "wf-multidocd-cfnbridge",
+        "wf-workflows-cfnbridge",
+    ]
+
+
+def test_a_bucket_the_upgrade_deleted_is_not_listed_again():
+    """Verify used to list every non-retired snapshotted bucket after the upgrade,
+    so a deleted one ended it with NoSuchBucket before any finding was reported.
+    It is now left to the identity check and the data comparison."""
+    roles = tut.bucket_roles(BEFORE_0617)
+    retired = ["wf-multidocd-cfnbridge", "wf-workflows-cfnbridge"]
+    assert tut.buckets_to_read_after(sorted(roles), retired, AFTER_0617) == [
+        "wf-cfnbridge",
+        "wf-documentk-cfnbridge",
+        "wf-inputbucket",
+        "wf-patternst-cfnbridge",
+    ]
+
+
+def test_verify_reads_again_only_the_buckets_the_upgraded_state_holds():
+    import inspect
+
+    source = inspect.getsource(tut.Run.phase_verify)
+    assert "buckets_to_read_after(" in source
