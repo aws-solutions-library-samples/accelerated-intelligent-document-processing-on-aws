@@ -1346,7 +1346,24 @@ address the refusal names, and run the same deploy again with
 `force_destroy`, so if the apply stops with `BucketNotEmpty`, empty that bucket and
 apply again. This follows from reading the two modules; it has not been run.
 
-<!-- WP10b-LIVE -->
+What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
+from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded
+documents, two users, an edited configuration profile, a test set, an evaluation
+baseline, an MCP credential and an ingested knowledge base, was upgraded with one
+`idp-cli deploy --terraform` to a module published from a development build of this
+release, with Terraform 1.7.5. The apply completed in one run; the plan after it was
+empty; every bucket, table, user pool and key kept its identity and its data, both
+users signed in with their earlier passwords, the MCP credential still issued tokens,
+the knowledge base kept its id and every vector, the Cognito domain kept its prefix,
+and a new document was processed. No earlier custom-resource handler that the release
+renames received an event: the bridge sent none for an old logical id, the handlers
+logged none, and Lambda recorded no invocation of those functions during the upgrade.
+The five custom resources the release removes (the web UI and image builds, the image
+repository cleanup and the stack-name check) received their Delete, which is what a
+CloudFormation update sends them too. The upgraded deployment was then destroyed with
+`idp-cli delete --terraform`. OpenTofu, a hand-written root configuration and
+`DeployInVPC=true` have not been run through this upgrade.
+
 
 ### Upgrading from a module that used awscc
 
@@ -1373,9 +1390,15 @@ upgrade adopts each of them instead, and nothing is recreated:
 
 With `idp-cli deploy --terraform`, all of this happens before the plan, and the plan
 guard refuses a plan that leaves out an expected import or that deletes or replaces an
-adopted resource, applying nothing. The adoption file is deleted after the apply that
-performs the imports. If a deploy stops after step 3, the next one finds the old
-addresses gone from state and the file still there, and retries the imports from it.
+adopted resource, applying nothing. One replacement is accepted: a function's own
+configuration (its URL, its asynchronous-invoke settings) whose replacement is forced
+by its `function_name` alone, which happens when the plan replaces that function
+under a new name, as the upgrade to the release whose functions are container images
+does. Lambda deletes such a configuration with the function it belongs to. The
+adoption file is deleted after the apply that performs the imports. If a deploy stops
+after step 3, the next one finds the old addresses gone from state and the file still
+there, and retries the imports from it; an import an apply that failed part way
+already made is in state, and counts as done.
 The output names every adoption. Three kinds of `awscc` resource are not adopted:
 
 - The Lambda layer versions (the `idp_common` layers) are destroyed and published
