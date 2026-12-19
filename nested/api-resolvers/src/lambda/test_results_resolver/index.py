@@ -360,7 +360,10 @@ def handler(event, context):
         test_run_id = event["arguments"]["testRunId"]
         logger.info(f"Processing getTestRun request for test run: {test_run_id}")
         _assert_runs_in_scope(scope, [test_run_id])
-        return get_test_results(test_run_id)
+        result = get_test_results(test_run_id)
+        # One response, bounded like a comparison; see _fit_comparison_to_budget.
+        _fit_comparison_to_budget([result], keep_config=True)
+        return result
     elif field_name == "getTestRunStatus":
         test_run_id = event["arguments"]["testRunId"]
         logger.info(f"Processing getTestRunStatus request for test run: {test_run_id}")
@@ -1257,12 +1260,14 @@ def _build_comparator_diff(runs_methods):
     return diff_rows
 
 
-# Ceiling on the compact JSON size of the ``metrics`` a ``compareTestRuns``
-# response carries for all its runs together. Unlike ``getTestRun``, which returns
-# one run, a comparison returns every run in one synchronous response, which the
-# dispatcher re-encodes as an escaped string (adding roughly a fifth) under the 6 MB
-# Lambda limit. Two full ExtractBench Pro runs carry about 2.4 MB of detail each.
-_COMPARE_METRICS_BUDGET_BYTES = 4_000_000
+# Ceiling on the compact JSON size of what one ``getTestRun`` or ``compareTestRuns``
+# response carries. Either is one synchronous Lambda response, under its 6 MB
+# limit, and the resolver's result is serialised with default separators, about an
+# eighth larger than compact; the dispatcher embeds it as nested JSON, not as an
+# escaped string. 4.5 MB compact is about 5.1 MB on the wire, which leaves room for
+# a comparison's configuration differences and the envelope. Two full ExtractBench
+# Pro runs carry about 1.9 MB of compact detail each, so a comparison of them fits.
+_COMPARE_METRICS_BUDGET_BYTES = 4_500_000
 
 #: What a comparison drops first when its runs are over the budget, run by run,
 #: largest first: the two maps with one entry per field.
@@ -1273,21 +1278,23 @@ def _compact_size(value):
     return len(json.dumps(value, cls=DecimalEncoder, separators=(",", ":")))
 
 
-def _fit_comparison_to_budget(results, budget=None):
+def _fit_comparison_to_budget(results, budget=None, *, keep_config=False):
     """Drop per-field detail from ``results`` until they fit the response budget.
 
-    Each run's captured ``config`` is removed first and always: the comparison
-    returns the differences between the configurations separately, from
-    ``_get_test_run_config``, and no reader of ``metrics`` uses the copy, which is
-    about 1.9 MB per run on a profile with one class per document. Then, while the
-    runs are over ``budget``, the largest remaining ``fieldMetrics`` (then
-    ``confidenceMetrics``) is emptied and its name added to that run's
-    ``omittedDetail``, so the comparison names what it is missing instead of a
-    response the Lambda cannot return. Mutates ``results`` and returns it.
+    For a comparison, each run's captured ``config`` is removed first and always:
+    the comparison returns the differences between the configurations separately,
+    and no reader of its ``metrics`` uses the copy, which is about 1.9 MB per run
+    on a profile with one class per document. ``getTestRun`` passes
+    ``keep_config``, because the results page exports and re-runs from it. Then,
+    while the runs are over ``budget``, the largest remaining ``fieldMetrics``
+    (then ``confidenceMetrics``) is emptied and its name added to that run's
+    ``omittedDetail``, so the response names what it is missing instead of being
+    one the Lambda cannot return. Mutates ``results`` and returns it.
     """
     budget = _COMPARE_METRICS_BUDGET_BYTES if budget is None else budget
-    for result in results:
-        result.pop("config", None)
+    if not keep_config:
+        for result in results:
+            result.pop("config", None)
     size = _compact_size(results)
     for key in _COMPARE_SHEDDABLE_KEYS:
         while size > budget:
@@ -1302,13 +1309,13 @@ def _fit_comparison_to_budget(results, budget=None):
             largest["omittedDetail"] = [k for k in _CACHE_DETAIL_KEYS if k in omitted]
             size = _compact_size(results)
             logger.warning(
-                f"compareTestRuns: dropped {key} of test run "
+                f"Test results response: dropped {key} of test run "
                 f"{largest.get('testRunId')} to keep the response under "
                 f"{budget} bytes"
             )
     if size > budget:
         logger.error(
-            f"compareTestRuns: {size} bytes of metrics after dropping per-field "
+            f"Test results response: {size} bytes after dropping per-field "
             f"detail, over the {budget}-byte budget"
         )
     return results
@@ -1374,7 +1381,11 @@ def compare_test_runs(test_run_ids):
             if test_result:
                 logger.info(f"Found results for {test_run_id}: {test_result.keys()}")
                 results.append(test_result)
-                config = _get_test_run_config(test_run_id)
+                # ``get_test_results`` already read and migrated it; the
+                # comparison's metrics do not carry it (_fit_comparison_to_budget).
+                config = test_result.pop("config", None)
+                if config is None:
+                    config = _get_test_run_config(test_run_id)
                 configs.append({"testRunId": test_run_id, "config": config})
             else:
                 logger.warning(f"No results found for test run: {test_run_id}")
@@ -1459,12 +1470,17 @@ def compare_test_runs(test_run_ids):
         metrics_comparison["_comparator_diff"] = _build_comparator_diff(runs_methods)
     configs_comparison = _build_config_comparison(configs)
 
-    logger.info(f"Configs data: {configs}")
-    logger.info(f"Config comparison result: {configs_comparison}")
+    logger.info(
+        f"Config comparison: {len(configs)} configuration(s), "
+        f"{len(configs_comparison)} difference(s)"
+    )
 
     comparison_result = {"metrics": metrics_comparison, "configs": configs_comparison}
 
-    logger.info(f"Final comparison result: {comparison_result}")
+    logger.info(
+        f"Comparison result: {len(results)} run(s), "
+        f"{_compact_size(comparison_result)} bytes compact"
+    )
 
     return comparison_result
 

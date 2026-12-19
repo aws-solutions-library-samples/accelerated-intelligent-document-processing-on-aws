@@ -4514,16 +4514,69 @@ def test_a_comparison_over_the_budget_drops_the_largest_field_metrics_first():
     assert big["overallAccuracy"] == 0.8
 
 
-@pytest.mark.unit
-def test_two_full_extractbench_pro_runs_fit_one_comparison_response():
-    """Each about 2.4 MB of detail and 1.9 MB of configuration."""
-    runs = [_compared_run(f"r{i}", 13_500, 1_900_000) for i in (1, 2)]
+def _full_extractbench_pro_run(run_id):
+    """A run whose detail is the size of a full ExtractBench Pro run's: built from
+    the same aggregation the caching tests use for one, with that run's captured
+    configuration size."""
+    a = _large_aggregation(13_500)
+    run = {
+        "testRunId": run_id,
+        "overallAccuracy": a["overall_accuracy"],
+        "totalCost": a["total_cost"],
+        "fieldMetrics": a["field_metrics"],
+        "confidenceMetrics": a["confidence_metrics"],
+        "weightedOverallScores": a["weighted_overall_scores"],
+        "config": {"classes": ["x" * 1_900_000]},
+    }
+    detail = index._compact_size([run["fieldMetrics"], run["confidenceMetrics"]])
+    assert 1_800_000 < detail < 2_100_000, detail
+    return run
 
-    out = _compare(runs)
+
+@pytest.mark.unit
+def test_two_full_extractbench_pro_runs_fit_one_comparison_response_whole():
+    out = _compare([_full_extractbench_pro_run("r1"), _full_extractbench_pro_run("r2")])
 
     metrics = {k: v for k, v in out["metrics"].items() if not k.startswith("_")}
-    assert (
-        index._compact_size(list(metrics.values()))
-        <= index._COMPARE_METRICS_BUDGET_BYTES
+    assert index._compact_size(list(metrics.values())) <= (
+        index._COMPARE_METRICS_BUDGET_BYTES
     )
-    assert any(m.get("fieldMetrics") for m in metrics.values())
+    assert all(len(m["fieldMetrics"]) == 13_500 for m in metrics.values())
+    assert all("omittedDetail" not in m for m in metrics.values())
+
+
+@pytest.mark.unit
+def test_get_test_run_keeps_the_configuration_and_bounds_the_detail():
+    """The results page exports and re-runs from ``config``, so ``getTestRun``
+    keeps it and drops per-field detail instead when the two together are over
+    the budget."""
+    run = _full_extractbench_pro_run("r1")
+    run["config"] = {"classes": ["x" * 4_000_000]}
+    event = {"info": {"fieldName": "getTestRun"}, "arguments": {"testRunId": "r1"}}
+    with (
+        patch.object(index, "get_test_results", return_value=run),
+        patch.object(index, "_caller_scope", return_value=None),
+        patch.object(index, "_assert_runs_in_scope"),
+    ):
+        result = index.handler(event, None)
+
+    assert result["config"] == {"classes": ["x" * 4_000_000]}
+    assert result["fieldMetrics"] == {}
+    assert result["omittedDetail"] == ["fieldMetrics"]
+    assert index._compact_size([result]) <= index._COMPARE_METRICS_BUDGET_BYTES
+
+
+@pytest.mark.unit
+def test_a_comparison_reads_each_configuration_once():
+    runs = [_compared_run("r1", 5, 10), _compared_run("r2", 5, 10)]
+    by_id = {run["testRunId"]: run for run in runs}
+    with (
+        patch.object(
+            index, "get_test_results", side_effect=lambda rid, **_: by_id[rid]
+        ),
+        patch.object(index, "_get_test_run_config") as fetch,
+        patch.object(index, "_load_sample_attribute_methods", return_value={}),
+    ):
+        index.compare_test_runs(["r1", "r2"])
+
+    fetch.assert_not_called()
