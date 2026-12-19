@@ -266,6 +266,16 @@ UPGRADE_REWRITES = (
         "the web UI build rewrites its entry page to load the release's assets, "
         "which are added beside the old ones under content-hashed names",
     ),
+    UpgradeRewrite(
+        "web-ui-bundle-file",
+        "web_ui_bucket",
+        "changed",
+        re.compile(r"[^/]+"),
+        "from 0.7.0 the web UI deployer copies the release's bundle over the "
+        "earlier release's, so a file the bundle carries at the top of the bucket "
+        "under a fixed name (browserconfig.xml, a favicon) is rewritten; features/, "
+        "which extensions write, is not covered",
+    ),
 )
 
 
@@ -388,6 +398,19 @@ def compare_bucket(
         cmp[kind] = unexplained
     cmp["expectedRewrites"] = expected
     return cmp
+
+
+def retired_bridge_buckets(
+    buckets: Sequence[str], roles: Dict[str, str], state: Dict[str, Any]
+) -> List[str]:
+    """The snapshotted custom-resource bridge buckets the upgraded state no longer
+    holds. A nested module keeps a bridge only while it has a custom resource, so
+    a release that removes a module's last one (the multi-document stack's image
+    build, on the image release) removes that module's bridge and its bucket,
+    which holds nothing but the bridge's records of those custom resources. Any
+    other bucket that is gone is still a finding."""
+    present = set(bucket_roles(state))
+    return [b for b in buckets if roles.get(b) == "cfn_bridge" and b not in present]
 
 
 def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
@@ -1433,6 +1456,13 @@ class Run(tmt.Run):
                     f"{before_handles[key]!r}"
                 )
 
+        # A bridge bucket the release removes with the last custom resource of its
+        # module (retired_bridge_buckets) is not a loss.
+        roles = self.ctx["bucketRoles"]
+        retired = retired_bridge_buckets(
+            self.snapshot_targets()["buckets"], roles, self.state()
+        )
+
         # Every data-holding resource still has the identity it had before.
         after_identity = {
             k: v
@@ -1441,6 +1471,7 @@ class Run(tmt.Run):
         }
         self.ctx["identityAfter"] = after_identity
         losses = identity_losses(self.ctx.get("identityBefore") or {}, after_identity)
+        losses = [x for x in losses if x not in {f"bucket {b}" for b in retired}]
         if losses:
             findings.append(
                 f"{len(losses)} data-holding resource(s) were replaced or deleted: "
@@ -1459,12 +1490,20 @@ class Run(tmt.Run):
 
         # The data itself.
         before = json.loads((self.work / "snapshot-before.json").read_text())
-        after = self.snapshot("after")
+        targets = self.ctx["snapshotTargets"]
+        kept = [b for b in targets["buckets"] if b not in retired]
+        self.ctx["snapshotTargets"] = dict(targets, buckets=kept)
+        try:
+            after = self.snapshot("after")
+        finally:
+            self.ctx["snapshotTargets"] = targets
         kinds = self.ctx.get("tableKinds") or {}
-        roles = self.ctx["bucketRoles"]
         report: Dict[str, Any] = {"buckets": {}, "tables": {}}
+        report["retiredBridgeBuckets"] = sorted(retired)
         defaulted = self.defaulted_record_ids(before, after)
         for bucket, objects in before["buckets"].items():
+            if bucket in retired:
+                continue
             cmp = compare_bucket(
                 roles.get(bucket, "unknown"),
                 objects,

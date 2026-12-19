@@ -1472,3 +1472,32 @@ def test_verify_and_the_snapshot_use_the_record_ids():
     assert 'self.ctx["bridgeRecordIds"]' in inspect.getsource(
         tut.Run.phase_snapshot_before
     )
+
+
+def test_a_bridge_bucket_the_release_removes_is_retired_and_no_other():
+    """The image release leaves the multi-document stack without a custom resource,
+    so its module has no bridge and the bridge's bucket goes with it. That bucket is
+    retired from the comparison; a data bucket or a bridge bucket still present is
+    not, and a missing data bucket stays a finding."""
+    roles = {
+        "idp-multidoc-cfnbridge": "cfn_bridge",
+        "idp-root-cfnbridge": "cfn_bridge",
+        "idp-input": "input_bucket",
+    }
+    after = _bucket_state(("cfn_bridge", "idp-root-cfnbridge"))
+    retired = tut.retired_bridge_buckets(list(roles), roles, after)
+    assert retired == ["idp-multidoc-cfnbridge"]
+
+
+@pytest.mark.parametrize(
+    "key,covered",
+    [
+        ("browserconfig.xml", True),
+        ("index.html", True),
+        ("features/pii-anonymizer/remoteEntry.js", False),
+        ("assets/index-abc123.js", False),
+    ],
+)
+def test_the_web_ui_deployer_may_rewrite_only_top_level_bundle_files(key, covered):
+    rule = tut.upgrade_rewrite("web_ui_bucket", key, "changed", [])
+    assert (rule is not None) == covered, rule
