@@ -314,8 +314,9 @@ def test_the_check_runs_first_and_is_unconditional(template):
 
 
 def test_the_check_is_granted_only_what_it_calls(template):
-    """The bootstrap role's one statement conditioned on a supplied key is the
-    check's metadata read of that key. Its other permissions are the bootstrap's,
+    """The bootstrap role's two statements conditioned on a supplied key are the
+    check's reads: that key's metadata, and on an upgrade the tracking table's key.
+    Its other permissions are the bootstrap's,
     asserted in test_image_bootstrap_template.py, and include
     cloudformation:DescribeStacks on the stack, which the check also uses, and
     cloudformation:ListStackResources on it, which tells a key added to a stack holding
@@ -338,7 +339,18 @@ def test_the_check_is_granted_only_what_it_calls(template):
                 actions = [actions] if isinstance(actions, str) else list(actions or [])
                 describes_stack |= "cloudformation:DescribeStacks" in actions
                 lists_resources |= "cloudformation:ListStackResources" in actions
-    assert guarded == [("kms:DescribeKey", {"!Ref": dk.PARAMETER})], guarded
+    # The second is the upgrade's read of the key the stack's tracking table (the
+    # check's KeyWitnessLogicalId) is encrypted with, on its generated name only.
+    assert guarded == [
+        ("kms:DescribeKey", {"!Ref": dk.PARAMETER}),
+        (
+            "dynamodb:DescribeTable",
+            {
+                "!Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:"
+                "${AWS::AccountId}:table/${AWS::StackName}-TrackingTable-*"
+            },
+        ),
+    ], guarded
     assert describes_stack, (
         "the check reads the stack status to tell create from update"
     )

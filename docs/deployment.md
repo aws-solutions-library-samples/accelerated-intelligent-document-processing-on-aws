@@ -510,7 +510,9 @@ value `aws cloudformation list-exports` shows today: it names the previous relea
 function, which the upgrade deletes. The fixed-name function exists only once the main
 stack's update has created it, so the importer cannot call it in between. A stack
 importing `<StackName>-DmnEngineFunctionArn` must remove the import and read the export
-again after the upgrade.
+again after the upgrade: the DMN engine function is replaced, and with it the alias the
+export names. The preflight refuses the update while any stack imports it, as it does
+for the other three.
 
 An extension of this release imports the host exports a 0.6.18 main stack has. The Test
 Set Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before

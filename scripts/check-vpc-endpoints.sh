@@ -139,6 +139,7 @@ echo "   Subnets: $SUBNET_IDS" >&2
 #     bedrock-runtime, ssm (Lambda→SSM Parameter Store),
 #     secretsmanager, lambda, events, athena,
 #     cloudformation (the image bootstrap's preflight: stack status, ListImports),
+#     ecr.api (the image bootstrap writes the images through the layer-upload API),
 #     textract (OCR pattern — ocr/service.py calls Textract),
 #     sts (BDA pattern — bda/bda_service.py calls STS AssumeRole)
 #   2 required only for SSM Session Manager testing bastion:
@@ -165,6 +166,7 @@ declare -A ENDPOINTS=(
   [CreateSecretsManagerEndpoint]="secretsmanager"
   [CreateLambdaEndpoint]="lambda"
   [CreateCloudFormationEndpoint]="cloudformation"
+  [CreateEcrApiEndpoint]="ecr.api"
   [CreateEventsEndpoint]="events"
   [CreateAthenaEndpoint]="athena"
   [CreateTextractEndpoint]="textract"

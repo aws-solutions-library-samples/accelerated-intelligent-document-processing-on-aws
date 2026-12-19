@@ -62,6 +62,9 @@ Parameters:
   #   bedrock-runtime, ssm (Lambda->SSM Parameter Store calls),
   #   secretsmanager, lambda, events, athena,
   #   cloudformation (the image bootstrap's preflight: stack status, ListImports),
+  #   ecr.api (the image bootstrap writes the release's images into the stack's
+  #     ECR repository through ECR's layer-upload API; ecr.dkr is not used, and
+  #     Lambda pulls each function's image outside the VPC),
   #   textract (OCR pattern - ocr/service.py calls Textract API),
   #   sts (BDA pattern - bda/bda_service.py and bda/blueprint_optimizer.py call STS for AssumeRole),
   #   monitoring (CloudWatch - workflow_tracker publishes metrics, dashboard_merger manages dashboards)
@@ -176,6 +179,12 @@ Parameters:
     AllowedValues: ["true", "false"]
     Description: Create the cloudformation Interface endpoint (the image bootstrap's preflight reads the stack status and the importers of changing exports). Set to "false" if already exists.
 
+  CreateEcrApiEndpoint:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Create the ecr.api Interface endpoint (the image bootstrap writes the release's images into the stack's ECR repository through ECR's layer-upload API on every create and update). Set to "false" if already exists.
+
   CreateEventsEndpoint:
     Type: String
     Default: "true"
@@ -233,6 +242,7 @@ Conditions:
   ShouldCreateLambdaEndpoint: !Equals [ !Ref CreateLambdaEndpoint, "true" ]
   ShouldCreateEventsEndpoint: !Equals [ !Ref CreateEventsEndpoint, "true" ]
   ShouldCreateCloudFormationEndpoint: !Equals [ !Ref CreateCloudFormationEndpoint, "true" ]
+  ShouldCreateEcrApiEndpoint: !Equals [ !Ref CreateEcrApiEndpoint, "true" ]
   ShouldCreateAthenaEndpoint: !Equals [ !Ref CreateAthenaEndpoint, "true" ]
   ShouldCreateTextractEndpoint: !Equals [ !Ref CreateTextractEndpoint, "true" ]
   ShouldCreateStsEndpoint: !Equals [ !Ref CreateStsEndpoint, "true" ]
@@ -601,6 +611,25 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub "${IDPStackName}-cloudformation"
+        - Key: IDPStack
+          Value: !Ref IDPStackName
+        - Key: Environment
+          Value: !Ref EnvironmentTag
+
+  EcrApiVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: ShouldCreateEcrApiEndpoint
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ecr.api"
+      VpcEndpointType: Interface
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds:
+        - !Ref VpcEndpointSecurityGroup
+      PrivateDnsEnabled: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${IDPStackName}-ecr-api"
         - Key: IDPStack
           Value: !Ref IDPStackName
         - Key: Environment

@@ -39,13 +39,16 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
     Keeps ``CustomerManagedKmsKeyArn`` (the ``KeyArn`` property) a creation-time
     choice, and checks a supplied key before anything uses it. An Update that
     changes the value, in either direction, is refused unless the stack is rolling
-    back; a Create with a key while the stack is being updated is refused when the
-    stack holds its own key (``OwnKeyLogicalId``, read with ``ListStackResources``:
-    an existing stack being given a key on upgrade), and otherwise checked like a new
-    stack's (the resource added or renamed by an upgrade of a stack created with that
-    key); a Create with a key on a new stack
+    back. A Create while the stack is being updated is the resource added or renamed
+    by an upgrade, so it has no previous value to compare and reads the stack
+    instead (``ListStackResources``): on a stack that holds its own key
+    (``OwnKeyLogicalId``) a supplied key is refused; on one created with a supplied
+    key an empty value is refused, and a key other than the one its tracking table
+    (``KeyWitnessLogicalId``) is encrypted with, read with ``DescribeTable``, is
+    refused. A Create with a key that passes, on a new stack or an upgraded one,
     checks that the key is an enabled, symmetric, encrypt/decrypt customer managed
-    key in this account and Region. The empty default makes no call. ``KeyArn`` is
+    key in this account and Region. The empty default on a new stack reads only the
+    stack's status, and under Terraform makes no call. ``KeyArn`` is
     echoed as the ``KeyArn`` attribute, which every reference to a supplied key
     reads, so a refused change fails before anything is re-encrypted. This runs on
     the bootstrap function rather than an image of its own because the image
@@ -151,6 +154,14 @@ KEY_ADDED_ON_UPGRADE_REFUSED = (
     "stack already exists and encrypts its data with the key it created, so it "
     "cannot be switched to '{new}' by an update. Deploy this update with the "
     "parameter empty; to use your own key, deploy a new stack."
+)
+KEY_CLEARED_ON_UPGRADE_REFUSED = (
+    "CustomerManagedKmsKeyArn is fixed when the stack is created and cannot be "
+    "changed on an existing stack. This stack was created with a key you supplied, "
+    "and this update leaves the parameter empty, which would switch its data to a "
+    "key the stack creates while what is already written stays encrypted with "
+    "yours. Deploy this update with the parameter's previous value. Nothing was "
+    "changed."
 )
 #: The previous release's pattern stack kept its images in a repository of its own,
 #: which CloudFormation empties and deletes during the upgrade's cleanup.
@@ -494,8 +505,11 @@ def preflight(event: Dict[str, Any], stack: Stack) -> Result:
                 "This release changes the value of exports that other stacks import, "
                 "and CloudFormation cannot update an export while it is imported. "
                 f"{listed}. Update those stacks to this release first (for an "
-                "extension, its update link or idp-cli deploy), then update this "
-                "stack. Nothing was changed."
+                "extension, its update link or idp-cli deploy); a stack that is not "
+                "an extension of this deployment must remove or replace its "
+                "Fn::ImportValue of the export (idp-cli upgrade check names the "
+                "remedy for each). Then "
+                "update this stack. Nothing was changed."
             )
         checked.append("no importer of a changing export")
         # The old pattern stack's ECRRepository is named
@@ -573,20 +587,11 @@ def key_problem(
     return None
 
 
-def has_own_key(props: Dict[str, Any], stack: Stack) -> bool:
-    """Whether the stack holds the key it creates when no key is supplied.
-
-    A Create with a key during an update is either a key being added to a stack
-    that already encrypts with its own (refused), or this resource being added or
-    renamed by an upgrade of a stack created with that key (checked like a new
-    stack's). The stack's own key resource, ``OwnKeyLogicalId``, exists only in the
-    first case. Without that property the answer is yes, which refuses as before.
-    """
-    own = str(props.get("OwnKeyLogicalId") or "")
-    if not own:
-        return True
+def stack_resources(stack: Stack) -> Dict[str, Dict[str, Any]]:
+    """``logical id -> resource summary`` for every resource ``ListStackResources`` lists."""
     cfn = client("cloudformation", stack.region)
     params = {"StackName": stack.stack_id}
+    found: Dict[str, Dict[str, Any]] = {}
     while True:
         try:
             page = cfn.list_stack_resources(**params)
@@ -596,13 +601,60 @@ def has_own_key(props: Dict[str, Any], stack: Stack) -> bool:
                 f"CustomerManagedKmsKeyArn: {error}"
             ) from None
         for resource in page.get("StackResourceSummaries") or []:
-            if resource.get("LogicalResourceId") == own and resource.get(
-                "ResourceStatus"
-            ) not in ("DELETE_COMPLETE", "DELETE_IN_PROGRESS"):
-                return True
+            found[str(resource.get("LogicalResourceId"))] = resource
         if not page.get("NextToken"):
-            return False
+            return found
         params["NextToken"] = page["NextToken"]
+
+
+def has_own_key(props: Dict[str, Any], resources: Dict[str, Dict[str, Any]]) -> bool:
+    """Whether the stack holds the key it creates when no key is supplied.
+
+    A Create of this check during an update is either this resource being added or
+    renamed by an upgrade, or a key being added to a stack that already encrypts with
+    its own. The stack's own key resource, ``OwnKeyLogicalId``, exists only when the
+    stack was created without a supplied key. Without that property the answer is
+    yes, which refuses a supplied key as the check always has.
+    """
+    own = str(props.get("OwnKeyLogicalId") or "")
+    if not own:
+        return True
+    resource = resources.get(own)
+    return bool(resource) and resource.get("ResourceStatus") not in (
+        "DELETE_COMPLETE",
+        "DELETE_IN_PROGRESS",
+    )
+
+
+def created_with_key(
+    props: Dict[str, Any], stack: Stack, resources: Dict[str, Dict[str, Any]]
+) -> str:
+    """The key a stack created with a supplied key encrypts with, read from its data.
+
+    An upgrade that renames this check creates it, so there are no previous
+    properties to compare with. The stack's tracking table (``KeyWitnessLogicalId``)
+    has been encrypted with the supplied key since the parameter was introduced, and
+    is changed only after this check answers, so its key is the value the stack was
+    created with. Any failure to read it refuses the update.
+    """
+    witness = str(props.get("KeyWitnessLogicalId") or "")
+    table = str((resources.get(witness) or {}).get("PhysicalResourceId") or "")
+    key, why = "", f"no table {witness!r} in this stack"
+    if table:
+        try:
+            described = client("dynamodb", stack.region).describe_table(TableName=table)
+            sse = (described.get("Table") or {}).get("SSEDescription") or {}
+            key, why = str(sse.get("KMSMasterKeyArn") or ""), f"{table} has no KMS key"
+        except ClientError as error:
+            why = f"DescribeTable {table}: {error}"
+        except BotoCoreError as error:
+            why = f"DynamoDB unreachable ({error}); a VPC needs its gateway endpoint"
+    if not key:
+        raise BootstrapError(
+            "Could not read the key this stack was created with, to check that "
+            f"CustomerManagedKmsKeyArn is unchanged ({why}). Nothing was changed."
+        )
+    return key
 
 
 def kms_key_check(event: Dict[str, Any], stack: Stack, context: Any) -> Result:
@@ -630,10 +682,6 @@ def kms_key_check(event: Dict[str, Any], stack: Stack, context: Any) -> Result:
                 data,
             )
         raise BootstrapError(KEY_CHANGE_REFUSED.format(old=old, new=new))
-    if not new:
-        return Result(
-            SUCCESS, physical, "The stack creates and manages its own key", data
-        )
     if not terraform:
         try:
             status = stack.status()
@@ -642,8 +690,25 @@ def kms_key_check(event: Dict[str, Any], stack: Stack, context: Any) -> Result:
                 "Could not read this stack's status to check "
                 f"CustomerManagedKmsKeyArn: {error}"
             ) from None
-        if status and status.startswith("UPDATE") and has_own_key(props, stack):
-            raise BootstrapError(KEY_ADDED_ON_UPGRADE_REFUSED.format(new=new))
+        # A Create while the stack is being updated: an existing stack, on which the
+        # value was fixed when it was created. The upgrade that renamed this check
+        # creates it, so the Update rule above cannot see the previous value; it is
+        # read from the stack instead.
+        if status and status.startswith("UPDATE"):
+            resources = stack_resources(stack)
+            if has_own_key(props, resources):
+                if new:
+                    raise BootstrapError(KEY_ADDED_ON_UPGRADE_REFUSED.format(new=new))
+            elif not new:
+                raise BootstrapError(KEY_CLEARED_ON_UPGRADE_REFUSED)
+            else:
+                old = created_with_key(props, stack, resources)
+                if old != new:
+                    raise BootstrapError(KEY_CHANGE_REFUSED.format(old=old, new=new))
+    if not new:
+        return Result(
+            SUCCESS, physical, "The stack creates and manages its own key", data
+        )
     try:
         meta = client("kms", stack.region).describe_key(KeyId=new)["KeyMetadata"]
     except ClientError as error:

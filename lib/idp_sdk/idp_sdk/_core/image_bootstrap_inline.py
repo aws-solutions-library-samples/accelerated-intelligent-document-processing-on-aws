@@ -35,7 +35,10 @@ from typing import List, Tuple
 PLACEHOLDER = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
 #: Spaces per indentation level in the inline code.
 INDENT = 2
-INLINE_BUDGET_BYTES = 64 * 1024
+#: The root template without its comment lines, which is roughly what packaging
+#: uploads, was about 645 KB in December 2026, so 72 KB of inline code leaves it
+#: under 720 KB of the 1 MB limit. The code was 67.7 KB then.
+INLINE_BUDGET_BYTES = 72 * 1024
 BEGIN_MARKER = "# idp-inline: begin source-only imports"
 END_MARKER = "# idp-inline: end source-only imports"
 
