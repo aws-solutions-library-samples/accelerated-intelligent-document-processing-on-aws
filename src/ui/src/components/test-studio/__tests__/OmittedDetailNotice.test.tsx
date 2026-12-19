@@ -27,8 +27,8 @@ describe('OmittedDetailNotice', () => {
 
   it('names the one panel whose metrics were not stored', () => {
     renderWithIntl(<OmittedDetailNotice omittedDetail={['fieldMetrics']} />);
-    expect(screen.getByText('Some detailed metrics for this run were too large to store')).toBeInTheDocument();
-    expect(screen.getByText(/^This run’s Field Level Metrics is not available because its data/)).toBeInTheDocument();
+    expect(screen.getByText('Some detailed metrics for this run are too large to show')).toBeInTheDocument();
+    expect(screen.getByText(/^This run’s Field Level Metrics is not shown because its data/)).toBeInTheDocument();
     expect(screen.getByText(/Its accuracy, average confidence, average weighted score and total cost are complete/)).toBeInTheDocument();
   });
 
@@ -36,7 +36,7 @@ describe('OmittedDetailNotice', () => {
     renderWithIntl(<OmittedDetailNotice omittedDetail={['confidenceMetrics', 'somethingNew', 'fieldMetrics', 'costBreakdown']} />);
     expect(
       screen.getByText(
-        /^This run’s confidence calibration metrics, Field Level Metrics, and Estimated Cost are not available because their data/,
+        /^This run’s confidence calibration metrics, Field Level Metrics, and Estimated Cost are not shown because their data/,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/somethingNew/)).not.toBeInTheDocument();

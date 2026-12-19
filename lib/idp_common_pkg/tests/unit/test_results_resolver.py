@@ -4308,11 +4308,11 @@ def test_a_write_refused_for_another_reason_is_not_retried_in_a_smaller_form():
 
 
 @pytest.mark.unit
-def test_compressed_detail_is_bounded_by_the_response_budget():
+def test_cached_detail_is_bounded_by_the_cached_detail_ceiling():
     """The item limit bounds only the compressed bytes. Detail that fits the
-    item compressed but is over the uncompressed budget is dropped like detail
-    that does not fit, so ``get_test_results`` stays under the Lambda response
-    limit."""
+    item compressed but is over ``_CACHE_DETAIL_MAX_BYTES`` uncompressed is
+    dropped like detail that does not fit. This bounds what the cache holds, not
+    a reply; replies are fitted separately (``_fit_comparison_to_budget``)."""
     aggregation = _large_aggregation(3000)
     with patch.object(index, "_CACHE_DETAIL_MAX_BYTES", 100_000):
         table, result, _ = _cache_then_read(aggregation, 300_000)
@@ -4411,3 +4411,288 @@ def test_a_dropped_part_that_held_no_data_is_not_named():
     assert "gradedPacketMetrics" not in named
     assert "classificationErrors" not in named
     assert result["omittedDetail"] == named
+
+
+@pytest.mark.unit
+def test_detail_the_size_of_a_full_extractbench_pro_run_is_kept_whole():
+    """A full ExtractBench Pro run's detail is about 2.4 MB uncompressed and
+    compresses to a small fraction of the item; the cached-detail ceiling must not
+    drop it (#2687)."""
+    aggregation = _large_aggregation(13_500)
+    size = len(json.dumps(aggregation["field_metrics"])) + len(
+        json.dumps(aggregation["confidence_metrics"])
+    )
+    assert 2_000_000 < size < index._CACHE_DETAIL_MAX_BYTES
+
+    table, result, _ = _cache_then_read(aggregation, 400_000)
+
+    assert index._CACHE_OMITTED_KEY not in table.item["testRunResult"]
+    assert len(result["fieldMetrics"]) == 13_500
+
+
+@pytest.mark.unit
+def test_the_log_names_the_cached_detail_ceiling_when_it_caused_the_drop(caplog):
+    with patch.object(index, "_CACHE_DETAIL_MAX_BYTES", 100_000):
+        _cache_then_read(_large_aggregation(3000), 300_000)
+
+    line = next(
+        r.getMessage() for r in caplog.records if "cached without" in r.getMessage()
+    )
+    assert "to stay within the cached-detail ceiling;" in line
+    assert "DynamoDB" not in line
+
+
+@pytest.mark.unit
+def test_the_log_names_the_item_limit_when_it_caused_the_drop(caplog):
+    aggregation = _large_aggregation(3000)
+    without_fields = dict(aggregation, field_metrics={})
+    inline, _, _ = _cache_then_read(without_fields, 10_000_000)
+    compressed, _, _ = _cache_then_read(
+        without_fields, _SizeLimitedTable._size(inline.item) - 1
+    )
+    caplog.clear()
+    _cache_then_read(aggregation, _SizeLimitedTable._size(compressed.item) + 100)
+
+    line = next(
+        r.getMessage() for r in caplog.records if "cached without" in r.getMessage()
+    )
+    assert "to stay within the DynamoDB item limit;" in line
+    assert "cached-detail ceiling" not in line
+
+
+# --- compareTestRuns returns every run in one response (#2687) ---------------
+
+
+def _compared_run(run_id, field_count, config_bytes=0):
+    fields = {
+        f"Class.Field{i}": {"accuracy": 0.5, "tp": i % 7} for i in range(field_count)
+    }
+    return {
+        "testRunId": run_id,
+        "overallAccuracy": 0.8,
+        "totalCost": 10.0,
+        "fieldMetrics": fields,
+        "confidenceMetrics": {"fields": {name: {"auroc": 0.7} for name in fields}},
+        "weightedOverallScores": {"a.pdf": 0.9},
+        "config": {"classes": ["x" * config_bytes]} if config_bytes else {},
+    }
+
+
+def _compare(runs):
+    by_id = {run["testRunId"]: run for run in runs}
+    with (
+        patch.object(
+            index, "get_test_results", side_effect=lambda rid, **_: by_id[rid]
+        ),
+        patch.object(index, "_get_test_run_config", return_value={}),
+        patch.object(index, "_load_sample_attribute_methods", return_value={}),
+    ):
+        return index.compare_test_runs(list(by_id))
+
+
+@pytest.mark.unit
+def test_a_comparison_never_carries_the_runs_configurations_twice():
+    out = _compare([_compared_run("r1", 5, 50_000), _compared_run("r2", 5, 50_000)])
+
+    assert all("config" not in out["metrics"][rid] for rid in ("r1", "r2"))
+    assert len(out["metrics"]["r1"]["fieldMetrics"]) == 5
+
+
+@pytest.mark.unit
+def test_a_comparison_over_the_budget_drops_the_largest_field_metrics_first():
+    runs = [_compared_run("big", 4000), _compared_run("small", 50)]
+    # A budget that holds both runs once the big one's field metrics are gone, and
+    # not before.
+    after = [
+        dict(runs[0], fieldMetrics={}, omittedDetail=["fieldMetrics"], config=None),
+        dict(runs[1], config=None),
+    ]
+    for run in after:
+        run.pop("config")
+    budget = index._wire_size(after) + 100
+    assert index._wire_size([dict(r, config=None) for r in runs]) > budget
+
+    with patch.object(index, "_COMPARE_METRICS_BUDGET_BYTES", budget):
+        out = _compare(runs)
+
+    big, small = out["metrics"]["big"], out["metrics"]["small"]
+    assert big["fieldMetrics"] == {}
+    assert "fieldMetrics" in big["omittedDetail"]
+    assert len(small["fieldMetrics"]) == 50
+    assert "omittedDetail" not in small
+    assert big["overallAccuracy"] == 0.8
+
+
+def _captured_config(compact_bytes):
+    """A captured configuration of about ``compact_bytes``, shaped like a real one
+    (a list of class schemas), so its quotes cost what a real one's do when the
+    reply is escaped."""
+    entry = {
+        "$id": "class_00000",
+        "description": "A document class.",
+        "properties": {"field": {"type": "string", "description": "A field."}},
+    }
+    count = compact_bytes // index._compact_size(entry)
+    return {"classes": [dict(entry, **{"$id": f"class_{i:05d}"}) for i in range(count)]}
+
+
+def _full_extractbench_pro_run(run_id):
+    """A run the size of a full ExtractBench Pro run: about 2.3 MB of compact
+    per-field detail, as measured on one, and its 1.9 MB captured configuration."""
+    a = _large_aggregation(16_500)
+    run = {
+        "testRunId": run_id,
+        "overallAccuracy": a["overall_accuracy"],
+        "totalCost": a["total_cost"],
+        "fieldMetrics": a["field_metrics"],
+        "confidenceMetrics": a["confidence_metrics"],
+        "weightedOverallScores": a["weighted_overall_scores"],
+        "config": _captured_config(1_900_000),
+    }
+    detail = index._compact_size([run["fieldMetrics"], run["confidenceMetrics"]])
+    assert 2_200_000 < detail < 2_500_000, detail
+    return run
+
+
+def _get_test_run(run):
+    event = {"info": {"fieldName": "getTestRun"}, "arguments": {"testRunId": "r1"}}
+    with (
+        patch.object(index, "get_test_results", return_value=run),
+        patch.object(index, "_caller_scope", return_value=None),
+        patch.object(index, "_assert_runs_in_scope"),
+    ):
+        return index.handler(event, None)
+
+
+@pytest.mark.unit
+def test_a_full_extractbench_pro_run_is_returned_whole_with_its_configuration():
+    result = _get_test_run(_full_extractbench_pro_run("r1"))
+
+    assert len(result["fieldMetrics"]) == 16_500
+    assert "omittedDetail" not in result
+    assert result["config"]["classes"]
+    assert index._wire_size([result]) <= index._TEST_RUN_RESPONSE_BUDGET_BYTES
+
+
+@pytest.mark.unit
+def test_get_test_run_keeps_the_configuration_and_bounds_the_detail():
+    """The results page exports and re-runs from ``config``, so ``getTestRun``
+    keeps it and drops per-field detail instead when the reply would be over the
+    response limit."""
+    run = _full_extractbench_pro_run("r1")
+    run["config"] = _captured_config(4_000_000)
+
+    result = _get_test_run(run)
+
+    assert len(result["config"]["classes"]) == len(run["config"]["classes"])
+    assert result["fieldMetrics"] == {}
+    assert result["omittedDetail"] == ["fieldMetrics"]
+    assert index._wire_size([result]) <= index._TEST_RUN_RESPONSE_BUDGET_BYTES
+
+
+@pytest.mark.unit
+def test_a_comparison_of_two_full_extractbench_pro_runs_drops_one_runs_field_metrics():
+    """Two such runs do not fit one reply whole: measured as the dispatcher sends
+    it, the comparison keeps one run's field metrics and names the other's as
+    omitted."""
+    out = _compare([_full_extractbench_pro_run("r1"), _full_extractbench_pro_run("r2")])
+
+    metrics = [v for k, v in out["metrics"].items() if not k.startswith("_")]
+    assert index._wire_size(metrics) <= index._COMPARE_METRICS_BUDGET_BYTES
+    kept = [m for m in metrics if m["fieldMetrics"]]
+    shed = [m for m in metrics if not m["fieldMetrics"]]
+    assert len(kept) == 1 and len(shed) == 1
+    assert shed[0]["omittedDetail"] == ["fieldMetrics"]
+    assert "omittedDetail" not in kept[0]
+
+
+@pytest.mark.unit
+def test_the_wire_size_is_what_the_dispatcher_sends():
+    """Measured, not estimated: the dispatcher's body is ``json.dumps`` of the
+    payload, and the Lambda runtime serialises the reply holding it again."""
+    from idp_common import api_adapter
+
+    payload = [_compared_run("r1", 200)]
+    # As DynamoDB returns cached metrics: integral and fractional Decimals.
+    payload[0]["fieldMetrics"]["Class.Field0"] = {
+        "accuracy": Decimal("0.5"),
+        "tp": Decimal("3"),
+    }
+    reply = api_adapter._http_response(200, payload)
+    body_in_reply = len(json.dumps(reply)) - len(json.dumps(dict(reply, body="")))
+
+    # ``body=""`` still costs its two quote characters.
+    assert index._wire_size(payload) == body_in_reply + 2
+
+
+@pytest.mark.unit
+def test_a_comparison_reads_each_configuration_once():
+    runs = [_compared_run("r1", 5, 10), _compared_run("r2", 5, 10)]
+    by_id = {run["testRunId"]: run for run in runs}
+    with (
+        patch.object(
+            index, "get_test_results", side_effect=lambda rid, **_: by_id[rid]
+        ),
+        patch.object(index, "_get_test_run_config") as fetch,
+        patch.object(index, "_load_sample_attribute_methods", return_value={}),
+    ):
+        index.compare_test_runs(["r1", "r2"])
+
+    fetch.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_reply_that_certainly_fits_is_not_serialised_twice():
+    """Escaping at most doubles a serialisation, so a compact size under half the
+    budget needs no full measurement on the common ``getTestRun`` path."""
+    with patch.object(index, "_wire_size", side_effect=AssertionError("measured")):
+        size = index._fit_comparison_to_budget(
+            [_compared_run("r1", 10)], 1_000_000, keep_config=True
+        )
+
+    assert size == index._compact_size([_compared_run("r1", 10)])
+
+
+@pytest.mark.unit
+def test_four_full_extractbench_pro_runs_fit_one_comparison_reply():
+    runs = [_full_extractbench_pro_run(f"r{i}") for i in range(4)]
+
+    out = _compare(runs)
+
+    metrics = [v for k, v in out["metrics"].items() if not k.startswith("_")]
+    assert index._wire_size(metrics) <= index._COMPARE_METRICS_BUDGET_BYTES
+    for m in metrics:
+        dropped = [k for k in index._COMPARE_SHEDDABLE_KEYS if not m.get(k)]
+        assert m.get("omittedDetail", []) == [
+            k for k in index._CACHE_DETAIL_KEYS if k in dropped
+        ]
+
+
+@pytest.mark.unit
+def test_fitting_a_comparison_does_not_measure_the_whole_reply_after_every_drop():
+    """Each full measurement of a multi-megabyte reply is spent inside the
+    dispatcher's time budget."""
+    runs = [_full_extractbench_pro_run(f"r{i}") for i in range(4)]
+    for run in runs:
+        run.pop("config")
+    whole = []
+    real = index._wire_size
+
+    def counting(value):
+        if value is runs:
+            whole.append(1)
+        return real(value)
+
+    with patch.object(index, "_wire_size", side_effect=counting):
+        index._fit_comparison_to_budget(runs, index._COMPARE_METRICS_BUDGET_BYTES)
+
+    assert len(whole) <= 3
+
+
+@pytest.mark.unit
+def test_an_assembled_comparison_over_the_budget_says_so_in_the_log(caplog):
+    runs = [_compared_run("r1", 5), _compared_run("r2", 5)]
+    with patch.object(index, "_TEST_RUN_RESPONSE_BUDGET_BYTES", 10):
+        _compare(runs)
+
+    assert any("the assembled reply is" in r.getMessage() for r in caplog.records)
