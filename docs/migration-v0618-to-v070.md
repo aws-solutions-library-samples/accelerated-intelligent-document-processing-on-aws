@@ -408,7 +408,11 @@ and the `--ecr-repository` options in [IDP CLI](./idp-cli.md).
   supplied must already grant DynamoDB its use, as
   [Customer managed KMS key](./customer-managed-kms-key.md) lists, because the other
   tables use it the same way. Every role of the solution that reads the table can use
-  the key. **Action:** only if you wrote an extension, or other code, that reads the
+  the key. During this upgrade only, Feature Platform requests that read the table
+  (listing, installing or removing an extension) can be refused for the few seconds
+  between the table's switch to the key and the update that grants the Feature
+  Platform's two roles its use, and succeed again once the stack update completes.
+  **Action:** only if you wrote an extension, or other code, that reads the
   table directly (its name is exported as `<stack>-InstalledFeaturesTableName`): grant
   its role `kms:Decrypt` on the key exported as
   `<stack>-CustomerManagedEncryptionKeyArn`, or its reads are refused after the
