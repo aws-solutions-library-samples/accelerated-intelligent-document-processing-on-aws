@@ -80,8 +80,9 @@ After `make setup-venv` in step 4.2, confirm the toolchain:
 ```bash
 make check-build-tools
 ```
-Two optional images, whose build steps need native arm64, are built in an AWS
-CodeBuild build in your account from an x86_64 machine; see
+Two optional images run arm64 commands while they build. From an x86_64 machine the
+Strands Decider image is built in an AWS CodeBuild build in your account, and the Test
+Set Generator image too unless QEMU is registered for arm64; see
 [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
 for the permissions, or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`.
 

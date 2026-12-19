@@ -79,7 +79,7 @@ Mode B fits central-network-account topologies where one team manages all VPC en
 
 Publishing from source needs the tools in [Deployment Guide → Dependencies](./deployment.md#dependencies): AWS CLI, SAM CLI, uv, Python 3.12+, Node.js 26+, and Docker with the buildx plugin, because `idp-cli publish` builds every Lambda container image and the web UI on the publishing machine. Deploying an already-published template needs none of them.
 
-> **Note**: The deployed stack builds nothing and contains no CodeBuild project, so nothing inside the VPC downloads packages. Package registries are reached only by the publishing machine (see [Dependency Mirroring](./dependency-mirroring.md) to point the publish at an internal artifact repository). Inside the VPC, the image bootstrap copies the published images from the artifacts bucket into the stack's ECR repository, which needs the S3, `ecr.api`, `cloudformation` and `lambda` endpoints listed in [Step 3](#step-3-deploy-service-vpc-endpoints).
+> **Note**: The deployed stack builds nothing and contains no CodeBuild project, so nothing inside the VPC downloads packages. Package registries are reached only by the publishing machine (see [Dependency Mirroring](./dependency-mirroring.md) to point the publish at an internal artifact repository). Inside the VPC, the image bootstrap copies the published images from the artifacts bucket into the stack's ECR repository, which in a VPC with no NAT route needs the endpoints in [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created).
 
 ### 2. VPC requirements
 
@@ -89,6 +89,21 @@ Publishing from source needs the tools in [Deployment Guide → Dependencies](./
 - **(Mode B only) DNS resolution for the BYO S3 Interface VPCE** — `PrivateDnsEnabled` is **off** for S3 VPCEs by AWS design; bucket-vhost addressing routes via the per-endpoint `bucket.<vpce-id>-<random>.s3.<region>.vpce.amazonaws.com` name. **VPC DNS resolution is what makes that name resolvable** for in-VPC clients (Lambdas). Browsers only need to resolve this name when `S3PresignedUrlViaVpcEndpoint=true`; with the default (`false`), browsers use `s3.amazonaws.com` via NAT.
 - **A Lambda security group** allowing outbound HTTPS, passed as `LambdaSecurityGroupId`. It is required: the stack refuses `DeployInVPC=true` without it.
 - **No `0.0.0.0/0 → IGW` or `→ NAT` route** on the Lambda subnet — proves no public-internet egress (verify after deployment).
+- **The endpoints the image bootstrap calls, before the stack is created** — see the next section.
+
+#### Endpoints the stack needs before it is created
+
+With `DeployInVPC=true`, `ImageBootstrapFunction` runs in `PrivateSubnetIds` and is the first function the stack runs, on a create and on every update. It reads the published images from the artifacts bucket (S3), writes them to the stack's ECR repository through ECR's layer-upload API (`ecr.api`; `ecr.dkr` is not used), reads the stack's status and the importers of changing exports (`cloudformation`), re-invokes itself when a copy outlasts one invocation (`lambda`), and, when `CustomerManagedKmsKeyArn` is set, checks the key (`kms`). In a VPC with no NAT route those endpoints must exist and accept HTTPS from the Lambda security group **before** Step 2, or the deployment fails at `ImageBootstrapPreflight` or `ImageBootstrap`. [Step 3](#step-3-deploy-service-vpc-endpoints)'s script cannot create them then, because it reads the IDP stack's outputs, and its template does not create `ecr.api`. Create them first with `scripts/create_vpc_endpoints.sh`, which needs no stack and creates the S3 gateway endpoint and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints among others, given a security group that allows inbound 443 from the Lambda security group:
+
+```bash
+scripts/create_vpc_endpoints.sh \
+  --vpc-id <vpc-id> \
+  --subnet-ids <private-subnet-a>,<private-subnet-b> \
+  --security-group-id <endpoint-sg-id> \
+  --region <region>
+```
+
+It also creates `codebuild` and `ecr.dkr` endpoints, which no stack of this release uses. Step 3's script then skips the endpoints that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
 
 > **Don't have a VPC?** A ready-made, self-contained test VPC (NAT egress + one execute-api
 > endpoint) is provided at `scripts/sdlc/apigw-hosting-test-vpc.yaml` and is used by the CI
@@ -119,6 +134,7 @@ Every private-mode knob is exposed as a CloudFormation parameter, so the stack c
 2. **VPC + subnets** — 2+ subnets in 2+ AZs (`enableDnsSupport=true`, `enableDnsHostnames=true`).
 3. **execute-api Interface VPC Endpoint** — `vpce-id` with `PrivateDnsEnabled: true` (see Prereq §2), passed as `ApiGatewayVpcEndpointId`.
 4. **(Mode B only)** the `vpce-id` and full DNS name (with random suffix) of your existing S3 Interface VPCE.
+5. **In a VPC with no NAT route, the endpoints the image bootstrap calls** — see [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created).
 
 ### Launch URL
 
@@ -310,7 +326,7 @@ The script:
 
 Pass `--dry-run` to preview without changes.
 
-> **⚠️ The image bootstrap needs `ecr.api`, which `scripts/vpc-endpoints.yaml` does not create.** With `DeployInVPC=true`, `ImageBootstrapFunction` runs in `PrivateSubnetIds` and is the first function the stack runs: it reads the published images from the artifacts bucket (S3), writes them to the stack's ECR repository through ECR's layer-upload API (`ecr.api`; `ecr.dkr` is not used), reads the stack's status and the importers of changing exports (`cloudformation`), and re-invokes itself when a copy outlasts one invocation (`lambda`). A VPC with no NAT route therefore needs an `ecr.api` interface endpoint that you create yourself, alongside the ones above, and all four must be reachable from those subnets before the stack's create or update starts, or the deployment fails at `ImageBootstrapPreflight` or `ImageBootstrap`. The Lambda service pulls each function's image itself, so no endpoint is needed for that.
+> **⚠️ The image bootstrap's endpoints must exist before Step 2.** `scripts/vpc-endpoints.yaml` does not create `ecr.api`, and this script runs only after the stack exists, so in a VPC with no NAT route create the bootstrap's endpoints first, as [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created) describes.
 
 > **⚠️ Lambda SG egress requirement**: If your Lambda SG does NOT have a default `0.0.0.0/0` egress rule (common in hardened environments), you must also add egress to the S3 and DynamoDB **Gateway endpoint prefix lists**. The `check-vpc-endpoints.sh` script detects this and prints the required `aws ec2 authorize-security-group-egress` commands. Without these rules, custom resource Lambdas (InitializeConcurrencyTable, ConfigurationCopy, dataset deployers) will time out because they cannot reach DynamoDB or send cfnresponse via S3.
 

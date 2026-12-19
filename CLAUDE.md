@@ -292,8 +292,7 @@ is an opaque value GitHub mints verbatim in every partition, so `${AWS::URLSuffi
 would render an audience that is never issued. Everything else in those templates now is. `cfn-lint`
 exempts nothing at **path** scope: no template is skipped. It does exempt specific
 *rules*, which is a different axis — it runs with `--ignore-checks
-$(CFN_LINT_IGNORE)` (E3043 disabled repo-wide, see below) and E1161/E3031 are
-suppressed at resource scope on three layer resources in `template.yaml`. Both
+$(CFN_LINT_IGNORE)` (E3043 disabled repo-wide, see below). Both
 targets run from `lint`, `fastlint` **and** `lint-cicd`, so local and CI gate sets
 match.
 
@@ -304,10 +303,10 @@ them buried the one line that matters — so `make lint` shows a single per-rule
 tally (`W1030 x88, ...`) and `make cfn-lint-warnings` (or
 `CFN_LINT_SHOW_WARNINGS=1`) prints them in full. The rules stay enabled: a
 genuinely malformed hardcoded id or ARN is still detected, and every `E*` line is
-always printed. The six `<ARTIFACT_BUCKET_TOKEN>` findings are suppressed at
-**resource** scope via `Metadata: cfn-lint:` on the three layer resources in
-`template.yaml` — not by disabling E1161/E3031 repo-wide, which would have hidden
-a genuinely malformed name anywhere else. `publish.py` substitutes those tokens.
+always printed. A finding about a publish token (`<..._TOKEN>`, which `publish.py`
+substitutes) is suppressed at **resource** scope via `Metadata: cfn-lint:` on the
+resource that holds it, never by disabling the rule repo-wide, which would hide a
+genuinely malformed value anywhere else; no template needs one today.
 
 The linter is **pinned** (`CFN_LINT_VERSION` in the Makefile, mirrored in both CI
 configs and asserted by `scripts/tests/test_ci_gate_parity.py`). An unpinned
@@ -1051,9 +1050,9 @@ idp-cli download-results \
 ### Local Lambda Testing
 
 Every function is a container image whose template `ImageUri` is a digest in the
-stack's own ECR repository (see "Container-image Lambdas" below), and its template
-`Metadata` sets `SkipBuild`, so `sam build` builds no function and `sam local invoke`
-has no image to run from the source templates. Test a handler with its unit tests
+stack's own ECR repository (see "Container-image Lambdas" below), and none has the
+Docker build metadata or code location SAM builds from, so `sam local invoke` has no
+image to run from the source templates. Test a handler with its unit tests
 (the suites `scripts/run_all_tests.py` registers, such as `src/lambda/<name>/tests/` and
 `patterns/unified/tests/`), and the image build with `make images-smoke`, which builds a
 handful of real images twice and compares them.
@@ -1754,7 +1753,7 @@ for the current set rather than trusting this list. The stack-managed
   parameter takes a tracking-server ARN you already own). No template declares an
   `AWS::SageMaker::*` resource, so the solution deploys no SageMaker inference
   endpoint; the removed UDOP endpoint is not part of this architecture
-- AWS Lambda (every function an arm64 container image)
+- AWS Lambda (every function an arm64 container image except the inline image bootstrap)
 - Amazon ECR (the stack's image repository)
 - AWS Step Functions
 - Amazon S3

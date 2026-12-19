@@ -8,7 +8,9 @@ SPDX-License-Identifier: MIT-0
 # v0.6.18 → v0.7.0 Migration
 
 In v0.7.0 every Lambda function of the solution is an arm64 container image that
-`idp-cli publish` builds, and a deployed stack builds nothing: it contains no AWS
+`idp-cli publish` builds, except the inline function that delivers the images
+(`ImageBootstrapFunction`, one per stack that has an image repository), and a
+deployed stack builds nothing: it contains no AWS
 CodeBuild project, no Lambda layer and no web UI build. The publish uploads the images
 as one OCI image layout to the artifacts bucket, and the stack's `ImageBootstrap`
 resource copies them into an Amazon ECR repository the stack owns before any function
@@ -73,8 +75,16 @@ to, so change it yourself before the main stack's update: replace each such
 `arn:<partition>:lambda:<region>:<account>:function:<StackName>-fp-register-feature`
 (or `-fp-register-feature-hooks`, `-fp-apply-feature-config-preset`). Do not copy the
 value `aws cloudformation list-exports` shows today: it names a v0.6.18 function the
-upgrade deletes. A stack importing `<StackName>-DmnEngineFunctionArn` must remove the
-import, and read the export again after the upgrade.
+upgrade deletes.
+
+**A stack of your own that imports `<StackName>-DmnEngineFunctionArn`** (an export of
+the workflows stack, present with `EnableWorkflows=true`) must remove that import before
+the main stack's update, and read the export again afterwards: the DMN engine function
+is replaced, so the export changes value. Neither `idp-cli upgrade check` nor the
+stack's preflight checks this export, so nothing refuses the update at its start; the
+update would fail late, when the workflows stack tries to change the export, and roll
+back. (That last step is inferred from how CloudFormation locks an imported export; it
+was not run.)
 
 **The Test Set Generator on a main stack older than v0.6.14.** The v0.7.0 Test Set
 Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before v0.6.14
@@ -112,16 +122,17 @@ case below at its first resource.
 | The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE` or `UPDATE_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
 | The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.5.16 or a later v0.6 release first, then to v0.7.0. |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
-| Another stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN, or remove an import of `DmnEngineFunctionArn` ([Upgrade order](#upgrade-order)). |
+| Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
+| Another stack imports `DmnEngineFunctionArn` | not checked in advance; CloudFormation fails the update late and rolls back | Remove the import before the update ([Upgrade order](#upgrade-order)). |
 | Functions still carry the upgrade shim from an earlier upgrade whose rollback did not remove it | `upgrade check` | Run `idp-cli upgrade restore-shims --stack-name <your-stack>` ([After a failed upgrade](#after-a-failed-upgrade)). |
 | A previous-release function already has five layers | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Remove a layer you added to that function, then upgrade. |
 | A previous-release function has a code signing configuration that enforces signatures | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Set that configuration's policy to `Warn` for the upgrade. |
 | `ExternalImageRepositoryUri` names the v0.6.18 pattern stack's image repository | `ImageBootstrapPreflight` | Push the images to a repository of your own with `idp-cli publish --ecr-repository`, or leave the parameter empty ([Using your own image repository](#using-your-own-image-repository)). |
-| `CustomerManagedKmsKeyArn` differs from the value the stack was created with | `ImageBootstrap`'s key check | Update with the parameter's previous value. The key is fixed when a stack is created; to use another key, deploy a new stack. |
+| `CustomerManagedKmsKeyArn` differs from the value the stack was created with | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter's previous value. The key is fixed when a stack is created; to use another key, deploy a new stack. |
 
-A refusal from `ImageBootstrapPreflight` or the key check happens before any function or
-custom resource of the update is created, and the update rolls back with nothing
-changed. A refusal from the neutraliser happens at the end of the update phase, and the
+A refusal from `ImageBootstrapPreflight` happens before any function or custom resource
+of the update is created, and the update rolls back with nothing changed; a refusal
+from the key check happens before anything that uses the key is changed. A refusal from the neutraliser happens at the end of the update phase, and the
 rollback restores every function's handler, layers and code.
 
 ### After a failed upgrade
@@ -164,7 +175,8 @@ that use them. See
 [Images whose build runs arm64 code](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder).
 
 **A least-privilege publisher role.**
-[`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md)
+[`iam-roles/publisher/IDP-Publisher-Role.yaml`](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/IDP-Publisher-Role.yaml)
+(see its [README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md))
 holds what a publish calls and no action that creates or changes an IAM permission. It
 also creates the remote builder's service role with fixed policies; set
 `IDP_REMOTE_ARM64_ROLE_ARN` to that role's ARN and the publish makes no IAM call.
@@ -200,11 +212,14 @@ later release; drop them from your parameter files.
 With `DeployInVPC`, the image bootstrap and the Web UI deployer run in the VPC's private
 subnets, and the bootstrap runs before any other function of the stack. Without a NAT
 route it needs the S3 gateway endpoint and the `ecr.api`, `cloudformation` and `lambda`
-interface endpoints; without them the create or upgrade fails at `ImageBootstrap`.
+interface endpoints, and `kms` when `CustomerManagedKmsKeyArn` is set, before the create
+or update starts; without them it fails at `ImageBootstrapPreflight` or `ImageBootstrap`.
 Lambda pulls each function's image itself, outside the VPC, so no `ecr.dkr` endpoint is
 needed for that, and no stack needs a `codebuild` endpoint any more. The endpoint
-template `scripts/vpc-endpoints.yaml` does not create the `ecr.api` endpoint; create it
-yourself. See [VPC Secured Mode](./vpc-secured-mode.md).
+template `scripts/vpc-endpoints.yaml` does not create the `ecr.api` endpoint and is
+deployed only after the stack; see
+[Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created)
+and [VPC Secured Mode](./vpc-secured-mode.md).
 
 ## Using your own image repository
 
@@ -311,8 +326,17 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   before you apply it.
 - A Terraform deployment sends no CloudFormation Deletes, so the upgrade neutraliser is
   not part of the module.
+- **Every function is replaced**, and some are destroyed before their replacement is
+  created, so documents that arrive during the apply can fail. Upgrade while no
+  documents are being processed.
+- ⚠️ **With `EnableWorkflows=true`, the plan deletes the DMN engine's artifact bucket**
+  (`aws_s3_bucket.engine_artifact_bucket`), which the earlier module listed as stateful,
+  so `idp-cli deploy --terraform` refuses it and names it. Check that it is the only
+  address named, and run the same deploy again with `--terraform-allow-replace-stateful`;
+  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again.
 
-See [Upgrading](./terraform.md#upgrading) and
+See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images),
+[Upgrading](./terraform.md#upgrading) and
 [What keeps an upgrade from replacing a resource](./terraform.md#what-keeps-an-upgrade-from-replacing-a-resource)
 in Terraform deployment.
 

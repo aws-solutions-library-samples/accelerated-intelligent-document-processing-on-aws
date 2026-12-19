@@ -10,8 +10,9 @@ description: "Use when writing Lambda handlers or idp_common Python code: thin h
 - **Framework**: AWS SAM (`AWS::Serverless-2016-10-31`)
 - **Packaging**: every function is a container image that `idp-cli publish` builds
   from its source directory (`Metadata.IdpImage` in the template) and its
-  `requirements.txt`; the stack copies the images into its own ECR repository. There
-  are no zip packages and no Lambda layers
+  `requirements.txt`; the stack copies the images into its own ECR repository. The only zip
+  function is the inline `ImageBootstrapFunction` that delivers the images, and there
+  are no Lambda layers
 - **Architecture**: `arm64` only (the publish builds `linux/arm64` images)
 - **Linting**: ruff (line-length 88, double quotes, isort, TID251 banned-api rules)
 - **Type Checking**: basedpyright (basic mode, Python 3.12, Linux platform)

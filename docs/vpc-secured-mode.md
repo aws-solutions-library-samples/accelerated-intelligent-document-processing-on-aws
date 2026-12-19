@@ -32,7 +32,7 @@ You need an existing VPC with:
 
 #### Environments Without Internet Access
 
-A stack in a VPC with no outbound internet access downloads no package, base image or build tool: it needs only the VPC endpoints below. Its functions' images are copied at deployment from the artifacts bucket into the stack's own ECR repository by the image bootstrap (`ImageBootstrapFunction`, which runs in `PrivateSubnetIds`), using S3, `ecr.api`, `cloudformation` and `lambda`; the Lambda service then pulls each function's image from that repository itself. The prebuilt web UI is copied into the Web UI bucket by `WebUIDeployerFunction`, which also runs in `PrivateSubnetIds` and uses S3; under CloudFront hosting it also asks CloudFront to invalidate the UI, and CloudFront has no VPC endpoint, so without a NAT route that call fails once its retries time out, which the deployer logs as a warning without failing the deployment.
+A stack in a VPC with no outbound internet access downloads no package, base image or build tool: it needs only the VPC endpoints below. Its functions' images are copied at deployment from the artifacts bucket into the stack's own ECR repository by the image bootstrap (`ImageBootstrapFunction`, which runs in `PrivateSubnetIds`), using S3, `ecr.api`, `cloudformation`, `lambda` and, with `CustomerManagedKmsKeyArn` set, `kms`; the Lambda service then pulls each function's image from that repository itself. The prebuilt web UI is copied into the Web UI bucket by `WebUIDeployerFunction`, which also runs in `PrivateSubnetIds` and uses S3; under CloudFront hosting it also asks CloudFront to invalidate the UI, and CloudFront has no VPC endpoint, so without a NAT route that call fails once its retries time out, which the deployer logs as a warning without failing the deployment.
 
 The package registries, base images and BuildKit image are needed only on the machine that runs `idp-cli publish`. To publish from an environment without internet access, point the publish at your internal mirrors with its mirror flags; see [Dependency Mirroring](./dependency-mirroring.md).
 
@@ -72,7 +72,7 @@ The package registries, base images and BuildKit image are needed only on the ma
 #### Interface Endpoints
 - **SQS**: `com.amazonaws.region.sqs` — queue processing
 - **Step Functions**: `com.amazonaws.region.states` — workflow orchestration
-- **Lambda**: `com.amazonaws.region.lambda` — cross-function invocation, and the upgrade neutraliser, which during an upgrade lists, reconfigures and invokes the previous release's functions
+- **Lambda**: `com.amazonaws.region.lambda` — cross-function invocation, the image bootstrap continuing a long copy, and the upgrade neutraliser, which during an upgrade lists, reconfigures and invokes the previous release's functions
 - **CloudWatch Logs**: `com.amazonaws.region.logs` — runtime logging (all functions)
 - **CloudWatch Monitoring**: `com.amazonaws.region.monitoring` — metrics publishing
 - **KMS**: `com.amazonaws.region.kms` — encryption/decryption
@@ -162,7 +162,7 @@ After deployment, verify VPC configuration:
 **Symptoms**: The deployment fails or times out at `ImageBootstrapPreflight` or `ImageBootstrap`, before any other function is created
 **Cause**: The image bootstrap runs in the VPC and cannot reach one of the services it calls: S3 (the published images), ECR API (the stack's repository), CloudFormation (the stack's status) or Lambda (continuing a long copy)
 **Solution**:
-- Create the S3 gateway endpoint and the `ecr.api`, `cloudformation` and `lambda` interface endpoints, or give the private subnets a NAT route
+- Create the S3 gateway endpoint and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints before the stack is created, or give the private subnets a NAT route (see [Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created))
 - Verify security group allows HTTPS traffic to VPC endpoints
 - Read the bootstrap's log group (`ImageBootstrapLogGroup` in the stack's resources) for the call that failed
 

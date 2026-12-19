@@ -60,7 +60,8 @@ Dispatcher Lambda (idp_common.api_adapter)
 - **Same UI code.** `src/ui/src/api/rest-client.ts` exposes the same
   `client.graphql({ query, variables })` surface the Amplify/AppSync client had,
   so call sites are unchanged. It parses the operation's field name from the
-  query string and `POST`s to `${VITE_API_BASE_URL}/op/<field>`. Amplify remains
+  query string and `POST`s to `<apiBaseUrl>/op/<field>`, where `apiBaseUrl` comes from
+  the stack's `runtime-config.json`. Amplify remains
   only for Cognito token retrieval.
 - **Same resolvers.** The dispatcher normalizes the API Gateway request into the
   AppSync resolver **event shape** (`{ arguments, identity, info: { fieldName } }`)

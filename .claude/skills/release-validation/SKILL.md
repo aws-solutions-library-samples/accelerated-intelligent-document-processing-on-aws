@@ -114,7 +114,7 @@ both in the validation record.
    spending two days than after. See the warning under **Outputs**.
 8. **Check the publish toolchain.** The build tier and the two transform tiers
    publish from source, and the publish builds every container image and the web UI
-   on this host. `make check-build-tools` must report Docker with a reachable daemon
+   on this host (the transform tiers always leave out the two images below). `make check-build-tools` must report Docker with a reachable daemon
    and buildx, the `idp-publish` builder, Node.js 26 or later and npm (`make
    setup-build-tools` installs buildx and creates the builder). On an x86_64 host the
    Strands Decider and Test Set Generator images are built by the remote arm64

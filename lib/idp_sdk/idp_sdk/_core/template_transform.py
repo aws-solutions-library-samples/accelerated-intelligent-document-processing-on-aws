@@ -708,6 +708,10 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
     ) -> Dict[str, Any]:
         """Apply all headless transformations to an in-memory template dict.
 
+        Does not check the template's transform format; :meth:`transform` does, and a
+        caller holding a template it did not build calls :func:`check_transform_format`
+        first.
+
         Args:
             template: Parsed CloudFormation template dictionary.
             update_govcloud_config: If True, update config maps for GovCloud.
@@ -1685,7 +1689,10 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
             return False
 
     def apply_transforms(self, template: Dict[str, Any]) -> Dict[str, Any]:
-        """Apply all GovCloud transformations to an in-memory template dict."""
+        """Apply all GovCloud transformations to an in-memory template dict.
+
+        Does not check the transform format; see :meth:`transform`.
+        """
         self._removed_logical_ids = set()
         self._reset_policy_statement_removals()
         # 1. Collapse Fn::If[UseCloudFrontHosting] -> else-branch everywhere.

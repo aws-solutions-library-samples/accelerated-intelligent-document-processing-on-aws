@@ -232,9 +232,10 @@ The setup scripts in Step 2 install Docker and add you to the `docker` group, wh
 takes effect after you log out and back in. The publish builds every Lambda
 function's container image on this machine, for arm64, and uploads the images to the
 artifacts bucket in S3, so it needs no ECR permissions of your own unless you publish
-with `--ecr-repository`. On an x86_64 host, two optional images whose build steps need
-native arm64 are built in an AWS CodeBuild build in your account instead, which needs
-the permissions listed in
+with `--ecr-repository`. On an x86_64 host, two optional images run arm64 commands
+while they build: the Strands Decider image is built in an AWS CodeBuild build in your
+account, and the Test Set Generator image too unless QEMU is registered for arm64, in
+which case it builds locally. The CodeBuild build needs the permissions listed in
 [Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
 (or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`).
 
