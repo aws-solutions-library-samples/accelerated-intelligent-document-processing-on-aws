@@ -9,6 +9,7 @@ with built-in retry logic, metrics tracking, and configuration options.
 """
 
 import copy
+import functools
 import json
 import logging
 import os
@@ -62,6 +63,15 @@ from idp_common.timeout_budget import (
     CONFIDENCE_READ_TIMEOUT_SECONDS,
 )
 
+from .converse_stream import (
+    StreamDeadlineExceeded,
+    StreamIncomplete,
+    assemble_converse_stream,
+    bounded_by_deadline,
+    close_stream,
+    normalize_stream_error,
+    refuse_if_out_of_time,
+)
 from .guardrail import (  # noqa: F401 - re-exported for existing importers
     GUARDRAIL_ENV_VAR,
     guardrail_config_from_env,
@@ -1054,26 +1064,71 @@ def _botocore_supports_output_config() -> bool:
     An older botocore refuses the parameter client-side (``ParamValidationError:
     Unknown parameter in input``) before any request is made, so the capability
     is a property of this runtime as well as of the model. Read from botocore's own
-    service model rather than from a version number.
+    service model rather than from a version number. A streamed call checks
+    ``ConverseStream`` separately (``_botocore_operation_accepts``), so this gate
+    stays about the operation every caller uses.
     """
     global _OUTPUT_CONFIG_IN_BOTOCORE
     if _OUTPUT_CONFIG_IN_BOTOCORE is None:
-        try:
-            import botocore.session
-
-            shape = (
-                botocore.session.get_session()
-                .get_service_model("bedrock-runtime")
-                .operation_model("Converse")
-                .input_shape
-            )
-            _OUTPUT_CONFIG_IN_BOTOCORE = "outputConfig" in shape.members
-        except Exception:  # noqa: BLE001 - a capability probe must not raise
-            _OUTPUT_CONFIG_IN_BOTOCORE = False
+        _OUTPUT_CONFIG_IN_BOTOCORE = _botocore_operation_accepts(
+            "Converse", "outputConfig"
+        )
     return _OUTPUT_CONFIG_IN_BOTOCORE
 
 
 _OUTPUT_CONFIG_IN_BOTOCORE: Optional[bool] = None
+
+
+def _streaming_unsupported(error: ClientError) -> bool:
+    """True for the refusal Bedrock gives a model it does not serve on
+    ConverseStream: a ``ValidationException`` whose message names streaming. Read
+    from the error's own message, which does not echo the request."""
+    details = (error.response or {}).get("Error", {})
+    message = str(details.get("Message", "")).lower()
+    # Both words, so a validation error about the request itself that happens to
+    # mention a stream is not sent a second time unstreamed.
+    return (
+        details.get("Code") == "ValidationException"
+        and "stream" in message
+        and "support" in message
+    )
+
+
+#: Request shapes Bedrock refused to stream in this process: the model id with the
+#: features that can decide it (tools, structured output, a guardrail), since
+#: Bedrock refuses some feature combinations rather than a model outright. Later
+#: calls of the same shape go unstreamed directly instead of paying a refused
+#: ConverseStream each time; a different shape for the same model still streams.
+_UNSTREAMABLE_SHAPES: set = set()
+
+
+def _stream_shape(converse_params: Dict[str, Any]) -> tuple:
+    """What a cannot-stream refusal is remembered under (``_UNSTREAMABLE_SHAPES``)."""
+    return (
+        converse_params.get("modelId"),
+        "toolConfig" in converse_params,
+        "outputConfig" in converse_params,
+        "guardrailConfig" in converse_params,
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _botocore_operation_accepts(operation: str, member: str) -> bool:
+    """True if the installed botocore's ``bedrock-runtime`` ``operation`` takes the
+    input ``member``. False, never an exception, when it cannot be read. Cached:
+    it is a property of this runtime."""
+    try:
+        import botocore.session
+
+        shape = (
+            botocore.session.get_session()
+            .get_service_model("bedrock-runtime")
+            .operation_model(operation)
+            .input_shape
+        )
+        return member in shape.members
+    except Exception:  # noqa: BLE001 - a capability probe must not raise
+        return False
 
 
 def structured_output_unsupported_reason(model_id: str) -> Optional[str]:
@@ -1182,9 +1237,12 @@ class BedrockClient:
     @property
     def client(self):
         """Lazy-loaded Bedrock client."""
-        # ``read_timeout`` is generous because ``converse`` here is NON-streaming:
-        # it bounds the whole response, not a gap between events, so a large
-        # extraction or assessment inference legitimately occupies it. That makes it
+        # ``read_timeout`` is generous because ``converse`` is NON-streaming: it
+        # bounds the whole response, not a gap between events, so a large
+        # assessment inference legitimately occupies it. A streamed call
+        # (``invoke_model(stream=True)``, which simple extraction uses) reads the
+        # same value as the bound on each gap between events, and is bounded as a
+        # whole by the Lambda deadline instead (``converse_stream``). That makes it
         # the LARGEST single stall a shard invocation can absorb — in ``separate``
         # confidence mode this client runs inside the 900 s shard Lambda — so the
         # value is named in the shard time budget rather than written here (#1014).
@@ -1385,6 +1443,7 @@ class BedrockClient:
         tool_config: Optional[Dict[str, Any]] = None,
         tool_choice: Optional[Dict[str, Any]] = None,
         output_config: Optional[Dict[str, Any]] = None,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         """
         Make the instance callable with the same signature as the original function.
@@ -1404,6 +1463,7 @@ class BedrockClient:
             tool_config: Optional Converse toolConfig (see invoke_model)
             tool_choice: Optional Converse toolChoice (see invoke_model)
             output_config: Optional Converse outputConfig (see invoke_model)
+            stream: Stream the call (see invoke_model)
 
         Returns:
             Bedrock response object with metering information
@@ -1429,6 +1489,7 @@ class BedrockClient:
             tool_config=tool_config,
             tool_choice=tool_choice,
             output_config=output_config,
+            stream=stream,
         )
 
     def _preprocess_content_for_cachepoint(
@@ -1735,6 +1796,7 @@ class BedrockClient:
         tool_config: Optional[Dict[str, Any]] = None,
         tool_choice: Optional[Dict[str, Any]] = None,
         output_config: Optional[Dict[str, Any]] = None,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         """
         Invoke a Bedrock model or custom Lambda hook with retry logic.
@@ -1784,6 +1846,13 @@ class BedrockClient:
                 with ``structured_output.converse_output_config()`` from a schema
                 that has been through ``structured_output.prepare_schema()``.
                 Omitted from the request when None (the default).
+            stream: Call ``converse_stream`` instead of ``converse`` and assemble
+                the events into the response ``converse`` returns. The client's
+                read timeout then bounds the gap between events rather than the
+                whole response, so a long generation that keeps arriving does not
+                time out. Mid-stream error events are retried like the same
+                errors at request time. Ignored for a Lambda hook and an OpenAI
+                Responses model. Default False.
 
         Returns:
             Response object with metering information (same format for both Bedrock and Lambda)
@@ -2228,6 +2297,20 @@ class BedrockClient:
         # Start timing the entire request
         request_start_time = time.time()
 
+        # A streamed call sends the same parameters to ConverseStream. A botocore
+        # that takes ``outputConfig`` on Converse but not on ConverseStream would
+        # refuse the request client-side, so such a call is sent unstreamed.
+        if (
+            stream
+            and "outputConfig" in converse_params
+            and not _botocore_operation_accepts("ConverseStream", "outputConfig")
+        ):
+            logger.warning(
+                "This botocore does not accept outputConfig on ConverseStream; "
+                "sending the structured-output request without streaming"
+            )
+            stream = False
+
         # Call the recursive retry function
         result = self._invoke_with_retry(
             model_id=model_id,
@@ -2236,6 +2319,7 @@ class BedrockClient:
             max_retries=effective_max_retries,
             request_start_time=request_start_time,
             context=context,
+            stream=stream,
         )
 
         return result
@@ -2361,6 +2445,7 @@ class BedrockClient:
         last_exception: Optional[Exception] = None,
         context: str = "Unspecified",
         worst_attempt_seconds: float = 0.0,
+        stream: bool = False,
     ) -> Dict[str, Any]:
         """
         Recursive helper method to handle retries for Bedrock invocation.
@@ -2376,6 +2461,8 @@ class BedrockClient:
                 asked about the worst attempt rather than the last one -- a cheap
                 failure in the middle of a ladder must not re-license an expensive
                 attempt. See lambda_deadline.attempt_cannot_finish.
+            stream: Send the request with ``converse_stream`` and assemble the reply
+                (see ``invoke_model``).
 
         Returns:
             Bedrock response object with metering information
@@ -2437,7 +2524,15 @@ class BedrockClient:
             attempt_start_time = time.time()
 
             # Make the API call
-            response = self.client.converse(**converse_params)
+            # Streamed when the caller asks: ``converse`` is one HTTP response, so
+            # the client's read timeout bounds the whole generation, and an answer
+            # that takes longer than that to produce times out on every attempt.
+            # A stream's read timeout bounds only the gap between two events. The
+            # assembled response has the shape ``converse`` returns.
+            if stream:
+                response = self._converse_via_stream(converse_params)
+            else:
+                response = self.client.converse(**converse_params)
 
             # Calculate duration
             duration = time.time() - attempt_start_time
@@ -2498,8 +2593,10 @@ class BedrockClient:
 
         except ClientError as e:
             # Handle boto3/botocore client errors (have response structure)
-            error_code = e.response["Error"]["Code"]
-            error_message = e.response["Error"]["Message"]
+            # Read defensively: an event-stream error does not always carry the
+            # nested shape a request-time error does.
+            error_code = str((e.response or {}).get("Error", {}).get("Code", ""))
+            error_message = str((e.response or {}).get("Error", {}).get("Message", e))
 
             retryable_errors = [
                 "ThrottlingException",
@@ -2681,6 +2778,17 @@ class BedrockClient:
             _drop_failed_attempt(e, stop_at=caller_exception)
             retry = (retry_count + 1, worst)
 
+        except StreamIncomplete as e:
+            # A named, expected outcome of a streamed call (a deadline stop or a
+            # reply cut off), transient by its own verdict: Step Functions retries
+            # the step. Not an "unexpected" error, and not retried here. A deadline
+            # stop is counted with the refusal metric the other budget gates emit,
+            # so running out of time is told apart from a Bedrock failure.
+            self._put_metric("BedrockRequestsFailed", 1)
+            if isinstance(e, StreamDeadlineExceeded):
+                self._put_metric("BedrockRetryAbandonedOutOfTime", 1)
+            logger.warning(f"Streamed Bedrock call ended without a reply: {e}")
+            raise
         except Exception as e:
             # Handle unexpected errors (not retryable)
             error_message = str(e)
@@ -2708,7 +2816,70 @@ class BedrockClient:
             request_start_time=request_start_time,
             context=context,
             worst_attempt_seconds=worst,
+            stream=stream,
         )
+
+    def _converse_via_stream(self, converse_params: Dict[str, Any]) -> Dict[str, Any]:
+        """``converse_stream`` with the same parameters, assembled into the response
+        ``converse`` would have returned.
+
+        An error event inside the stream is re-raised with the code ``converse``
+        uses for it (``throttlingException`` becomes ``ThrottlingException``), so
+        the handlers in ``_invoke_with_retry`` classify it exactly as they classify
+        the same error at request time.
+
+        The call is bounded by the Lambda invocation as well as by the read
+        timeout, which in a stream bounds only the gap between events: it is not
+        started inside ``DEADLINE_RESERVE_SECONDS`` of the deadline, and a stream
+        still delivering events there is stopped (``StreamDeadlineExceeded``,
+        transient by its own verdict). A stream that has stalled waits for the
+        read timeout, which can end past the reserve.
+
+        A model Bedrock does not serve on ``ConverseStream`` answers with a
+        ``ValidationException`` naming streaming; the call is then sent once
+        unstreamed, as it was before it streamed.
+        A call stopped mid-stream is not metered, because Bedrock reports usage in
+        the stream's last event.
+        """
+        # Whatever the CALLER was handling when it called in (extraction calls in
+        # from inside its schema-rejection handler). Not ours to touch.
+        caller_exception = sys.exc_info()[1]
+        refuse_if_out_of_time()
+        if _stream_shape(converse_params) in _UNSTREAMABLE_SHAPES:
+            return self.client.converse(**converse_params)
+        unstreamed = False
+        try:
+            raw = self.client.converse_stream(**converse_params)
+        except ClientError as e:
+            if not _streaming_unsupported(e):
+                raise
+            logger.warning(
+                "Bedrock does not stream this request (%s); sending it unstreamed",
+                (e.response or {}).get("Error", {}).get("Message", ""),
+            )
+            # The streamed attempt's request, page images included, stays reachable
+            # from this handler's exception, so it is released and the unstreamed
+            # call is made after the handler has exited (#1678).
+            _drop_failed_attempt(e, stop_at=caller_exception)
+            _UNSTREAMABLE_SHAPES.add(_stream_shape(converse_params))
+            unstreamed = True
+        if unstreamed:
+            return self.client.converse(**converse_params)
+        events = raw["stream"]
+        try:
+            response = assemble_converse_stream(bounded_by_deadline(events))
+        except ClientError as e:
+            normalized = normalize_stream_error(e)
+            if normalized is e:
+                raise
+            raise normalized from e
+        finally:
+            # Released whether the stream completed, failed or was stopped, so a
+            # retry does not leave the previous connection open.
+            close_stream(events)
+        if "ResponseMetadata" in raw:
+            response["ResponseMetadata"] = raw["ResponseMetadata"]
+        return response
 
     def get_guardrail_config(self) -> Optional[Dict[str, str]]:
         """
@@ -4364,6 +4535,7 @@ Args:
     tool_config: Optional Converse toolConfig dict (see BedrockClient.invoke_model)
     tool_choice: Optional Converse toolChoice dict (see BedrockClient.invoke_model)
     output_config: Optional Converse outputConfig dict (see BedrockClient.invoke_model)
+    stream: Call converse_stream and assemble the reply (see BedrockClient.invoke_model)
 
 Returns:
     Bedrock response object with metering information

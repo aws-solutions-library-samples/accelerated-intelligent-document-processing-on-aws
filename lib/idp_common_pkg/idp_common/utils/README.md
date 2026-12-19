@@ -367,7 +367,7 @@ other**, so they are defined together rather than at the call sites that use the
 |---|---|---|
 | `LAMBDA_MAX_TIMEOUT_SECONDS` | 900 | The shard function's `Timeout`, which is also Lambda's maximum |
 | `AGENT_READ_TIMEOUT_SECONDS` | 600 | One socket read on the **streamed** agentic call — time to first event, then each inter-event gap |
-| `CONFIDENCE_READ_TIMEOUT_SECONDS` | 300 | One **non-streamed** `converse` in `bedrock/client.py`, which bounds the whole response |
+| `CONFIDENCE_READ_TIMEOUT_SECONDS` | 300 | One socket read on the `bedrock/client.py` call: the whole response for a **non-streamed** `converse`, and the time to first event, then each gap between events, for the **streamed** call simple-mode extraction makes |
 | `BOTOCORE_TOTAL_MAX_ATTEMPTS` | 1 | How many times botocore may attempt a call, and therefore the multiplier on both timeouts above |
 | `AGENT_MAX_TOTAL_BACKOFF_SECONDS` | 90 | Total sleep the retry ladder may spend across all attempts |
 | `AGENT_MAX_BACKOFF_SECONDS` | 60 | A single sleep |
@@ -466,7 +466,7 @@ simulated clock — that a shard meeting an injected `ReadTimeoutError` returns 
 transient error with a full read-timeout window still left to retry in.
 
 ⚠️ **These constants do not bound the ladders in `bedrock/client.py`; the gate does.**
-That module's four application-level ladders — non-streamed `converse`, embedding,
+That module's four application-level ladders — `converse` (non-streamed and streamed), embedding,
 LambdaHook and the OpenAI Responses endpoint — each make `max_retries` attempts backing
 off `initial_backoff` doubling to `max_backoff`, with no cumulative allowance, so their
 nominal worst case is outside one invocation however the arithmetic above comes out:

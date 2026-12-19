@@ -136,6 +136,9 @@ GUARDRAIL_ROUTES = {
     f"{CLIENT_MODULE}::BedrockClient._invoke_with_retry": (
         "test_bedrock_client_sends_the_configured_guardrail"
     ),
+    f"{CLIENT_MODULE}::BedrockClient._converse_via_stream": (
+        "test_a_streamed_bedrock_call_sends_the_configured_guardrail"
+    ),
     f"{FACTORY_MODULE}::create_strands_bedrock_model": (
         "test_the_strands_factory_applies_the_guardrail"
     ),
