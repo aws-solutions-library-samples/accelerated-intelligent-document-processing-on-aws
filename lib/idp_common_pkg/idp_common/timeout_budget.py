@@ -66,9 +66,15 @@ that their sum is no longer required to fit inside it.
   images. Measured on ``samples/Nuveen.pdf``, that gap exceeds 180s reproducibly and
   fits inside 600s. Lower it only against a measurement of that gap, not against the
   arithmetic — see the warning at the top.
-* ``CONFIDENCE_READ_TIMEOUT_SECONDS`` — the NON-streamed ``converse`` in
-  ``bedrock/client.py``, which bounds the whole response rather than a gap and so
-  is legitimately larger. It runs inside the same shard invocation whenever
+* ``CONFIDENCE_READ_TIMEOUT_SECONDS`` — the ``BedrockClient`` call in
+  ``bedrock/client.py``. For its NON-streamed ``converse`` it bounds the whole
+  response rather than a gap and so is legitimately larger. Simple-mode extraction
+  streams that call (``invoke_model(stream=True)``), and there the same value bounds
+  the time to the first event and then each gap between events, while
+  ``bedrock.converse_stream.bounded_by_deadline`` bounds the call by the invocation.
+  Measured once for that use: a 22-page document whose streamed call ran 324 s
+  completed under it; its time to first event was not measured. The non-streamed
+  call runs inside the same shard invocation whenever
   confidence is in ``separate`` mode: ``ExtractionService._build_assess_runner``
   hands ``extract_one_shard`` a closure over ``AssessmentService.assess_results``.
   (In ``integrated`` mode the extraction agent emits confidence inline, so only the

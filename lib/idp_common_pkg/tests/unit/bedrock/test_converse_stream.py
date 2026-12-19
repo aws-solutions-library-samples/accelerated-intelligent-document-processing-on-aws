@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 """Streaming ``invoke_model``: what a ``ConverseStream`` call returns and retries.
 
 The stream is not mocked as Python objects. A real ``bedrock-runtime`` client is
@@ -351,3 +354,113 @@ def test_a_code_already_in_converse_spelling_is_left_alone():
         {"Error": {"Code": "ThrottlingException", "Message": "m"}}, "ConverseStream"
     )
     assert normalize_stream_error(error) is error
+
+
+# --- Bounds the read timeout does not provide in a stream -------------------------
+
+
+@pytest.mark.unit
+def test_a_call_that_would_start_inside_the_deadline_reserve_is_not_sent(monkeypatch):
+    from idp_common.bedrock import converse_stream as cs
+    from idp_common.utils.transient_errors import is_transient_error
+
+    monkeypatch.setattr(cs.lambda_deadline, "remaining_invocation_seconds", lambda: 5.0)
+    bedrock, served, _ = _bedrock_with([_stream_reply(*_OK_FRAMES)])
+
+    with pytest.raises(cs.StreamDeadlineExceeded) as raised:
+        _invoke(bedrock, stream=True)
+
+    assert served == []
+    assert is_transient_error(raised.value)
+
+
+@pytest.mark.unit
+def test_a_stream_still_arriving_at_the_deadline_is_stopped_and_retried_later(
+    monkeypatch,
+):
+    """In a stream the read timeout bounds only the gap between events, so a
+    generation that keeps arriving would otherwise run until the Lambda is killed,
+    which is not retried. It is stopped inside the reserve with a transient error,
+    once, without another in-call attempt."""
+    from idp_common.bedrock import converse_stream as cs
+    from idp_common.utils.transient_errors import is_transient_error
+
+    readings = iter([600.0, 600.0, 600.0, 10.0])
+    monkeypatch.setattr(
+        cs.lambda_deadline, "remaining_invocation_seconds", lambda: next(readings, 10.0)
+    )
+    closed = []
+    monkeypatch.setattr(cs, "close_stream", lambda events: closed.append(events))
+    monkeypatch.setattr(
+        "idp_common.bedrock.client.close_stream", lambda events: closed.append(events)
+    )
+    bedrock, served, _ = _bedrock_with([_stream_reply(*_OK_FRAMES)])
+
+    with pytest.raises(cs.StreamDeadlineExceeded) as raised:
+        _invoke(bedrock, stream=True)
+
+    assert len(served) == 1
+    assert len(closed) == 1
+    assert is_transient_error(raised.value)
+
+
+@pytest.mark.unit
+def test_a_stream_that_ends_without_message_stop_is_an_incomplete_reply():
+    from idp_common.bedrock import converse_stream as cs
+    from idp_common.utils.transient_errors import is_transient_error
+
+    cut = _stream_reply(
+        _event("messageStart", {"role": "assistant"}),
+        _event("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"text": "{"}}),
+    )
+    bedrock, served, _ = _bedrock_with([cut])
+
+    with pytest.raises(cs.StreamIncomplete) as raised:
+        _invoke(bedrock, stream=True)
+
+    assert len(served) == 1
+    assert is_transient_error(raised.value)
+
+
+@pytest.mark.unit
+def test_a_tool_use_cut_short_returns_its_fragment_as_text():
+    """``max_tokens`` inside a tool use leaves a JSON fragment; returned as text,
+    it reaches the truncation handling a cut-short text reply does."""
+    response = assemble_converse_stream(
+        [
+            {
+                "contentBlockStart": {
+                    "contentBlockIndex": 0,
+                    "start": {"toolUse": {"toolUseId": "t", "name": "n"}},
+                }
+            },
+            {
+                "contentBlockDelta": {
+                    "contentBlockIndex": 0,
+                    "delta": {"toolUse": {"input": '{"rows": [{"a": 1}, {"a"'}},
+                }
+            },
+            {"messageStop": {"stopReason": "max_tokens"}},
+        ]
+    )
+
+    assert response["stopReason"] == "max_tokens"
+    assert response["output"]["message"]["content"] == [
+        {"text": '{"rows": [{"a": 1}, {"a"'}
+    ]
+
+
+@pytest.mark.unit
+def test_structured_outputs_are_offered_only_when_both_operations_accept_them(
+    monkeypatch,
+):
+    from idp_common.bedrock import client as client_mod
+
+    monkeypatch.setattr(client_mod, "_OUTPUT_CONFIG_IN_BOTOCORE", None)
+    model = _session().get_service_model("bedrock-runtime")
+    expected = all(
+        "outputConfig" in model.operation_model(op).input_shape.members
+        for op in ("Converse", "ConverseStream")
+    )
+
+    assert client_mod._botocore_supports_output_config() is expected

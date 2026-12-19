@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 """AWS event-stream frames for a real ``bedrock-runtime`` client to parse.
 
 A ``ConverseStream`` reply is a sequence of binary event-stream messages. Building

@@ -1167,7 +1167,7 @@ Inside one shard, several durations draw on the same invocation:
 | | Value | What it bounds |
 |---|---|---|
 | Agentic `read_timeout` | 600 s | One socket read on the **streamed** extraction call — time to first response event, then each inter-event gap |
-| Confidence `read_timeout` | 300 s | One **non-streamed** `converse`, which bounds the whole response rather than a gap, so it is legitimately larger. Inside the shard invocation whenever confidence runs in `separate` mode |
+| Bedrock client `read_timeout` | 300 s | One socket read on the `BedrockClient` call. For a **non-streamed** `converse` (assessment, and confidence in `separate` mode, inside the shard invocation) that is the whole response. For simple-mode extraction, which **streams**, it is the time to the first event and then each gap between events, and the Lambda deadline bounds the call as a whole (the call stops `DEADLINE_RESERVE_SECONDS` before it, with a retryable error). A 22-page ExtractBench Pro document whose streamed call ran 324 s completed under it; the time to its first event was not measured |
 | botocore attempts per call | 1 | botocore retries a read timeout *itself*, multiplying either timeout above inside a single call, where no deadline check can see it |
 | Strands attempts per model call | 1 | Strands' default retry strategy sleeps up to 124 s on a throttle inside a single model call, and starts again after every successful one, where neither the allowance below nor the deadline can see it |
 | Retry backoff allowance | 90 s | Total time the retry ladder around the agent call may spend asleep, across all attempts |

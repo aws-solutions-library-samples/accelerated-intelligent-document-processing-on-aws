@@ -62,7 +62,13 @@ from idp_common.timeout_budget import (
     CONFIDENCE_READ_TIMEOUT_SECONDS,
 )
 
-from .converse_stream import assemble_converse_stream, normalize_stream_error
+from .converse_stream import (
+    assemble_converse_stream,
+    bounded_by_deadline,
+    close_stream,
+    normalize_stream_error,
+    refuse_if_out_of_time,
+)
 from .guardrail import (  # noqa: F401 - re-exported for existing importers
     GUARDRAIL_ENV_VAR,
     guardrail_config_from_env,
@@ -1050,7 +1056,8 @@ STRUCTURED_OUTPUT_BASE_NAMES = (
 
 
 def _botocore_supports_output_config() -> bool:
-    """True if the installed botocore knows Converse's ``outputConfig`` member.
+    """True if the installed botocore knows Converse's and ConverseStream's
+    ``outputConfig`` member.
 
     An older botocore refuses the parameter client-side (``ParamValidationError:
     Unknown parameter in input``) before any request is made, so the capability
@@ -1062,13 +1069,13 @@ def _botocore_supports_output_config() -> bool:
         try:
             import botocore.session
 
-            shape = (
-                botocore.session.get_session()
-                .get_service_model("bedrock-runtime")
-                .operation_model("Converse")
-                .input_shape
+            model = botocore.session.get_session().get_service_model("bedrock-runtime")
+            # Both operations: a streamed call (``invoke_model(stream=True)``)
+            # sends the same parameters to ConverseStream.
+            _OUTPUT_CONFIG_IN_BOTOCORE = all(
+                "outputConfig" in model.operation_model(op).input_shape.members
+                for op in ("Converse", "ConverseStream")
             )
-            _OUTPUT_CONFIG_IN_BOTOCORE = "outputConfig" in shape.members
         except Exception:  # noqa: BLE001 - a capability probe must not raise
             _OUTPUT_CONFIG_IN_BOTOCORE = False
     return _OUTPUT_CONFIG_IN_BOTOCORE
@@ -1183,9 +1190,12 @@ class BedrockClient:
     @property
     def client(self):
         """Lazy-loaded Bedrock client."""
-        # ``read_timeout`` is generous because ``converse`` here is NON-streaming:
-        # it bounds the whole response, not a gap between events, so a large
-        # extraction or assessment inference legitimately occupies it. That makes it
+        # ``read_timeout`` is generous because ``converse`` is NON-streaming: it
+        # bounds the whole response, not a gap between events, so a large
+        # assessment inference legitimately occupies it. A streamed call
+        # (``invoke_model(stream=True)``, which simple extraction uses) reads the
+        # same value as the bound on each gap between events, and is bounded as a
+        # whole by the Lambda deadline instead (``converse_stream``). That makes it
         # the LARGEST single stall a shard invocation can absorb — in ``separate``
         # confidence mode this client runs inside the 900 s shard Lambda — so the
         # value is named in the shard time budget rather than written here (#1014).
@@ -2520,8 +2530,10 @@ class BedrockClient:
 
         except ClientError as e:
             # Handle boto3/botocore client errors (have response structure)
-            error_code = e.response["Error"]["Code"]
-            error_message = e.response["Error"]["Message"]
+            # Read defensively: an event-stream error does not always carry the
+            # nested shape a request-time error does.
+            error_code = str((e.response or {}).get("Error", {}).get("Code", ""))
+            error_message = str((e.response or {}).get("Error", {}).get("Message", e))
 
             retryable_errors = [
                 "ThrottlingException",
@@ -2741,15 +2753,28 @@ class BedrockClient:
         uses for it (``throttlingException`` becomes ``ThrottlingException``), so
         the handlers in ``_invoke_with_retry`` classify it exactly as they classify
         the same error at request time.
+
+        The call is bounded by the Lambda invocation as well as by the read
+        timeout, which in a stream bounds only the gap between events: it is not
+        started inside ``DEADLINE_RESERVE_SECONDS`` of the deadline, and it is
+        stopped there (``StreamDeadlineExceeded``, transient by its own verdict).
+        A call stopped mid-stream is not metered, because Bedrock reports usage in
+        the stream's last event.
         """
+        refuse_if_out_of_time()
+        raw = self.client.converse_stream(**converse_params)
+        events = raw["stream"]
         try:
-            raw = self.client.converse_stream(**converse_params)
-            response = assemble_converse_stream(raw["stream"])
+            response = assemble_converse_stream(bounded_by_deadline(events))
         except ClientError as e:
             normalized = normalize_stream_error(e)
             if normalized is e:
                 raise
             raise normalized from e
+        finally:
+            # Released whether the stream completed, failed or was stopped, so a
+            # retry does not leave the previous connection open.
+            close_stream(events)
         if "ResponseMetadata" in raw:
             response["ResponseMetadata"] = raw["ResponseMetadata"]
         return response
@@ -4408,6 +4433,7 @@ Args:
     tool_config: Optional Converse toolConfig dict (see BedrockClient.invoke_model)
     tool_choice: Optional Converse toolChoice dict (see BedrockClient.invoke_model)
     output_config: Optional Converse outputConfig dict (see BedrockClient.invoke_model)
+    stream: Call converse_stream and assemble the reply (see BedrockClient.invoke_model)
 
 Returns:
     Bedrock response object with metering information

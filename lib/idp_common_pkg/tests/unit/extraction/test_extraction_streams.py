@@ -1,3 +1,6 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
 """Simple-mode extraction asks for a streamed Bedrock call.
 
 A whole-document extraction can take longer to generate than the Bedrock client's
