@@ -71,68 +71,75 @@ EXISTING=$(aws ec2 describe-vpc-endpoints \
   --output text --region "$REGION" 2>/dev/null | tr '\t' '\n')
 
 # Get route table IDs for gateway endpoints
-ROUTE_TABLES=$(aws ec2 describe-route-tables \
+# Each id is its own argument: the CLI's list options take space-separated values,
+# and a single comma-joined value is refused as a malformed id.
+read -r -a ROUTE_TABLES <<< "$(aws ec2 describe-route-tables \
   --filters "Name=vpc-id,Values=$VPC_ID" \
   --query 'RouteTables[].RouteTableId' \
-  --output text --region "$REGION" | tr '\t' ',')
+  --output text --region "$REGION")"
+IFS=',' read -r -a SUBNETS <<< "$SUBNET_IDS"
 
 created=0 skipped=0 failed=0
 
+# Runs its arguments as given (no eval, so no value is re-split or re-expanded).
 run_cmd() {
   if $DRY_RUN; then
     echo "[DRY RUN] $*"
   else
-    eval "$@"
+    "$@"
   fi
 }
 
 # Create gateway endpoints
 for svc in "${GATEWAY_ENDPOINTS[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
-  if echo "$EXISTING" | grep "$SVC_NAME"; then
+  if grep -Fqx "$SVC_NAME" <<< "$EXISTING"; then
     echo "SKIP  (exists) $SVC_NAME"
-    ((skipped++))
+    skipped=$((skipped + 1))
     continue
   fi
   echo "CREATE gateway  $SVC_NAME"
   if run_cmd aws ec2 create-vpc-endpoint \
     --vpc-id "$VPC_ID" \
     --service-name "$SVC_NAME" \
-    --route-table-ids "$ROUTE_TABLES" \
+    --route-table-ids "${ROUTE_TABLES[@]}" \
     --vpc-endpoint-type Gateway \
     --region "$REGION" \
     --output text --query 'VpcEndpoint.VpcEndpointId' 2>&1; then
-    ((created++))
+    created=$((created + 1))
   else
     echo "  FAILED to create $SVC_NAME"
-    ((failed++))
+    failed=$((failed + 1))
   fi
 done
 
 # Create interface endpoints
 for svc in "${ALL_INTERFACE[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
-  if echo "$EXISTING" | grep "$SVC_NAME"; then
+  if grep -Fqx "$SVC_NAME" <<< "$EXISTING"; then
     echo "SKIP  (exists) $SVC_NAME"
-    ((skipped++))
+    skipped=$((skipped + 1))
     continue
   fi
   echo "CREATE interface $SVC_NAME"
   if run_cmd aws ec2 create-vpc-endpoint \
     --vpc-id "$VPC_ID" \
     --service-name "$SVC_NAME" \
-    --subnet-ids "${SUBNET_IDS//,/ }" \
+    --subnet-ids "${SUBNETS[@]}" \
     --security-group-ids "$SG_ID" \
     --vpc-endpoint-type Interface \
     --private-dns-enabled \
     --region "$REGION" \
     --output text --query 'VpcEndpoint.VpcEndpointId' 2>&1; then
-    ((created++))
+    created=$((created + 1))
   else
     echo "  FAILED to create $SVC_NAME"
-    ((failed++))
+    failed=$((failed + 1))
   fi
 done
 
 echo ""
 echo "Done: $created created, $skipped skipped (already exist), $failed failed"
+
+# A failed endpoint fails the run, so a caller cannot read a partial fabric as done.
+[ "$failed" -eq 0 ]
