@@ -2026,37 +2026,52 @@ def test_step4_bda_mode(stack_name):
 #: The answer Amazon Textract Insights gives an account outside its access list.
 _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED = "allow listed"
 
-#: Wording IAM uses when the caller's own policies refuse the call, before the
-#: service is reached. It hides the service's answer, so the probe cannot tell
+#: The prefix of every IAM denial: the request was refused before the service
+#: was reached, which hides the service's own answer, so the probe cannot tell
 #: whether the service is available here.
-_IAM_POLICY_REFUSAL = (
-    "no identity-based policy allows",
-    "is not authorized to perform",
-)
+_IAM_REFUSAL = "is not authorized to perform"
+
+#: The one IAM denial a missing grant on the role produces. Only this one is
+#: fixed by redeploying the role's stack; an explicit deny, a service or resource
+#: control policy, a permissions boundary or a session policy is not.
+_IAM_NO_GRANT = "because no identity-based policy allows"
 
 
-class TextractInsightsGrantMissing(RuntimeError):
-    """The CI role in this Region cannot call Amazon Textract Insights at all."""
+class TextractInsightsRefusedByIam(RuntimeError):
+    """IAM refused the CI role's Textract Insights probe in this Region."""
 
 
-def _textract_insights_grant_missing(message: str, region: str) -> str:
-    """The error for an IAM refusal of the probe, naming the likely remedy.
+def _textract_insights_iam_refusal(message: str, region: str) -> str:
+    """The error for an IAM refusal of the probe, naming the remedy it points to.
 
     scripts/sdlc/cfn/codepipeline-s3.yml grants the CodeBuild role the Textract
-    Insights operations in every Region, so a refusal from IAM means the
-    ``genaiic-sdlc-codepipeline`` stack in this Region was last deployed from a
-    revision before that grant. Redeploying that stack is the fix. Skipping
-    would hide every Textract Insights regression wherever the stack is stale.
+    Insights operations in every Region, so a refusal for want of any allowing
+    identity policy means the ``genaiic-sdlc-codepipeline`` stack in this Region
+    was last deployed from a revision before that grant, and redeploying it is the
+    fix. Any other IAM refusal is a deny somewhere else, which a redeploy does not
+    change. Either way the step fails: skipping would hide every Textract Insights
+    regression wherever the refusal applies.
     """
-    return (
-        "the CI CodeBuild role in "
-        f"{region} is refused textract:ListBlueprints by its own IAM policy, so "
-        "whether Amazon Textract Insights is available here is unknown. "
-        "scripts/sdlc/cfn/codepipeline-s3.yml grants it, so the "
-        f"genaiic-sdlc-codepipeline stack in {region} predates that grant: "
-        "redeploy it from the current template (scripts/sdlc/cfn/README.md, "
-        f"'A second CI region'). IAM said: {message}"
+    unknown = (
+        f"IAM refused the CI CodeBuild role's textract:ListBlueprints in {region}, "
+        "so whether Amazon Textract Insights is available here is unknown. "
     )
+    if _IAM_NO_GRANT in message:
+        remedy = (
+            "No identity policy on the role allows it, yet "
+            "scripts/sdlc/cfn/codepipeline-s3.yml grants it, so the "
+            f"genaiic-sdlc-codepipeline stack in {region} predates that grant: "
+            "redeploy it from the current template (scripts/sdlc/cfn/README.md, "
+            "'A second CI region'). "
+        )
+    else:
+        remedy = (
+            "This is a deny from an explicit policy statement, a service or "
+            "resource control policy, a permissions boundary or a session "
+            "policy, which redeploying the pipeline stack does not change: find "
+            "the policy IAM names below. "
+        )
+    return f"{unknown}{remedy}IAM said: {message}"
 
 
 def textract_insights_unavailable(client=None):
@@ -2084,12 +2099,10 @@ def textract_insights_unavailable(client=None):
         ):
             return f"this account has no Amazon Textract Insights access here: {err.get('Message')}"
         message = err.get("Message") or ""
-        if err.get("Code") == "AccessDeniedException" and any(
-            phrase in message for phrase in _IAM_POLICY_REFUSAL
-        ):
+        if err.get("Code") == "AccessDeniedException" and _IAM_REFUSAL in message:
             region = getattr(getattr(client, "meta", None), "region_name", None)
-            raise TextractInsightsGrantMissing(
-                _textract_insights_grant_missing(message, region or "this Region")
+            raise TextractInsightsRefusedByIam(
+                _textract_insights_iam_refusal(message, region or "this Region")
             ) from e
         raise
     return None
