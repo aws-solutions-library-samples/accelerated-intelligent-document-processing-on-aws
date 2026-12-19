@@ -805,8 +805,8 @@ class PublishOperation:
             remote_arm64_builder=remote_arm64_builder,
             jobs=jobs,
         )
-        text = Path(template_path).read_text(encoding="utf-8")
-        if not ext.declares_images(text):
+        content = ext.template_content(Path(template_path).read_text(encoding="utf-8"))
+        if not ext.declares_images(content):
             settings = ext.mirror_settings(request.mirror_flags, os.environ)
             os.environ.update(settings.tool_environment())
             return None

@@ -59,14 +59,18 @@ for the test suites' provenance guard.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
+import yaml
+
 from idp_sdk.exceptions import IDPValidationError
 
 from . import image_bootstrap_inline, image_publish
+from .cfn_yaml import load_cfn_yaml
 
 #: What marks a directory as a checkout of this repository, for the image build.
 CHECKOUT_MARKERS = (
@@ -87,8 +91,28 @@ class ExtensionImageError(IDPValidationError):
     """The extension's images cannot be built, uploaded or stamped."""
 
 
+def template_content(text: str) -> str:
+    """A template's content as JSON text: every value, and none of its comments.
+
+    What ``sam package`` uploads is the template without its comments, so a token
+    spelled only in a comment reaches no deploy, and every decision about what a
+    template names (``declares_images``, the token checks) reads this instead of
+    the source text. Intrinsics come back as ``{"!Tag": value}``, which keeps every
+    string, and every token in it, as written.
+    """
+    try:
+        document = load_cfn_yaml(text)
+    except yaml.YAMLError as error:
+        raise ExtensionImageError(f"cannot read the template: {error}") from None
+    return json.dumps(document, default=str, ensure_ascii=False, indent=1)
+
+
 def declares_images(text: str) -> bool:
-    """Whether a template names a digest-form image or carries the inline bootstrap."""
+    """Whether a template names a digest-form image or carries the inline bootstrap.
+
+    Pass the template's content (:func:`template_content`), not its source text,
+    so that a token in a comment does not count.
+    """
     return bool(image_publish.DIGEST_TOKEN.search(text)) or (
         image_bootstrap_inline.PLACEHOLDER in text
     )
@@ -376,17 +400,9 @@ class ExtensionImages:
         not built and an image no token names.
         """
         location = self.manifest_location(f"{extension_base}/{version}")
-        code = None
-        if image_bootstrap_inline.PLACEHOLDER in text:
-            try:
-                code = image_bootstrap_inline.yaml_scalar(
-                    image_bootstrap_inline.build_inline_code(self.checkout)
-                )
-            except image_bootstrap_inline.InlineBuildError as error:
-                raise ExtensionImageError(str(error)) from None
         text = image_publish.bake_bootstrap_tokens(
             text,
-            code=code,
+            code=self._inline_code(text),
             manifest_key=location["key"],
             manifest_sha256=location["sha256"],
             bucket=bucket,
@@ -408,7 +424,8 @@ class ExtensionImages:
         placeholder = "sha256:" + "0" * 64
         text = image_publish.bake_bootstrap_tokens(
             text,
-            code='"placeholder"',
+            # The real code: building it is cheap, and a failure is reported now.
+            code=self._inline_code(text),
             manifest_key="placeholder",
             manifest_sha256="0" * 64,
             bucket=bucket,
@@ -416,6 +433,17 @@ class ExtensionImages:
         )
         planned = {spec.key: placeholder for spec in self.specs}
         return self._stamp(text, planned, "are planned")
+
+    def _inline_code(self, text: str) -> Optional[str]:
+        """The checkout's inline bootstrap code as a YAML scalar, if ``text`` needs it."""
+        if image_bootstrap_inline.PLACEHOLDER not in text:
+            return None
+        try:
+            return image_bootstrap_inline.yaml_scalar(
+                image_bootstrap_inline.build_inline_code(self.checkout)
+            )
+        except image_bootstrap_inline.InlineBuildError as error:
+            raise ExtensionImageError(str(error)) from None
 
     def _stamp(self, text: str, digests: Dict[str, str], verb: str) -> str:
         """``text`` with every digest token replaced; refuses a token or image left over."""

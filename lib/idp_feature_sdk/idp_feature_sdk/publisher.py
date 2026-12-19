@@ -282,7 +282,26 @@ class FeaturePublisher:
         if expected_owner:
             bind_expected_bucket_owner(s3, feature_bucket, expected_owner)
 
-        # 0. SAM build + package the feature template so the Lambda functions'
+        # 0. The container images, into the extension's own local layout. The
+        #    remote arm64 builder, when an image needs it, stages in this bucket.
+        #    Before sam package, which uploads the code zips, so a build that
+        #    fails leaves nothing in the bucket.
+        if images is not None:
+            try:
+                report = images.build(
+                    region=region,
+                    bucket=feature_bucket,
+                    expected_bucket_owner=expected_owner,
+                )
+            except Exception as exc:  # noqa: BLE001 - ExtensionImageError
+                raise RuntimeError(str(exc)) from None
+            self.console.log(
+                f"[green]✓[/green] {len(report.records)} images "
+                f"({len(report.built)} built, {len(report.cached)} from cache), "
+                f"layout {report.store_bytes / 1e6:.1f} MB"
+            )
+
+        # 0b. SAM build + package the feature template so the Lambda functions'
         #    local `CodeUri:` paths are rewritten to `s3://...` URIs and the
         #    code zips are uploaded. CloudFormation runs the SAM transform
         #    SERVER-SIDE when deploying via TemplateURL, and it rejects local
@@ -298,23 +317,6 @@ class FeaturePublisher:
             artifact_prefix=f"{version_prefix}sam-objects",
             region=region,
         )
-
-        # 0b. The container images, into the extension's own local layout. The
-        #     remote arm64 builder, when an image needs it, stages in this bucket.
-        if images is not None:
-            try:
-                report = images.build(
-                    region=region,
-                    bucket=feature_bucket,
-                    expected_bucket_owner=expected_owner,
-                )
-            except Exception as exc:  # noqa: BLE001 - ExtensionImageError
-                raise RuntimeError(str(exc)) from None
-            self.console.log(
-                f"[green]✓[/green] {len(report.records)} images "
-                f"({len(report.built)} built, {len(report.cached)} from cache), "
-                f"layout {report.store_bytes / 1e6:.1f} MB"
-            )
 
         # 1. Upload per-version artifacts (template version-free at the base;
         #    ui-bundle/config-preset/manifest under <base>/<version>/), with the
@@ -925,7 +927,10 @@ def _template_content(text: str) -> str:
     way. CloudFormation's short-form tags are read as plain values, which keeps
     every string (and so every token in it) exactly as written.
     """
-    document = yaml.load(text, Loader=_IntrinsicTolerantLoader)  # nosec B506 - a SafeLoader subclass
+    try:
+        document = yaml.load(text, Loader=_IntrinsicTolerantLoader)  # nosec B506 - a SafeLoader subclass
+    except yaml.YAMLError as exc:
+        raise RuntimeError(f"cannot read the template as YAML: {exc}") from None
     return json.dumps(document, default=str, ensure_ascii=False, indent=1)
 
 

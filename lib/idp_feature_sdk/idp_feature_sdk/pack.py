@@ -241,29 +241,6 @@ class PackPublisher:
         feature_id = manifest.featureId
         version = manifest.version
 
-        # 1-3. Publish the feature artifacts by DELEGATING to FeaturePublisher.
-        #
-        # A pack's feature artifacts are published exactly like any other
-        # feature: same `extensions/<id>/` version-free layout, the SAME five
-        # publish-time tokens baked into the template (VERSION, ARTIFACT_PREFIX,
-        # BUCKET, PRODUCT_CODE, LISTING_URL), the same SAM build/package (with
-        # captured stderr surfaced on failure), and the same public-ACL pass
-        # when --public is set. Sharing one publisher is what keeps pack and
-        # feature publishing from drifting apart (issue #375). The pack then
-        # reads these artifacts IN PLACE from this bucket at deploy time — there
-        # is no seller bucket and no pre-stage copy.
-        feature_publisher = FeaturePublisher(
-            self.project_dir, console=self.console, s3_client=s3
-        )
-        # validate → build (ui.build steps) → upload, identical to `publish`.
-        feat_result = feature_publisher.publish(
-            feature_bucket=artifacts_bucket,
-            region=region,
-            s3_prefix=artifacts_prefix,
-            make_public=make_public,
-            image_request=image_request,
-        )
-
         # Version-free artifact base the feature stack reads from (matches
         # FeaturePublisher's `extension_base`): [<prefix>/]extensions/<id>.
         clean_prefix = artifacts_prefix.strip("/")
@@ -272,9 +249,8 @@ class PackPublisher:
             if clean_prefix
             else f"extensions/{feature_id}"
         )
-        feature_template_url = feat_result.template_url
 
-        # 4. Bake artifact-locating defaults into the wrapper template. The
+        # 1. Bake artifact-locating defaults into the wrapper template. The
         # wrapper passes these straight to the feature stack (FeatureBucket +
         # version-free prefix + version); the feature stack reads its artifacts
         # in place via IAM — no seller bucket, no anonymous fetch.
@@ -303,10 +279,37 @@ class PackPublisher:
         baked_wrapper = _bake_wrapper_defaults(baked_wrapper, param_defaults=defaults)
         # The token check every template idp-feature-cli uploads gets (the feature
         # template's is in FeaturePublisher), on the wrapper's content: a token
-        # left in it would reach the deploy as a literal.
+        # left in it would reach the deploy as a literal. Everything the wrapper
+        # is baked with is known before the feature is published, so it is baked
+        # and checked first, and a refusal uploads nothing.
         refuse_unresolved_template_tokens(
             baked_wrapper, f"{feature_id} {manifest.pack.wrapperTemplatePath}"
         )
+
+        # 2-4. Publish the feature artifacts by DELEGATING to FeaturePublisher.
+        #
+        # A pack's feature artifacts are published exactly like any other
+        # feature: same `extensions/<id>/` version-free layout, the SAME five
+        # publish-time tokens baked into the template (VERSION, ARTIFACT_PREFIX,
+        # BUCKET, PRODUCT_CODE, LISTING_URL), the same SAM build/package (with
+        # captured stderr surfaced on failure), and the same public-ACL pass
+        # when --public is set. Sharing one publisher is what keeps pack and
+        # feature publishing from drifting apart (issue #375). The pack then
+        # reads these artifacts IN PLACE from this bucket at deploy time — there
+        # is no seller bucket and no pre-stage copy.
+        feature_publisher = FeaturePublisher(
+            self.project_dir, console=self.console, s3_client=s3
+        )
+        # validate → build (ui.build steps) → upload, identical to `publish`.
+        feat_result = feature_publisher.publish(
+            feature_bucket=artifacts_bucket,
+            region=region,
+            s3_prefix=artifacts_prefix,
+            make_public=make_public,
+            image_request=image_request,
+        )
+
+        feature_template_url = feat_result.template_url
         wrapper_key = f"{feat_prefix}/deploy.yaml"
         # Mirror FeaturePublisher's per-object publicness: with --public, tag
         # the wrapper public-read just like every feature artifact (the bucket

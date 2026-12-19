@@ -107,10 +107,12 @@ class _FakeEngine:
     def __init__(self):
         self.calls = 0
         self.modes: list[str] = []
+        self.stages: list[str] = []
 
     def __call__(self, specs, options):
         self.calls += 1
         self.modes.append(options.remote_arm64_builder)
+        self.stages.append("images")
         blobs = Path(options.store_dir) / "blobs" / "sha256"
         blobs.mkdir(parents=True, exist_ok=True)
 
@@ -210,6 +212,7 @@ def no_sam(monkeypatch):
 def engine(monkeypatch, no_sam):
     """The image engine replaced, sam skipped, and this checkout's idp_sdk allowed."""
     fake = _FakeEngine()
+    fake.stages = no_sam  # records "images" in the same list as "ui" and "sam"
     monkeypatch.setattr(FeaturePublisher, "image_engine", fake)
     # The throwaway checkout's idp_sdk is this repository's, not its own copy.
     monkeypatch.setenv("IDP_ALLOW_FOREIGN_FIRST_PARTY", "1")
@@ -259,6 +262,8 @@ def test_an_image_extension_is_published_with_its_layout_and_a_stamped_template(
     order = recording.written
     assert order.index(manifest_key) < order.index(f"{BASE}/template.yaml")
     assert engine.calls == 1
+    # The images are built before sam package uploads the code zips.
+    assert engine.stages == ["ui", "images", "sam"]
 
 
 def test_a_template_with_a_token_left_in_it_is_not_uploaded(
@@ -364,6 +369,43 @@ def test_a_token_in_a_comment_is_not_refused(
     assert f"{BASE}/template.yaml" in _objects(feature_bucket)
 
 
+def test_a_digest_token_only_in_a_comment_names_no_image(
+    demo_feature_project, feature_bucket, monkeypatch
+):
+    # The demo project is outside any checkout: were the comment read as an
+    # image, the publish would be refused for that.
+    template = demo_feature_project / "template.yaml"
+    source = template.read_text()
+    template.write_text(
+        source + "# A function would pull ${Repo}@<IMAGE_DIGEST:api>.\n"
+    )
+    # What sam package uploads: the same template without its comments.
+    packaged = demo_feature_project / "packaged.yaml"
+    packaged.write_text(source)
+    monkeypatch.setattr(
+        FeaturePublisher, "_sam_build_and_package", lambda self, **_kw: packaged
+    )
+
+    FeaturePublisher(demo_feature_project).publish(
+        feature_bucket=feature_bucket, region="us-east-1"
+    )
+    assert f"{BASE}/template.yaml" in _objects(feature_bucket)
+    assert not [k for k in _objects(feature_bucket) if "/images/" in k]
+
+
+def test_a_template_that_is_not_yaml_is_refused_with_a_message(
+    demo_feature_project, no_sam
+):
+    template = demo_feature_project / "template.yaml"
+    template.write_text(template.read_text() + "Outputs: [unclosed\n")
+
+    with pytest.raises(RuntimeError, match="cannot read the template"):
+        FeaturePublisher(demo_feature_project).publish(
+            feature_bucket="unused", region="us-east-1"
+        )
+    assert no_sam == []
+
+
 def test_a_pack_wrapper_with_a_token_left_in_it_is_not_uploaded(
     demo_feature_project, feature_bucket, no_sam
 ):
@@ -384,7 +426,9 @@ def test_a_pack_wrapper_with_a_token_left_in_it_is_not_uploaded(
             host_template_url="https://example.com/host.yaml",
             region="us-east-1",
         )
-    assert f"{BASE}/deploy.yaml" not in _objects(feature_bucket)
+    # Refused before the feature itself is built or published.
+    assert _objects(feature_bucket) == {}
+    assert no_sam == []
 
 
 def test_a_digest_token_naming_no_planned_image_is_refused_before_any_build(
