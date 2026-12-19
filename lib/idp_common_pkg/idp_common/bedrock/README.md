@@ -552,10 +552,10 @@ The call is also bounded by the Lambda invocation: it is not started inside
 is stopped, with a transient error. A stream that has stalled waits for the read
 timeout, which can end past the reserve. A model Bedrock does not serve on
 `ConverseStream` answers with a `ValidationException` naming streaming, and the call
-is then sent once unstreamed. That model is remembered for the life of the process
-and sent unstreamed from then on, on purpose: the match requires the message to name
-both streaming and support, which is a property of the model rather than of one
-request. A call
+is then sent once unstreamed. The refusal is remembered for the life of the process
+under the model and the request features that can decide it (tools, structured output,
+a guardrail), so later calls of that shape go unstreamed directly, while a different
+shape for the same model still streams. A call
 stopped mid-stream is not metered, because Bedrock reports usage in the stream's last
 event.
 

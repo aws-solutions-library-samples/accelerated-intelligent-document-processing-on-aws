@@ -1094,10 +1094,22 @@ def _streaming_unsupported(error: ClientError) -> bool:
     )
 
 
-#: Model ids Bedrock refused to stream in this process. A refusal is a property of
-#: the model, so later calls go unstreamed directly instead of paying a refused
-#: ConverseStream each time.
-_UNSTREAMABLE_MODELS: set = set()
+#: Request shapes Bedrock refused to stream in this process: the model id with the
+#: features that can decide it (tools, structured output, a guardrail), since
+#: Bedrock refuses some feature combinations rather than a model outright. Later
+#: calls of the same shape go unstreamed directly instead of paying a refused
+#: ConverseStream each time; a different shape for the same model still streams.
+_UNSTREAMABLE_SHAPES: set = set()
+
+
+def _stream_shape(converse_params: Dict[str, Any]) -> tuple:
+    """What a cannot-stream refusal is remembered under (``_UNSTREAMABLE_SHAPES``)."""
+    return (
+        converse_params.get("modelId"),
+        "toolConfig" in converse_params,
+        "outputConfig" in converse_params,
+        "guardrailConfig" in converse_params,
+    )
 
 
 @functools.lru_cache(maxsize=None)
@@ -2833,7 +2845,7 @@ class BedrockClient:
         # from inside its schema-rejection handler). Not ours to touch.
         caller_exception = sys.exc_info()[1]
         refuse_if_out_of_time()
-        if converse_params.get("modelId") in _UNSTREAMABLE_MODELS:
+        if _stream_shape(converse_params) in _UNSTREAMABLE_SHAPES:
             return self.client.converse(**converse_params)
         unstreamed = False
         try:
@@ -2849,7 +2861,7 @@ class BedrockClient:
             # from this handler's exception, so it is released and the unstreamed
             # call is made after the handler has exited (#1678).
             _drop_failed_attempt(e, stop_at=caller_exception)
-            _UNSTREAMABLE_MODELS.add(converse_params.get("modelId"))
+            _UNSTREAMABLE_SHAPES.add(_stream_shape(converse_params))
             unstreamed = True
         if unstreamed:
             return self.client.converse(**converse_params)

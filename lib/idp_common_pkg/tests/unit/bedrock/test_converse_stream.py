@@ -40,7 +40,7 @@ _MODEL = "us.anthropic.claude-sonnet-5-5"
 def _no_sleep_no_deadline(monkeypatch):
     from idp_common.bedrock import client as client_mod
 
-    monkeypatch.setattr(client_mod, "_UNSTREAMABLE_MODELS", set())
+    monkeypatch.setattr(client_mod, "_UNSTREAMABLE_SHAPES", set())
     set_lambda_deadline_epoch(None)
     monkeypatch.setattr(
         BedrockClient, "_backoff_within_invocation", lambda self, n: 0.0
@@ -658,3 +658,32 @@ def test_the_fallback_leaves_the_callers_own_exception_intact():
     except RuntimeError as owned:
         _invoke(bedrock, stream=True)
         assert owned.__traceback__ is not None
+
+
+@pytest.mark.unit
+def test_a_refusal_for_one_request_shape_does_not_unstream_another():
+    """Bedrock can refuse a feature combination rather than the model: a refused
+    structured-output request leaves a plain request for the same model streamed."""
+    from tests.unit._botocore_errors import named_reply
+
+    refused = named_reply(
+        "ValidationException", message="Streaming is not supported with this option."
+    )
+    bedrock, _, urls = _bedrock_with(
+        [refused, _converse_ok_reply(), _stream_reply(*_OK_FRAMES)]
+    )
+    output_config = {
+        "textFormat": {
+            "type": "json_schema",
+            "structure": {"jsonSchema": {"name": "x", "schema": '{"type": "object"}'}},
+        }
+    }
+
+    _invoke(bedrock, stream=True, output_config=output_config)
+    _invoke(bedrock, stream=True)
+
+    assert [u.rsplit("/", 1)[1] for u in urls] == [
+        "converse-stream",
+        "converse",
+        "converse-stream",
+    ]
