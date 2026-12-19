@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 import threading
 import time
 import tomllib
@@ -499,9 +500,21 @@ def test_the_verdict_line_is_read_from_the_review() -> None:
 # ---------------------------------------------------------------------------
 
 
+#: The one global git setting these tests keep. The sweep's Slack summary lists
+#: this checkout's own files (feature names) while the isolation below is in force,
+#: and a CI job running in a container owns the workspace as another user: git
+#: refuses such a repository ("dubious ownership") unless ``safe.directory`` allows
+#: it, and the job sets that in the global config the isolation replaces.
+_ISOLATED_GITCONFIG = Path(tempfile.gettempdir()) / "idp-edge-sweep-tests.gitconfig"
+_ISOLATED_GITCONFIG.write_text("[safe]\n\tdirectory = *\n", encoding="utf-8")
+
 #: No system or user git configuration: a managed machine's ``core.hooksPath`` or
-#: commit signing would otherwise run inside these throwaway repositories.
-GIT_ISOLATION = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+#: commit signing would otherwise run inside these throwaway repositories. The
+#: global file holds only the ``safe.directory`` above.
+GIT_ISOLATION = {
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": str(_ISOLATED_GITCONFIG),
+}
 
 
 def _commit(repo: Path, message: str, date: str) -> str:
@@ -1886,3 +1899,21 @@ def test_the_map_points_reviewers_at_the_sweep() -> None:
         .split("\nparticipants:", 1)[0]
     )
     assert "scripts/sdlc/edge_sweep.py" in header
+
+
+@pytest.mark.unit
+def test_the_isolation_still_reads_a_checkout_owned_by_another_user():
+    """What a CI container is: the workspace belongs to another uid. With the
+    isolation in force git must still list this checkout's files, because the
+    Slack summary does exactly that; with an empty global config it refused, and
+    the summary reported a CalledProcessError instead of the post's outcome."""
+    env = {**os.environ, **GIT_ISOLATION, "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+    listed = subprocess.run(
+        ["git", "ls-files", "CHANGELOG.md"],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert listed.returncode == 0, listed.stderr
+    assert listed.stdout.strip() == "CHANGELOG.md"
