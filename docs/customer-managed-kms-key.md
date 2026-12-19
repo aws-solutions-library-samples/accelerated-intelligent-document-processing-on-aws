@@ -183,7 +183,10 @@ correct the key and apply again. See [Terraform](./terraform.md).
   `ReportingBucketKmsKeyArn` for buckets you bring.
 - A few resources do not use the deployment's key whichever key that is, and
   supplying one does not change them: the access-log bucket and the web UI bucket
-  use S3-managed encryption (`AES256`), the Feature Platform's installed-features
-  table uses the AWS managed DynamoDB key, and the log groups of the few Lambda
+  use S3-managed encryption (`AES256`), and the log groups of the few Lambda
   functions that run only during a stack operation, this parameter's own check
-  among them, are not encrypted with a customer managed key.
+  among them, are not encrypted with a customer managed key. The Feature
+  Platform's installed-features table uses the deployment's key, as every other
+  table of the deployment does; an upgrade re-encrypts it in place, keeping the
+  table and its items. A feature extension you install from the catalog is a stack
+  of its own, and its tables follow that extension's template.

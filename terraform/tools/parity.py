@@ -65,6 +65,15 @@ single Terraform resource, so it is compared through its targets: the queue's
 only when every target its template names was compared; otherwise it is a
 resource only in CloudFormation.
 
+A Cognito app client is compared by the token lifetimes its validities and units
+give (``token_lifetimes``), because the Terraform module writes the default 30-day
+refresh token as 720 hours with every unit named, where CloudFormation's client
+holds 30 and no units. A main-stack resource that the translation drops or adds
+by design (``one_sided_by_translation``, read from the translator's own tables:
+the upgrade neutraliser CloudFormation alone needs, and the OAuth URL writer the
+module runs in every hosting mode) is listed as one-sided by translation and does
+not fail the comparison; any other one-sided resource still does.
+
 It only reads. Offline tests drive it with recorded responses
 (``terraform/translator/tests/test_parity.py``).
 """

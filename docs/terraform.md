@@ -1433,9 +1433,16 @@ configuration (its URL, its asynchronous-invoke settings) whose replacement is f
 by its `function_name` alone, which happens when the plan replaces that function
 under a new name, as the upgrade to the release whose functions are container images
 does. Lambda deletes such a configuration with the function it belongs to. The
-adoption file is deleted after the apply that performs the imports. If a deploy stops
-after step 3, the next one finds the old addresses gone from state and the file still
-there, and retries the imports from it. An import that an apply which failed part
+adoption file is deleted after the apply that performs the imports. When the plan
+fails, or the guard refuses it, nothing has been applied, and the deploy puts the
+state back as it was before it started, along with the adoption file: the old
+addresses are in state again, so `idp-cli delete --terraform` still destroys those
+resources, and the next deploy adopts them again. (Before this, a failed plan left
+them out of state, and a delete in between left them standing; a Cognito domain left
+that way stopped its user pool's deletion.) A deploy that is killed after step 3 and
+before its apply cannot put anything back: the next one finds the old addresses gone
+from state and the file still there, and retries the imports from it. Deploy again
+before you delete such a deployment. An import that an apply which failed part
 way already made is in state under its import id, and counts as done. One case the
 retry does not handle by itself: if the failed apply already deleted an object an
 import names (an asynchronous-invoke configuration, deleted with the function it
