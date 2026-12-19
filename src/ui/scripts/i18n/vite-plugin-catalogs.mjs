@@ -118,6 +118,24 @@ export const listCatalogLocales = (dir) => {
     .sort();
 };
 
+/** Characters a locale name or this plugin's module id can contain. */
+const MODULE_TEXT = /^[A-Za-z0-9:/_-]+$/;
+
+/**
+ * A double-quoted JavaScript string for a locale name or catalog module id, which the
+ * generated module embeds. Names come from `CATALOG_FILE` matches, so they never hold a
+ * quote, a backslash or a line terminator; anything else is refused rather than escaped.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+const quoted = (value) => {
+  if (!MODULE_TEXT.test(value)) {
+    throw new Error(`[i18n] refusing to embed ${JSON.stringify(value)} in a generated module`);
+  }
+  return `"${value}"`;
+};
+
 /**
  * The source of `virtual:i18n-catalogs` for the given locales.
  *
@@ -127,10 +145,14 @@ export const listCatalogLocales = (dir) => {
 const catalogsModule = (locales) => {
   const loaders = locales
     .filter((locale) => locale !== SOURCE_LOCALE)
-    .map((locale) => `  ${JSON.stringify(locale)}: () => import(${JSON.stringify(`${CATALOG_MODULE_PREFIX}${locale}`)}),`);
-  return [`export const availableLocales = ${JSON.stringify(locales)};`, 'export const loaders = Object.freeze({', ...loaders, '});', ''].join(
-    '\n',
-  );
+    .map((locale) => `  ${quoted(locale)}: () => import(${quoted(`${CATALOG_MODULE_PREFIX}${locale}`)}),`);
+  return [
+    `export const availableLocales = [${locales.map(quoted).join(',')}];`,
+    'export const loaders = Object.freeze({',
+    ...loaders,
+    '});',
+    '',
+  ].join('\n');
 };
 
 /**
