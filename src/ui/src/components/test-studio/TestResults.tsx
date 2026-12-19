@@ -1522,7 +1522,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           </Alert>
         )}
 
-        {/* Detail too large to store for this run: the panels built from it are
+        {/* Detail left out of this response because of its size (too large for
+            the run's record, or for the reply): the panels built from it are
             empty, and this says why (#2687). */}
         <OmittedDetailNotice omittedDetail={results.omittedDetail} />
 

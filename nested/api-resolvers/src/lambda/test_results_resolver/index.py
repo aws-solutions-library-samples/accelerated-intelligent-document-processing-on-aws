@@ -1275,9 +1275,26 @@ _COMPARE_METRICS_BUDGET_BYTES = 5_200_000
 _COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics", "weightedOverallScores")
 
 
+class _WireEncoder(json.JSONEncoder):
+    """The encoding the dispatcher applies (``api_adapter._DecimalEncoder``): an
+    integral ``Decimal`` as an int, any other as a float."""
+
+    def default(self, obj):
+        if isinstance(obj, Decimal):
+            return int(obj) if obj % 1 == 0 else float(obj)
+        return super().default(obj)
+
+
 def _wire_size(value):
     """Bytes ``value`` occupies in the dispatcher's reply, as described above."""
-    return len(json.dumps(json.dumps(value, cls=DecimalEncoder)))
+    return len(json.dumps(json.dumps(value, cls=_WireEncoder)))
+
+
+def _could_exceed(value, budget):
+    """False when ``value`` certainly fits ``budget``: escaping at most doubles a
+    serialisation, so a compact size under half the budget needs no full
+    measurement. Keeps the common ``getTestRun`` to one cheap pass."""
+    return 2 * _compact_size(value) + 2 > budget
 
 
 def _compact_size(value):
@@ -1286,7 +1303,8 @@ def _compact_size(value):
 
 def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     """Drop detail from ``results`` until their reply fits ``budget``; returns the
-    reply size measured last (``_wire_size``).
+    reply size measured last (``_wire_size``), or the compact size when that is
+    small enough to fit certainly.
 
     For a comparison, each run's captured ``config`` is removed first and always:
     the comparison returns the differences between the configurations separately,
@@ -1302,6 +1320,8 @@ def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     if not keep_config:
         for result in results:
             result.pop("config", None)
+    if not _could_exceed(results, budget):
+        return _compact_size(results)
     size = _wire_size(results)
     for key in _COMPARE_SHEDDABLE_KEYS:
         while size > budget:

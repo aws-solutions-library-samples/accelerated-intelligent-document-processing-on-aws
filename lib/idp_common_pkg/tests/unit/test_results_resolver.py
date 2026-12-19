@@ -4613,6 +4613,11 @@ def test_the_wire_size_is_what_the_dispatcher_sends():
     from idp_common import api_adapter
 
     payload = [_compared_run("r1", 200)]
+    # As DynamoDB returns cached metrics: integral and fractional Decimals.
+    payload[0]["fieldMetrics"]["Class.Field0"] = {
+        "accuracy": Decimal("0.5"),
+        "tp": Decimal("3"),
+    }
     reply = api_adapter._http_response(200, payload)
     body_in_reply = len(json.dumps(reply)) - len(json.dumps(dict(reply, body="")))
 
@@ -4634,3 +4639,15 @@ def test_a_comparison_reads_each_configuration_once():
         index.compare_test_runs(["r1", "r2"])
 
     fetch.assert_not_called()
+
+
+@pytest.mark.unit
+def test_a_reply_that_certainly_fits_is_not_serialised_twice():
+    """Escaping at most doubles a serialisation, so a compact size under half the
+    budget needs no full measurement on the common ``getTestRun`` path."""
+    with patch.object(index, "_wire_size", side_effect=AssertionError("measured")):
+        size = index._fit_comparison_to_budget(
+            [_compared_run("r1", 10)], 1_000_000, keep_config=True
+        )
+
+    assert size == index._compact_size([_compared_run("r1", 10)])
