@@ -450,7 +450,9 @@ def test_a_function_scoped_resource_follows_its_replaced_function():
     replaced along with its function, and only because ``function_name`` changed."""
     plan = {
         "resource_changes": [
-            _replaced("module.idp.aws_lambda_function_url.chat_url", [["function_name"]])
+            _replaced(
+                "module.idp.aws_lambda_function_url.chat_url", [["function_name"]]
+            )
         ]
     }
     assert adopt.adoption_findings(plan, URL_IMPORT) == []
@@ -467,7 +469,9 @@ def test_a_function_scoped_resource_follows_its_replaced_function():
     ids=["another-path-too", "another-path", "no-paths", "paths-absent"],
 )
 def test_any_other_replacement_of_an_adopted_resource_is_refused(paths):
-    change = _change("module.idp.aws_lambda_function_url.chat_url", ["delete", "create"])
+    change = _change(
+        "module.idp.aws_lambda_function_url.chat_url", ["delete", "create"]
+    )
     if paths is not None:
         change["change"]["replace_paths"] = paths
     findings = adopt.adoption_findings({"resource_changes": [change]}, URL_IMPORT)
