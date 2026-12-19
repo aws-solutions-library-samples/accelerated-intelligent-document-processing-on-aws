@@ -2200,6 +2200,16 @@ Resources:
                   Action: kms:DescribeKey
                   Resource: !Ref CustomerManagedKmsKeyArn
                 - !Ref AWS::NoValue
+              # On an upgrade it reads which key the stack's tracking table (the
+              # check's KeyWitnessLogicalId) is encrypted with. The table's name is
+              # generated, <stack>-TrackingTable-<suffix>, and it cannot be named by
+              # reference: it waits for the check.
+              - !If
+                - UseSuppliedKmsKey
+                - Effect: Allow
+                  Action: dynamodb:DescribeTable
+                  Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TrackingTable-*"
+                - !Ref AWS::NoValue
               - !If
                 - DeployInVPC
                 - Effect: Allow
@@ -4549,6 +4559,12 @@ Resources:
       # an update is refused only while the stack holds it (a key added on upgrade);
       # otherwise the resource is new to an upgraded stack created with that key.
       OwnKeyLogicalId: CustomerManagedEncryptionKey
+      # On such an upgrade this resource is created, so it has no previous value to
+      # compare; the key the stack was created with is read from this table, which
+      # every release with CustomerManagedKmsKeyArn encrypts with the supplied key
+      # and which changes only after this check answers. A different key, or an
+      # empty value, is then refused as an update that changes it is.
+      KeyWitnessLogicalId: TrackingTable
 
   # Retained on stack deletion, like the data it encrypts. Most of this stack's
   # S3 buckets are retained (DeletionPolicy Retain or RetainExceptOnCreate) and

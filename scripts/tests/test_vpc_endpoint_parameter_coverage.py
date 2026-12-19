@@ -221,10 +221,16 @@ def _bootstrap_endpoints() -> set[str]:
             if not isinstance(node, ast.Call) or not node.args:
                 continue
             func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else getattr(func, "id", "")
+            )
             first = node.args[0]
-            if name == "client" and isinstance(first, ast.Constant) and isinstance(
-                first.value, str
+            if (
+                name == "client"
+                and isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
             ):
                 services.add(first.value)
     return {_ENDPOINT_OF.get(s, s) for s in services}
@@ -247,7 +253,9 @@ def _template_resources() -> dict[str, tuple[str, str]]:
 def _parameter_of_condition(condition: str) -> str:
     text = _TEMPLATE.read_text(encoding="utf-8")
     match = re.search(
-        rf"^  {re.escape(condition)}:\s*!Equals\s*\[\s*!Ref\s+(\w+)\s*,", text, re.MULTILINE
+        rf"^  {re.escape(condition)}:\s*!Equals\s*\[\s*!Ref\s+(\w+)\s*,",
+        text,
+        re.MULTILINE,
     )
     assert match, f"{condition} is not a Create*Endpoint condition in {_TEMPLATE.name}"
     return match.group(1)
@@ -266,7 +274,8 @@ def _python_helper_map() -> dict[str, str]:
     tree = ast.parse(_PY_HELPER.read_text(encoding="utf-8"), filename=str(_PY_HELPER))
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "REQUIRED_ENDPOINTS" for t in node.targets
+            isinstance(t, ast.Name) and t.id == "REQUIRED_ENDPOINTS"
+            for t in node.targets
         ):
             assert isinstance(node.value, ast.Dict)
             return {
@@ -295,7 +304,13 @@ def _run_create_script(tmp_path: Path) -> subprocess.CompletedProcess[str]:
 
 def test_the_bootstrap_scan_finds_its_calls() -> None:
     """Non-vacuity: a scan that found nothing would let every test below pass."""
-    assert {"ecr.api", "cloudformation", "lambda", "s3", "kms"} <= _bootstrap_endpoints()
+    assert {
+        "ecr.api",
+        "cloudformation",
+        "lambda",
+        "s3",
+        "kms",
+    } <= _bootstrap_endpoints()
 
 
 @pytest.mark.parametrize("endpoint", sorted(_bootstrap_endpoints()))
@@ -308,12 +323,15 @@ def test_the_template_creates_each_bootstrap_endpoint_by_default(endpoint: str) 
     )
     block, condition = resources[endpoint]
     if endpoint in _GATEWAY:
-        assert "VpcEndpointType: Gateway" in block and condition == "CreateGatewayEndpoints"
+        assert (
+            "VpcEndpointType: Gateway" in block
+            and condition == "CreateGatewayEndpoints"
+        )
         return
     parameter = _parameter_of_condition(condition)
     declared = _declared_parameters()[parameter]
     assert re.search(r'Default:\s*"true"', declared), (
-        f"{parameter} must default to \"true\": the image bootstrap calls {endpoint} on "
+        f'{parameter} must default to "true": the image bootstrap calls {endpoint} on '
         "every create and update"
     )
     assert _python_helper_map().get(parameter) == endpoint, (
@@ -348,7 +366,9 @@ def test_a_default_create_script_run_creates_the_bootstrap_endpoints(tmp_path) -
 def test_no_tool_creates_a_retired_endpoint(endpoint: str) -> None:
     assert endpoint not in _template_resources(), f"{_TEMPLATE.name} creates {endpoint}"
     for array in ("GATEWAY_ENDPOINTS", "INTERFACE_ENDPOINTS"):
-        assert endpoint not in _bash_array(array), f"{_CREATE_SCRIPT.name} creates {endpoint}"
+        assert endpoint not in _bash_array(array), (
+            f"{_CREATE_SCRIPT.name} creates {endpoint}"
+        )
     assert endpoint not in _python_helper_map().values()
     assert endpoint not in _bootstrap_endpoints(), (
         f"the image bootstrap calls {endpoint} again; take it out of RETIRED_ENDPOINTS"

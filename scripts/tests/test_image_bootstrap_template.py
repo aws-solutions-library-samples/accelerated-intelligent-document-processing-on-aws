@@ -419,6 +419,64 @@ def _all_statements(resources) -> list:
     )
 
 
+def _supplied_key_branch(table: dict) -> object:
+    """The UseSuppliedKmsKey branch of a table's SSE key, or None."""
+    key = ((table.get("Properties") or {}).get("SSESpecification") or {}).get(
+        "KMSMasterKeyId"
+    )
+    if isinstance(key, dict) and key.get("Fn::If", [None])[0] == "UseSuppliedKmsKey":
+        return key["Fn::If"][1]
+    return None
+
+
+def test_the_key_checks_witness_is_encrypted_with_the_supplied_key(resources) -> None:
+    """On an upgrade the renamed key check is created, so it has no previous value;
+    it reads the key the stack was created with from KeyWitnessLogicalId's table.
+    That table must be encrypted with the supplied key, through the check, here and
+    in the release an upgrade starts from (where the check had its old name), so its
+    key is the value the stack was created with."""
+    props = resources["CustomerManagedKmsKeyCheckG2"]["Properties"]
+    witness = props["KeyWitnessLogicalId"]
+    table = resources[witness]
+    assert table["Type"] == "AWS::DynamoDB::Table"
+    assert "Condition" not in table, "the witness must exist on every stack"
+    assert "TableName" not in table["Properties"], (
+        "the role's DescribeTable grant assumes the generated name "
+        f"<stack>-{witness}-<suffix>"
+    )
+    assert _supplied_key_branch(table) == {
+        "Fn::GetAtt": "CustomerManagedKmsKeyCheckG2.KeyArn"
+    }
+    previous = _previous_template(TEMPLATE)
+    if previous is None:
+        pytest.skip(f"no {PREVIOUS_RELEASE_TAG} tag in this clone")
+    before = previous["Resources"][witness]
+    assert "Condition" not in before
+    assert _supplied_key_branch(before) == {
+        "Fn::GetAtt": "CustomerManagedKmsKeyCheck.KeyArn"
+    }
+
+
+def test_the_role_may_read_only_the_witness_table(resources) -> None:
+    witness = resources["CustomerManagedKmsKeyCheckG2"]["Properties"][
+        "KeyWitnessLogicalId"
+    ]
+    dynamodb = [
+        s
+        for s in _all_statements(resources)
+        if any(a.startswith("dynamodb:") for a in _actions(s))
+    ]
+    assert [(_actions(s), s["Resource"]) for s in dynamodb] == [
+        (
+            ["dynamodb:DescribeTable"],
+            {
+                "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:"
+                f"${{AWS::AccountId}}:table/${{AWS::StackName}}-{witness}-*"
+            },
+        )
+    ], dynamodb
+
+
 def test_the_role_has_no_permission_on_the_stack_key(resources) -> None:
     """S3 measured pushes to a KMS-encrypted repository with no KMS grant at all."""
     kms = [

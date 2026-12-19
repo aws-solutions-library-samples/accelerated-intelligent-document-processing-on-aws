@@ -132,19 +132,20 @@ case below before any other function is replaced.
 | A previous-release function's handler, once encoded for the shim, would be longer than Lambda's 128 characters | the neutraliser only (not `upgrade check`); it fails the update, which rolls back | None from the stack side: the functions of the supported releases are not expected to reach this. If an upgrade is refused for it, report it as an issue. |
 | `ExternalImageRepositoryUri` names the v0.6.18 pattern stack's image repository | `ImageBootstrapPreflight` | Push the images to a repository of your own with `idp-cli publish --ecr-repository`, or leave the parameter empty ([Using your own image repository](#using-your-own-image-repository)). |
 | `CustomerManagedKmsKeyArn` is set on a stack that was created with its own key | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter empty. The key is fixed when a stack is created; to use your own key, deploy a new stack. |
+| `CustomerManagedKmsKeyArn` is empty, or names a different key, on a stack that was created with a key you supplied | `CustomerManagedKmsKeyCheckG2` | Update with the value the stack was created with. To use a different key, deploy a new stack. |
 
 A refusal from `ImageBootstrapPreflight` happens before any function other than the image
 bootstrap's, and any custom resource other than the key check, is created or updated, and the update rolls back with nothing changed; a refusal
-from the key check happens before anything that uses the key is changed.
+from the key check happens before anything that uses the key is changed. A refusal from
+the neutraliser happens at the end of the update phase, and the rollback restores every
+function's handler and layers (the shim never changes a function's code).
 
-⚠️ **Keep `CustomerManagedKmsKeyArn` unchanged on this upgrade.** The key check is a
-renamed resource, so this update creates it rather than updating it, and its Create
-cannot compare the value with the one the stack was created with. On a stack created
-with a key you supplied, this upgrade therefore does **not** refuse a different key or
-an empty value, and data already written stays encrypted with the original key. From
-v0.7.0 on, a later update that changes the value is refused. A refusal from the neutraliser happens at the end of the update phase, and the
-rollback restores every function's handler and layers (the shim never changes a
-function's code).
+The key check is a renamed resource, so this update creates it rather than updating
+it, and it has no previous value to compare with. On a stack created with a key you
+supplied, it reads the key the stack's tracking table is encrypted with instead, and
+refuses an empty value or a different key as a later update would; if it cannot read
+that key (for example, because a policy denies `dynamodb:DescribeTable` on the table),
+it refuses the update too.
 
 ### After a failed upgrade
 
