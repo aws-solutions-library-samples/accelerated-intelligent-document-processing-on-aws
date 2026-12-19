@@ -376,3 +376,28 @@ def test_no_tool_creates_a_retired_endpoint(endpoint: str) -> None:
     assert endpoint not in _bootstrap_endpoints(), (
         f"the image bootstrap calls {endpoint} again; take it out of RETIRED_ENDPOINTS"
     )
+
+
+def test_a_create_script_run_with_a_failed_endpoint_exits_non_zero(tmp_path) -> None:
+    """A real run whose ecr.api create fails: every other endpoint is still tried,
+    and the run exits non-zero, so the endpoint is not first missed at deploy time."""
+    stub = tmp_path / "aws"
+    stub.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '  *describe-route-tables*) echo "rtb-1" ;;\n'
+        "  *com.amazonaws.r.ecr.api*) exit 255 ;;\n"
+        '  *create-vpc-endpoint*) echo "vpce-1" ;;\n'
+        "esac\n",
+        encoding="utf-8",
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}"}
+    result = subprocess.run(
+        ["bash", str(_CREATE_SCRIPT), "--vpc-id", "vpc-1", "--subnet-ids", "subnet-a",
+         "--security-group-id", "sg-1", "--region", "r"],
+        capture_output=True, text=True, env=env, check=False,
+    )  # fmt: skip
+    assert result.returncode != 0, result.stdout
+    assert "FAILED to create com.amazonaws.r.ecr.api" in result.stdout
+    assert "1 failed" in result.stdout
+    assert "CREATE interface com.amazonaws.r.glue" in result.stdout, result.stdout

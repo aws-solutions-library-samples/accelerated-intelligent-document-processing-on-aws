@@ -286,6 +286,7 @@ def main():
 
     # Check if stack already exists (must happen before building parameters below)
     stack_exists = False
+    previous_params = set()  # the parameters the existing stack was deployed with
     try:
         resp = cf.describe_stacks(StackName=endpoints_stack_name)
         existing_status = resp["Stacks"][0]["StackStatus"]
@@ -298,6 +299,9 @@ def main():
             stack_exists = False
         else:
             stack_exists = True
+            previous_params = {
+                p["ParameterKey"] for p in resp["Stacks"][0].get("Parameters", [])
+            }
     except ClientError as e:
         if "does not exist" in str(e):
             stack_exists = False
@@ -319,8 +323,12 @@ def main():
     # that are already managed by the stack — CloudFormation would DELETE them.
     # Instead, use UsePreviousValue=true so existing resources are retained.
     # For CREATE operations (new stack), pass "false" explicitly so they are skipped.
+    # A parameter the existing stack predates (CreateEcrApiEndpoint on a stack
+    # deployed from an older template) has no previous value, and CloudFormation
+    # refuses UsePreviousValue for it; the endpoint exists outside this stack, so
+    # "false" is right.
     for param in skip_params:
-        if stack_exists:
+        if stack_exists and param in previous_params:
             parameters.append({"ParameterKey": param, "UsePreviousValue": True})
         else:
             parameters.append({"ParameterKey": param, "ParameterValue": "false"})

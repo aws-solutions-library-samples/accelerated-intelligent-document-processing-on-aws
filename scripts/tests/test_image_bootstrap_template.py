@@ -262,7 +262,11 @@ def test_every_export_of_a_function_that_becomes_an_image_is_listed() -> None:
     this release turns the function from a zip file into an image: a change of
     PackageType replaces the function, so its generated name, the alias built on it
     and the ARN all change. The preflight must list every such export, or a stack
-    that imports one fails the update late instead of being refused at its start."""
+    that imports one fails the update late instead of being refused at its start.
+
+    It sees an export whose value is a ``Ref`` or ``GetAtt`` of the function or its
+    alias. An export built with ``Sub`` from a name (the three feature platform
+    exports) is outside it; test_feature_stack_host_contract.py holds those."""
     listed = {
         export["Fn::Sub"]
         for export in gate_premises.load_template(TEMPLATE)["Resources"][

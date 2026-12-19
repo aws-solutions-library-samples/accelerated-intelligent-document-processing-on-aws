@@ -205,3 +205,5 @@ done
 
 echo ""
 echo "Done: $created created, $skipped skipped (already exist), $failed failed"
+# A failed endpoint is the one the stack will time out on later, so say so now.
+[[ $failed -eq 0 ]] || exit 1
