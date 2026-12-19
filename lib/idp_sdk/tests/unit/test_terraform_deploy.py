@@ -1405,12 +1405,14 @@ class TestDeployOperation:
 
         monkeypatch.setattr(tf.TerraformRunner, "state_rm", state_rm)
         deploy()
-        assert calls.cmds[2:6] == [
+        assert calls.cmds[2:7] == [
             # The state before this deploy changes it (tf.StateBeforePlan), then
             # the adoption's own read.
             ["state", "pull"],
             ["state", "pull"],
             ["state", "rm", "module.idp.awscc_sqs_queue.queue"],
+            # The serial this deploy's write left (StateBeforePlan.track).
+            ["state", "pull"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
         ]
         assert "to = module.idp.aws_sqs_queue.queue" in written["text"]
@@ -1569,6 +1571,57 @@ class TestDeployOperation:
             deploy()
         assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
         assert "Could not put the state back" in caplog.text
+
+    @staticmethod
+    def _another_writer_before_the_plan(monkeypatch):
+        """The plan fails, and just before it another writer (an operator sharing
+        the backend) adds a resource to the state."""
+        real = _StatefulCalls.__call__
+
+        def call(self, cmd, **kwargs):
+            if cmd[1:2] == ["plan"] and not getattr(self, "wrote", False):
+                self.wrote = True
+                self.state["resources"].append(
+                    {
+                        "module": "module.idp",
+                        "mode": "managed",
+                        "type": "aws_sqs_queue",
+                        "name": "theirs",
+                        "instances": [{"attributes": {}}],
+                    }
+                )
+                self.state["serial"] += 1
+                self.fail = "plan"
+            return real(self, cmd, **kwargs)
+
+        monkeypatch.setattr(_StatefulCalls, "__call__", call)
+
+    def test_a_restore_never_pushes_over_another_writers_change(
+        self, monkeypatch, tmp_path, no_cfn_stack, caplog
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        self._another_writer_before_the_plan(monkeypatch)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert "module.idp.aws_sqs_queue.theirs" in calls.addresses()
+        assert not [c for c in calls.cmds if c[:2] == ["state", "push"]]
+        # The adoption file stays for the next deploy, and the log says why.
+        assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
+        assert "written by something other than this deploy" in caplog.text
+
+    def test_a_deploy_that_wrote_nothing_restores_nothing(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        # Nothing to adopt: the state holds no awscc resource.
+        calls.state["resources"][0]["type"] = "aws_sqs_queue"
+        self._another_writer_before_the_plan(monkeypatch)
+        with pytest.raises(IDPStackError, match="plan"):
+            deploy()
+        assert not [
+            c for c in calls.cmds if c[:2] in (["state", "push"], ["state", "rm"])
+        ]
+        assert "module.idp.aws_sqs_queue.theirs" in calls.addresses()
 
     def test_a_failed_apply_keeps_the_state_terraform_wrote(
         self, monkeypatch, tmp_path, no_cfn_stack

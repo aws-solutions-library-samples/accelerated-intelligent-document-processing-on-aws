@@ -2436,10 +2436,9 @@ def refuse_incomplete_adoption(
             "The plan does not adopt the deployment's earlier awscc resources "
             "exactly, so nothing was applied:\n"
             + "\n".join(f"  - {f}" for f in findings)
-            + "\nThe resources are untouched in AWS, the state is put back as it "
-            "was before this deploy, so a delete still destroys them, and a later "
-            f"deploy retries the adoption. Review it with `terraform plan` in "
-            f"{directory}."
+            + "\nThe resources are untouched in AWS. The deploy now puts the state "
+            "back as it was before it, and logs whether it could; a later deploy "
+            f"retries the adoption. Review it with `terraform plan` in {directory}."
         )
 
 
@@ -3695,6 +3694,30 @@ class StateBeforePlan:
     ):
         self.state = state
         self.files = files
+        #: (lineage, serial) of the state as this deploy's last write left it, or
+        #: None while this deploy has written nothing (:meth:`track`).
+        self.written: Optional[Tuple[Any, int]] = None
+
+    def track(self, runner: "TerraformRunner") -> None:
+        """Record every state write this deploy makes through ``runner``
+        (``state rm``, ``state push``), so :meth:`restore` puts back only what
+        this deploy changed and refuses a state someone else has written since."""
+
+        def recorded(write):
+            def call(*args, **kwargs):
+                try:
+                    return write(*args, **kwargs)
+                finally:
+                    current = runner.state_pull()
+                    self.written = (
+                        current.get("lineage"),
+                        int(current.get("serial") or 0),
+                    )
+
+            return call
+
+        runner.state_rm = recorded(runner.state_rm)  # type: ignore[method-assign]
+        runner.state_push = recorded(runner.state_push)  # type: ignore[method-assign]
 
     @classmethod
     def capture(cls, runner: "TerraformRunner", directory: Path) -> "StateBeforePlan":
@@ -3725,6 +3748,13 @@ class StateBeforePlan:
         file still naming every import, which is what the next deploy retries
         from (the old addresses are then still out of state).
 
+        Only a state this deploy changed is put back, and only while it is still
+        the state this deploy's last write left: the restore raises the serial to
+        get past Terraform's guard against a stale push, so pushing over someone
+        else's later apply (another operator sharing the backend) would drop what
+        that apply created from state. Then it refuses instead, leaving the state
+        and the adoption file as they are.
+
         ``awscc_provider`` is the ``awscc`` provider block for a module that has
         none (``usesAwscc`` false). This deploy has already written such a
         module's ``main.tf``, so a restored state's ``awscc`` resources would have
@@ -3735,8 +3765,15 @@ class StateBeforePlan:
         from idp_sdk._core import terraform_adopt as adopt
 
         pushed = False
-        if self.state and self.state.get("resources"):
+        if self.written is not None and self.state and self.state.get("resources"):
             current = runner.state_pull()
+            now = (current.get("lineage"), int(current.get("serial") or 0))
+            if now != self.written:
+                raise IDPStackError(
+                    "the state was written by something other than this deploy "
+                    f"after its last change (serial {self.written[1]}, now "
+                    f"{now[1]}), so it was not put back"
+                )
             if _without_serial(current) != _without_serial(self.state):
                 restored = json.loads(json.dumps(self.state))
                 restored["serial"] = (

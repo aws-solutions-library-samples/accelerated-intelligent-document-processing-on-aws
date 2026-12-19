@@ -530,6 +530,7 @@ class StackOperation:
         # The state as it was before this deploy changes it, put back if the deploy
         # stops before its apply starts (tf.StateBeforePlan).
         before_plan = tf.StateBeforePlan.capture(runner, directory)
+        before_plan.track(runner)
         plan_path = directory / tf.PLAN_FILE
         applying = False
         try:
