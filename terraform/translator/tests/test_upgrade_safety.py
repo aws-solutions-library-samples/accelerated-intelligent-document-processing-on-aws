@@ -1199,6 +1199,7 @@ PINNED_IGNORE_CHANGES = {
     ),
     "AWS::Cognito::UserPool": ("username_configuration",),
     "AWS::Cognito::UserPoolClient": ("generate_secret",),
+    "AWS::Cognito::UserPoolDomain": ("domain",),
     "AWS::Cognito::UserPoolIdentityProvider": (
         'provider_details["authorize_url"]',
         'provider_details["token_url"]',
@@ -1219,6 +1220,7 @@ PINNED_IGNORE_CHANGES = {
         "encryption_configuration[0].cloudwatch_encryption",
         "encryption_configuration[0].job_bookmarks_encryption",
     ),
+    "AWS::IAM::ManagedPolicy": ("description",),
 }
 
 
