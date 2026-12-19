@@ -486,6 +486,21 @@ def _first_failure_reason(cfn: Any, stack_arn: str) -> Optional[str]:
         if status.endswith("FAILED") or "failed" in reason.lower():
             return f"{logical}: {reason}".strip(": ").strip()
 
+        # A create that CloudFormation refused before any resource ran (a
+        # permission it needs for the template's transform, for one) records no
+        # *_FAILED event: with OnFailure=DELETE the cause is the reason on the
+        # stack's own DELETE_IN_PROGRESS event.
+        # Only the stack's own event: a nested stack's DELETE_IN_PROGRESS during an
+        # update rollback is cleanup, not the cause, and the root stack's event is
+        # the one whose PhysicalResourceId is the stack's id.
+        if (
+            status == "DELETE_IN_PROGRESS"
+            and ev.get("ResourceType") == "AWS::CloudFormation::Stack"
+            and ev.get("PhysicalResourceId") == stack_arn
+            and reason
+        ):
+            return f"{logical}: {reason}".strip(": ").strip()
+
         # Boundary: the current operation begins at the most recent
         # "User Initiated" stack-level event. Stop before walking into a
         # previous operation's history.
@@ -584,12 +599,24 @@ def create_or_update_stack(
         desc = _describe_one(cfn, stack_arn)
         if desc is None:
             raise RuntimeError(
-                f"Stack {stack_name} no longer exists (a CREATE_FAILED event "
-                f"with OnFailure=DELETE likely tore it down). Last observed "
-                f"status was {last_status!r}. Check the CloudFormation Console."
+                f"Stack {stack_name} is no longer known to CloudFormation by its "
+                f"id {stack_arn} (its history expired, or the region or account "
+                f"changed). Last observed status was {last_status!r}. Check the "
+                f"CloudFormation Console."
             )
         status = desc["StackStatus"]
         last_status = status
+        # Described by its StackId, a stack that OnFailure=DELETE tore down does
+        # not stop existing: CloudFormation answers DELETE_IN_PROGRESS and then
+        # DELETE_COMPLETE for as long as it keeps the stack's history. A create
+        # never passes through either, so either one means it failed.
+        if not is_update and status.startswith("DELETE_"):
+            reason = _first_failure_reason(cfn, stack_arn)
+            detail = f": {reason}" if reason else ""
+            raise RuntimeError(
+                f"Stack {stack_name} failed to create and was deleted "
+                f"(OnFailure=DELETE; status {status}){detail}"
+            )
         if status == success_status or status in (
             "CREATE_COMPLETE",
             "UPDATE_COMPLETE",

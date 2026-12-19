@@ -256,6 +256,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "ALBHOSTINGSTACK/RegisterTargetsCustomResource": {
      "backers": [
@@ -723,6 +740,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -1184,6 +1218,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -1671,6 +1722,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -2172,6 +2240,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -2671,6 +2756,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -3168,6 +3270,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -3673,6 +3792,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -4205,6 +4341,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -4764,6 +4917,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -5338,6 +5508,28 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    },
+    "WORKFLOWSSTACK/EngineBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-dmn-engine",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -5922,6 +6114,28 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    },
+    "WORKFLOWSSTACK/EngineBuildProject": {
+     "defaultLogGroup": false,
+     "name": "${AWS::StackName}-dmn-engine",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -6441,6 +6655,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -6908,6 +7139,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -7379,6 +7627,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -7848,6 +8113,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -8315,6 +8597,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -8793,6 +9092,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
@@ -9279,6 +9595,23 @@
      "runtime": "python3.12"
     }
    },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
+    }
+   },
    "customResources": {
     "AgentCoreGateway": {
      "backers": [
@@ -9761,6 +10094,23 @@
      "nameHasStackPrefix": true,
      "package": "Zip",
      "runtime": "python3.12"
+    }
+   },
+   "buildProjects": {
+    "MULTIDOCDISCOVERYSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": null,
+     "nameHasStackPrefix": false
+    },
+    "PATTERNSTACK/DockerBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-docker-build",
+     "nameHasStackPrefix": true
+    },
+    "UICodeBuildProject": {
+     "defaultLogGroup": true,
+     "name": "${AWS::StackName}-webui-build",
+     "nameHasStackPrefix": true
     }
    },
    "customResources": {
