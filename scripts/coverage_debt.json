@@ -639,6 +639,7 @@
         "cognito_email_domain_verify/log_sanitizer.py": 70.0,
         "complete_section_review/index.py": 100.0,
         "configuration_copy/index.py": 100.0,
+        "customer_managed_kms_key_grant_check/index.py": 100.0,
         "dashboard_merger/index.py": 85.51,
         "data_mart_migration_dispatcher/index.py": 94.12,
         "external_idp_group_mapping/index.py": 98.13,
