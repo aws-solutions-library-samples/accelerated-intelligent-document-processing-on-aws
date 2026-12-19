@@ -47,9 +47,6 @@ def _template_with_cloudfront():
             "UseCloudFrontHosting": {
                 "Fn::Equals": [{"Ref": "WebUIHosting"}, "CloudFront"]
             },
-            "HasLambdaWebAdapterLayerArn": {
-                "Fn::Not": [{"Fn::Equals": [{"Ref": "LambdaWebAdapterLayerArn"}, ""]}]
-            },
             "UseApiGatewayHosting": {
                 "Fn::Equals": [{"Ref": "WebUIHosting"}, "APIGateway"]
             },
@@ -189,36 +186,42 @@ def _template_with_cloudfront():
                 "Type": "AWS::Serverless::Function",
                 "Properties": {"Policies": []},
             },
-            # The Function URL's handler: it layers in the AWS Lambda Web Adapter,
-            # published only in the commercial partition, so it cannot be created
-            # in GovCloud either (403 lambda:GetLayerVersion) and must go too.
+            # The Function URL's handler: an image built by the python-lwa recipe,
+            # so the Lambda Web Adapter inside it serves the removed Function URL,
+            # and the function must go with the URL.
             "ChatStreamProcessorFunction": {
                 "Type": "AWS::Serverless::Function",
+                "DependsOn": ["ImageBootstrap"],
+                "Metadata": {
+                    "IdpImage": {
+                        "source": "src/lambda/chat_stream_processor",
+                        "recipe": "python-lwa",
+                    }
+                },
                 "Properties": {
-                    "Handler": "run.sh",
-                    "Layers": [
-                        {"Ref": "IDPCommonBaseLayer"},
-                        {
-                            "Fn::If": [
-                                "HasLambdaWebAdapterLayerArn",
-                                {"Ref": "LambdaWebAdapterLayerArn"},
-                                {
-                                    "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:753240598075:layer:LambdaAdapterLayerX86:25"
-                                },
-                            ]
-                        },
-                    ],
+                    "PackageType": "Image",
+                    "ImageUri": {
+                        "Fn::Sub": "${ImageRepository.RepositoryUri}@sha256:" + "a" * 64
+                    },
                     "LoggingConfig": {
                         "LogGroup": {"Ref": "ChatStreamProcessorLogGroup"}
                     },
                 },
             },
             "ChatStreamProcessorLogGroup": {"Type": "AWS::Logs::LogGroup"},
-            "IDPCommonBaseLayer": {"Type": "AWS::Serverless::LayerVersion"},
-            # A function WITHOUT the LWA layer must survive untouched.
+            "ImageRepository": {"Type": "AWS::ECR::Repository"},
+            "ImageBootstrap": {"Type": "Custom::IdpImageBootstrap"},
+            # A function built by another recipe must survive untouched.
             "AgentChatProcessorFunction": {
                 "Type": "AWS::Serverless::Function",
-                "Properties": {"Layers": [{"Ref": "IDPCommonBaseLayer"}]},
+                "DependsOn": ["ImageBootstrap"],
+                "Metadata": {
+                    "IdpImage": {
+                        "source": "src/lambda/agent_chat_processor",
+                        "recipe": "python",
+                    }
+                },
+                "Properties": {"PackageType": "Image"},
             },
             # The invoke grant for the removed function. Its ONLY statement
             # targets that function, so pruning must drop the whole inline policy
@@ -456,14 +459,12 @@ def test_function_url_reference_blanked_not_dangling():
 
 
 # ---------------------------------------------------------------------------
-# LWA-dependent function removal (issue #677).
+# Removal of the Lambda Web Adapter function (issue #677).
 #
-# Removing only the AWS::Lambda::Url left ChatStreamProcessorFunction behind.
-# It layers in the AWS Lambda Web Adapter, published solely by commercial-
-# partition account 753240598075; because AWS account IDs do not span
-# partitions, `arn:${AWS::Partition}:` substitution can never make that ARN
-# resolve in GovCloud, and the deploy died with a 403 on
-# lambda:GetLayerVersion that reads like a missing resource-based policy.
+# Removing only the AWS::Lambda::Url once left ChatStreamProcessorFunction
+# behind (then layered with the adapter, which GovCloud could not resolve). The
+# adapter now ships inside the image built by the python-lwa recipe, and the
+# rule is that recipe: the function exists only to serve the Function URL.
 # ---------------------------------------------------------------------------
 
 
@@ -474,23 +475,27 @@ def test_lwa_dependent_function_removed():
     assert "ChatStreamProcessorFunction" not in resources
     # Its log group goes too (nothing else referenced it).
     assert "ChatStreamProcessorLogGroup" not in resources
-    # A function that does NOT use the LWA layer is untouched.
+    # A function built by another recipe is untouched, and so is the image
+    # machinery both share.
     assert "AgentChatProcessorFunction" in resources
-    assert "IDPCommonBaseLayer" in resources
+    assert resources["AgentChatProcessorFunction"]["DependsOn"] == ["ImageBootstrap"]
+    assert {"ImageBootstrap", "ImageRepository"} <= set(resources)
 
 
-def test_no_lwa_layer_reference_survives():
-    """No trace of the commercial-only LWA layer may remain."""
+def test_no_lwa_reference_survives():
+    """Nothing names the removed function, and the deprecated parameter goes."""
     import yaml
 
     t = GovCloudTemplateTransformer()
     result = t.apply_transforms(_template_with_cloudfront())
     blob = yaml.dump(result, default_flow_style=False)
-    for marker in ("753240598075", "LambdaAdapterLayer", "LambdaWebAdapterLayerArn"):
+    for marker in ("python-lwa", "LambdaWebAdapterLayerArn"):
         assert marker not in blob, f"LWA marker survived: {marker}"
-    # The now-dead override parameter and its condition are dropped.
+    # The fixture's ChatStreamProcessorFunctionAlarm is unrelated and stays, so
+    # the check is structural rather than a substring scan.
+    gone = {"ChatStreamProcessorFunction", "ChatStreamProcessorLogGroup"}
+    assert not GovCloudTemplateTransformer._node_references(result, gone)
     assert "LambdaWebAdapterLayerArn" not in result["Parameters"]
-    assert "HasLambdaWebAdapterLayerArn" not in result.get("Conditions", {})
 
 
 def test_emptied_inline_iam_policy_is_dropped_not_left_empty():
@@ -627,12 +632,11 @@ def test_real_template_has_no_cloudfront_after_transform():
 
 
 def test_real_template_removes_the_lwa_chat_stream_family():
-    """Transform the ACTUAL template.yaml; the LWA-dependent family must be gone.
+    """Transform the ACTUAL template.yaml; the Lambda Web Adapter family must go.
 
     Regression guard for issue #677: stripping only ``ChatStreamProcessorUrl``
-    left ``ChatStreamProcessorFunction`` (and its commercial-only LWA layer)
-    behind and every ``--govcloud`` deploy rolled back on a 403
-    lambda:GetLayerVersion.
+    once left ``ChatStreamProcessorFunction`` behind (then with the adapter as a
+    commercial-only layer) and every ``--govcloud`` deploy rolled back.
     """
     import yaml
 
@@ -669,8 +673,8 @@ def test_real_template_removes_the_lwa_chat_stream_family():
         assert name not in resources, f"{name} survived the GovCloud transform"
     # No dangling reference anywhere (the CognitoAuthorizedRole invoke grant).
     assert "ChatStreamProcessor" not in blob
-    # No reference to the commercial-only LWA layer or its override parameter.
-    for marker in ("753240598075", "LambdaAdapterLayer", "LambdaWebAdapterLayerArn"):
+    # Nothing built by the adapter recipe, and not the deprecated layer parameter.
+    for marker in ("python-lwa", "LambdaWebAdapterLayerArn"):
         assert marker not in blob, f"LWA marker survived: {marker}"
     # No inline IAM policy left with an empty statement list (IAM 400).
     assert t.validate_no_cloudfront(result) is True
@@ -686,75 +690,66 @@ def test_real_template_removes_the_lwa_chat_stream_family():
         assert kept in resources, f"{kept} must survive (polling chat path)"
 
 
-def test_real_template_passes_govcloud_region_cfn_lint():
-    """Transform the ACTUAL template.yaml and run REAL cfn-lint for a GovCloud region.
+def _cfn_lint_errors(template, region: str) -> list:
+    """``cfn-lint --region <region>`` Error-level findings for a template dict."""
+    import json
+    import subprocess  # nosec B404 - fixed args, no user input
+    import tempfile
+
+    import yaml
+
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
+        yaml.safe_dump(template, fh)
+        out_path = fh.name
+    proc = subprocess.run(  # nosec B603 - fixed executable + args
+        ["cfn-lint", out_path, "--region", region, "--format", "json"],
+        capture_output=True,
+        text=True,
+    )
+    Path(out_path).unlink()
+    findings = json.loads(proc.stdout) if proc.stdout.strip() else []
+    assert isinstance(findings, list), proc.stderr
+    return [
+        f"{f.get('Rule', {}).get('Id')} at {f.get('Location', {}).get('Path')}: "
+        f"{f.get('Message')}"
+        for f in findings
+        if f.get("Level") == "Error"
+    ]
+
+
+def test_real_template_passes_govcloud_region_cfn_lint(transformed_variant):
+    """The GovCloud template, stamped as the publisher stamps it, has no cfn-lint
+    Error for ``us-gov-west-1``.
 
     This is the offline "GovCloud transform + region-aware cfn-lint" fast-gate
     probe (see scripts/sdlc/docs/CI_TEST_COVERAGE.md). It is strictly stronger
     than ``validate_no_cloudfront`` / ``test_real_template_has_no_cloudfront_
     after_transform``: those only check the transformer's own hardcoded
     resource lists, whereas cfn-lint ``--region us-gov-west-1`` flags E3006 for
-    *any* GovCloud-unsupported resource type — so a NEWLY introduced one (a
+    *any* GovCloud-unsupported resource type, so a NEWLY introduced one (a
     future ``AWS::CloudFront::*``, ``AWS::Lambda::Url``, etc.) fails here even
-    though the transformer doesn't know to strip it.
+    though the transformer doesn't know to strip it, and every other Error a
+    GovCloud deploy would hit fails here too.
 
     No AWS credentials needed (cfn-lint's region check is offline). Skips
     cleanly if cfn-lint or its decoder isn't installed.
     """
-    import json
     import shutil
-    import subprocess  # nosec B404 - fixed args, no user input
-    import tempfile
 
-    import yaml
-
-    cfnlint_decode = pytest.importorskip("cfnlint.decode.cfn_yaml")
     if shutil.which("cfn-lint") is None:
         pytest.skip("cfn-lint not installed")
 
-    def _plain(node):
-        if isinstance(node, dict):
-            return {str(k): _plain(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [_plain(x) for x in node]
-        if isinstance(node, str):
-            return str(node)
-        return node
-
-    loaded = cfnlint_decode.load(str(_repo_root() / "template.yaml"))
-    # cfn_yaml.load may return the template or a (template, matches) tuple.
-    template = _plain(loaded[0] if isinstance(loaded, tuple) else loaded)
-
-    result = GovCloudTemplateTransformer().apply_transforms(template)
-
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        yaml.safe_dump(result, fh)
-        out_path = fh.name
-
-    proc = subprocess.run(  # nosec B603 - fixed executable + args
-        ["cfn-lint", out_path, "--region", "us-gov-west-1", "--format", "json"],
-        capture_output=True,
-        text=True,
-    )
-    try:
-        findings = json.loads(proc.stdout) if proc.stdout.strip() else []
-    except json.JSONDecodeError:
-        findings = []
-    # Only E3006 ("Resource type ... does not exist in <region>") is the
-    # GovCloud-support signal we gate on. Other cfn-lint findings (W-codes,
-    # unrelated E-codes from the round-tripped/plain-dumped template) are not in
-    # scope for THIS probe and would make it flaky.
-    e3006 = [f for f in findings if f.get("Rule", {}).get("Id") == "E3006"]
-    assert e3006 == [], (
-        "GovCloud-unsupported resource type(s) survived the transform "
-        "(cfn-lint E3006). Add them to a strip set in template_transform.py: "
-        + "; ".join(
-            f"{f.get('Location', {}).get('Path')}: {f.get('Message')}" for f in e3006
-        )
+    errors = _cfn_lint_errors(transformed_variant("govcloud")[0], "us-gov-west-1")
+    assert errors == [], (
+        "the GovCloud template has cfn-lint Errors for us-gov-west-1 (E3006: a "
+        "GovCloud-unsupported type survived; add it to a strip set in "
+        "template_transform.py): " + "; ".join(errors)
     )
 
 
-def test_govcloud_transform_with_headless_jobs_api_passes_region_cfn_lint():
+def test_govcloud_transform_with_headless_jobs_api_passes_region_cfn_lint(
+    stamped_main_template,
+):
     """GovCloud transform + EnableJobsApi=true is the intended GovCloud combo.
 
     The GovCloud transform keeps the full UI but makes it CloudFront-free; the
@@ -765,36 +760,20 @@ def test_govcloud_transform_with_headless_jobs_api_passes_region_cfn_lint():
     lints with the parameter at its 'false' default) never exercises them.
 
     Flip ``EnableJobsApi`` to default 'true' BEFORE the transform so cfn-lint
-    evaluates the Jobs-API resources too, then assert the transformed template is
-    still free of GovCloud-unsupported types (E3006). Catches a GovCloud-illegal
-    resource type introduced specifically on the Jobs-API path.
+    evaluates the Jobs-API resources too, then assert the transformed template
+    still has no Error for ``us-gov-west-1``.
 
     Offline (cfn-lint region check needs no credentials). Skips if cfn-lint is
     absent.
     """
-    import json
     import shutil
-    import subprocess  # nosec B404 - fixed args, no user input
-    import tempfile
 
     import yaml
 
-    cfnlint_decode = pytest.importorskip("cfnlint.decode.cfn_yaml")
     if shutil.which("cfn-lint") is None:
         pytest.skip("cfn-lint not installed")
 
-    def _plain(node):
-        if isinstance(node, dict):
-            return {str(k): _plain(v) for k, v in node.items()}
-        if isinstance(node, list):
-            return [_plain(x) for x in node]
-        if isinstance(node, str):
-            return str(node)
-        return node
-
-    loaded = cfnlint_decode.load(str(_repo_root() / "template.yaml"))
-    template = _plain(loaded[0] if isinstance(loaded, tuple) else loaded)
-
+    template = yaml.safe_load(stamped_main_template.read_text(encoding="utf-8"))
     # Turn the Jobs API ON so its DeployApiGateway-gated resources are linted.
     enable_jobs_api = template.get("Parameters", {}).get("EnableJobsApi")
     assert enable_jobs_api is not None, (
@@ -805,27 +784,59 @@ def test_govcloud_transform_with_headless_jobs_api_passes_region_cfn_lint():
 
     result = GovCloudTemplateTransformer().apply_transforms(template)
 
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        yaml.safe_dump(result, fh)
-        out_path = fh.name
+    errors = _cfn_lint_errors(result, "us-gov-west-1")
+    assert errors == [], (
+        "the GovCloud template has cfn-lint Errors for us-gov-west-1 on the "
+        "EnableJobsApi=true (Jobs API) path: " + "; ".join(errors)
+    )
 
-    proc = subprocess.run(  # nosec B603 - fixed executable + args
-        ["cfn-lint", out_path, "--region", "us-gov-west-1", "--format", "json"],
-        capture_output=True,
-        text=True,
-    )
-    try:
-        findings = json.loads(proc.stdout) if proc.stdout.strip() else []
-    except json.JSONDecodeError:
-        findings = []
-    e3006 = [f for f in findings if f.get("Rule", {}).get("Id") == "E3006"]
-    assert e3006 == [], (
-        "GovCloud-unsupported resource type(s) survived the transform on the "
-        "EnableJobsApi=true (Jobs API) path (cfn-lint E3006): "
-        + "; ".join(
-            f"{f.get('Location', {}).get('Path')}: {f.get('Message')}" for f in e3006
-        )
-    )
+
+# ---------------------------------------------------------------------------
+# The Lambda Web Adapter rule is the image recipe
+# ---------------------------------------------------------------------------
+
+
+def test_the_recipe_rule_removes_exactly_the_python_lwa_functions(
+    stamped_main_template, transformed_variant
+):
+    """Of the root template's image functions, GovCloud removes those built by the
+    ``python-lwa`` recipe and keeps every other one, with the bootstrap they share."""
+    import yaml
+
+    source = yaml.safe_load(stamped_main_template.read_text(encoding="utf-8"))
+    resources = transformed_variant("govcloud")[0]["Resources"]
+    images = {
+        name: ((body.get("Metadata") or {}).get("IdpImage") or {}).get("recipe")
+        for name, body in source["Resources"].items()
+        if (body.get("Metadata") or {}).get("IdpImage")
+    }
+    lwa = {name for name, recipe in images.items() if recipe == "python-lwa"}
+
+    assert lwa == {"ChatStreamProcessorFunction"}
+    assert {name for name in images if name not in resources} == lwa
+    assert {"ImageBootstrap", "ImageRepository"} <= set(resources)
+
+
+def test_no_template_names_the_lambda_web_adapter_layer():
+    """Every function is an image now, and the adapter ships inside the python-lwa
+    one. The recipe rule therefore covers every adapter user only while no template
+    layers the adapter in again; a layer ARN is a plain string to cfn-lint, so this
+    is what would notice one."""
+    repo = _repo_root()
+    templates = [repo / "template.yaml"]
+    for tree in ("nested", "patterns", "feature-platform"):
+        templates += [
+            path
+            for path in sorted((repo / tree).rglob("template.yaml"))
+            if not {".aws-sam", "node_modules", "build"} & set(path.parts)
+        ]
+    assert len(templates) > 5
+    found = [
+        str(path.relative_to(repo))
+        for path in templates
+        if "LambdaAdapterLayer" in path.read_text(encoding="utf-8")
+    ]
+    assert found == [], f"templates layering the Lambda Web Adapter in: {found}"
 
 
 # ---------------------------------------------------------------------------
