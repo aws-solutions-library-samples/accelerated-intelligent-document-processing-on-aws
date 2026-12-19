@@ -115,8 +115,9 @@ Two things the table above does not make obvious:
   them with the install command for your host, and `make setup`, `make
   setup-venv` and `make setup-build-tools` install the buildx plugin for your user
   and create the `idp-publish` builder (`scripts/setup_build_tools.sh`). Nothing
-  there runs `sudo`: Docker itself is yours to install. The container images are
-  built by AWS CodeBuild during stack deployment. See
+  there runs `sudo`: Docker itself is yours to install. The publish builds every
+  Lambda container image and the web UI on this machine; a deployed stack builds
+  nothing. See
   [deployment.md](docs/deployment.md#option-3-build-and-deploy-from-source-code).
 - **Node.js 26 or later is version-checked by the publish script**, which also
   runs `npm ci` and `npm run build` over `src/ui`.

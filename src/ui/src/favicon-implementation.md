@@ -71,12 +71,12 @@ The implementation includes version parameters (`?v=4`) to ensure browsers load 
 ## Deployment
 
 ### Automatic Deployment
-When you deploy the GenAI IDP accelerator using the standard CloudFormation template, the favicon files are automatically included in the WebUI build process.
+When you deploy the GenAI IDP accelerator using the standard CloudFormation template, the favicon files are included in the web UI bundle `idp-cli publish` builds.
 
 ### Manual Updates
 If you need to update the favicon on existing deployments:
 
-1. The favicon files are automatically copied during the CodeBuild process
+1. The favicon files are part of the web UI bundle, which the stack's `WebUIDeployment` copies into the Web UI bucket on each update
 2. CloudFront cache is invalidated to show changes immediately
 3. No manual intervention required for new deployments
 
@@ -105,7 +105,7 @@ To customize the favicon for your organization:
 ### Build Process Integration
 The favicon files are located in `src/ui/public/` and are automatically:
 1. Copied to the build output by React's build process
-2. Uploaded to the S3 WebUI bucket by CodeBuild
+2. Packaged into the web UI bundle by `idp-cli publish`, which the stack's `WebUIDeployment` copies into the Web UI bucket
 3. Served through CloudFront with proper caching headers
 
 ### Content Types

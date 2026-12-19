@@ -77,9 +77,9 @@ Mode B fits central-network-account topologies where one team manages all VPC en
 
 ### 1. Build tools
 
-See [Deployment Guide → Dependencies](./deployment.md#dependencies) for AWS CLI, SAM CLI, Python 3.12+, Node.js 26+. Docker is **not** required locally — images are built in AWS by CodeBuild.
+Publishing from source needs the tools in [Deployment Guide → Dependencies](./deployment.md#dependencies): AWS CLI, SAM CLI, uv, Python 3.12+, Node.js 26+, and Docker with the buildx plugin, because `idp-cli publish` builds every Lambda container image and the web UI on the publishing machine. Deploying an already-published template needs none of them.
 
-> **Note**: When `DeployInVPC=true`, all CodeBuild projects (WebUI build, Docker image builds, SDLC pipeline) run inside the VPC. They require either a **NAT Gateway** for public registry access or an **internal artifact repository** (JFrog Artifactory, AWS CodeArtifact, etc.) for air-gapped builds. See [Dependency Mirroring](./dependency-mirroring.md) for generating the full dependency manifest.
+> **Note**: The deployed stack builds nothing and contains no CodeBuild project, so nothing inside the VPC downloads packages. Package registries are reached only by the publishing machine (see [Dependency Mirroring](./dependency-mirroring.md) to point the publish at an internal artifact repository). Inside the VPC, the image bootstrap copies the published images from the artifacts bucket into the stack's ECR repository, which in a VPC with no NAT route needs the endpoints in [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created).
 
 ### 2. VPC requirements
 
@@ -89,6 +89,21 @@ See [Deployment Guide → Dependencies](./deployment.md#dependencies) for AWS CL
 - **(Mode B only) DNS resolution for the BYO S3 Interface VPCE** — `PrivateDnsEnabled` is **off** for S3 VPCEs by AWS design; bucket-vhost addressing routes via the per-endpoint `bucket.<vpce-id>-<random>.s3.<region>.vpce.amazonaws.com` name. **VPC DNS resolution is what makes that name resolvable** for in-VPC clients (Lambdas). Browsers only need to resolve this name when `S3PresignedUrlViaVpcEndpoint=true`; with the default (`false`), browsers use `s3.amazonaws.com` via NAT.
 - **A Lambda security group** allowing outbound HTTPS, passed as `LambdaSecurityGroupId`. It is required: the stack refuses `DeployInVPC=true` without it.
 - **No `0.0.0.0/0 → IGW` or `→ NAT` route** on the Lambda subnet — proves no public-internet egress (verify after deployment).
+- **The endpoints the image bootstrap calls, before the stack is created** — see the next section.
+
+#### Endpoints the stack needs before it is created
+
+With `DeployInVPC=true`, `ImageBootstrapFunction` runs in `PrivateSubnetIds` and is the first function the stack runs, on a create and on every update. It reads the published images from the artifacts bucket (S3), writes them to the stack's ECR repository through ECR's layer-upload API (`ecr.api`; `ecr.dkr` is not used), reads the stack's status and the importers of changing exports (`cloudformation`), re-invokes itself when a copy outlasts one invocation (`lambda`), and, when `CustomerManagedKmsKeyArn` is set, checks the key (`kms`). In a VPC with no NAT route those endpoints must exist and accept HTTPS from the Lambda security group **before** Step 2, or the deployment fails at `ImageBootstrapPreflight` or `ImageBootstrap`. [Step 3](#step-3-deploy-service-vpc-endpoints)'s script cannot create them then, because it reads the IDP stack's outputs, and its template does not create `ecr.api`. Create them first with `scripts/create_vpc_endpoints.sh`, which needs no stack and creates the S3 gateway endpoint and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints among others, given a security group that allows inbound 443 from the Lambda security group:
+
+```bash
+scripts/create_vpc_endpoints.sh \
+  --vpc-id <vpc-id> \
+  --subnet-ids <private-subnet-a>,<private-subnet-b> \
+  --security-group-id <endpoint-sg-id> \
+  --region <region>
+```
+
+It also creates `codebuild` and `ecr.dkr` endpoints, which no stack of this release uses. Step 3's script then skips the endpoints that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
 
 > **Don't have a VPC?** A ready-made, self-contained test VPC (NAT egress + one execute-api
 > endpoint) is provided at `scripts/sdlc/apigw-hosting-test-vpc.yaml` and is used by the CI
@@ -119,6 +134,7 @@ Every private-mode knob is exposed as a CloudFormation parameter, so the stack c
 2. **VPC + subnets** — 2+ subnets in 2+ AZs (`enableDnsSupport=true`, `enableDnsHostnames=true`).
 3. **execute-api Interface VPC Endpoint** — `vpce-id` with `PrivateDnsEnabled: true` (see Prereq §2), passed as `ApiGatewayVpcEndpointId`.
 4. **(Mode B only)** the `vpce-id` and full DNS name (with random suffix) of your existing S3 Interface VPCE.
+5. **In a VPC with no NAT route, the endpoints the image bootstrap calls** — see [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created).
 
 ### Launch URL
 
@@ -191,7 +207,7 @@ idp-cli publish \
 # Example: idp-cli publish --source-dir . --bucket-basename idp-<account-id> --prefix idp --region us-east-1
 ```
 
-Creates `<bucket-basename>-<region>` if needed, builds Lambda layers and templates, uploads. Prints the **Template URL** to use in Step 2.
+Creates `<bucket-basename>-<region>` if needed, builds every Lambda container image (arm64), the web UI and the templates, and uploads them. Prints the **Template URL** to use in Step 2.
 
 > `publish.py` is deprecated — use `idp-cli publish`.
 
@@ -199,7 +215,7 @@ Creates `<bucket-basename>-<region>` if needed, builds Lambda layers and templat
 
 ### Enterprise artifact bucket hardening (optional)
 
-Pre-create a compliant bucket (KMS, tags, bucket policy, access logging, block public access) and pass it via `--bucket-basename`. When deploying, pass `ArtifactsBucketKmsKeyArn=<key-arn>` so CodeBuild (`DockerBuildRole`) and `ConfigurationCopyFunction` get `kms:Decrypt`.
+Pre-create a compliant bucket (KMS, tags, bucket policy, access logging, block public access) and pass it via `--bucket-basename`. When deploying, pass `ArtifactsBucketKmsKeyArn=<key-arn>` so the functions that read the published artifacts (`ImageBootstrapFunction`, `WebUIDeployerFunction` and `ConfigurationCopyFunction`) get `kms:Decrypt`.
 
 ```bash
 aws s3api create-bucket --bucket my-idp-artifacts --region us-east-1
@@ -267,7 +283,7 @@ S3VpcEndpointDnsNameOverride=$DNS_NAME"
 |-----------|-------|---------|
 | `WebUIHosting` | `APIGateway` | Serve the UI from the REST API (S3 proxy) instead of CloudFront |
 | `ApiGatewayVisibility` | `PRIVATE` | REST API (UI + data) only inside VPC via execute-api endpoint |
-| `DeployInVPC` | `true` | Place Lambdas + CodeBuild in the VPC |
+| `DeployInVPC` | `true` | Place the Lambda functions in the VPC |
 | `VpcId` | vpc-id | VPC for the deployment |
 | `PrivateSubnetIds` | subnet ids | Private subnets (2+ AZs) |
 | `LambdaSubnetIds` | subnet ids | Subnets where Lambdas run (can match `PrivateSubnetIds`) |
@@ -309,6 +325,8 @@ The script:
 5. Includes the **`monitoring` (CloudWatch) endpoint** required by the `DashboardMerger` custom resource that fires during stack create/update — without it the stack hangs
 
 Pass `--dry-run` to preview without changes.
+
+> **⚠️ The image bootstrap's endpoints must exist before Step 2.** `scripts/vpc-endpoints.yaml` does not create `ecr.api`, and this script runs only after the stack exists, so in a VPC with no NAT route create the bootstrap's endpoints first, as [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created) describes.
 
 > **⚠️ Lambda SG egress requirement**: If your Lambda SG does NOT have a default `0.0.0.0/0` egress rule (common in hardened environments), you must also add egress to the S3 and DynamoDB **Gateway endpoint prefix lists**. The `check-vpc-endpoints.sh` script detects this and prints the required `aws ec2 authorize-security-group-egress` commands. Without these rules, custom resource Lambdas (InitializeConcurrencyTable, ConfigurationCopy, dataset deployers) will time out because they cannot reach DynamoDB or send cfnresponse via S3.
 
@@ -488,11 +506,10 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 - **REST API** → deployed as `PRIVATE` with a resource policy pinning access to the
   `ApiGatewayVpcEndpointId` execute-api endpoint; serves both the UI (S3 proxy) and data ops (`POST /op/{field}`)
 - **Cognito callback / logout URLs** → the execute-api `/api/` URL, registered post-deploy via the `WebUIClientOAuthUrlsG2` custom resource; plus `CustomDomainUrl` (with and without trailing slash) when set
-- **UI build** → built with relative asset URLs and served from `/api/index.html` (`GET /api` redirects there); `VITE_CLOUDFRONT_DOMAIN` set to the execute-api `/api/` URL by default, or `""` when `CustomDomainUrl` is set (the Web UI then uses `window.location.origin` so both URLs work side by side — see [API Gateway Hosting Guide](./apigateway-hosting.md))
+- **Web UI** → the prebuilt UI (relative asset URLs) is copied into the Web UI bucket by the `WebUIDeployment` custom resource and served from `/api/index.html` (`GET /api` redirects there); the `runtime-config.json` it writes sets `cloudFrontDomain` to the execute-api `/api/` URL by default, or `""` when `CustomDomainUrl` is set (the Web UI then uses `window.location.origin` so both URLs work side by side — see [API Gateway Hosting Guide](./apigateway-hosting.md))
 - **Web UI bucket policy** → APIGateway branch restricts reads to the `WebUIProxyRole` (API Gateway S3 proxy)
 - **App bucket policies** → `aws:sourceVpce` condition restricts access to the BYO S3 VPCE when `S3PresignedUrlViaVpcEndpoint=true`
-- **CodeBuild projects** (WebUI build, Docker image builds, SDLC pipeline) → placed in VPC with `LambdaSecurityGroup`; requires NAT or internal artifact repository for dependency resolution
-- **Lambda functions (~21)** → placed in `LambdaSubnetIds` with `LambdaSecurityGroup`
+- **Lambda functions** → placed in the VPC with `LambdaSecurityGroup`, including `ImageBootstrapFunction` and `WebUIDeployerFunction` (in `PrivateSubnetIds`), which run during stack operations (see [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created))
 - **`S3_ENDPOINT_URL` env** injected on presigner Lambdas (only when `S3PresignedUrlViaVpcEndpoint=true` or BYO endpoint override is set):
   - `UploadResolverFunction` (browser presigned POST)
   - `DiscoveryUploadResolverFunction`
@@ -507,7 +524,7 @@ When `WebUIHosting=APIGateway` and `ApiGatewayVisibility=PRIVATE`:
 
 ### The problem
 
-When `ApiGatewayVisibility=PRIVATE`, the IDP stack deploys the REST API (Web UI **and** data operations) as a **private** API Gateway API that is **only reachable via the execute-api VPC Interface Endpoint** (`com.amazonaws.<region>.execute-api`). The frontend (browser) is baked at build time — and the Cognito callback/logout URLs are registered — with the API's **regional** hostname:
+When `ApiGatewayVisibility=PRIVATE`, the IDP stack deploys the REST API (Web UI **and** data operations) as a **private** API Gateway API that is **only reachable via the execute-api VPC Interface Endpoint** (`com.amazonaws.<region>.execute-api`). The Web UI's runtime configuration (`runtime-config.json`, written into the Web UI bucket at deployment) names — and the Cognito callback/logout URLs are registered with — the API's **regional** hostname:
 
 ```
 https://<api-id>.execute-api.<region>.amazonaws.com/api/
@@ -550,8 +567,8 @@ For S3, the IDP stack solves cross-VPC access by rewriting presigned URLs to use
 
 **The private REST API is harder to redirect at the URL layer** because:
 
-1. The SPA origin is fixed at build time (the Vite `/api/` base and `VITE_CLOUDFRONT_DOMAIN`), and the Cognito OAuth callback/logout URLs are registered to the regional `<api-id>.execute-api.<region>.amazonaws.com` origin. Swapping in a VPCE hostname would break the single-origin model and the Cognito redirect URLs.
-2. You *can* invoke a private API via the VPCE's own hostname (`<vpce-id>.execute-api.<region>.vpce.amazonaws.com`), but only if the request also carries `Host: <api-id>.execute-api.<region>.amazonaws.com` (or an `x-apigw-api-id: <api-id>` header) so API Gateway can route to the correct private API. A browser sets `Host` from the URL and cannot override it for SPA asset loads and navigations, so this path is impractical for a baked SPA.
+1. The SPA origin is fixed when the stack is deployed (the `/api/` stage path the UI is served under, and `cloudFrontDomain` in its `runtime-config.json`), and the Cognito OAuth callback/logout URLs are registered to the regional `<api-id>.execute-api.<region>.amazonaws.com` origin. Swapping in a VPCE hostname would break the single-origin model and the Cognito redirect URLs.
+2. You *can* invoke a private API via the VPCE's own hostname (`<vpce-id>.execute-api.<region>.vpce.amazonaws.com`), but only if the request also carries `Host: <api-id>.execute-api.<region>.amazonaws.com` (or an `x-apigw-api-id: <api-id>` header) so API Gateway can route to the correct private API. A browser sets `Host` from the URL and cannot override it for SPA asset loads and navigations, so this path is impractical for an SPA.
 
 > **Note:** Unlike AWS AppSync (which required an `X-AppSync-Domain`/`Host` header and could not be reached over browser WebSockets), the private REST API needs **no** custom-header workaround on the happy path — the DNS-layer fix below makes the ordinary regional hostname resolve to the endpoint and every request works unchanged. Document status is delivered by REST polling, and chat streaming uses a separate Lambda **Function URL** origin that is direct-to-browser and **not** behind the private API, so streaming is unaffected by this DNS problem.
 
@@ -807,8 +824,8 @@ The `ALB*` parameters (`ALBVpcId`, `ALBSubnetIds`, `ALBCertificateArn`, `ALBSche
 
 - **Does**: adds `https://idp.example.gov` (with and without a trailing slash) to the Cognito
   App Client callback/logout URLs; adds it to every browser-accessed S3 bucket's CORS origins;
-  sets `VITE_CLOUDFRONT_DOMAIN=""` so the SPA's OAuth `redirectSignIn`/`redirectSignOut` use
-  `window.location.origin` (see `src/ui/src/aws-exports.js`).
+  sets `cloudFrontDomain` to `""` in the UI's `runtime-config.json`, so the SPA's OAuth
+  `redirectSignIn`/`redirectSignOut` use `window.location.origin` (see `src/ui/src/aws-exports.js`).
 - **Does not**: create the ACM certificate, the API Gateway custom domain name, the base path
   mapping, the domain name access association, or any DNS record.
 
@@ -856,17 +873,17 @@ To satisfy both, create **two base path mappings to the same `api` stage**:
 | *(empty)* | `https://idp.example.gov/`, the OAuth redirect target, which redirects to `/api/index.html` with the query string kept |
 | `api` | the SPA (`index.html`, its assets and `runtime-config.json`) at `https://idp.example.gov/api/...` **and the data transport** `POST /api/op/{field}` |
 
-> The `api` mapping is **load-bearing for data operations**, not only for assets: the bundle's
-> API base is `https://idp.example.gov/api` (see below). A deployment that maps only the root
+> The `api` mapping is **load-bearing for data operations**, not only for assets: the UI's
+> API base (`apiBaseUrl` in its `runtime-config.json`) is `https://idp.example.gov/api` (see below). A deployment that maps only the root
 > will load the SPA and then 404 every `/op/{field}` call. Verify both mappings with
 > `aws apigateway get-base-path-mappings --domain-name <host>` — you should see one entry with
 > `basePath: "(none)"` and one with `basePath: "api"`, both on stage `api`.
 
-`VITE_API_BASE_URL` is built as **`https://idp.example.gov/api`** whenever `CustomDomainUrl` is
+`apiBaseUrl` in the UI's `runtime-config.json` is written as **`https://idp.example.gov/api`** whenever `CustomDomainUrl` is
 set under APIGateway hosting, so backend data operations (`POST /op/{field}`) travel to the same
 origin the browser is on and resolve through the `api` base-path mapping. This is required, not
 cosmetic: the raw `<api-id>.execute-api.<region>.amazonaws.com` hostname usually does **not**
-resolve for a client outside the VPC that owns the execute-api endpoint, so a bundle pinned to
+resolve for a client outside the VPC that owns the execute-api endpoint, so a UI configured with
 it loads the SPA shell from the vanity domain and then fails every data call — Test Studio's
 `getTestSets`, document lists, everything — while looking like a backend outage.
 
@@ -881,7 +898,7 @@ origin and no `/api` behaviour, so a custom domain in front of it cannot route t
 > **Validate in a non-production deployment first.** Confirm the full login round-trip *and*
 > that the SPA loads and routes correctly through the vanity domain before requesting any
 > production DNS change. If a clean single-mapping experience is required, the alternative is
-> CloudFront hosting (which builds the UI with `base=/`) — but CloudFront is public-facing and
+> CloudFront hosting (which serves the UI from the root of its own origin) — but CloudFront is public-facing and
 > is generally not used in strict private-network deployments.
 
 ### Implementation steps
@@ -950,8 +967,8 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 
 ### After the domain is live
 
-1. Set `CustomDomainUrl=https://idp.example.gov` on the stack (triggers a UI rebuild that
-   switches the OAuth origin to the domain).
+1. Set `CustomDomainUrl=https://idp.example.gov` on the stack (the update rewrites the UI's
+   `runtime-config.json`, which switches the OAuth origin to the domain).
 2. Confirm the Cognito App Client callback/logout lists include the domain (added automatically
    when the parameter is set).
 3. Access the app **only via the vanity domain** — not the raw execute-api `/api/` URL. With a
@@ -979,8 +996,8 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 | **UI unreachable in PRIVATE mode** | The execute-api endpoint's private DNS is off, or its SG blocks your client. Confirm `PrivateDnsEnabled: true` and 443 ingress from your source network. |
 | **UI assets 403 or 404, blank page** | Open the UI at `/api/` or `/api/index.html` (`GET /api` redirects there). Asset URLs in `index.html` are relative (`./assets/...`) and resolve under `/api/` only from those URLs. |
 | **Login hangs on `cognito-idp.amazonaws.com` (browser inside VPC)** | No VPCE for Cognito IDP. Browser needs internet egress: NAT GW in a public subnet + private route `0.0.0.0/0 → NAT GW`. End-user browsers on VPN don't need this. |
-| **CodeBuild fails: timeout on `pip install` / `npm ci`** | CodeBuild is in the VPC but has no route to package registries. Add a NAT Gateway, or configure an internal artifact repository and set registry environment variables. See [Dependency Mirroring](./dependency-mirroring.md). |
-| **CodeBuild fails: `AccessDenied: kms:Decrypt`** | Artifact bucket is KMS-encrypted but `ArtifactsBucketKmsKeyArn` was not passed. Redeploy with the key ARN. |
+| **`ImageBootstrapPreflight` or `ImageBootstrap` times out** | The image bootstrap runs in the VPC and cannot reach S3, `ecr.api`, `cloudformation`, `lambda` or, with `CustomerManagedKmsKeyArn` set, `kms`. Create the missing endpoints (`ecr.api` is not in `scripts/vpc-endpoints.yaml`), or add a NAT route, then retry the deployment. See [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created). |
+| **`ImageBootstrap` or `WebUIDeployment` fails: `AccessDenied` / `kms:Decrypt`** | Artifact bucket is KMS-encrypted but `ArtifactsBucketKmsKeyArn` was not passed. Redeploy with the key ARN. |
 | **`UpdateDefaultConfigG2` custom resource fails: `NoSuchKey`** | Same as above — `ConfigurationCopyFunction` silently skipped due to missing `kms:Decrypt`. Pass `ArtifactsBucketKmsKeyArn`. |
 | **Mode B: change-set fails with `S3VpcEndpointDnsNameOverride is required when S3VpcEndpointIdOverride is set`** | Working as intended. Both override params must be supplied together. Set both, or clear both to use Mode A. |
 | **Browser UI/API fails: `ERR_NAME_NOT_RESOLVED` on `<api-id>.execute-api.<region>.amazonaws.com`** | Browser cannot resolve the regional REST API hostname. In cross-VPC/hybrid deployments, the execute-api VPC endpoint's `PrivateDnsEnabled` only works within the VPC that owns the endpoint. See "Private REST API DNS resolution" section above — create the API-ID-scoped Route 53 PHZ (`<api-id>.execute-api.<region>.amazonaws.com`), add an apex alias to the execute-api endpoint, and associate it with the VPC where DNS queries originate. |
@@ -1000,7 +1017,7 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 - [ ] Stack status `CREATE_COMPLETE`
 - [ ] `ApplicationWebURL` output is the execute-api `/api/` URL and loads the UI from inside the VPC
 - [ ] (Mode B only) `S3_ENDPOINT_URL` env on `UploadResolverFunction` is `https://bucket.vpce-<id>-<random>.s3.<region>.vpce.amazonaws.com` — it is consumed **only** for presigned URLs handed to the browser; the resolvers' own S3 calls deliberately use the regular S3 endpoint (see the 504 row above)
-- [ ] (Custom domain only) the built bundle's API base is the vanity domain: `grep -o 'https://[^"]*/api' index-*.js` in `WebUIBucket` shows `https://<your-host>/api`, not the execute-api host
+- [ ] (Custom domain only) the UI's API base is the vanity domain: `aws s3 cp s3://<WebUIBucket>/runtime-config.json -` shows an `apiBaseUrl` of `https://<your-host>/api`, not the execute-api host
 - [ ] Lambda subnet route table has no `0.0.0.0/0` route (fully air-gapped) — or the expected NAT route for Mode A uploads
 - [ ] Browser DevTools → request to the `/api/` origin succeeds (execute-api endpoint id in `x-amzn-vpce-id`)
 - [ ] Login succeeds and live document status updates appear

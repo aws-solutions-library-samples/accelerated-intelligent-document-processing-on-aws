@@ -128,7 +128,7 @@ The headless transform strips the following resource groups (matching the
 ### Web UI Hosting
 
 - CloudFront distribution, origin access control, and security headers policy
-- Web UI S3 bucket and its CodeBuild build/deploy pipeline
+- Web UI S3 bucket and the `WebUIDeployment` custom resource (`WebUIDeployerFunction`) that copies the prebuilt UI into it
 
 ### UI API Layer
 

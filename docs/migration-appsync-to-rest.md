@@ -60,7 +60,8 @@ Dispatcher Lambda (idp_common.api_adapter)
 - **Same UI code.** `src/ui/src/api/rest-client.ts` exposes the same
   `client.graphql({ query, variables })` surface the Amplify/AppSync client had,
   so call sites are unchanged. It parses the operation's field name from the
-  query string and `POST`s to `${VITE_API_BASE_URL}/op/<field>`. Amplify remains
+  query string and `POST`s to `<apiBaseUrl>/op/<field>`, where `apiBaseUrl` comes from
+  the stack's `runtime-config.json`. Amplify remains
   only for Cognito token retrieval.
 - **Same resolvers.** The dispatcher normalizes the API Gateway request into the
   AppSync resolver **event shape** (`{ arguments, identity, info: { fieldName } }`)
@@ -438,14 +439,14 @@ idp-cli deploy \
   --wait
 ```
 
-The Lambda Web Adapter layer (for chat streaming) ARN is exposed as the
-`LambdaWebAdapterLayerArn` parameter (leave blank to use the region-default LWA
-x86_64 layer, or set it to pin a version).
+The Lambda Web Adapter that chat streaming uses is part of the chat streaming
+function's container image, copied in when the solution is published, so the stack
+needs no adapter layer. The `LambdaWebAdapterLayerArn` parameter is deprecated and
+ignored, and is kept for one release so that existing parameter files keep working.
 
-> **GovCloud / China:** LWA is published **only in the commercial partition**, and
-> AWS account IDs do not exist across partitions — so there is no other-partition
-> publisher account to override this parameter with. The `--govcloud` transform
-> removes the streaming function and this parameter outright, and the UI falls
+> **GovCloud:** Lambda Function URLs, which chat streaming is served from,
+> are not available in GovCloud. The `--govcloud` transform removes the streaming
+> function and the `LambdaWebAdapterLayerArn` parameter outright, and the UI falls
 > back to its polling chat transport. See
 > [GovCloud Deployment](./govcloud-deployment.md#keeping-the-web-ui-in-govcloud---govcloud).
 
