@@ -244,9 +244,14 @@ route it needs the S3 gateway endpoint and the `ecr.api`, `cloudformation` and `
 interface endpoints, and `kms` when `CustomerManagedKmsKeyArn` is set, before the create
 or update starts; without them it fails at `ImageBootstrapPreflight` or `ImageBootstrap`.
 Lambda pulls each function's image itself, outside the VPC, so no `ecr.dkr` endpoint is
-needed for that, and no stack needs a `codebuild` endpoint any more. The endpoint
-template `scripts/vpc-endpoints.yaml` does not create the `ecr.api` endpoint and is
-deployed only after the stack; see
+needed for that, and no stack needs a `codebuild` endpoint any more. On an upgrade of a
+stack created with `CustomerManagedKmsKeyArn` set, the key check also reads the key the
+stack's tracking table is encrypted with, through the DynamoDB gateway endpoint the
+stack's functions already use. `scripts/create_vpc_endpoints.sh` creates all of these
+and needs no stack, so it can run before the update; the endpoint template
+`scripts/vpc-endpoints.yaml` creates them too but is deployed only after the stack
+exists. Neither creates a `codebuild` or `ecr.dkr` endpoint any more, and a v0.7.0 stack
+uses neither. See
 [Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created)
 and [VPC Secured Mode](./vpc-secured-mode.md).
 

@@ -93,7 +93,7 @@ Publishing from source needs the tools in [Deployment Guide → Dependencies](./
 
 #### Endpoints the stack needs before it is created
 
-With `DeployInVPC=true`, `ImageBootstrapFunction` runs in `PrivateSubnetIds` and is the first function the stack runs, on a create and on every update. It reads the published images from the artifacts bucket (S3), writes them to the stack's ECR repository through ECR's layer-upload API (`ecr.api`; `ecr.dkr` is not used), reads the stack's status and the importers of changing exports (`cloudformation`), re-invokes itself when a copy outlasts one invocation (`lambda`), and, when `CustomerManagedKmsKeyArn` is set, checks the key (`kms`). In a VPC with no NAT route those endpoints must exist and accept HTTPS from the Lambda security group **before** Step 2, or the deployment fails at `ImageBootstrapPreflight` or `ImageBootstrap`. [Step 3](#step-3-deploy-service-vpc-endpoints)'s script cannot create them then, because it reads the IDP stack's outputs, and its template does not create `ecr.api`. Create them first with `scripts/create_vpc_endpoints.sh`, which needs no stack and creates the S3 gateway endpoint and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints among others, given a security group that allows inbound 443 from the Lambda security group:
+With `DeployInVPC=true`, `ImageBootstrapFunction` runs in `PrivateSubnetIds` and is the first function the stack runs, on a create and on every update. It reads the published images from the artifacts bucket (S3), writes them to the stack's ECR repository through ECR's layer-upload API (`ecr.api`; `ecr.dkr` is not used), reads the stack's status and the importers of changing exports (`cloudformation`), re-invokes itself when a copy outlasts one invocation (`lambda`), and, when `CustomerManagedKmsKeyArn` is set, checks the key (`kms`). In a VPC with no NAT route those endpoints must exist and accept HTTPS from the Lambda security group **before** Step 2, or the deployment fails at `ImageBootstrapPreflight` or `ImageBootstrap`. [Step 3](#step-3-deploy-service-vpc-endpoints)'s script cannot create them then, because it reads the IDP stack's outputs. Create them first with `scripts/create_vpc_endpoints.sh`, which needs no stack and creates the S3 and DynamoDB gateway endpoints and the `ecr.api`, `cloudformation`, `lambda` and `kms` interface endpoints among others, given a security group that allows inbound 443 from the Lambda security group:
 
 ```bash
 scripts/create_vpc_endpoints.sh \
@@ -103,7 +103,9 @@ scripts/create_vpc_endpoints.sh \
   --region <region>
 ```
 
-It also creates `codebuild` and `ecr.dkr` endpoints, which no stack of this release uses. Step 3's script then skips the endpoints that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
+It creates no `codebuild` or `ecr.dkr` endpoint, because no stack of this release uses either. Step 3's template creates the same interface endpoints by default, so on a later run Step 3's script skips the ones that already exist. The Lambda service pulls each function's image itself, outside the VPC, so no endpoint is needed for that.
+
+An upgrade of a stack created with `CustomerManagedKmsKeyArn` set also reads the key the stack's tracking table is encrypted with (`dynamodb`), to refuse a changed value; the DynamoDB gateway endpoint the stack's functions already use covers it.
 
 > **Don't have a VPC?** A ready-made, self-contained test VPC (NAT egress + one execute-api
 > endpoint) is provided at `scripts/sdlc/apigw-hosting-test-vpc.yaml` and is used by the CI
@@ -306,7 +308,7 @@ S3VpcEndpointDnsNameOverride=$DNS_NAME"
 The stack itself creates no service VPC endpoints. You supply the **execute-api** interface
 endpoint (fronts the private REST API — UI + data) as `ApiGatewayVpcEndpointId`, and the
 remaining service endpoints (Bedrock, Textract, S3, SQS, States, KMS, Logs, monitoring, SSM,
-Lambda, Events, Athena, STS, secretsmanager, plus DynamoDB Gateway) come from
+Lambda, Events, Athena, STS, secretsmanager, CloudFormation, ECR API, plus DynamoDB Gateway) come from
 `scripts/vpc-endpoints.yaml` via the deploy script:
 
 ```bash
@@ -326,7 +328,7 @@ The script:
 
 Pass `--dry-run` to preview without changes.
 
-> **⚠️ The image bootstrap's endpoints must exist before Step 2.** `scripts/vpc-endpoints.yaml` does not create `ecr.api`, and this script runs only after the stack exists, so in a VPC with no NAT route create the bootstrap's endpoints first, as [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created) describes.
+> **⚠️ The image bootstrap's endpoints must exist before Step 2.** `scripts/vpc-endpoints.yaml` creates them (`ecr.api`, `cloudformation`, `lambda`, `kms` and, with `RouteTableIds`, the S3 gateway endpoint), but this script runs only after the stack exists, so in a VPC with no NAT route create the bootstrap's endpoints first, as [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created) describes.
 
 > **⚠️ Lambda SG egress requirement**: If your Lambda SG does NOT have a default `0.0.0.0/0` egress rule (common in hardened environments), you must also add egress to the S3 and DynamoDB **Gateway endpoint prefix lists**. The `check-vpc-endpoints.sh` script detects this and prints the required `aws ec2 authorize-security-group-egress` commands. Without these rules, custom resource Lambdas (InitializeConcurrencyTable, ConfigurationCopy, dataset deployers) will time out because they cannot reach DynamoDB or send cfnresponse via S3.
 
@@ -996,7 +998,7 @@ VPC that hosts the private API; the Route 53 private-hosted-zone A-alias avoids 
 | **UI unreachable in PRIVATE mode** | The execute-api endpoint's private DNS is off, or its SG blocks your client. Confirm `PrivateDnsEnabled: true` and 443 ingress from your source network. |
 | **UI assets 403 or 404, blank page** | Open the UI at `/api/` or `/api/index.html` (`GET /api` redirects there). Asset URLs in `index.html` are relative (`./assets/...`) and resolve under `/api/` only from those URLs. |
 | **Login hangs on `cognito-idp.amazonaws.com` (browser inside VPC)** | No VPCE for Cognito IDP. Browser needs internet egress: NAT GW in a public subnet + private route `0.0.0.0/0 → NAT GW`. End-user browsers on VPN don't need this. |
-| **`ImageBootstrapPreflight` or `ImageBootstrap` times out** | The image bootstrap runs in the VPC and cannot reach S3, `ecr.api`, `cloudformation`, `lambda` or, with `CustomerManagedKmsKeyArn` set, `kms`. Create the missing endpoints (`ecr.api` is not in `scripts/vpc-endpoints.yaml`), or add a NAT route, then retry the deployment. See [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created). |
+| **`ImageBootstrapPreflight` or `ImageBootstrap` times out** | The image bootstrap runs in the VPC and cannot reach S3, `ecr.api`, `cloudformation`, `lambda` or, with `CustomerManagedKmsKeyArn` set, `kms`. Create the missing endpoints (for example with `scripts/create_vpc_endpoints.sh`), or add a NAT route, then retry the deployment. See [Endpoints the stack needs before it is created](#endpoints-the-stack-needs-before-it-is-created). |
 | **`ImageBootstrap` or `WebUIDeployment` fails: `AccessDenied` / `kms:Decrypt`** | Artifact bucket is KMS-encrypted but `ArtifactsBucketKmsKeyArn` was not passed. Redeploy with the key ARN. |
 | **`UpdateDefaultConfigG2` custom resource fails: `NoSuchKey`** | Same as above — `ConfigurationCopyFunction` silently skipped due to missing `kms:Decrypt`. Pass `ArtifactsBucketKmsKeyArn`. |
 | **Mode B: change-set fails with `S3VpcEndpointDnsNameOverride is required when S3VpcEndpointIdOverride is set`** | Working as intended. Both override params must be supplied together. Set both, or clear both to use Mode A. |

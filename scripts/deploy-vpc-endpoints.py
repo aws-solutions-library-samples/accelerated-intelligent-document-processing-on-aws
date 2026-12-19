@@ -65,6 +65,8 @@ REQUIRED_ENDPOINTS = {
     "CreateLambdaEndpoint":          "lambda",
     # The image bootstrap's preflight reads the stack status and ListImports.
     "CreateCloudFormationEndpoint":  "cloudformation",
+    # The image bootstrap writes the images through ECR's layer-upload API.
+    "CreateEcrApiEndpoint":          "ecr.api",
     "CreateEventsEndpoint":          "events",
     "CreateAthenaEndpoint":          "athena",
     # OCR pattern: ocr/service.py calls Textract API

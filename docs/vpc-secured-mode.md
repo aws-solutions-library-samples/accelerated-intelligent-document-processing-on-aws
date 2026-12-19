@@ -143,7 +143,7 @@ Use the provided script to create all required VPC endpoints:
   --dry-run
 ```
 
-The script skips endpoints that already exist and reports a summary of created/skipped/failed.
+The script skips endpoints that already exist and reports a summary of created/skipped/failed. It needs no IDP stack, so it can create the image bootstrap's endpoints (the S3 gateway endpoint, `ecr.api`, `cloudformation`, `lambda` and `kms`) before the stack is created. It creates no `codebuild` or `ecr.dkr` endpoint, which no stack of this release uses. `--with <endpoint>[,<endpoint>...]` adds optional interface endpoints such as `execute-api`, `secretsmanager` or `sns`; `--help` lists them.
 
 
 
