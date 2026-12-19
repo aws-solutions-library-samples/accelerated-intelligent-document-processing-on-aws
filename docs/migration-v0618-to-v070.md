@@ -63,7 +63,7 @@ one, so:
    configuration preset is kept.
 2. Update the main stack.
 
-If the main stack is updated first, its update is refused at its first resource,
+If the main stack is updated first, its update is refused at its first custom resource,
 `ImageBootstrapPreflight`, within a few minutes, naming each stack that still imports a
 changing export, and it rolls back with nothing changed. If the main stack's update
 fails later and rolls back after the extensions were updated, the extensions keep
@@ -113,13 +113,13 @@ checks that need no template: the stack's state, its release, and any function s
 carrying the upgrade shim. `idp-cli deploy` runs the same check before it updates an
 existing stack and submits nothing when the check refuses. A console update has no such
 step, but the stack's own preflight refuses the export case and the image repository
-case below at its first resource.
+case below at its first custom resource.
 
 ### Reasons an upgrade is refused, and what to do
 
 | Refusal | Reported by | What to do |
 |---|---|---|
-| The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE` or `UPDATE_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
+| The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_ROLLBACK_COMPLETE`, `IMPORT_COMPLETE` or `IMPORT_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
 | The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.5.16 or a later v0.6 release first, then to v0.7.0. |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
 | Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
@@ -127,12 +127,20 @@ case below at its first resource.
 | Functions still carry the upgrade shim from an earlier upgrade whose rollback did not remove it | `upgrade check` | Run `idp-cli upgrade restore-shims --stack-name <your-stack>` ([After a failed upgrade](#after-a-failed-upgrade)). |
 | A previous-release function already has five layers | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Remove a layer you added to that function, then upgrade. |
 | A previous-release function has a code signing configuration that enforces signatures | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Set that configuration's policy to `Warn` for the upgrade. |
+| A previous-release function's handler, once encoded for the shim, would be longer than Lambda's 128 characters | the neutraliser only (not `upgrade check`); it fails the update, which rolls back | None from the stack side: the functions of the supported releases are not expected to reach this. If an upgrade is refused for it, report it as an issue. |
 | `ExternalImageRepositoryUri` names the v0.6.18 pattern stack's image repository | `ImageBootstrapPreflight` | Push the images to a repository of your own with `idp-cli publish --ecr-repository`, or leave the parameter empty ([Using your own image repository](#using-your-own-image-repository)). |
-| `CustomerManagedKmsKeyArn` differs from the value the stack was created with | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter's previous value. The key is fixed when a stack is created; to use another key, deploy a new stack. |
+| `CustomerManagedKmsKeyArn` is set on a stack that was created with its own key | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter empty. The key is fixed when a stack is created; to use your own key, deploy a new stack. |
 
 A refusal from `ImageBootstrapPreflight` happens before any function or custom resource
 of the update is created, and the update rolls back with nothing changed; a refusal
-from the key check happens before anything that uses the key is changed. A refusal from the neutraliser happens at the end of the update phase, and the
+from the key check happens before anything that uses the key is changed.
+
+⚠️ **Keep `CustomerManagedKmsKeyArn` unchanged on this upgrade.** The key check is a
+renamed resource, so this update creates it rather than updating it, and its Create
+cannot compare the value with the one the stack was created with. On a stack created
+with a key you supplied, this upgrade therefore does **not** refuse a different key or
+an empty value, and data already written stays encrypted with the original key. From
+v0.7.0 on, a later update that changes the value is refused. A refusal from the neutraliser happens at the end of the update phase, and the
 rollback restores every function's handler, layers and code.
 
 ### After a failed upgrade
@@ -167,7 +175,8 @@ The publishing host need not be arm64. Almost every image only stacks files and 
 for arm64 on an x86_64 host without emulation. The two images whose build runs arm64
 commands, the Strands Decider image and the Test Set Generator's container, are built
 on an x86_64 host by the **remote arm64 builder**, an AWS CodeBuild arm64 build that the
-publish creates and runs in the account it publishes to, only while it builds those
+publish creates on first use (a project, its role and its log group, kept for later
+publishes) and runs in the account it publishes to, only while it builds those
 images. Nothing is added to the stack you deploy. That needs CodeBuild, CloudWatch Logs,
 S3 staging and IAM permissions in the publishing account. To publish without them, set
 `IDP_SKIP_DOCKERFILE_IMAGES=1`, which leaves out those two images and the two extensions
@@ -179,7 +188,8 @@ that use them. See
 (see its [README](https://github.com/aws-solutions-library-samples/accelerated-intelligent-document-processing-on-aws/blob/develop/iam-roles/publisher/README.md))
 holds what a publish calls and no action that creates or changes an IAM permission. It
 also creates the remote builder's service role with fixed policies; set
-`IDP_REMOTE_ARM64_ROLE_ARN` to that role's ARN and the publish makes no IAM call.
+`IDP_REMOTE_ARM64_ROLE_ARN` to that role's ARN and the publish makes no IAM call; the
+identity publishing still needs `iam:PassRole` of that role to CodeBuild.
 
 **Bucket size.** Each Region's artifacts bucket holds the release's image layout under
 `<prefix>/<version>/images/`, about 5 GB for a release that includes the Strands Decider
@@ -293,14 +303,17 @@ the wrong resources. Upgrade idp-cli to the release of the template ...
 An `idp-cli` of v0.6.18 or earlier predates that check and transforms the v0.7.0
 template without complaint. What it produces is a template CloudFormation does not
 accept: its transforms remove resources that the template's `UpgradeNeutraliser` still
-lists in its `DependsOn`, and the headless one also leaves the web UI deployer in place,
-referring to the removed Web UI bucket. CloudFormation rejects such a template with a
-template format error naming the unresolved dependencies when the stack is created or
-updated, so nothing is deployed. Running the v0.6.18 transforms over the v0.7.0 template
-offline produces exactly those references (cfn-lint reports them as `E3005`); a
-create-stack call with such a template was not run. The transformed template is uploaded
-to your artifacts bucket before the deploy is attempted, so the failed attempt leaves
-that one object behind.
+lists in its `DependsOn`, and the headless one also leaves resources it does not know
+in place, among them the web UI deployer and renamed `G2` custom resources, referring
+to resources it removed, such as the Web UI bucket. CloudFormation rejects a template
+with unresolved references when the stack is created or updated, so nothing is
+deployed. Running the v0.6.18 transforms over the v0.7.0 template offline produces
+those references (cfn-lint reports them, `E3005` among others); a create-stack call
+with such a template was not run. For `--headless`, the transformed template is
+uploaded to your artifacts bucket before the deploy is attempted, so the failed
+attempt leaves that one object behind. For `--govcloud`, the v0.6.18 `idp-cli` lints
+the result first when cfn-lint is installed, and that lint fails before anything is
+uploaded.
 
 An `idp-cli` of v0.6.18 or earlier running a plain `idp-cli deploy` (no transform) deploys
 the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the stack's own
@@ -333,7 +346,8 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   (`aws_s3_bucket.engine_artifact_bucket`), which the earlier module listed as stateful,
   so `idp-cli deploy --terraform` refuses it and names it. Check that it is the only
   address named, and run the same deploy again with `--terraform-allow-replace-stateful`;
-  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again.
+  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again. This step
+  is worked out from the two modules and has not been run.
 
 See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images),
 [Upgrading](./terraform.md#upgrading) and

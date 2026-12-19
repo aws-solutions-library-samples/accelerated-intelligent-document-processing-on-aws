@@ -1598,9 +1598,12 @@ Every Lambda function is deployed as an arm64 container image, except
 templates; run it rather than assuming a list.
 
 The images are built at publish time, not during stack deployment, and nothing is
-built in the account: `idp_sdk/_core/images` builds each image for arm64 on the
+built in a deployed stack: `idp_sdk/_core/images` builds each image for arm64 on the
 publishing host (dependencies installed by uv for `aarch64-manylinux_2_34`, wheels
-only; COPY-only Dockerfiles, so no emulation; unchecked-hash bytecode) into one
+only; COPY-only Dockerfiles, so no emulation, except the two `dockerfile`-recipe
+images, which the remote arm64 builder builds in the publishing account from an
+x86_64 host, as "Building and Publishing" above describes; unchecked-hash
+bytecode) into one
 deduplicated OCI layout, `.aws-sam/images/oci`, whose `images.json` records every
 digest. The publish uploads it to `<prefix>/<version>/images/` and stamps the digests
 into the templates (see "Building and Publishing" above); at deployment the root

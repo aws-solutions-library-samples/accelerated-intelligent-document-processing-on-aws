@@ -744,7 +744,8 @@ deployment needs more from it than upstream's did:
   function's container image is built when the release is published, and the image
   bootstrap copies the images from the artifacts bucket into the deployment's ECR
   repository. With `DeployInVPC=true` that function runs in `PrivateSubnetIds` and
-  calls S3, `ecr.api`, `cloudformation` and `lambda`, so a fully isolated network,
+  calls S3, `ecr.api` and `lambda` (under Terraform it makes no CloudFormation call),
+  and `kms` when `CustomerManagedKmsKeyArn` is set, so a fully isolated network,
   such as the `bedrock-llm-processor-vpc` example's (no internet gateway and no NAT),
   needs those endpoints before `apply` (see
   [VPC Secured Mode](./vpc-secured-mode.md#environments-without-internet-access)).
