@@ -640,3 +640,21 @@ def test_a_validation_error_that_only_mentions_a_stream_is_not_sent_again():
         _invoke(bedrock, stream=True)
 
     assert len(served) == 1
+
+
+@pytest.mark.unit
+def test_the_fallback_leaves_the_callers_own_exception_intact():
+    """Extraction calls in from inside its schema-rejection handler; releasing the
+    refused streamed attempt must stop at that exception (#1678's ``stop_at``)."""
+    from tests.unit._botocore_errors import named_reply
+
+    refused = named_reply(
+        "ValidationException", message="This model doesn't support streaming."
+    )
+    bedrock, _, _ = _bedrock_with([refused, _converse_ok_reply()])
+
+    try:
+        raise RuntimeError("the caller's own failure")
+    except RuntimeError as owned:
+        _invoke(bedrock, stream=True)
+        assert owned.__traceback__ is not None

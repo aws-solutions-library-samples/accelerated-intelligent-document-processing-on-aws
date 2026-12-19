@@ -2829,6 +2829,9 @@ class BedrockClient:
         A call stopped mid-stream is not metered, because Bedrock reports usage in
         the stream's last event.
         """
+        # Whatever the CALLER was handling when it called in (extraction calls in
+        # from inside its schema-rejection handler). Not ours to touch.
+        caller_exception = sys.exc_info()[1]
         refuse_if_out_of_time()
         if converse_params.get("modelId") in _UNSTREAMABLE_MODELS:
             return self.client.converse(**converse_params)
@@ -2845,7 +2848,7 @@ class BedrockClient:
             # The streamed attempt's request, page images included, stays reachable
             # from this handler's exception, so it is released and the unstreamed
             # call is made after the handler has exited (#1678).
-            _drop_failed_attempt(e)
+            _drop_failed_attempt(e, stop_at=caller_exception)
             _UNSTREAMABLE_MODELS.add(converse_params.get("modelId"))
             unstreamed = True
         if unstreamed:

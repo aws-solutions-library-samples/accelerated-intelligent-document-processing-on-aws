@@ -466,7 +466,7 @@ simulated clock — that a shard meeting an injected `ReadTimeoutError` returns 
 transient error with a full read-timeout window still left to retry in.
 
 ⚠️ **These constants do not bound the ladders in `bedrock/client.py`; the gate does.**
-That module's four application-level ladders — non-streamed `converse`, embedding,
+That module's four application-level ladders — `converse` (non-streamed and streamed), embedding,
 LambdaHook and the OpenAI Responses endpoint — each make `max_retries` attempts backing
 off `initial_backoff` doubling to `max_backoff`, with no cumulative allowance, so their
 nominal worst case is outside one invocation however the arithmetic above comes out:
