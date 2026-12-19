@@ -2034,6 +2034,53 @@ def test_step4_bda_mode(stack_name):
 #: The answer Amazon Textract Insights gives an account outside its access list.
 _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED = "allow listed"
 
+#: The prefix of every IAM denial: the request was refused before the service
+#: was reached, which hides the service's own answer, so the probe cannot tell
+#: whether the service is available here.
+_IAM_REFUSAL = "is not authorized to perform"
+
+#: The one IAM denial a missing grant on the role produces. Only this one is
+#: fixed by redeploying the role's stack; an explicit deny, a service or resource
+#: control policy, a permissions boundary or a session policy is not.
+_IAM_NO_GRANT = "because no identity-based policy allows"
+
+
+class TextractInsightsRefusedByIam(RuntimeError):
+    """IAM refused the CI role's Textract Insights probe in this Region."""
+
+
+def _textract_insights_iam_refusal(message: str, region: str) -> str:
+    """The error for an IAM refusal of the probe, naming the remedy it points to.
+
+    scripts/sdlc/cfn/codepipeline-s3.yml grants the CodeBuild role the Textract
+    Insights operations in every Region, so a refusal for want of any allowing
+    identity policy means the ``genaiic-sdlc-codepipeline`` stack in this Region
+    was last deployed from a revision before that grant, and redeploying it is the
+    fix. Any other IAM refusal is a deny somewhere else, which a redeploy does not
+    change. Either way the step fails: skipping would hide every Textract Insights
+    regression wherever the refusal applies.
+    """
+    unknown = (
+        f"IAM refused the CI CodeBuild role's textract:ListBlueprints in {region}, "
+        "so whether Amazon Textract Insights is available here is unknown. "
+    )
+    if _IAM_NO_GRANT in message:
+        remedy = (
+            "No identity policy on the role allows it, yet "
+            "scripts/sdlc/cfn/codepipeline-s3.yml grants it, so the "
+            f"genaiic-sdlc-codepipeline stack in {region} predates that grant: "
+            "redeploy it from the current template (scripts/sdlc/cfn/README.md, "
+            "'A second CI region'). "
+        )
+    else:
+        remedy = (
+            "This is a deny from an explicit policy statement, a service or "
+            "resource control policy, a permissions boundary or a session "
+            "policy, which redeploying the pipeline stack does not change: find "
+            "the policy IAM names below. "
+        )
+    return f"{unknown}{remedy}IAM said: {message}"
+
 
 def textract_insights_unavailable(client=None):
     """Why Amazon Textract Insights cannot be used here, or None when it can.
@@ -2059,6 +2106,12 @@ def textract_insights_unavailable(client=None):
             _TEXTRACT_INSIGHTS_NOT_ALLOWLISTED in (err.get("Message") or "")
         ):
             return f"this account has no Amazon Textract Insights access here: {err.get('Message')}"
+        message = err.get("Message") or ""
+        if err.get("Code") == "AccessDeniedException" and _IAM_REFUSAL in message:
+            region = getattr(getattr(client, "meta", None), "region_name", None)
+            raise TextractInsightsRefusedByIam(
+                _textract_insights_iam_refusal(message, region or "this Region")
+            ) from e
         raise
     return None
 
@@ -12395,6 +12448,97 @@ def validate_tenant_isolation(stack_name):
     return result
 
 
+# The live tokenize-and-restore check the `piitok` probe runs: the same script as
+# `make stacktest-pii-tokenize`, so the probe and the manual check cannot drift.
+PII_TOKENIZE_HARNESS = os.path.join(_REPO_ROOT, "scripts", "pii_tokenize_live_check.py")
+# Installing the extension, processing one page and uninstalling. The harness
+# bounds its own document wait at 30 minutes; this is the outer backstop.
+PII_TOKENIZE_TIMEOUT_SECONDS = 75 * 60
+_PII_TOKENIZE_TALLY_RE = re.compile(r"^(\d+)/(\d+) PASS\s*$", re.MULTILINE)
+_PII_TOKENIZE_ROW_RE = re.compile(
+    r"^\s*\[(PASS|FAIL|ERROR|SKIP) *\] ([^:]+): (.*)$", re.MULTILINE
+)
+#: The checks a passing run must have reported. An exit 0 needs every reported
+#: check to pass, but not that these ran, so each is required by name.
+PII_TOKENIZE_REQUIRED_CHECKS = (
+    "document-completes",
+    "no-value-in-output-artifacts",
+    "tokenized-fields",
+    "restored-fields",
+)
+
+
+def validate_pii_tokenize(stack_name):
+    """Run the PII tokenize-and-restore live check against a throwaway host stack.
+
+    scripts/pii_tokenize_live_check.py, run as a subprocess with --install and
+    --uninstall: it installs the PII Anonymization extension from this checkout,
+    pushes one generated document through a temporary tokenize profile, checks no
+    synthetic value survives in the Output bucket and that the extracted and
+    restored fields are right, then removes the profile, the document, the
+    extension stack and the two buckets that stack retains. The host stack is the
+    probe's own and is torn down by the probe runner.
+
+    Passes only when the harness exited 0, printed a complete "<n>/<n> PASS" tally
+    with n > 0, and reported every check in PII_TOKENIZE_REQUIRED_CHECKS.
+    """
+    region = os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+    cmd = " ".join(
+        shlex.quote(part)
+        for part in (
+            sys.executable,
+            PII_TOKENIZE_HARNESS,
+            "--stack-name",
+            stack_name,
+            "--region",
+            region,
+            "--install",
+            "--uninstall",
+        )
+    )
+    run = run_command(cmd, check=False, timeout=PII_TOKENIZE_TIMEOUT_SECONDS)
+    stdout = getattr(run, "stdout", "") or ""
+    tally = _PII_TOKENIZE_TALLY_RE.findall(stdout)
+    rows = _PII_TOKENIZE_ROW_RE.findall(stdout)
+    reported = {name for _, name, _ in rows}
+    not_passed = [
+        f"{outcome} {name}: {detail}"
+        for outcome, name, detail in rows
+        if outcome != "PASS"
+    ]
+    result = {
+        "pii_tokenize_checks": f"{tally[-1][0]}/{tally[-1][1]}"
+        if tally
+        else "no tally",
+        "pii_tokenize_failed_checks": not_passed,
+    }
+    if run.returncode != 0:
+        detail = "; ".join(not_passed[:5]) or (run.stderr or "").strip()[-300:]
+        result.update(
+            success=False,
+            error=(
+                f"PII tokenize check exited {run.returncode} "
+                f"({result['pii_tokenize_checks']}): {detail or 'no output'}"
+            ),
+        )
+        return result
+    missing = [name for name in PII_TOKENIZE_REQUIRED_CHECKS if name not in reported]
+    if not tally or tally[-1][1] == "0" or tally[-1][0] != tally[-1][1] or missing:
+        result.update(
+            success=False,
+            error=(
+                "PII tokenize check exited 0 without a complete run "
+                f"({result['pii_tokenize_checks']}; missing {', '.join(missing) or 'none'})"
+            ),
+        )
+        return result
+    print(
+        f"✅ PII tokenize and restore holds on {stack_name}: {result['pii_tokenize_checks']} PASS"
+    )
+    result["success"] = True
+    return result
+
+
 def _capture_cf_events(result, *stack_names):
     """Snapshot CF failure events from candidate stacks before teardown.
 
@@ -12626,6 +12770,18 @@ PROBE_VARIANTS = [
             "EnableTextractInsightsOCRProject": "false",
         },
         validate_fn=validate_ocr_projects_disabled,
+        requires_vpc=False,
+    ),
+    # PII Anonymization tokenize-and-restore (no stack parameter of its own). The
+    # check installs the extension from the checkout on the probe's host, pushes
+    # one generated document with synthetic values through a temporary tokenize
+    # profile against real Textract and Comprehend, and removes everything it
+    # created, including the two buckets the extension's template retains.
+    Probe(
+        name="PII tokenize and restore",
+        stack_suffix="piitok",
+        deploy_params={},
+        validate_fn=validate_pii_tokenize,
         requires_vpc=False,
     ),
     # --- Adding a future variant: one row + a validator ----------------------

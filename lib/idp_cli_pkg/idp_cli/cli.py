@@ -6256,7 +6256,7 @@ def config_validate(
             console.print("[red]✗ Validation failed[/red]")
             console.print()
             for error in result.errors:
-                console.print(f"  [red]• {error}[/red]")
+                console.print(f"  [red]• {escape(error)}[/red]")
             # The unread-key findings belong on this branch too, not only on the
             # passing one. They are the likely explanation for the error above rather
             # than a separate observation: a key at the wrong depth is accepted in
@@ -6518,7 +6518,7 @@ def config_upload(
 
         if not result.success:
             console.print(
-                f"[red]✗ Failed to upload configuration: {result.error}[/red]"
+                f"[red]✗ Failed to upload configuration: {escape(str(result.error))}[/red]"
             )
             # Printed on a refusal too: an unread key is often why a value the
             # author set did not take, and the finding names the field it was meant
@@ -9262,6 +9262,15 @@ def abort_test_run(
     "--augment", is_flag=True, help="Apply image augmentation to generated docs"
 )
 @click.option("--model-id", help="Bedrock model id override for authoring/generation")
+@click.option(
+    "--model-lambda-hook-arn",
+    help=(
+        "Send every schema-authoring and catalog-matching model call to this "
+        "Lambda function (name must start with GENAIIDP-) instead of Bedrock. "
+        "Implies --model-id LambdaHook. The synthetic test set is skipped, because "
+        "the document generator calls Bedrock directly"
+    ),
+)
 @click.option("--region", help="AWS region (optional)")
 def bootstrap(
     prompt,
@@ -9274,6 +9283,7 @@ def bootstrap(
     threshold,
     augment,
     model_id,
+    model_lambda_hook_arn,
     region,
 ):
     """Bootstrap a config (and test set) from a prompt
@@ -9314,17 +9324,21 @@ def bootstrap(
         # rather than in the constant.
         progress.print(f"[yellow]{escape(synthesis_engine.INSTALL_HINT)}[/yellow]")
 
-    request = bootstrap_mod.BootstrapRequest(
-        prompt=prompt,
-        class_name=class_name,
-        field_hints=list(field_hint),
-        config_version=config_version,
-        target_version=target_version,
-        doc_count=count,
-        quality_threshold=threshold,
-        augment=augment,
-        model_id=model_id,
-    )
+    try:
+        request = bootstrap_mod.BootstrapRequest(
+            prompt=prompt,
+            class_name=class_name,
+            field_hints=list(field_hint),
+            config_version=config_version,
+            target_version=target_version,
+            doc_count=count,
+            quality_threshold=threshold,
+            augment=augment,
+            model_id=model_id,
+            model_lambda_hook_arn=model_lambda_hook_arn,
+        )
+    except ValueError as e:
+        raise click.BadParameter(str(e), param_hint="--model-id") from e
 
     def _status(pct, msg):
         progress.print(f"  [{pct:3.0f}%] {msg}")

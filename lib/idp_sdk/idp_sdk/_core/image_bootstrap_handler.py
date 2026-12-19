@@ -947,7 +947,16 @@ def handle(event: Dict[str, Any], context: Any) -> Optional[Result]:
     if mode == "preflight":
         return preflight(event, stack)
     if mode == "kms-key-check":
-        return kms_key_check(event, stack, context)
+        # The verdict is the only record of why the check passed or failed (the
+        # response body is not logged); a refusal is logged at WARNING, visible at
+        # the stack's default LogLevel of WARN.
+        try:
+            result = kms_key_check(event, stack, context)
+        except BootstrapError as error:
+            LOG.warning("%s: %s", FAILED, error)
+            raise
+        LOG.info("%s: %s", result.status, result.reason)
+        return result
     event = dict(event)
     event.setdefault("_idpInvocationStart", now())
     status = stack.status(required=False)
@@ -1021,7 +1030,12 @@ def send(event: Dict[str, Any], result: Result, context: Any = None) -> None:
     """PUT the response to the pre-signed ``ResponseURL``, retrying a few times."""
     url = str(event.get("ResponseURL") or "")
     if not url:
-        LOG.info("no ResponseURL; result %s", result.as_dict())
+        LOG.info(
+            "no ResponseURL; result %s (physical id %s, Data keys %s)",
+            result.status,
+            result.physical_id,
+            sorted(str(key) for key in (result.data or {})),
+        )
         return
     if not url.startswith("https://"):
         LOG.error("refusing a ResponseURL that is not https")

@@ -27,9 +27,9 @@
     },
     "CKV_AWS_145": {
       "name": "Ensure that S3 buckets are encrypted with KMS by default",
-      "reason": "Accepted, per bucket. LoggingBucket: S3 server access logging can deliver only to a bucket with SSE-S3 default encryption, so SSE-KMS is not available to it. WebUIBucket: SSE-S3 as in the template; it holds the UI's static build, served to every browser. The bridge buckets of the custom-resource bridge the translator adds use the stack's customer-managed key and pass.",
+      "reason": "Accepted, per bucket. LoggingBucket: S3 server access logging can deliver only to a bucket with SSE-S3 default encryption, so SSE-KMS is not available to it. WebUIBucket uses the stack's customer-managed key since #2626 and passes. The bridge buckets of the custom-resource bridge the translator adds use the stack's customer-managed key and pass.",
       "counts": {
-        "aws_s3_bucket": 2
+        "aws_s3_bucket": 1
       }
     },
     "CKV_AWS_272": {

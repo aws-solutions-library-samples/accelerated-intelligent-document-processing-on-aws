@@ -461,6 +461,38 @@ silently dropped rather than reported.** `without_ground_truth`,
 `model` and `task_prompt`. `discovery.rules.model_id` and
 `discovery.without_ground_truth.model` are both unread keys.
 
+### Sending discovery calls to a LambdaHook
+
+`without_ground_truth`, `with_ground_truth`, `auto_split` and `rules` take
+`model_id` (`model` for `rules`) `LambdaHook` with a `model_lambda_hook_arn` beside
+it, and their calls then go to that Lambda function instead of Bedrock (see
+[Lambda Hook Inference](../../../../docs/lambda-hook-inference.md)). The sample
+document is a Converse `document` block, which `BedrockClient` uploads under
+`temp/lambdahook/` and sends as `document.source.s3Location`; the discovery
+functions have no `WORKING_BUCKET`, so `discovery_lambda_hook_staging_bucket()`
+falls back to `DISCOVERY_BUCKET` (the discovery processor may write its `temp/lambdahook/` prefix). Run through `idp-cli discover` or
+the SDK against a stack, `DiscoveryOperation._hook_staging_bucket` looks up the
+stack's `DiscoveryBucket` for each operation and passes it to `ClassesDiscovery`
+(`lambda_hook_staging_bucket=`), unless the caller set either variable. It is
+not written to the process environment, so a process working with two stacks
+stages each one's documents in its own bucket. A headless stack has none, and a
+hook call that has to stage a document then fails naming both variables. Rule discovery's agentic path
+(`rules.agentic.enabled`) sends every agent turn to `rules.model_lambda_hook_arn`
+when `rules.model` is `LambdaHook`, by passing that ARN to `structured_output` as
+`extraction.model_lambda_hook_arn`.
+
+`multi_document.model_lambda_hook_arn` is read by two steps. With
+`embedding_model_id: LambdaHook`, `EmbeddingService` sends each document image to
+it as a protocol version 2 `embed` request (context `discovery/embedding`), staged
+in the discovery bucket by the embed function; and the reflection report, the one
+single-call analysis step, uses it when `analysis_model_id` is `LambdaHook`. One
+function serving both reads the request's `operation`. The per-cluster analysis
+agent reads the same
+`analysis_model_id` and has no hook route yet, so `analysis_model_id: LambdaHook`
+fails the analysis step; the save step reads the profile and uses the hook for the
+reflection only when `analysis_model_id` is `LambdaHook`, and otherwise keeps the
+built-in analysis model, as before.
+
 ### Models written in code follow the Region
 
 A model written in code is not rewritten at deploy time, so a code fallback names

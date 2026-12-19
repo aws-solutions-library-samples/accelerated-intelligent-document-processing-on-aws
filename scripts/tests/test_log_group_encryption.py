@@ -113,6 +113,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import re
 from pathlib import Path
 from typing import Any
 
@@ -148,41 +149,60 @@ CMK_TEMPLATES = [
     "nested/multi-doc-discovery/template.yaml",
     # Takes the main stack's key ARN as a mandatory parameter.
     "nested/workflows/template.yaml",
+    # The document knowledge base. Takes the key as the mandatory
+    # pCustomerManagedEncryptionKeyArn and the retention as LogRetentionDays, both
+    # passed by template.yaml; its custom-resource handlers have their own groups
+    # (#2626).
+    "nested/bedrockkb/template.yaml",
 ]
 
-# Log groups exempt from rule 1. Each belongs to a Lambda that runs ONLY during a
-# CloudFormation stack operation.
+# Nested stacks of the main deployment whose key parameter is OPTIONAL
+# (`Default: ''`), so rule 1's unconditional form does not apply and rules 4 and
+# 5 cover their encryption instead. Rule 2 (retention from the stack parameter)
+# is applied to them as well, because they are part of the main deployment and
+# #2626 requires every log group it owns to keep the stack's retention.
+# `test_every_main_deployment_nested_stack_is_covered` derives the nested stacks
+# template.yaml instantiates and fails if one is in neither list.
+MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES = [
+    "feature-platform/main-stack-extensions/template.yaml",
+]
+
+# Log groups exempt from rule 1, each with its own reason. Every one belongs to a
+# Lambda that runs ONLY during a CloudFormation stack operation AND that the
+# deployment's key itself waits for: `CustomerManagedEncryptionKey` depends on the
+# custom resource the Lambda serves, so a `KmsKeyId` naming that key would be a
+# dependency cycle (key -> custom resource -> function -> log group -> key).
 #
-# Why an unencrypted group is acceptable for this class: the function is invoked a
-# handful of times per stack operation, and what it logs is the progress of that
-# operation rather than anything flowing through the deployment — no document
-# content, no end-user request payload, no end-user identity. The repo treats this
-# class the same way for retention (`test_lambda_log_groups.py`'s
-# CUSTOM_RESOURCE_ONLY), where an auto-created group with indefinite retention is an
-# accepted cost for the same reason.
+# Being custom-resource-only is no longer enough on its own (#2626): the issue's
+# requirement is that every log group the stack owns uses the deployment's key,
+# with any exception documented, so a custom-resource handler the key does not
+# wait for gets its own encrypted group like every other function. The bootstrap's
+# group is the only one the key waits for, and it is listed with its reason in
+# docs/customer-managed-kms-key.md.
 #
-# Adding an entry here is a decision, not a formality, and it is checked rather than
-# trusted: `test_exemptions_are_evidenced_and_custom_resource_only` requires the log
-# group to carry a cfn_nag `W84` suppression with a written reason, and re-derives
-# the custom-resource-only property from the template through the sibling gate's
-# structural predicate.
-CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, set[str]] = {
+# Checked rather than trusted, three ways:
+# `test_exemptions_are_evidenced_and_custom_resource_only` requires a cfn_nag `W84`
+# suppression with a written reason and re-derives the custom-resource-only property
+# through the sibling gate's structural predicate, and
+# `test_exempt_log_groups_belong_to_checks_the_key_waits_for` re-derives the cycle
+# from the template, so an entry whose function the key stops waiting for fails and
+# has to be encrypted instead.
+CUSTOM_RESOURCE_ONLY_EXEMPT: dict[str, dict[str, str]] = {
     "template.yaml": {
         # Custom::IdpImageBootstrap handler (the stack-name and export-import
         # preflight, the CustomerManagedKmsKeyArn check, and the image copy). Logs
-        # the stack name verdict, the supplied key's ARN with its verdict, image
-        # digests, blob counts and the names of importing stacks. It cannot use the key:
-        # CustomerManagedEncryptionKey depends on the preflight (so a too-long name
-        # fails before a retained key is created), and the preflight's function
-        # writes to this group. See idp_sdk/_core/image_bootstrap_handler.py.
-        "ImageBootstrapLogGroup",
-        # Custom::ReadPreviousIDPPattern handler. Logs one SSM parameter read, and
-        # `json.dumps(event)` of the custom-resource event itself, which includes
-        # the presigned `ResponseURL` — a short-lived, single-use CloudFormation
-        # callback URL. That is more than "one SSM read", but it is still confined
-        # to one stack operation and contains no document or end-user data, so the
-        # exemption stands. See src/lambda/read_previous_idp_pattern/index.py.
-        "ReadPreviousIDPPatternFunctionLogGroup",
+        # the request type and verdict of each check, the supplied key's ARN, image
+        # digests, blob counts and the names of importing stacks. The key depends on
+        # the preflight so that a stack name that is too long fails before the stack
+        # creates a key it retains on rollback, and on the kms-key-check so that a
+        # refused change fails before a key is created; both are served by the
+        # function that writes to this group. The CloudFront grant check has its own
+        # function and an encrypted group. See idp_sdk/_core/image_bootstrap_handler.py.
+        "ImageBootstrapLogGroup": (
+            "the deployment key depends on ImageBootstrapPreflight and "
+            "CustomerManagedKmsKeyCheckG2, which this function serves, so the group "
+            "cannot wait for that key"
+        ),
     },
 }
 
@@ -245,6 +265,8 @@ OUTSIDE_CMK_TEMPLATES: dict[str, tuple[str, set[str]]] = {
     "samples/lambda-hook-inference/template.yaml": (
         "customer-deployable sample; deliberate, and stated per group in-template",
         {
+            "BedrockConverseV2ProxyFunctionLogGroup",
+            "BedrockEmbeddingsProxyFunctionLogGroup",
             "BedrockProxyFunctionLogGroup",
             "ChandraOcrHookFunctionLogGroup",
             "CohereParseHookFunctionLogGroup",
@@ -670,6 +692,97 @@ def test_exemptions_are_evidenced_and_custom_resource_only(rel_path: str) -> Non
         )
 
 
+def _referenced_ids(node: Any) -> set[str]:
+    """Logical ids `node` names through Ref, GetAtt or a `${...}` in Sub."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in ("Ref", "!Ref") and isinstance(value, str):
+                found.add(value)
+            elif key in ("Fn::GetAtt", "!GetAtt"):
+                target = value[0] if isinstance(value, list) else str(value)
+                found.add(str(target).split(".")[0])
+            elif key in ("Fn::Sub", "!Sub"):
+                text = value[0] if isinstance(value, list) else value
+                if isinstance(text, str):
+                    for name in re.findall(r"\$\{([A-Za-z0-9]+)[.}]", text):
+                        found.add(name)
+            found |= _referenced_ids(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= _referenced_ids(value)
+    return found
+
+
+def _waits_for(doc: dict, lid: str) -> set[str]:
+    """Every resource `lid` transitively waits for: DependsOn plus references."""
+    resources = doc.get("Resources") or {}
+    seen: set[str] = set()
+    todo = [lid]
+    while todo:
+        body = resources.get(todo.pop()) or {}
+        depends = body.get("DependsOn") or []
+        direct = set(depends if isinstance(depends, list) else [depends])
+        direct |= _referenced_ids(body.get("Properties") or {})
+        for name in direct & set(resources):
+            if name not in seen:
+                seen.add(name)
+                todo.append(name)
+    return seen
+
+
+def _served_custom_resources(doc: dict, function_lid: str) -> set[str]:
+    """Resources whose ServiceToken is `function_lid`'s ARN."""
+    return {
+        lid
+        for lid, body in (doc.get("Resources") or {}).items()
+        if isinstance(body, dict)
+        and function_lid
+        in _referenced_ids((body.get("Properties") or {}).get("ServiceToken"))
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("rel_path", sorted(CUSTOM_RESOURCE_ONLY_EXEMPT))
+def test_exempt_log_groups_belong_to_checks_the_key_waits_for(rel_path: str) -> None:
+    """The exemption's premise, computed: the key waits for the group's owner.
+
+    If `CustomerManagedEncryptionKey` stops depending on the custom resource an
+    exempt group's function serves, nothing prevents encrypting the group any
+    more, so the exemption is stale and this fails (#2626).
+    """
+    doc = _load(rel_path)
+    key_waits_for = _waits_for(doc, deployment_key.KEY)
+    assert key_waits_for, "the key waits for nothing; the walk reads nothing"
+    for lid, reason in sorted(CUSTOM_RESOURCE_ONLY_EXEMPT[rel_path].items()):
+        assert reason.strip(), f"{rel_path}: {lid} is exempt with no reason"
+        owner = _owning_function(doc, lid)
+        assert owner is not None, f"{rel_path}: no function writes to {lid}"
+        served = _served_custom_resources(doc, owner)
+        assert served & key_waits_for, (
+            f"{rel_path}: {lid} is exempt because the deployment key waits for "
+            f"the custom resource {owner} serves, but the key waits for none of "
+            f"{sorted(served)}. Encrypt the group with the deployment key and "
+            f"drop the exemption."
+        )
+
+
+def test_the_key_wait_walk_can_fail() -> None:
+    """The walk follows DependsOn and references, and only those."""
+    doc = {
+        "Resources": {
+            "CustomerManagedEncryptionKey": {"DependsOn": ["Check"]},
+            "Check": {"Properties": {"ServiceToken": {"!GetAtt": "Fn.Arn"}}},
+            "Fn": {"Properties": {"LoggingConfig": {"LogGroup": {"!Ref": "G"}}}},
+            "G": {},
+            "Other": {"Properties": {"ServiceToken": {"!GetAtt": "Fn2.Arn"}}},
+        }
+    }
+    waits = _waits_for(doc, "CustomerManagedEncryptionKey")
+    assert {"Check", "Fn", "G"} <= waits and "Other" not in waits
+    assert _served_custom_resources(doc, "Fn2") == {"Other"}
+
+
 def _w84_suppression_reason(body: dict) -> str | None:
     """The `reason:` on this resource's cfn_nag W84 suppression, if it has one.
 
@@ -720,7 +833,9 @@ def _owning_function(doc: dict, log_group_lid: str) -> str | None:
 # Rule 2 — retention comes from a parameter
 # ---------------------------------------------------------------------------
 @pytest.mark.unit
-@pytest.mark.parametrize("rel_path", CMK_TEMPLATES)
+@pytest.mark.parametrize(
+    "rel_path", CMK_TEMPLATES + MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES
+)
 def test_every_log_group_takes_retention_from_a_parameter(rel_path: str) -> None:
     """One group hardcoding retention makes `LogRetentionDays` a partial control.
 
@@ -920,6 +1035,66 @@ def _nested_stack_instantiations(
             continue
         found.append((lid, (properties.get("Parameters") or {}).get(KEY_PARAMETER)))
     return found
+
+
+def _main_deployment_nested_templates() -> list[str]:
+    """Source template of every nested stack `template.yaml` instantiates.
+
+    Followed transitively, so a nested stack of a nested stack is included.
+    `TemplateURL` names `<dir>/.aws-sam/packaged.yaml`, so the source is
+    `<dir>/template.yaml`.
+    """
+    found: list[str] = []
+    todo = ["template.yaml"]
+    while todo:
+        parent = todo.pop()
+        base = Path(parent).parent
+        for body in (_load(parent).get("Resources") or {}).values():
+            if not isinstance(body, dict):
+                continue
+            if body.get("Type") != "AWS::CloudFormation::Stack":
+                continue
+            url = (body.get("Properties") or {}).get("TemplateURL")
+            if not isinstance(url, str) or "/.aws-sam/" not in url:
+                continue
+            directory = url.removeprefix("./").split("/.aws-sam/")[0]
+            rel = str(base / directory / "template.yaml")
+            if rel not in found:
+                found.append(rel)
+                todo.append(rel)
+    return sorted(found)
+
+
+@pytest.mark.unit
+def test_every_main_deployment_nested_stack_is_covered() -> None:
+    """Universe closure: every nested stack of the main deployment is gated.
+
+    #2626 requires every log group the main deployment owns to use its key and its
+    retention. A nested stack in neither list escapes rules 1 and 2 with the gate
+    green, which is how `nested/bedrockkb` and the main-stack-extensions install
+    hooks kept unencrypted, never-expiring groups while the documentation said
+    every group was covered.
+    """
+    nested = _main_deployment_nested_templates()
+    assert nested, "template.yaml instantiates no nested stack; the walk reads nothing"
+    covered = set(CMK_TEMPLATES) | set(MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES)
+    missing = sorted(set(nested) - covered)
+    assert not missing, (
+        f"nested stack template(s) of the main deployment in neither CMK_TEMPLATES "
+        f"nor MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES: {missing}. Pass the key and "
+        f"LogRetentionDays into the stack, give each function a log group using "
+        f"them, and add the template to the list its key parameter belongs in."
+    )
+    stray = sorted(set(MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES) - set(nested))
+    assert not stray, (
+        f"MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES names {stray}, which template.yaml "
+        f"does not instantiate; drop the entry"
+    )
+    for rel in MAIN_DEPLOYMENT_OPTIONAL_KEY_TEMPLATES:
+        assert rel in OPTIONAL_KEY_TEMPLATES, (
+            f"{rel} is listed as an optional-key nested stack, but its key "
+            f"parameter is not optional, so rule 1 applies: move it to CMK_TEMPLATES"
+        )
 
 
 def _getatt_target(node: Any) -> str | None:

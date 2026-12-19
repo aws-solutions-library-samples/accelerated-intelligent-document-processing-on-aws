@@ -17,6 +17,7 @@ import { TourHotspot } from '../../contexts/tourHotspots';
 import { useOptionalReviewWork } from '../../hooks/use-review-work';
 import { buildReviewStudioNavSection, buildHomeNavSection } from './review-queues-nav-items';
 import useQuickStartAvailable from '../../hooks/use-quick-start-available';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
 import useFeatureNavSources from '../../hooks/use-feature-nav-sources';
 import { activeFeatureNavHref, buildFeatureNavSection, containsHref, isLandingUser, parseLandingGroups } from './feature-nav-sections';
 import './navigation.css';
@@ -793,6 +794,9 @@ const FullNavigation = ({
   const { settings } = useSettingsContext();
   const { loading: roleLoading, groups, isAdmin, isAuthor, isViewerOnly, isQueueWorker, canReview } = useUserRole();
   const quickStartAvailable = useQuickStartAvailable();
+  // While the active profile is hook-only the knowledge base and the agent chat are
+  // refused (they have no hook path), so their links are not offered.
+  const hookOnly = useActiveProfileHookOnly();
   const reviewWork = useOptionalReviewWork();
   const reviewCount = reviewWork?.count ?? null;
   // Home (the Inbox) is everyone's; its Tasks and Queues are for Annotators, who are
@@ -889,46 +893,63 @@ const FullNavigation = ({
     // settings say so, so a stack without MCP never shows a dead link. Keyed on the
     // link's href, which does not change with the language.
     const showMcpConfiguration = Boolean(settings?.McpServerEndpoint);
+    // Links to features refused while the active profile is hook-only, in any section.
+    const hookOnlyHidden = new Set<string>(hookOnly ? [`#${DOCUMENTS_KB_QUERY_PATH}`, `#${AGENT_CHAT_PATH}`] : []);
 
     // Transform navigation items: hide unsupported items, grey out region-restricted items
-    return baseItems
-      .map((rawItem) => {
-        const item = rawItem as { type?: string; items?: unknown[] };
-        if (isSectionLedBy(item, CONFIGURATION_HREF)) {
-          const section = item as unknown as SideNavigationProps.Section;
-          return {
-            ...item,
-            items: section.items
-              .filter((subItem) => !hiddenConfigItems.has((subItem as { href?: string }).href ?? ''))
-              .filter((subItem) => showMcpConfiguration || (subItem as { href?: string }).href !== MCP_CONFIGURATION_HREF)
-              .map((subItem) => {
-                const link = subItem as SideNavigationProps.Link;
-                // Grey out Custom Models with region badge when not in us-east-1
-                if (link.href === CUSTOM_MODELS_HREF && !isCustomModelsSupported) {
-                  return {
-                    ...link,
-                    href: '#custom-models-unavailable',
-                    info: React.createElement(
-                      Popover,
-                      {
-                        dismissButton: false,
-                        position: 'right',
-                        size: 'medium',
-                        triggerType: 'custom',
-                        content: intl.formatMessage(messages.customModelsRegionNote),
-                      },
-                      React.createElement(Badge, { color: 'grey' }, intl.formatMessage(messages.customModelsRegionBadge)),
-                    ),
-                  };
-                }
-                return subItem;
-              }),
-          };
-        }
-        return item;
-      })
-      .filter((item) => !hiddenConfigItems.has((item as { href?: string }).href ?? ''));
-  }, [baseItems, settings?.IDPPattern, settings?.McpServerEndpoint, intl]);
+    return (
+      baseItems
+        .map((rawItem) => {
+          const item = rawItem as { type?: string; items?: unknown[] };
+          if (isSectionLedBy(item, CONFIGURATION_HREF)) {
+            const section = item as unknown as SideNavigationProps.Section;
+            return {
+              ...item,
+              items: section.items
+                .filter((subItem) => !hiddenConfigItems.has((subItem as { href?: string }).href ?? ''))
+                .filter((subItem) => showMcpConfiguration || (subItem as { href?: string }).href !== MCP_CONFIGURATION_HREF)
+                .map((subItem) => {
+                  const link = subItem as SideNavigationProps.Link;
+                  // Grey out Custom Models with region badge when not in us-east-1
+                  if (link.href === CUSTOM_MODELS_HREF && !isCustomModelsSupported) {
+                    return {
+                      ...link,
+                      href: '#custom-models-unavailable',
+                      info: React.createElement(
+                        Popover,
+                        {
+                          dismissButton: false,
+                          position: 'right',
+                          size: 'medium',
+                          triggerType: 'custom',
+                          content: intl.formatMessage(messages.customModelsRegionNote),
+                        },
+                        React.createElement(Badge, { color: 'grey' }, intl.formatMessage(messages.customModelsRegionBadge)),
+                      ),
+                    };
+                  }
+                  return subItem;
+                }),
+            };
+          }
+          if (hookOnlyHidden.size > 0 && Array.isArray(item.items)) {
+            return { ...item, items: item.items.filter((subItem) => !hookOnlyHidden.has((subItem as { href?: string }).href ?? '')) };
+          }
+          return item;
+        })
+        .filter((item) => !hiddenConfigItems.has((item as { href?: string }).href ?? ''))
+        .filter((item) => !hookOnlyHidden.has((item as { href?: string }).href ?? ''))
+        // A section left with no links (Assistants, when both are refused) is not shown.
+        .filter(
+          (item) =>
+            !(
+              hookOnlyHidden.size > 0 &&
+              Array.isArray((item as { items?: unknown[] }).items) &&
+              (item as { items: unknown[] }).items.length === 0
+            ),
+        )
+    );
+  }, [baseItems, settings?.IDPPattern, settings?.McpServerEndpoint, intl, hookOnly]);
 
   // Determine active link based on current path
   if (path.includes(PRICING_PATH)) {

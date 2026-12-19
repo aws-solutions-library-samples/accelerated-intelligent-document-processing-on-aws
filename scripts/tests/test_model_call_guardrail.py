@@ -187,6 +187,26 @@ MODEL_CALL_GUARDRAIL_EXEMPT: dict[str, dict] = {
             "where a guardrailConfig would appear, and that site is judged here."
         ),
     },
+    "lib/idp_common_pkg/idp_common/agents/common/lambda_hook_model.py"
+    "::LambdaHookModel::BedrockModel": {
+        "sites": 1,
+        "reason": (
+            "A subclass whose calls never reach Bedrock: LambdaHookModel builds no "
+            "bedrock-runtime client, and every request goes to a GENAIIDP- Lambda "
+            "hook as a protocol version 2 converse request, which carries no "
+            "guardrailConfig (lambda_hook_protocol.CONVERSE_REQUEST_KEYS), as a "
+            "version 1 hook call never has. The hook owns its model and its "
+            "policy; docs/lambda-hook-inference.md says the guardrail is not applied."
+        ),
+    },
+    "lib/idp_common_pkg/idp_common/agents/common/lambda_hook_model.py"
+    "::LambdaHookModel.__init__::BedrockModel": {
+        "sites": 1,
+        "reason": (
+            "BedrockModel.BedrockConfig, the configuration TypedDict the hook model "
+            "stores in place of BedrockModel.__init__; no model is constructed."
+        ),
+    },
     "lib/idp_common_pkg/idp_common/utils/bedrock_utils.py"
     "::BedrockClientWrapper.__init__::converse_stream": {
         "sites": 1,
@@ -1261,8 +1281,21 @@ def test_the_sites_this_change_fixed_pass_the_guardrail():
             "invoke_model"
         ),
     }
+    # The translator's LambdaHook route (#2604) calls the shared BedrockClient
+    # rather than boto3, so it is a route call and not one of the sites pinned here.
+    not_pinned = {
+        "lib/idp_common_pkg/idp_common/rule_validation/z3/rule_translator.py": (
+            "RuleTranslator._invoke_lambda_hook"
+        ),
+    }
     for path, callee in expected.items():
-        found = [s for s in all_sites() if s.path == path and s.callee == callee]
+        found = [
+            s
+            for s in all_sites()
+            if s.path == path
+            and s.callee == callee
+            and s.qualname != not_pinned.get(path)
+        ]
         assert found, f"no {callee} site found in {path}"
         assert {verdict(s) for s in found} == {"passes-guardrail"}, [
             (str(s), verdict(s)) for s in found

@@ -1191,6 +1191,12 @@ idp-cli bootstrap --prompt "Bank statements with account holder and transactions
 - `--threshold`: Generation quality threshold, 1–10 (default: `7`).
 - `--augment`: Apply scan/fax-style image augmentation to generated documents.
 - `--model-id`: Bedrock model id override for schema authoring / generation.
+- `--model-lambda-hook-arn`: Send every catalog-matching and schema-authoring model
+  call to this Lambda function (name must start with `GENAIIDP-`) instead of Bedrock;
+  see [Lambda Hook Inference](./lambda-hook-inference.md). It implies
+  `--model-id LambdaHook`, and any other `--model-id` with it is refused. The
+  synthetic test set is skipped, with a message saying so, because the document
+  generator calls Bedrock directly.
 - `--region`: AWS region (optional).
 
 **Note:** The created profile is **not** activated automatically (unlike the web UI

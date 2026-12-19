@@ -1499,6 +1499,18 @@ timeout is deliberately **not** retried — re-invoking would start a second BDA
 job, paying twice and risking double-processing, for a callback that may still be
 in flight.
 
+**What the failed step says.** When the bound trips, `InvokeDataAutomationStep`
+catches `States.Timeout` and runs `DescribeDataAutomationTimeoutStep`, which asks
+the job's service for its status and fails with `BlueprintJobTimedOut` naming the
+job and what the service reports: still running, or failed with the service's own
+error. That text is the step error in **Reports › Processing Flow** on the
+document, where an empty `States.Timeout` used to be. It matters because a job can
+outlast the bound by seconds: an Amazon Textract Insights job measured at 7,212
+seconds reported `InternalServerError` after the 7,200-second default had already
+failed the step, and a report arriving after the wait has ended is rejected. The
+describe step reads the job's state at that moment, so the reason is kept either
+way.
+
 > **Pipeline mode is unaffected.** Those steps are direct Lambda invocations with
 > their own function timeouts plus `Retry`/`Catch`, so they cannot hang: a failure
 > propagates to `ExecutionsFailed` on its own.

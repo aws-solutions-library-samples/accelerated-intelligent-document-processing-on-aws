@@ -873,7 +873,12 @@ def send(event: Mapping[str, Any], response: Response, context: Any = None) -> N
     """
     url = str(event.get("ResponseURL") or "")
     if not url:
-        LOG.info("no ResponseURL; result %s", response.as_dict())
+        LOG.info(
+            "no ResponseURL; result %s (physical id %s, Data keys %s)",
+            response.status,
+            response.physical_id,
+            sorted(str(key) for key in response.data),
+        )
         return
     if not url.lower().startswith("https://"):
         LOG.error("refusing a ResponseURL that is not https")

@@ -21,7 +21,18 @@ Parameters:
 
   pCustomerManagedEncryptionKeyArn:
     Type: String
-    Description: Enter the ARN of the customer managed key.
+    Description: >-
+      Enter the ARN of the customer managed key. Also encrypts this stack's log
+      groups.
+
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    Description: >-
+      Number of days to retain this stack's CloudWatch log groups. Forwarded from
+      the main stack's LogRetentionDays.
+    AllowedValues:
+      [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
 
   pVectorStoreType:
     Type: String
@@ -166,6 +177,36 @@ Parameters:
     AllowedPattern: "^(|arn:aws[a-z-]*:iam::[0-9]{12}:policy/.+)$"
     ConstraintDescription: Must be empty or a valid IAM policy ARN
 
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
+
 Metadata:
   cfn-lint:
     config:
@@ -246,6 +287,13 @@ Metadata:
         default: Text field name
 
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   IsCustomerManagedKey:
     Fn::Not:
       - Fn::Equals:
@@ -302,12 +350,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -315,6 +360,12 @@ Resources:
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-get-adjusted-stack-name>"
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 30
       Policies:
@@ -323,9 +374,29 @@ Resources:
             - Effect: Allow
               Action: cloudformation:DescribeStacks
               Resource: !Ref AWS::StackId
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetAdjustedStackNameFunctionLogGroup}"
+                - !GetAtt GetAdjustedStackNameFunctionLogGroup.Arn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref GetAdjustedStackNameFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  GetAdjustedStackNameFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   AdjustedStackNameG2:
     Type: Custom::GetLowercase
@@ -360,12 +431,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -373,6 +441,12 @@ Resources:
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:kb-get-seed-urls>"
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 30
       Policies:
@@ -381,9 +455,29 @@ Resources:
             - Effect: Allow
               Action: cloudformation:DescribeStacks
               Resource: !Ref AWS::StackId
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetSeedUrlsFunctionLogGroup}"
+                - !GetAtt GetSeedUrlsFunctionLogGroup.Arn
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref GetSeedUrlsFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  GetSeedUrlsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   GetSeedUrlsG2:
     Type: Custom::GetSeedUrls
@@ -426,8 +520,23 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+        # Lambda delivers an invocation's last log lines after the stack delete
+        # has removed this group; denying the create keeps it deleted (#1754).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${S3VectorManagerFunctionLogGroup}"
+                  - !GetAtt S3VectorManagerFunctionLogGroup.Arn
         - PolicyName: S3VectorsAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -524,14 +633,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -541,6 +647,12 @@ Resources:
         - arm64
       ImageConfig:
         Command: ["handler.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Role: !GetAtt S3VectorManagerRole.Arn
       Timeout: 600
@@ -548,6 +660,19 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref S3VectorManagerFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  S3VectorManagerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseS3Vectors
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   # iam:PassRole for the one role the handler passes: the knowledge base's
   # service role, handed to Bedrock by CreateKnowledgeBase. A standalone policy
@@ -659,6 +784,11 @@ Resources:
             reason: Specified permissions do not appy to specific resources
     Condition: UseOpenSearchServerless
     Properties:
+      ManagedPolicyArns:
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -670,6 +800,17 @@ Resources:
           - sts:AssumeRole
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+      # Lambda delivers an invocation's last log lines after the stack delete
+      # has removed this group; denying the create keeps it deleted (#1754).
+      - PolicyName: KeepLogGroupDeleted
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CreateOSSIndexLambdaFunctionLogGroup}"
+                - !GetAtt CreateOSSIndexLambdaFunctionLogGroup.Arn
       - PolicyName: OSSLambdaRoleDefaultPolicy # Reference: https://docs.aws.amazon.com/service-authorization/latest/reference/list_awsx-ray.html
         PolicyDocument:
           Version: '2012-10-17'
@@ -744,12 +885,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -759,15 +897,35 @@ Resources:
         - arm64
       ImageConfig:
         Command: ["oss_handler.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       MemorySize: 1024
       Role: !GetAtt OpenSearchLambdaExecutionRole.Arn
       Timeout: 840
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           POWERTOOLS_SERVICE_NAME: InfraSetupLambda
           POWERTOOLS_METRICS_NAMESPACE: InfraSetupLambda-NameSpace
           POWERTOOLS_LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref CreateOSSIndexLambdaFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  CreateOSSIndexLambdaFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseOpenSearchServerless
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   InvokeCreateOSSIndexLambdaFunctionG2:
     Type: Custom::InvokeCreateOSSIndexLambdaFunction
@@ -1069,8 +1227,23 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Policies:
+        # Lambda delivers an invocation's last log lines after the stack delete
+        # has removed this group; denying the create keeps it deleted (#1754).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StartIngestionJobFunctionLogGroup}"
+                  - !GetAtt StartIngestionJobFunctionLogGroup.Arn
         - PolicyDocument:
             Version: 2012-10-17
             Statement:
@@ -1102,14 +1275,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
             reason: "DLQ not required for Cfn Custom Resource function"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -1120,6 +1290,12 @@ Resources:
         - arm64
       ImageConfig:
         Command: ["handler.lambda_handler"]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Role: !GetAtt "StartIngestionJobFunctionRole.Arn"
       # 15 min: covers up to ~12 min polling for in-progress ingestion jobs
       # to reach a terminal state on Delete, plus headroom for cold start
@@ -1129,6 +1305,18 @@ Resources:
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref StartIngestionJobFunctionLogGroup
+
+  # No LogGroupName on purpose: existing stacks' function has been writing to
+  # Lambda's auto-created /aws/lambda/<function> group, and a generated name
+  # cannot collide with that group or with one a rolled-back update left
+  # behind (#2626).
+  StartIngestionJobFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !Ref pCustomerManagedEncryptionKeyArn
+      RetentionInDays: !Ref LogRetentionDays
 
   StartWebIngestionJobG2:
     Type: AWS::CloudFormation::CustomResource

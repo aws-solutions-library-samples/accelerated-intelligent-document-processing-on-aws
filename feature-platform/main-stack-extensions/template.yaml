@@ -305,13 +305,9 @@ Parameters:
     Type: Number
     Default: 30
     Description: >-
-      Number of days to retain CloudWatch logs for the UI-facing resolver
-      Lambdas. Forwarded from the main stack's LogRetentionDays. Applies only
-      to the six request-serving resolvers: the install-hook Lambdas
-      (RegisterFeature, RegisterFeatureHooks, ApplyFeatureConfigPreset) run
-      only during a feature stack operation, so they keep Lambda's
-      auto-created log group and its indefinite retention deliberately -
-      see scripts/tests/test_lambda_log_groups.py.
+      Number of days to retain this stack's CloudWatch log groups, the
+      install-hook Lambdas' included. Forwarded from the main stack's
+      LogRetentionDays.
     AllowedValues:
       [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
 
@@ -335,7 +331,44 @@ Parameters:
       from the Extensions catalog as separate stacks with their own
       parameters - see docs/monitoring.md.
 
+  # VPC placement (issue 2572). The parent passes these only with DeployInVPC=true,
+  # so with it false they keep their empty defaults and no function is attached.
+  PrivateSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs for the Lambda functions' VpcConfig. Passed by the
+      parent stack only with DeployInVPC=true.
+  LambdaSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the Lambda functions' VpcConfig. Passed by
+      the parent stack only with DeployInVPC=true; it also decides the
+      DeployInVPC condition of this stack.
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional) Subnet IDs with a NAT or proxy route for the resources that must
+      reach a public endpoint. Passed by the parent stack only when its
+      EgressSubnetIds is set with DeployInVPC=true.
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional) Security group for the resources on the egress subnets. Passed by
+      the parent stack only when its EgressSecurityGroupId and EgressSubnetIds are
+      set with DeployInVPC=true.
+
 Conditions:
+  DeployInVPC: !Not [!Equals [!Ref LambdaSecurityGroupId, ""]]
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
 
   HasConfigurationTable: !Not [!Equals [!Ref ConfigurationTableName, '']]
   HasConfigurationBucket: !Not [!Equals [!Ref ConfigurationBucketName, '']]
@@ -437,7 +470,28 @@ Resources:
         # xray:PutTraceSegments, so nothing behaves differently - worth
         # confirming on the --govcloud transform-deploy tier rather than assuming.
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
+        # The install hooks log to explicitly named groups. A late log delivery
+        # after this stack deletes a group would recreate it with no retention or
+        # key, under a name the next stack of the same name cannot create (#1754).
+        - !If
+          - HasConfigurationTable
+          - PolicyName: KeepInstallHookLogGroupsDeleted
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Deny
+                  Action: logs:CreateLogGroup
+                  Resource:
+                    - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${RegisterFeatureHooksFunctionLogGroup}"
+                    - !GetAtt RegisterFeatureHooksFunctionLogGroup.Arn
+                    - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ApplyFeatureConfigPresetFunctionLogGroup}"
+                    - !GetAtt ApplyFeatureConfigPresetFunctionLogGroup.Arn
+          - !Ref AWS::NoValue
         - PolicyName: InstalledFeaturesTableAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -590,6 +644,12 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-installed-features>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -625,6 +685,12 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:list-catalog-features>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -663,7 +729,23 @@ Resources:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
         # X-Ray write, as for FeaturePlatformLambdaRole (see the note there).
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSXrayWriteOnlyAccess"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
+        # The install hooks log to explicitly named groups. A late log delivery
+        # after this stack deletes a group would recreate it with no retention or
+        # key, under a name the next stack of the same name cannot create (#1754).
+        - PolicyName: KeepInstallHookLogGroupsDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${RegisterFeatureFunctionLogGroup}"
+                  - !GetAtt RegisterFeatureFunctionLogGroup.Arn
         - PolicyName: InstalledFeaturesTableAccess
           PolicyDocument:
             Version: '2012-10-17'
@@ -722,6 +804,12 @@ Resources:
       # replace this function without giving it a new name (and a new export).
       FunctionName: !Sub "${MainStackName}-fp-register-feature"
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:register-feature>"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Architectures: [arm64]
       Role: !GetAtt RegisterFeatureFunctionRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -731,6 +819,18 @@ Resources:
           CONFIGURATION_BUCKET: !Ref ConfigurationBucketName
           CATALOG_KEY: !Ref CatalogKey
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref RegisterFeatureFunctionLogGroup
+
+  # The install hooks run only during a feature stack's operation. They get their
+  # own group, like the resolvers, so that every log group the main deployment
+  # owns uses its key and its retention (#2626).
+  RegisterFeatureFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/RegisterFeatureFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   GetFeatureLaunchUrlFunction:
     Type: AWS::Serverless::Function
@@ -742,6 +842,12 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:get-feature-launch-url>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -781,6 +887,12 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:check-feature-entitlement>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -849,6 +961,12 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:subscribe-feature>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -889,6 +1007,12 @@ Resources:
       PackageType: Image
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:unsubscribe-feature>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
@@ -932,6 +1056,12 @@ Resources:
       # Fixed name: see RegisterFeatureFunction.
       FunctionName: !Sub "${MainStackName}-fp-register-feature-hooks"
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:register-feature-hooks>"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Architectures: [arm64]
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
@@ -942,6 +1072,16 @@ Resources:
           # granted to FeaturePlatformLambdaRole).
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref RegisterFeatureHooksFunctionLogGroup
+
+  RegisterFeatureHooksFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasConfigurationTable
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/RegisterFeatureHooksFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   # applyFeatureConfigPreset / removeFeatureConfigPreset resolver. Writes a
   # feature's bundled config preset (manifest `configPreset.path`, uploaded
@@ -962,6 +1102,12 @@ Resources:
       FunctionName: !Sub "${MainStackName}-fp-apply-feature-config-preset"
       ImageUri: !Sub "${ImageRepositoryUri}@<IMAGE_DIGEST:apply-feature-config-preset>"
       Architectures: [arm64]
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Role: !GetAtt FeaturePlatformLambdaRole.Arn
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       # Importing idp_common (pydantic + the config models), reading the host
@@ -980,6 +1126,16 @@ Resources:
           # granted to FeaturePlatformLambdaRole).
           INSTALLED_FEATURES_TABLE: !Ref InstalledFeaturesTable
           LOG_LEVEL: !Ref LogLevel
+      LoggingConfig:
+        LogGroup: !Ref ApplyFeatureConfigPresetFunctionLogGroup
+
+  ApplyFeatureConfigPresetFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasConfigurationTable
+    Properties:
+      LogGroupName: !Sub '/${AWS::StackName}/lambda/ApplyFeatureConfigPresetFunction'
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasCustomerManagedEncryptionKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
 
   ###########################################################################
   # WebUIBucket prefix-scoped policy

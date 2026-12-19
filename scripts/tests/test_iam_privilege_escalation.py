@@ -607,6 +607,11 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
     # today are accepted; a new one has to be judged here before it ships.
     # The packaging keys (an image's PackageType, ImageUri, Architectures and
     # ImageConfig) add no grant to the generated role.
+    # VpcConfig (issue 2572, every function in the VPC with DeployInVPC=true): SAM
+    # adds AWSLambdaVPCAccessExecutionRole, whose grants beyond the logs actions of
+    # the AWSLambdaBasicExecutionRole SAM always adds are the EC2 network-interface
+    # actions Lambda needs to attach the function. It grants no AgentCore or logs
+    # delivery action, so the comparison below is unaffected.
     assert set(properties) <= {
         "Architectures",
         "Environment",
@@ -618,6 +623,7 @@ def test_the_agentcore_gateway_manager_grants_only_what_it_calls() -> None:
         "PermissionsBoundary",
         "Policies",
         "Timeout",
+        "VpcConfig",
     }, sorted(properties)
 
     shapes = []

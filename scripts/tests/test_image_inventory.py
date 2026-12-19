@@ -132,6 +132,14 @@ TEMPLATES_NOT_IN_PUBLISH: dict[str, str] = {
     "samples/lambda-hook-inference/GENAIIDP-bedrock-proxy/template.yaml": (
         "a sample hook (Bedrock proxy) a customer deploys into their own account"
     ),
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-converse-v2-proxy/template.yaml": (
+        "a sample hook (Bedrock Converse v2 proxy) a customer deploys into their own "
+        "account"
+    ),
+    "samples/lambda-hook-inference/GENAIIDP-bedrock-embeddings-proxy/template.yaml": (
+        "a sample hook (Bedrock embeddings proxy) a customer deploys into their own "
+        "account"
+    ),
     "samples/lambda-hook-inference/GENAIIDP-chandra-ocr-hook/template.yaml": (
         "a sample OCR hook (Chandra) a customer deploys into their own account"
     ),

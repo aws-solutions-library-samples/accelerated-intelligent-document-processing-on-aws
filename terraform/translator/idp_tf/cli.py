@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import completeness, mapper_registry, moved, safety, suppressions
+from . import plugin as plugins
 from .assets import deterministic_zip
 from .aws_mappers import HYBRID_TYPES
 from .awscc_schema import AwsccSchema, awscc_type_name
@@ -226,6 +227,23 @@ def tree_adoptions(tr: Translator, prefix: str = "") -> list[dict[str, Any]]:
     return out
 
 
+def tree_claimed(tr: Translator, prefix: str = "") -> list[str]:
+    """Addresses of every resource a plug-in wrote as a module block."""
+    out = [prefix + p.address for p in tr.plans.values() if p.kind == "plugin"]
+    for name, child in tr.children.items():
+        out.extend(tree_claimed(child, f"{prefix}module.{name}."))
+    return out
+
+
+def tree_children(tr: Translator) -> list[Translator]:
+    """Every nested module's translator, depth first."""
+    out = []
+    for child in tr.children.values():
+        out.append(child)
+        out.extend(tree_children(child))
+    return out
+
+
 def resource_keys(tr: Translator) -> set[tuple[str, str]]:
     keys = {(p.cfn_type, p.logical_id) for p in tr.plans.values()}
     for child in tr.children.values():
@@ -303,14 +321,28 @@ def tree_resources(tr: Translator, stack: str = "", prefix: str = "") -> list[di
 
 
 def counted_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
-    """The module paths the tree calls with ``count`` (a conditional stack)."""
+    """The module paths the tree calls with ``count``: a conditional stack, or a
+    conditional resource a plug-in made a module call."""
     out: set[tuple] = set()
     for plan in tr.plans.values():
+        if plan.kind == "plugin" and plan.condition:
+            out.add((*path, plan.name))
         if plan.kind == "module":
             child = (*path, plan.name)
             if plan.condition:
                 out.add(child)
             out |= counted_modules(tr.children[plan.name], child)
+    return out
+
+
+def tree_attachment_blocks(tr: Translator, prefix: str = "") -> dict[str, str]:
+    """Every managed-policy attachment block of the tree
+    (:func:`moved.attachment_blocks`), by its address from the root module."""
+    out: dict[str, str] = {}
+    for text in tr.emitted.values():
+        out.update(moved.attachment_blocks(text, prefix))
+    for name, child in tr.children.items():
+        out.update(tree_attachment_blocks(child, f"{prefix}module.{name}."))
     return out
 
 
@@ -326,9 +358,12 @@ def tree_instance_kinds(tr: Translator, prefix: str = "") -> dict[str, str]:
 
 
 def called_modules(tr: Translator, path: tuple[str, ...] = ()) -> set[tuple]:
-    """Every module path the tree calls, with ``count`` or without."""
+    """Every module path the tree calls, with ``count`` or without: nested
+    stacks, and resources a plug-in made module calls."""
     out: set[tuple] = set()
     for plan in tr.plans.values():
+        if plan.kind == "plugin":
+            out.add((*path, plan.name))
         if plan.kind == "module":
             child = (*path, plan.name)
             out.add(child)
@@ -433,12 +468,17 @@ def load_manifest(source: str) -> dict:
 
 def read_previous_module(
     source: Path,
-) -> tuple[dict[str, str], dict[tuple[str, ...], bool]]:
-    """The previous module's inline policy names and module calls
-    (:func:`moved.module_policy_names`, :func:`moved.module_calls`). One that
-    cannot be read as a module tree is a :class:`TranslationError`."""
+) -> tuple[dict[str, str], dict[tuple[str, ...], bool], dict[str, str]]:
+    """The previous module's inline policy names, module calls and
+    managed-policy attachment blocks (:func:`moved.module_policy_names`,
+    :func:`moved.module_calls`, :func:`moved.module_attachment_blocks`). One
+    that cannot be read as a module tree is a :class:`TranslationError`."""
     try:
-        return moved.module_policy_names(source), moved.module_calls(source)
+        return (
+            moved.module_policy_names(source),
+            moved.module_calls(source),
+            moved.module_attachment_blocks(source),
+        )
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         # ValueError covers a .tf member that is not UTF-8 (UnicodeDecodeError).
         raise TranslationError(
@@ -518,6 +558,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="collect every failure and print them instead of stopping",
     )
+    ap.add_argument(
+        "--plugin",
+        metavar="FILE_OR_MODULE",
+        help="a Python plug-in (a .py file or an importable module name) that "
+        "emits a module block for each CloudFormation type it claims; this RUNS "
+        "the plug-in's code (see terraform/README.md)",
+    )
     args = ap.parse_args(argv)
 
     import tempfile
@@ -539,10 +586,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         loader = None
     expanded = expand(source)
+    plugin: plugins.Plugin | None = None
     try:
         try:
             renames = moved.load_renames(args.renames)
         except ValueError as exc:
+            raise TranslationError(str(exc)) from exc
+        try:
+            plugin = plugins.load(args.plugin) if args.plugin else None
+        except plugins.PluginError as exc:
             raise TranslationError(str(exc)) from exc
         tr = Translator(
             expanded,
@@ -556,6 +608,7 @@ def main(argv: list[str] | None = None) -> int:
             survey=args.survey,
             nested_loader=loader,
             renames=renames,
+            plugin=plugin,
         )
         tr.directory_readers = args.label_template is not None
         suppression_source = args.suppressions_source or (
@@ -573,17 +626,31 @@ def main(argv: list[str] | None = None) -> int:
         )
         previous_policy_names = None
         previous_calls = None
+        previous_attachments: dict[str, str] = {}
         if args.previous_module:
-            previous_policy_names, previous_calls = read_previous_module(
-                args.previous_module
+            previous_policy_names, previous_calls, previous_attachments = (
+                read_previous_module(args.previous_module)
             )
         move = moved.plan_moves(previous, resources, renames, previous_policy_names)
         errors.extend(move.errors)
-        moves, dropped = moved.carry_history(previous, move.moves, live)
+        # Managed-policy attachments the previous module keyed by position move
+        # to their policy keys. Kept in the manifest's moves, so a deployment
+        # that skips this release still follows them.
+        rekeyed_attachments = moved.attachment_key_moves(
+            previous_attachments,
+            tree_attachment_blocks(tr),
+            move.moves + [(m["from"], m["to"]) for m in previous.get("moves") or []],
+        )
+        errors.extend(rekeyed_attachments.errors)
+        moves, dropped = moved.carry_history(
+            previous, move.moves + rekeyed_attachments.moves, live
+        )
         forget = moved.plan_forgets(previous, resources, renames, moves)
         errors.extend(forget.errors)
         errors.extend(moved.forget_conflicts(forget.addresses, moves))
-        warnings = move.warnings + dropped + forget.warnings
+        warnings = (
+            move.warnings + rekeyed_attachments.warnings + dropped + forget.warnings
+        )
         if args.survey:
             errors = collect_errors(tr) + errors
             for e in errors:
@@ -609,6 +676,17 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("--label-template needs --version")
             desc = load_template(args.label_template)["Description"]
             files["label.tf"] = label_tf(desc, args.version, tr.label_parameters())
+        if plugin is not None:
+            try:
+                plugin_files = plugin.files()
+            except plugins.PluginError as exc:
+                raise TranslationError(str(exc)) from exc
+            clash = sorted(set(plugin_files) & set(tr.assets))
+            if clash:
+                raise TranslationError(
+                    f"plug-in {plugin.name}: module_files() would overwrite {clash}"
+                )
+            tr.assets.update(plugin_files)
         write_module(tr, args.out, files, rendered=True)
         for path, block in placed.items():
             if path:
@@ -671,6 +749,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"translation failed: {exc}", file=sys.stderr)
         return 1
     print(f"wrote {args.out} ({len(tr.children)} nested modules)")
+    if plugin is not None:
+        claimed = tree_claimed(tr)
+        print(
+            f"plug-in {plugin.name}: {len(claimed)} resource(s) written as module "
+            f"blocks ({', '.join(sorted(plugin.claims))})"
+        )
+        if tr.custom_tokens or any(c.custom_tokens for c in tree_children(tr)):
+            print(
+                "warning: the custom-resource bridge (bridge.tf) is written by the "
+                "translator, not translated from the template, and is not offered "
+                "to the plug-in; its own resources are unchanged"
+            )
     for w in tr.report.warnings + warnings + stale_declarations:
         print(f"warning: {w}")
     if moves:

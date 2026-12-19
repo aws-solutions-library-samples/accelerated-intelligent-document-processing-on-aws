@@ -89,6 +89,23 @@ bda_service.wait_data_automation_invocation(invocationArn=invocation_arn)
 result = bda_service.get_data_automation_invocation(invocationArn=invocation_arn)
 ```
 
+`get_data_automation_invocation` reads a finished job and reports anything other
+than a success as `failed`. To ask what a job is doing now without waiting, use
+`get_invocation_status`, which returns the service's own status word, so an
+unfinished job reads as unfinished (`IN_PROGRESS` from Textract Insights,
+`InProgress` from Bedrock Data Automation), with `error_type` and `error_message`
+when the service gives them:
+
+```python
+status = bda_service.get_invocation_status(invocationArn=invocation_arn)
+# {"status": "FAILED", "error_type": "InternalServerError", "error_message": "..."}
+```
+
+`timed_out_job_reason(service, job_arn, status, timeout_seconds)` turns that into
+the sentence Blueprint mode fails with when its wait for a job's result ends
+(`BlueprintJobTimedOut`, the step error of `DescribeDataAutomationTimeoutStep`),
+and `service_name_for_project_arn` names the service from the project ARN.
+
 ### Processing BDA Results
 
 The `BlueprintJobResults` class simplifies working with BDA output:
@@ -277,6 +294,19 @@ The escape is applied in `_create_base_blueprint_structure` and reversed in `tra
 ### An integer is sent as a number
 
 `CreateBlueprint` rejects `"type": "integer"` wherever it appears: on a leaf, on an array's `items`, and on a member of a definition. It accepts `number` in each of those places (measured; catalog blueprints use only `string`, `number` and `boolean`). Four classes of the shipped `ocr-benchmark` preset were rejected over it (issue #1755). `_convert_integer_types` runs over the finished blueprint and sends each one as `number`, appending `(a whole number)` to a leaf's instruction, or `(whole numbers)` to an array's, so the meaning reaches BDA. It visits only schema positions, so a property named `type` is not rewritten. An array of integers counts as a primitive array inside a definition (`_PRIMITIVE_ARRAY_ITEM_TYPES`), because it is sent as an array of numbers. A BDA → IDP sync reads such a field back as `number`, with the note in its description.
+
+### A nullable type becomes a single type
+
+A class field declared in JSON Schema's nullable form, such as
+`"type": ["string", "null"]`, is sent with its one non-null type (`"string"`).
+`collapse_nullable_types` does this at the start of
+`_transform_json_schema_to_bedrock_blueprint`, before any step that compares a
+field's `type` to one name, so `["array", "null"]` is converted as an array. A
+blueprint field is always nullable already, because a value that is not on the
+page comes back empty. A list with more than one non-null type has no blueprint
+equivalent and becomes `"string"`. Bedrock Data Automation rejects a list-valued
+`type` as an invalid schema; `to_textract_schema` collapses one the same way, so a
+schema that reaches it by another route cannot raise on it.
 
 ### A class with nothing to send is skipped, with a warning
 

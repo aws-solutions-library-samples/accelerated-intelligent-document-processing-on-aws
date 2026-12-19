@@ -168,6 +168,9 @@ class AgentCaller:
     #: step function's role may invoke.
     model_id: str
     max_retries: int = 4
+    #: The configuration table the active profile is read from, to refuse every
+    #: step while it is hook-only. None reads ``CONFIGURATION_TABLE_NAME``.
+    config_table_name: Optional[str] = None
 
     def allowed(self, model: str) -> bool:
         return bool(self.model_id) and model == self.model_id
@@ -211,6 +214,25 @@ def _refusal(reason: str) -> Exception:
     return OutboundRefused(reason)
 
 
+def _refuse_if_hook_only(caller: AgentCaller) -> None:
+    """Refuse the step, referring the case, while the active profile is hook-only.
+
+    An agent step calls Bedrock on the stack's agent model, which cannot go
+    through a LambdaHook. A scripted step calls no model and is not refused.
+    """
+    from ..config.hook_only import (
+        HookOnlyFeatureRefused,
+        refuse_if_active_profile_is_hook_only,
+    )
+
+    try:
+        refuse_if_active_profile_is_hook_only(
+            "workflow_agent_steps", caller.config_table_name
+        )
+    except HookOnlyFeatureRefused as e:
+        raise _refusal(str(e)) from None
+
+
 def run_agent_step(
     runner: Any,
     case: Mapping[str, Any],
@@ -231,6 +253,7 @@ def run_agent_step(
         return _scripted_agent_step(runner, case, step_id, step, scripted)
     if caller is None:
         raise _refusal("this stack cannot run agent steps")
+    _refuse_if_hook_only(caller)
     definition, model = _model_step(runner, case, step_id)
     model_id = model.model or caller.model_id
     if not caller.allowed(model_id):

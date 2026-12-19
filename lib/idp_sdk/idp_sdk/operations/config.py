@@ -1326,6 +1326,7 @@ class ConfigOperation:
         model_id: Optional[str] = None,
         generate_test_set: bool = True,
         status_callback: Optional[Callable[[float, str], None]] = None,
+        model_lambda_hook_arn: Optional[str] = None,
     ) -> ConfigBootstrapResult:
         """Author a document class from a description and save it to a profile.
 
@@ -1353,6 +1354,11 @@ class ConfigOperation:
             generate_test_set: ``False`` skips the synthetic test set even when
                 the generator and a ``TEST_SET_BUCKET`` are available.
             status_callback: ``callable(percent, message)`` for progress.
+            model_lambda_hook_arn: Send every schema-authoring and
+                catalog-matching model call to this ``GENAIIDP-`` Lambda function
+                instead of Bedrock. Implies ``model_id='LambdaHook'`` (any other
+                ``model_id`` raises ``ValueError``), and skips the synthetic test
+                set, because the document generator calls Bedrock directly.
 
         Returns:
             ConfigBootstrapResult. ``success`` false carries ``error``; ``success``
@@ -1383,6 +1389,7 @@ class ConfigOperation:
             quality_threshold=quality_threshold,
             augment=augment,
             model_id=model_id,
+            model_lambda_hook_arn=model_lambda_hook_arn,
         )
         result = bootstrap_mod.run_bootstrap(
             request,

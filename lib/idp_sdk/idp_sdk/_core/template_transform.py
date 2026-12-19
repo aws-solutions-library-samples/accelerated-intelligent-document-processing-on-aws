@@ -290,6 +290,12 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "WebUIDeployerLogGroup",
             "WebUIDeployerFunction",
             "WebUIDeployment",
+            # Checks that a supplied KMS key lets CloudFrontDistribution read
+            # WebUIBucket; both are gone in headless mode. The image function
+            # and log group serve that check alone.
+            "CustomerManagedKmsKeyCloudFrontGrantCheck",
+            "CustomerManagedKmsKeyGrantCheckFunction",
+            "CustomerManagedKmsKeyGrantCheckFunctionLogGroup",
         }
 
         # UI-API resources to strip for headless. AWS AppSync has been removed;
@@ -1399,6 +1405,15 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
                 )
                 self._clean_policy_document_cloudfront(policy_doc, resource_name)
 
+            elif resource_def.get("Type") == "AWS::KMS::Key":
+                # The stack key lets CloudFront decrypt the web UI bucket. The
+                # statement is wrapped in Fn::If [UseCloudFrontHosting, ...], so
+                # unwrap a conditional CloudFront statement first; a headless
+                # stack has no distribution to grant.
+                key_policy = resource_def.get("Properties", {}).get("KeyPolicy", {})
+                self._drop_conditional_cloudfront_statements(key_policy, resource_name)
+                self._clean_policy_document_cloudfront(key_policy, resource_name)
+
             elif resource_def.get("Type") == "AWS::IAM::Role":
                 policies = resource_def.get("Properties", {}).get("Policies", [])
                 for policy in policies:
@@ -1416,6 +1431,36 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
                         )
 
         return template
+
+    def _drop_conditional_cloudfront_statements(
+        self, policy_doc: Dict[str, Any], resource_identifier: str
+    ) -> None:
+        """Drop ``Fn::If [cond, <CloudFront statement>, AWS::NoValue]`` items.
+
+        Only that exact shape is dropped: the true branch's only service
+        principal is CloudFront and the false branch adds nothing, so the item
+        grants nothing once CloudFront is gone.
+        """
+        if not isinstance(policy_doc, dict):
+            return
+        statements = policy_doc.get("Statement")
+        if not isinstance(statements, list):
+            return
+        kept: List[Any] = []
+        for item in statements:
+            branches = item.get("Fn::If") if isinstance(item, dict) else None
+            if (
+                isinstance(branches, list)
+                and len(branches) == 3
+                and branches[2] == {"Ref": "AWS::NoValue"}
+                and isinstance(branches[1], dict)
+            ):
+                probe = {"Statement": [branches[1]]}
+                self._clean_policy_document_cloudfront(probe, resource_identifier)
+                if not probe["Statement"]:
+                    continue
+            kept.append(item)
+        policy_doc["Statement"] = kept
 
     def _clean_policy_document_cloudfront(
         self, policy_doc: Dict[str, Any], resource_identifier: str

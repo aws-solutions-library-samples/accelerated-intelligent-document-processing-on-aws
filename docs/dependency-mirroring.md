@@ -204,9 +204,18 @@ The manifests are designed to work with any artifact repository manager (JFrog A
    registry=https://your-repo-manager/api/npm/npm-virtual/
    ```
 
-### Known Exceptions
+### Vendored Packages
 
-- `xlsx` in `src/ui/` uses a tarball URL (`https://cdn.sheetjs.com/...`), not the npm registry. Upload this manually to your repository's generic/raw storage.
+Every Node dependency resolves from the npm registry except the Web UI's `xlsx`,
+and that one needs nothing from a mirror. SheetJS publishes its maintained builds
+on its own CDN rather than on the registry, so `xlsx` 0.20.2 is committed to the
+repository as `src/ui/vendor/xlsx-0.20.2.tgz` and installed from there as a `file:`
+dependency. Its source, licence and checksums are in `src/ui/vendor/PROVENANCE.md`.
+
+`xlsx@0.20.2` is still listed in `node-packages.txt`, so the dependency audit checks
+it against OSV like every other package. The registry has no 0.20.2, so the
+`npm pack` loop above fails for that one line; that is expected, and nothing needs
+the package from the mirror.
 
 ## How It Works
 

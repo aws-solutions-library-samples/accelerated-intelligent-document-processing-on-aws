@@ -36,6 +36,38 @@ class BootstrapRequest:
     model_id: Optional[str] = None
     example_doc_keys: List[str] = field(default_factory=list)
     scenario: str = ""
+    #: Send every schema-authoring and catalog-matching call to this GENAIIDP-
+    #: Lambda function instead of Bedrock. Implies ``model_id='LambdaHook'``; a
+    #: different ``model_id`` alongside it is refused.
+    model_lambda_hook_arn: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        from idp_common.bedrock.client import (
+            LAMBDA_HOOK_MODEL_ID,
+            lambda_hook_metering_name,
+        )
+
+        if not self.model_lambda_hook_arn:
+            self.model_lambda_hook_arn = None
+            return
+        # The client refuses a hook whose function name lacks the prefix the
+        # stack's invoke grant matches, but only per call, and schema authoring
+        # retries, so the refusal surfaced as "Failed to author a valid schema".
+        if ":function:" in self.model_lambda_hook_arn:
+            name = lambda_hook_metering_name(self.model_lambda_hook_arn)
+            if not name.startswith("GENAIIDP-"):
+                raise ValueError(
+                    f"model_lambda_hook_arn must name a function whose name starts "
+                    f"with 'GENAIIDP-'; got '{name}'"
+                )
+        if self.model_id in (None, ""):
+            self.model_id = LAMBDA_HOOK_MODEL_ID
+        elif self.model_id != LAMBDA_HOOK_MODEL_ID:
+            raise ValueError(
+                f"model_lambda_hook_arn sends every model call to the hook, so "
+                f"model_id must be '{LAMBDA_HOOK_MODEL_ID}' or unset, not "
+                f"'{self.model_id}'"
+            )
 
 
 @dataclass
@@ -79,6 +111,7 @@ def resolve_schema(
             entries,
             model_id=request.model_id,
             bedrock_client=bedrock_client,
+            model_lambda_hook_arn=request.model_lambda_hook_arn,
         )
         if match is not None and match.schema is not None:
             seed_schema = match.schema
@@ -92,6 +125,7 @@ def resolve_schema(
         seed_schema=seed_schema,
         model_id=request.model_id,
         bedrock_client=bedrock_client,
+        model_lambda_hook_arn=request.model_lambda_hook_arn,
     )
     if schema is None:
         return None, "failed", matched_name
@@ -370,6 +404,19 @@ def run_bootstrap(
 
     if not test_set_bucket:
         _report(100.0, "Config version created; no test-set bucket configured")
+        result.success = True
+        return result
+
+    if request.model_lambda_hook_arn:
+        # The generator calls Bedrock through its own clients and has no hook
+        # route, so with a hook it would make exactly the direct calls the hook
+        # is there to avoid.
+        _report(
+            100.0,
+            "Config version created. Synthetic test-set generation skipped: the "
+            "document generator calls Bedrock directly and does not support a "
+            "LambdaHook.",
+        )
         result.success = True
         return result
 

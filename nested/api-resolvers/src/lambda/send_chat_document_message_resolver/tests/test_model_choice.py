@@ -128,3 +128,24 @@ def test_a_retired_model_is_refused_even_when_the_schema_lists_it(
     result, lam, _, _ = _run(index, retired)
     assert isinstance(result, ValueError)
     lam.invoke.assert_not_called()
+
+
+def test_lambdahook_is_refused_for_a_profile_on_a_bedrock_model(
+    index, _offered_chat_models
+):
+    """The schema lists LambdaHook, but it names no Bedrock model: a profile whose
+    chat model is a Bedrock model has no hook to send the turn to, so the request
+    is a 400 here rather than a processor refusal a polling client cannot see."""
+    _offered_chat_models.return_value = ["LambdaHook", "us.amazon.nova-pro-v1:0"]
+    result, lam, _, _ = _run(
+        index, "LambdaHook", configured_model="us.amazon.nova-pro-v1:0"
+    )
+    assert isinstance(result, ValueError) and str(result) == REFUSAL
+    lam.invoke.assert_not_called()
+
+
+def test_lambdahook_is_served_for_a_profile_set_to_it(index, _offered_chat_models):
+    _offered_chat_models.return_value = ["LambdaHook", "us.amazon.nova-pro-v1:0"]
+    result, lam, _, _ = _run(index, "LambdaHook", configured_model="LambdaHook")
+    assert result["status"] == "QUEUED"
+    lam.invoke.assert_called_once()

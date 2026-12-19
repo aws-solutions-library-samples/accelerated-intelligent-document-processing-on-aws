@@ -32,6 +32,8 @@ import useAgentChat from '../../hooks/use-agent-chat';
 import useAppContext from '../../contexts/app';
 import { useAgentChatContext } from '../../contexts/agentChat';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
+import useActiveProfileHookOnly from '../../hooks/use-active-profile-hook-only';
+import HookOnlyFeatureAlert from '../common/HookOnlyFeatureAlert';
 import useQuickStartUpload from './useQuickStartUpload';
 import type { QuickStartUploadResult } from './useQuickStartUpload';
 import PlotDisplay from '../document-agents-layout/PlotDisplay';
@@ -425,6 +427,10 @@ const AgentChatLayout = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const { setActiveVersion, fetchVersions } = useConfigurationVersions();
   const navigate = useNavigate();
+  // While the active profile is hook-only the chat routes refuse both Quick Start and
+  // the agent chat, whose agents have no hook path, so nothing is offered for sending.
+  const hookOnly = useActiveProfileHookOnly();
+  const refusedFeature = hookOnly ? (mode === 'quick_start' ? 'quick_start' : 'agent_companion_chat') : null;
 
   const discoveryTargetRef = useRef<string | null>(null);
 
@@ -535,6 +541,7 @@ const AgentChatLayout = ({
   }, [messages, lastMessageCount, updateAgentChatState]);
 
   const handlePromptSubmit = async () => {
+    if (refusedFeature) return;
     const prompt = inputValue;
     const hasFiles = mode === 'quick_start' && attachedFiles.length > 0;
     if (!prompt.trim() && !hasFiles) return;
@@ -851,6 +858,7 @@ const AgentChatLayout = ({
   const chatContent = (
     <div className="chat-container">
       <div className="chat-content">
+        {refusedFeature && <HookOnlyFeatureAlert feature={refusedFeature} />}
         {error && (
           <Alert type="error" dismissible onDismiss={clearError}>
             {error}
@@ -939,7 +947,7 @@ const AgentChatLayout = ({
 
       <div className="prompt-input-container">
         <SpaceBetween direction="vertical" size="m">
-          {messages.length === 0 && (
+          {messages.length === 0 && !refusedFeature && (
             <SpaceBetween direction="horizontal" size="s" alignItems="center">
               <Box {...({ flex: '1' } as Record<string, unknown>)}>
                 <SupportPromptGroup
@@ -967,7 +975,7 @@ const AgentChatLayout = ({
                 onChange={handleInputChange}
                 onKeyDown={handleKeyDown}
                 placeholder={effectivePlaceholder}
-                disabled={isLoading || isLoadingSession || waitingForResponse}
+                disabled={isLoading || isLoadingSession || waitingForResponse || !!refusedFeature}
                 actionButtonIconName="send"
                 onAction={handlePromptSubmit}
                 minRows={3}

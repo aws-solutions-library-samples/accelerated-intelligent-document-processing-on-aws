@@ -138,7 +138,9 @@ so that switch does not reach them. Note the boundary: the REST API stage does n
 X-Ray, so an API-initiated call is traced from the Lambda inward rather than from the edge.
 
 Logging verbosity is a single deploy-time parameter. `LogLevel` defaults to `WARN` and
-applies across the Lambda functions and the API stage;
+applies across the Lambda functions and the API stage. Every function in the main stack
+and its nested stacks takes its `LOG_LEVEL` from it, and none of their code fixes a level
+of its own; `scripts/tests/test_lambda_log_level.py` asserts both, per function.
 `scripts/tests/test_log_level_default.py` pins that default so it cannot silently regress
 to `INFO`, because at `INFO` the accelerator can write presigned URLs, document contents
 and PII into CloudWatch Logs. That gate accounts for every template in the tree declaring a `LogLevel` parameter,
@@ -363,7 +365,7 @@ runtime role surface against privilege-escalation regressions.
 
 Resource scoping is a separate question from boundaries, and it is the weaker of the two
 here. Counting across the 17 templates that make up the solution, its optional
-extensions and the example IAM roles, 157 IAM policy statements are written against `Resource: "*"` — 57 in
+extensions and the example IAM roles, 158 IAM policy statements are written against `Resource: "*"` — 58 in
 `template.yaml`, 40 in `patterns/unified/template.yaml`, 6 in
 `nested/multi-doc-discovery/template.yaml`, and the remainder in the other nested stacks,
 `iam-roles/` and `feature-platform/`. A large share of them are unavoidable, because the
@@ -382,7 +384,7 @@ Knowledge Base call routes through it, including
 [Automated Reasoning Checks](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-automated-reasoning-checks.html)
 if your guardrail enables them.
 
-**Network isolation.** Setting `DeployInVPC=true` places the document-processing Lambdas
+**Network isolation.** Setting `DeployInVPC=true` places every Lambda function
 in a VPC you supply, which is a prerequisite for `ApiGatewayVisibility=PRIVATE`. A
 reference interface-endpoint stack is provided in `scripts/vpc-endpoints.yaml`. See
 [Private Network Deployment](./deployment-private-network.md).
@@ -477,7 +479,7 @@ clears on its own — expected behavior, not a second fault. See
 **Decoupling and fault isolation.** SQS queues buffer ingestion from processing, so a
 downstream failure or a Bedrock throttle backs up in a queue rather than dropping work.
 The nested-stack split keeps a pipeline change from touching the ingestion, tracking and
-UI resources. It is also what buys room to grow: `template.yaml` declares 386 top-level
+UI resources. It is also what buys room to grow: `template.yaml` declares 392 top-level
 resources against CloudFormation's hard limit of 500 per stack, so if you plan to extend
 the solution through the `feature-platform/` mechanism, that remaining budget is the number
 to watch, and a new extension is better added as its own nested stack than as more

@@ -1085,8 +1085,8 @@ Parameters:
     Default: 'false'
     AllowedValues: ['true', 'false']
     Description: >-
-      Set to 'true' to place all document-processing Lambdas inside the
-      customer-supplied VPC. Required when ApiGatewayVisibility=PRIVATE and
+      Set to 'true' to place every Lambda function of this stack and its
+      nested stacks inside the customer-supplied VPC. Required when ApiGatewayVisibility=PRIVATE and
       for Jobs API deployments, and recommended for any
       compliance/exfil-control use case. Default 'false' = Lambdas run
       in the default AWS-owned network. When 'true', you must populate
@@ -1108,6 +1108,26 @@ Parameters:
       Required when DeployInVPC=true. Comma-separated list of at least 2
       private subnet IDs in different AZs within VpcId. Lambdas are
       attached to these subnets. Leave empty for non-VPC deployments.
+
+  EgressSubnetIds:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      (Optional, DeployInVPC=true only) Comma-separated subnet IDs with a NAT or
+      proxy route, for the few functions and deploy-time builds that must reach a
+      public endpoint (Cognito user pool APIs, Hugging Face test-set downloads, the
+      container and Web UI builds). When set, only those are attached here and
+      every other function stays on PrivateSubnetIds; when empty, placement is
+      unchanged. See docs/deployment-private-network.md.
+
+  EgressSecurityGroupId:
+    Type: String
+    Default: ""
+    Description: >-
+      (Optional, with EgressSubnetIds) Security group for the functions and builds
+      that EgressSubnetIds attaches. It must allow outbound HTTPS to the NAT or proxy
+      destination and to the VPC endpoints. When empty they use
+      LambdaSecurityGroupId; it has no effect while EgressSubnetIds is empty.
 
   LambdaSecurityGroupId:
     Type: String
@@ -1429,6 +1449,16 @@ Rules:
       # invalid subnet IDs are caught later by the Lambda CreateFunction
       # call with a clear error rather than a mid-deploy rollback.
 
+  # EgressSecurityGroupId applies only to resources in the VPC. Whether
+  # EgressSubnetIds is set cannot be asserted here (a CommaDelimitedList has no
+  # portable emptiness test in Rules, see above), so the parameter description says
+  # it has no effect without EgressSubnetIds.
+  EgressSecurityGroupRequiresVPC:
+    RuleCondition: !Not [ !Equals [ !Ref EgressSecurityGroupId, "" ] ]
+    Assertions:
+      - Assert: !Equals [ !Ref DeployInVPC, "true" ]
+        AssertDescription: "EgressSecurityGroupId requires DeployInVPC=true (and EgressSubnetIds)"
+
   # DeployInVPC=true places the Lambdas in the VPC. Without the
   # required VPC params, creation fails deep in nested stacks with opaque errors.
   DeployInVPCRequiresParams:
@@ -1523,6 +1553,17 @@ Conditions:
   UseExternalImageRepository: !Not [!Equals [!Ref ExternalImageRepositoryUri, ""]]
   CreateImageRepository: !Equals [!Ref ExternalImageRepositoryUri, ""]
   IsECRImageScanningEnabled: !Equals [!Ref EnableECRImageScanning, "true"]
+  # The resources scripts/vpc_egress.py resolves from the needs_egress entries of
+  # scripts/vpc_endpoint_inventory.yaml go on EgressSubnetIds when this holds.
+  # False whenever EgressSubnetIds is empty, so placement is then unchanged.
+  UseEgressSubnets: !And
+    - !Condition DeployInVPC
+    - !Not [!Equals [!Join ["", !Ref EgressSubnetIds], ""]]
+  # The egress resources take EgressSecurityGroupId instead of
+  # LambdaSecurityGroupId when this holds.
+  UseEgressSecurityGroup: !And
+    - !Condition UseEgressSubnets
+    - !Not [!Equals [!Ref EgressSecurityGroupId, ""]]
   DeployApiGateway: !Equals [!Ref EnableJobsApi, 'true']
   ShouldDeployBastionHost: !Equals [!Ref DeployBastionHost, 'true']
   # CI/automation sentinel: this exact AdminEmail suppresses the Cognito invite
@@ -1708,6 +1749,17 @@ Conditions:
   # scripts/tests/test_xray_tracing.py, along with the rest of this.
   EnableXRayTracingCondition: !Equals [ !Ref EnableXRayTracing, "true" ]
   UsePrivateApi: !Equals [ !Ref ApiGatewayVisibility, "PRIVATE" ]
+  # One Lambda security group per stack. The deployer's LambdaSecurityGroupId is
+  # used whenever DeployInVPC=true and it is set; LambdaVpcSecurityGroup is
+  # created, and used, only in PRIVATE mode when no group was supplied. Every
+  # reference to either group selects between them with these two conditions,
+  # checked at each site by scripts/tests/test_lambda_security_group_selection.py.
+  UseSuppliedLambdaSecurityGroup: !And
+    - !Condition DeployInVPC
+    - !Not [ !Equals [ !Ref LambdaSecurityGroupId, "" ] ]
+  CreateLambdaVpcSecurityGroup: !And
+    - !Condition UsePrivateApi
+    - !Not [ !Condition UseSuppliedLambdaSecurityGroup ]
   HasArtifactsBucketKmsKey: !Not [ !Equals [ !Ref ArtifactsBucketKmsKeyArn, "" ] ]
   # CustomerManagedKmsKeyArn: a supplied key replaces CustomerManagedEncryptionKey.
   UseSuppliedKmsKey: !Not [ !Equals [ !Ref CustomerManagedKmsKeyArn, "" ] ]
@@ -1865,7 +1917,9 @@ Metadata:
           - VpcId
           - PrivateSubnetIds
           - LambdaSubnetIds
+          - EgressSubnetIds
           - LambdaSecurityGroupId
+          - EgressSecurityGroupId
           - ApiGatewayVpcEndpointId
       - Label:
           default: "Jobs API Deployment (required for GovCloud)"
@@ -2044,6 +2098,10 @@ Metadata:
         default: "REST API Visibility (GLOBAL or PRIVATE)"
       LambdaSubnetIds:
         default: "Lambda Subnet IDs (required when ApiGatewayVisibility=PRIVATE)"
+      EgressSubnetIds:
+        default: "Egress Subnet IDs (optional; for the functions that must reach a public endpoint)"
+      EgressSecurityGroupId:
+        default: "Egress Security Group ID (optional; for the functions on the egress subnets)"
       S3VpcEndpointIdOverride:
         default: "S3 Interface VPC Endpoint ID (BYO endpoint, optional)"
       S3VpcEndpointDnsNameOverride:
@@ -2292,12 +2350,9 @@ Resources:
     Metadata:
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Placed in the VPC when DeployInVPC is true"
           - id: W92
             reason: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
-    # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
     # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
     Properties:
@@ -2815,12 +2870,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: Function does not require VPC access as it only interacts with S3
           - id: W92
             reason: Reserved concurrency not required
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -2847,7 +2899,7 @@ Resources:
 
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
           S3_ENDPOINT_URL: !If
             - HasS3VpcEndpointAndVpc
             - !Sub
@@ -2962,7 +3014,25 @@ Resources:
         pVectorStoreType: !Ref KnowledgeBaseVectorStore
         pEmbedModel: !Ref KnowledgeBaseEmbeddingModel
         LogLevel: !Ref LogLevel
+        LogRetentionDays: !Ref LogRetentionDays
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        # VPC placement of the knowledge base functions (issue 2572).
+        PrivateSubnetIds: !If
+          - DeployInVPC
+          - !Join [",", !Ref PrivateSubnetIds]
+          - !Ref AWS::NoValue
+        LambdaSecurityGroupId: !If
+          - DeployInVPC
+          - !Ref LambdaSecurityGroupId
+          - !Ref AWS::NoValue
+        EgressSubnetIds: !If
+          - UseEgressSubnets
+          - !Join [",", !Ref EgressSubnetIds]
+          - !Ref AWS::NoValue
+        EgressSecurityGroupId: !If
+          - UseEgressSecurityGroup
+          - !Ref EgressSecurityGroupId
+          - !Ref AWS::NoValue
 
 
 
@@ -2990,12 +3060,9 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "aws-marketplace and logs:DescribeLogGroups APIs do not support resource-level permissions"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for AgentCore MCP handler function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -3008,6 +3075,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       # SAM auto-generates this function's execution role. Set the boundary on
       # the function so it flows onto that generated role - otherwise creation
       # fails in accounts whose SCP requires a boundary on every IAM role.
@@ -3331,8 +3404,6 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: F38
@@ -3342,7 +3413,6 @@ Resources:
           - id: W11
             reason: "Wildcard resource required as AgentCore Gateway ARNs are dynamically generated and unknown at deployment time"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -3352,6 +3422,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -3520,12 +3596,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency; it runs only during stack operations"
     # checkov:skip=CKV_AWS_116: "CloudFormation custom resource handler; a DLQ does not apply"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency; it runs only during stack operations"
     # checkov:skip=CKV_AWS_173: "Environment variables hold no sensitive data"
     Properties:
@@ -3535,6 +3608,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       MemorySize: 256
       Timeout: 900
@@ -3613,12 +3692,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "Invoked synchronously by the AgentCore Gateway; a DLQ does not apply"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
     Properties:
@@ -3628,6 +3704,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       MemorySize: 256
       Timeout: 10
@@ -3735,12 +3817,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency; it runs only during stack operations"
     # checkov:skip=CKV_AWS_116: "CloudFormation custom resource handler; a DLQ does not apply"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency; it runs only during stack operations"
     # checkov:skip=CKV_AWS_173: "Environment variables hold no sensitive data"
     Properties:
@@ -3750,6 +3829,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       MemorySize: 256
       Timeout: 60
@@ -3833,12 +3918,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "Its asynchronous invokes are idempotent finishing tasks it schedules for itself, and the daily sweep re-runs any that fail; a DLQ would add nothing"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables hold resource names and ids only"
     Properties:
@@ -3848,6 +3930,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -4005,12 +4093,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: Function does not require VPC access
           - id: W92
             reason: Reserved concurrency not required
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
@@ -4020,12 +4105,18 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 10
       Environment:
         Variables:
-          LOG_LEVEL: INFO
+          LOG_LEVEL: !Ref LogLevel
       LoggingConfig:
         LogGroup: !Ref ReadPreviousIDPPatternFunctionLogGroup
       Policies:
@@ -4049,14 +4140,9 @@ Resources:
                 - !GetAtt ReadPreviousIDPPatternFunctionLogGroup.Arn
 
   ReadPreviousIDPPatternFunctionLogGroup:
-    Metadata:
-      cfn_nag:
-        rules_to_suppress:
-          - id: W84
-            reason: "LogGroup does not require KMS Key Id"
-    # checkov:skip=CKV_AWS_158: "LogGroup does not require KMS Key Id"
     Type: AWS::Logs::LogGroup
     Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
       RetentionInDays: !Ref LogRetentionDays
 
   PreviousIDPPatternValueG2:
@@ -4162,6 +4248,14 @@ Resources:
         # VPC config for the stack's custom-resource functions
         VpcId: !If [DeployInVPC, !Ref VpcId, ""]
         PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        EgressSubnetIds: !If
+          - UseEgressSubnets
+          - !Join [",", !Ref EgressSubnetIds]
+          - !Ref AWS::NoValue
+        EgressSecurityGroupId: !If
+          - UseEgressSecurityGroup
+          - !Ref EgressSecurityGroupId
+          - !Ref AWS::NoValue
 
         # MLflow Integration
         EnableMLflow: !Ref EnableMLflow
@@ -4308,14 +4402,33 @@ Resources:
         UsePrivateApi: !If [UsePrivateApi, "true", "false"]
         ApiGatewayVpcEndpointId: !If [UsePrivateApi, !Ref ApiGatewayVpcEndpointId, ""]
         WAFAllowedIPv4Ranges: !Ref WAFAllowedIPv4Ranges
+        # Every resolver function attaches whenever DeployInVPC=true (issue 2572).
+        # A private REST API keeps the subnets and group it always used.
         LambdaSubnetIds: !If
           - UsePrivateApi
           - !Join [",", !Ref LambdaSubnetIds]
-          - ""
+          - !If
+            - DeployInVPC
+            - !Join [",", !Ref PrivateSubnetIds]
+            - ""
         LambdaSecurityGroupId: !If
           - UsePrivateApi
-          - !Ref LambdaVpcSecurityGroup
-          - ""
+          - !If
+            - UseSuppliedLambdaSecurityGroup
+            - !Ref LambdaSecurityGroupId
+            - !Ref LambdaVpcSecurityGroup
+          - !If
+            - DeployInVPC
+            - !Ref LambdaSecurityGroupId
+            - ""
+        EgressSubnetIds: !If
+          - UseEgressSubnets
+          - !Join [",", !Ref EgressSubnetIds]
+          - !Ref AWS::NoValue
+        EgressSecurityGroupId: !If
+          - UseEgressSecurityGroup
+          - !Ref EgressSecurityGroupId
+          - !Ref AWS::NoValue
 
         # Circuit Breaker wiring - feature-flagged; params empty when disabled
         ConcurrencyTableName: !Ref ConcurrencyTable
@@ -4529,6 +4642,23 @@ Resources:
         # nested-stack creation and roll back. See the other nested stacks
         # (bedrockkb, pattern, reporting, discovery) which all forward this.
         PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
+        # VPC placement of the feature platform functions (issue 2572).
+        PrivateSubnetIds: !If
+          - DeployInVPC
+          - !Join [",", !Ref PrivateSubnetIds]
+          - !Ref AWS::NoValue
+        LambdaSecurityGroupId: !If
+          - DeployInVPC
+          - !Ref LambdaSecurityGroupId
+          - !Ref AWS::NoValue
+        EgressSubnetIds: !If
+          - UseEgressSubnets
+          - !Join [",", !Ref EgressSubnetIds]
+          - !Ref AWS::NoValue
+        EgressSecurityGroupId: !If
+          - UseEgressSecurityGroup
+          - !Ref EgressSecurityGroupId
+          - !Ref AWS::NoValue
   # === Feature Platform (optional) - END =================================
 
   # CustomerManagedKmsKeyArn is a creation-time choice. This check refuses an
@@ -4565,6 +4695,100 @@ Resources:
       # and which changes only after this check answers. A different key, or an
       # empty value, is then refused as an update that changes it is.
       KeyWitnessLogicalId: TrackingTable
+
+  # WebUIBucket is encrypted with the deployment's key, and CloudFront reads it
+  # through origin access control, so a supplied key's policy must grant this
+  # stack's distribution kms:Decrypt; the stack cannot add that statement to a
+  # key it does not own. This reads the supplied key's policy once the
+  # distribution exists and fails the stack operation, naming the statement
+  # to add, when no statement grants it, instead of the UI answering 403.
+  # Conditioned on the supplied key only, not on CloudFront hosting as well, so
+  # that the GovCloud transform, which collapses UseCloudFrontHosting, needs no
+  # rule for it; the headless transform removes it with the rest of the UI.
+  # WebUIDeployment reads its result, so the UI is written only after it passes.
+  # Served by an image function of its own rather than by the bootstrap's
+  # kms-key-check mode: it runs after the distribution, long after the key
+  # exists, so it can wait for ImageRepository, and its log group can use the
+  # key. See src/lambda/customer_managed_kms_key_grant_check/index.py.
+  CustomerManagedKmsKeyGrantCheckFunction:
+    Type: AWS::Serverless::Function
+    Condition: UseSuppliedKmsKey
+    DependsOn:
+      - ImageBootstrap
+    Metadata:
+      IdpImage:
+        source: src/lambda/customer_managed_kms_key_grant_check
+        recipe: python
+      cfn_nag:
+        rules_to_suppress:
+          - id: W92
+            reason: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
+    # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
+    Properties:
+      PackageType: Image
+      ImageUri: !Sub
+        - "${ImageRepositoryUri}@<IMAGE_DIGEST:customer-managed-kms-key-grant-check>"
+        - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
+      Architectures:
+        - arm64
+      PermissionsBoundary:
+        !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
+      Description: Checks that a supplied CustomerManagedKmsKeyArn lets the Web UI's CloudFront distribution decrypt
+      Timeout: 60
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
+      LoggingConfig:
+        LogGroup: !Ref CustomerManagedKmsKeyGrantCheckFunctionLogGroup
+      Policies:
+        # The custom-resource contract reads this stack's status (idp_common.cfn).
+        - Statement:
+            - Effect: Allow
+              Action: cloudformation:DescribeStacks
+              Resource: !Ref AWS::StackId
+        # The supplied key's policy, which is all the check reads.
+        - Statement:
+            - Effect: Allow
+              Action: kms:GetKeyPolicy
+              Resource: !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CustomerManagedKmsKeyGrantCheckFunctionLogGroup}"
+                - !GetAtt CustomerManagedKmsKeyGrantCheckFunctionLogGroup.Arn
+
+  CustomerManagedKmsKeyGrantCheckFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: UseSuppliedKmsKey
+    Properties:
+      KmsKeyId: !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn
+      RetentionInDays: !Ref LogRetentionDays
+
+  CustomerManagedKmsKeyCloudFrontGrantCheck:
+    Type: Custom::CustomerManagedKmsKeyCloudFrontGrantCheck
+    Condition: UseSuppliedKmsKey
+    Properties:
+      ServiceToken: !GetAtt CustomerManagedKmsKeyGrantCheckFunction.Arn
+      StackName: !Ref AWS::StackName
+      Check: CloudFrontDecryptGrant
+      KeyArn: !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn
+      # Empty with WebUIHosting=APIGateway, where there is nothing to check:
+      # WebUIProxyRole reads the bucket and is granted kms:Decrypt through IAM.
+      DistributionArn: !If
+        - UseCloudFrontHosting
+        - !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${CloudFrontDistribution}"
+        - ""
 
   # Retained on stack deletion, like the data it encrypts. Most of this stack's
   # S3 buckets are retained (DeletionPolicy Retain or RetainExceptOnCreate) and
@@ -4663,6 +4887,25 @@ Resources:
               - kms:Decrypt
               - kms:GenerateDataKey*
             Resource: "*"
+          # WebUIBucket is encrypted with this key, and CloudFront reads it
+          # through origin access control, so the distribution needs
+          # kms:Decrypt. Scoped to this account's distributions rather than to
+          # CloudFrontDistribution's ARN: the distribution's origin is
+          # WebUIBucket, which depends on this key, so naming the distribution
+          # here would be a dependency cycle. WebUIBucketPolicy still lets only
+          # this stack's distribution read the bucket.
+          - !If
+            - UseCloudFrontHosting
+            - Sid: Allow CloudFront to read the Web UI bucket
+              Effect: Allow
+              Principal:
+                Service: !Sub "cloudfront.${AWS::URLSuffix}"
+              Action: kms:Decrypt
+              Resource: "*"
+              Condition:
+                ArnLike:
+                  "AWS:SourceArn": !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+            - !Ref AWS::NoValue
           - !If
             - IsS3VectorsVectorStore
             - Sid: Allow S3 Vectors indexing service to use the key
@@ -4903,6 +5146,15 @@ Resources:
               NoncurrentDays: !Ref DataRetentionInDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # A LambdaHook call stages the document or image it carries here for
+          # the hook to read during the call, and nothing reads the copy again. Kept
+          # apart from the rule above, which keeps data for DataRetentionInDays.
+          - Id: DeleteLambdaHookStagedFiles
+            Status: Enabled
+            Prefix: temp/lambdahook/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   DiscoveryBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -5209,13 +5461,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -5229,6 +5479,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 900
       MemorySize: 512
       VpcConfig:
@@ -5305,12 +5558,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -5333,8 +5583,11 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref FccDatasetDeployerLogGroup
@@ -5416,12 +5669,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -5444,8 +5694,11 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref OcrBenchmarkDeployerLogGroup
@@ -5517,12 +5770,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -5547,8 +5797,11 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref RvlCdipNmpDeployerLogGroup
@@ -5620,12 +5873,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -5635,6 +5885,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -5716,12 +5972,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -5746,8 +5999,11 @@ Resources:
         !If
           - DeployInVPC
           - SecurityGroupIds:
-              - !Ref LambdaSecurityGroupId
-            SubnetIds: !Ref PrivateSubnetIds
+              - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+            SubnetIds: !If
+              - UseEgressSubnets
+              - !Ref EgressSubnetIds
+              - !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
       LoggingConfig:
         LogGroup: !Ref ExtractBenchProDeployerLogGroup
@@ -5926,6 +6182,16 @@ Resources:
               NoncurrentDays: !Ref LogRetentionDays
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # A LambdaHook call stages the document or image it carries here for
+          # the hook to read during the call, and nothing reads the copy again. Kept
+          # apart from the rule above, which keeps intermediate state for
+          # LogRetentionDays.
+          - Id: DeleteLambdaHookStagedFiles
+            Status: Enabled
+            Prefix: temp/lambdahook/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   WorkingBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -7212,12 +7478,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency (one-shot CFN custom resource)"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
@@ -7227,6 +7490,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -7383,14 +7652,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function only interacts with AWS APIs (Athena, Glue, CloudWatch, S3) - no VPC needed"
           - id: W92
             reason: "ReservedConcurrentExecutions=12 pins concurrency (was 1, bumped to accommodate the migration state machine's Map MaxConcurrency=8 + 3 scheduled crons + 1 headroom); the setting is present, not absent"
           - id: W12
             reason: "cloudwatch:GetMetricData and resourcegroupstaggingapi:GetResources require * resource - no partition-level scoping available"
       # checkov:skip=CKV_AWS_116: "Not SQS-triggered; DLQ not applicable to EventBridge scheduled invocations"
-      # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
       # checkov:skip=CKV_AWS_115: "Concurrency pinned to 12 (see ReservedConcurrentExecutions block comment below for the load-bearing rationale - pairs with migration state machine's MaxConcurrency=8, backstopped by HeadObject-skip per partition + Athena ClientRequestToken dedup)"
       # checkov:skip=CKV_AWS_173: "Environment variables contain only configuration"
     Properties:
@@ -7400,6 +7666,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -7524,6 +7796,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref DataMartRollupFunctionLogGroup
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DataMartRollupFunctionLogGroup}"
+                - !GetAtt DataMartRollupFunctionLogGroup.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -8094,13 +8375,10 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Dispatcher only calls SFN StartExecution + SSM DeleteParameter + urllib to CFN - no VPC needed"
           - id: W92
             reason: "One-shot per stack update; no ReservedConcurrentExecutions required"
       # checkov:skip=CKV_AWS_115: "One-shot dispatcher; concurrency reservation not applicable"
       # checkov:skip=CKV_AWS_116: "Not SQS-triggered; DLQ not applicable"
-      # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
       # checkov:skip=CKV_AWS_173: "Environment variables contain only configuration"
     Properties:
       PackageType: Image
@@ -8109,6 +8387,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -8543,10 +8827,23 @@ Resources:
             - W3045
     Properties:
       AccessControl: Private
+      # The deployment's key, like every other data bucket (#2626). Whoever
+      # reads the UI needs kms:Decrypt on it: the CloudFront distribution
+      # (a key-policy statement; for a supplied key, see
+      # CustomerManagedKmsKeyCloudFrontGrantCheck) or WebUIProxyRole. Whoever
+      # writes it needs kms:GenerateDataKey: WebUIDeployerRole and each feature
+      # stack's ui-deployer role. Objects written before the change are rewritten
+      # under the key by the next UI deployment: those it overwrites, and outside
+      # features/ those it re-encrypts in place, once per key. Extension bundles under
+      # features/ keep SSE-S3 until the extension's next update, and stay
+      # readable.
+      # BucketKeyEnabled keeps the KMS request rate of UI traffic low.
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !Ref CustomerManagedEncryptionKey]
+            BucketKeyEnabled: true
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -8565,7 +8862,8 @@ Resources:
       # Every UI build overwrites the bundle, and the bucket is versioned, so
       # without this the overwritten versions were kept forever. Only NONCURRENT
       # versions expire: current objects are the live UI, and the build only
-      # adds and overwrites, so an expiry on current objects would delete assets
+      # adds and overwrites (its re-encryption of earlier assets is a copy onto
+      # the same key), so an expiry on current objects would delete assets
       # the deployed index.html still loads. 30 days, the LogRetentionDays
       # default and this template's other scratch-noncurrent period, leaves a
       # month to restore a previous build by hand; these are build outputs
@@ -8774,12 +9072,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with DynamoDB"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
@@ -8792,6 +9087,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 900
@@ -8860,12 +9161,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
@@ -8875,6 +9173,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Timeout: 60
@@ -8971,12 +9275,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -9004,6 +9305,8 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           CONCURRENCY_TABLE: !Ref ConcurrencyTable
+      LoggingConfig:
+        LogGroup: !Ref InitializeConcurrencyTableLambdaLogGroup
       Policies:
         # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
@@ -9021,6 +9324,24 @@ Resources:
                 - kms:GenerateDataKey*
                 - kms:DescribeKey
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${InitializeConcurrencyTableLambdaLogGroup}"
+                - !GetAtt InitializeConcurrencyTableLambdaLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # InitializeConcurrencyTableLambda has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  InitializeConcurrencyTableLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   InitializeConcurrencyTableCustomResourceG2:
     Type: AWS::CloudFormation::CustomResource
@@ -9166,11 +9487,8 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Custom Resource function"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
@@ -9314,13 +9632,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Custom Resource function"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -9334,6 +9650,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       VpcConfig:
         !If
@@ -9547,11 +9866,8 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -10277,13 +10593,10 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for these functions as they are either idempotent or have error handling"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
       PackageType: Image
@@ -10476,11 +10789,8 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Metrics and Logs"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -10505,9 +10815,12 @@ Resources:
       Tracing: !If [EnableXRayTracingCondition, Active, PassThrough]
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
         - !If
           - UsePrivateApi
           - SubnetIds: !Ref LambdaSubnetIds
@@ -10798,10 +11111,14 @@ Resources:
         TargetArn: !GetAtt JobTrackerDLQ.Arn
       LoggingConfig:
         LogGroup: !Ref JobTrackerLogGroup
-      VpcConfig:
-        SecurityGroupIds:
-          - !Ref LambdaSecurityGroupId
-        SubnetIds: !Ref PrivateSubnetIds
+      # JobsApiRequiresVPC makes DeployInVPC true whenever this is deployed; the
+      # condition keeps the shape every other function uses.
+      VpcConfig: !If
+        - DeployInVPC
+        - SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+          SubnetIds: !Ref PrivateSubnetIds
+        - !Ref AWS::NoValue
       Environment:
         Variables:
           LOG_LEVEL: !Ref LogLevel
@@ -10871,11 +11188,8 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -10994,11 +11308,8 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Metrics and Logs"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     # checkov:skip=CKV_AWS_116: "DLQ not required for this functions as it is called sychronously"
@@ -11843,12 +12154,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "VPC attachment is conditional: required when ApiGatewayVisibility=PRIVATE (the private REST API and its callers only resolve inside the VPC) or DeployInVPC=true (DynamoDB reached via gateway endpoint). On the default/public path the function only talks to DynamoDB, SNS, and CloudWatch over AWS-managed networking and VPC access is not required."
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - alarm-driven, idempotent state changes"
-    # checkov:skip=CKV_AWS_117: "VPC attachment is conditional on ApiGatewayVisibility=PRIVATE or DeployInVPC=true (see VpcConfig below); default path does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data"
     Properties:
@@ -11869,7 +12177,10 @@ Resources:
       VpcConfig: !If
         - UsePrivateApi
         - SecurityGroupIds:
-            - !Ref LambdaVpcSecurityGroup
+            - !If
+              - UseSuppliedLambdaSecurityGroup
+              - !Ref LambdaSecurityGroupId
+              - !Ref LambdaVpcSecurityGroup
           SubnetIds: !Ref LambdaSubnetIds
         - !If
           - DeployInVPC
@@ -11892,6 +12203,15 @@ Resources:
       LoggingConfig:
         LogGroup: !Ref CircuitBreakerManagerFunctionLogGroup
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CircuitBreakerManagerFunctionLogGroup}"
+                - !GetAtt CircuitBreakerManagerFunctionLogGroup.Arn
         - DynamoDBCrudPolicy:
             TableName: !Ref ConcurrencyTable
         - SNSPublishMessagePolicy:
@@ -12035,10 +12355,7 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "cloudwatch:PutMetricData takes no resource-level permissions; it is scoped by namespace condition"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_116: "DLQ not required: a scheduled sweep that runs again in 5 minutes"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names and settings - no sensitive data"
     Properties:
       PackageType: Image
@@ -12090,6 +12407,15 @@ Resources:
           # tracking table.
           DOCUMENT_HISTORY_TABLE: !Ref TrackingTable
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ReviewQueueSweeperFunctionLogGroup}"
+                - !GetAtt ReviewQueueSweeperFunctionLogGroup.Arn
         - Statement:
             - Effect: Allow
               Action:
@@ -12220,10 +12546,7 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "cloudwatch:PutMetricData takes no resource-level permissions; it is scoped by namespace condition"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_116: "DLQ not required: a scheduled sweep that runs again in 5 minutes, and admission is recomputed from scratch each time so a dropped invocation loses no progress"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only resource names and settings - no sensitive data"
     Properties:
       PackageType: Image
@@ -12273,6 +12596,15 @@ Resources:
           TRACKING_TABLE: !Ref TrackingTable
           TEST_RESULT_CACHE_UPDATE_QUEUE_URL: !Ref TestResultCacheUpdateQueue
       Policies:
+        # Runs on a schedule, so it may be running while the stack is deleted; Lambda
+        # would then recreate this group after the delete, with no key or retention
+        # (#1754). Denying the create keeps it deleted.
+        - Statement:
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestRunSweeperFunctionLogGroup}"
+                - !GetAtt TestRunSweeperFunctionLogGroup.Arn
         - Statement:
             # Discovery reads the TypeDateIndex GSI; hydration and the status
             # write go to the base table.
@@ -13194,12 +13526,9 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Dashboards"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -13228,6 +13557,8 @@ Resources:
         Variables:
           LOG_LEVEL: !Ref LogLevel
           STACK_NAME: !Ref AWS::StackName
+      LoggingConfig:
+        LogGroup: !Ref DashboardMergerFunctionLogGroup
       Policies:
         # The custom-resource contract reads this stack's status (idp_common.cfn).
         - Statement:
@@ -13246,6 +13577,24 @@ Resources:
                 - cloudwatch:PutDashboard
                 - cloudwatch:DeleteDashboards
               Resource: "*"
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DashboardMergerFunctionLogGroup}"
+                - !GetAtt DashboardMergerFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # DashboardMergerFunction has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  DashboardMergerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   MergedDashboardG2:
     Type: Custom::DashboardMerger
@@ -13270,12 +13619,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: ""DLQ not required for Lookup function as it is called only from CLI"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -13421,14 +13767,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W11
             reason: "Role requires * for Bedrock marketplace and CloudWatch Metrics"
     # checkov:skip=CKV_AWS_116: "DLQ not required - invoked async by resolver; failure events logged + published to UI as assistant_error via subscription"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain only non-sensitive configuration"
     Properties:
@@ -13438,6 +13781,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       MemorySize: 4096
@@ -13504,6 +13853,24 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            # Chat with Document sends a turn to a LambdaHook when the profile's
+            # chat.model is LambdaHook (idp_common.chat_models).
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - Effect: Allow
               Action:
                 - aws-marketplace:Subscribe
@@ -13570,8 +13937,6 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
@@ -13581,7 +13946,6 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics processor as it's invoked asynchronously by request handler with error handling and job status tracking in DynamoDB"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -13602,9 +13966,12 @@ Resources:
       MemorySize: 1024 # Increase memory for agents with MCP clients and streaming
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
         - !If
           - UsePrivateApi
           - SubnetIds: !Ref LambdaSubnetIds
@@ -13971,14 +14338,11 @@ Resources:
         recipe: python-lwa
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W11
             reason: "Role requires * for Bedrock marketplace and CloudWatch Metrics"
     # checkov:skip=CKV_AWS_116: "DLQ not required - synchronous Function URL stream; errors are streamed to the UI as assistant_error"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain only non-sensitive configuration"
     Properties:
@@ -13988,6 +14352,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       MemorySize: 4096
@@ -14157,6 +14527,24 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            # Chat with Document sends a turn to a LambdaHook when the profile's
+            # chat.model is LambdaHook (idp_common.chat_models).
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - Effect: Allow
               Action:
                 - bedrock-agentcore:InvokeAgentRuntime
@@ -14589,12 +14977,9 @@ Resources:
         rules_to_suppress:
           - id: W11
             reason: "servicequotas:GetServiceQuota and ListServiceQuotas APIs do not support resource-level permissions"
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for capacity planning function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level and feature flags)"
     Properties:
@@ -14607,6 +14992,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -14619,6 +15010,7 @@ Resources:
         LogGroup: !Ref CalculateCapacityFunctionLogGroup
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           # Required: DynamoDB table for tracking and metering data
           TRACKING_TABLE: !Ref TrackingTable
           METERING_TABLE_NAME: !Ref TrackingTable
@@ -14749,12 +15141,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required"
-    # checkov:skip=CKV_AWS_117: "VPC not required"
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (log level only)"
     Properties:
@@ -14767,6 +15156,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -14780,6 +15175,7 @@ Resources:
         LogGroup: !Ref CalculateCapacityResolverFunctionLogGroup
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           CALCULATE_CAPACITY_FUNCTION_NAME: !Ref CalculateCapacityFunction
       Policies:
         - Statement:
@@ -14816,12 +15212,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access - only reads from public S3 bucket via unsigned requests"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous REST API resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (bucket name, prefix, log level)"
     Properties:
@@ -14834,6 +15227,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -14895,8 +15294,6 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W58
@@ -14906,7 +15303,6 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for analytics processor as it's invoked asynchronously by request handler with error handling and job status tracking in DynamoDB"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -14927,9 +15323,12 @@ Resources:
       MemorySize: 1024
       VpcConfig: !If
         - DeployInVPC
-        - SubnetIds: !Ref PrivateSubnetIds
+        - SubnetIds: !If
+            - UseEgressSubnets
+            - !Ref EgressSubnetIds
+            - !Ref PrivateSubnetIds
           SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
         - !If
           - UsePrivateApi
           - SubnetIds: !Ref LambdaSubnetIds
@@ -15556,6 +15955,10 @@ Resources:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+        - !If
+          - DeployInVPC
+          - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+          - !Ref AWS::NoValue
       Policies:
         - PolicyName: ManageUserPoolClientCallbacks
           PolicyDocument:
@@ -15596,13 +15999,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function only calls Cognito control-plane APIs; no VPC access required"
           - id: W92
             reason: "Custom resource scales on demand; no reserved concurrency needed"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function only calls AWS APIs; no VPC access required"
     # checkov:skip=CKV_AWS_115: "Reserved concurrency not required for a one-shot custom resource"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -15610,9 +16011,18 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: !Sub "Registers API Gateway Web UI OAuth callback/logout URLs on the Cognito client for ${AWS::StackName}"
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 60
       MemorySize: 128
       Role: !GetAtt WebUIClientOAuthUrlsRole.Arn
@@ -15662,13 +16072,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -15676,6 +16084,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -15683,6 +16097,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Description: Resolves OIDC client secret from Secrets Manager for Cognito IdP configuration
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
@@ -15777,13 +16194,10 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cognito trigger function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only group name mappings"
     Properties:
       PackageType: Image
@@ -15792,6 +16206,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -15917,13 +16337,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -15931,6 +16349,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -15938,6 +16362,9 @@ Resources:
           !Ref AWS::NoValue,
         ]
       Description: Converts Stackname to lowercase and adds unique timestamp
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       Timeout: 30
       MemorySize: 128
       LoggingConfig:
@@ -16291,13 +16718,10 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for email verifier function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Condition: ShouldAllowSignUpEmailDomain
     Properties:
@@ -16310,6 +16734,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -16347,13 +16777,17 @@ Resources:
       SourceArn: !GetAtt UserPool.Arn
 
   ##########################################################################
-  # Lambda Security Group (conditional on UsePrivateApi)
-  # Used by Lambda functions in VPC to reach the private REST API + AWS service endpoints
+  # Lambda Security Group (condition CreateLambdaVpcSecurityGroup)
+  # The fallback for PRIVATE mode when the deployer supplies no
+  # LambdaSecurityGroupId. A supplied group always wins, so this group never
+  # widens the egress a deployer chose. Its egress stays 443 to 0.0.0.0/0
+  # rather than the endpoint SG and gateway prefix lists: see
+  # docs/deployment-private-network.md, "Security group matrix".
   ##########################################################################
 
   LambdaVpcSecurityGroup:
     Type: AWS::EC2::SecurityGroup
-    Condition: UsePrivateApi
+    Condition: CreateLambdaVpcSecurityGroup
     Properties:
       GroupDescription: !Sub "Security group for ${AWS::StackName} Lambda functions in VPC (private REST API mode)"
       # ApiGatewayVisibility=PRIVATE always requires DeployInVPC=true (the
@@ -16515,14 +16949,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ not required for SQS triggered function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -16532,6 +16963,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Lambda function to copy test set files from SQS queue
       MemorySize: 1024
@@ -16612,13 +17049,10 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Lambda function does not need to be in VPC"
           - id: W92
             reason: "Lambda function does not need reserved concurrency"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for synchronous REST API resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values"
     Properties:
       PackageType: Image
@@ -16708,13 +17142,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_116: "DLQ not required for Cfn Custom Resource function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
+    # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
       PackageType: Image
       ImageUri: !Sub
@@ -16728,6 +17160,9 @@ Resources:
           !Ref PermissionsBoundaryArn,
           !Ref AWS::NoValue,
         ]
+      Environment:
+        Variables:
+          LOG_LEVEL: !Ref LogLevel
       # Long enough for the OperationAborted retry ladder below (~5 min of
       # backoff) plus overhead. S3 serializes conflicting bucket-config writes,
       # and a rollback fires several of them at once.
@@ -16739,6 +17174,8 @@ Resources:
               - !Ref LambdaSecurityGroupId
             SubnetIds: !Ref PrivateSubnetIds
           - !Ref AWS::NoValue
+      LoggingConfig:
+        LogGroup: !Ref TestSetBucketNotificationFunctionLogGroup
       Policies:
         # The custom-resource contract reads this stack's status and resources (idp_common.cfn).
         - Statement:
@@ -16754,6 +17191,24 @@ Resources:
                 - s3:PutBucketNotification
                 - s3:GetBucketNotification
               Resource: !GetAtt TestSetBucket.Arn
+        - Statement:
+            # Lambda delivers an invocation's last log lines after the stack delete
+            # has removed this group; denying the create keeps it deleted (#1754).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${TestSetBucketNotificationFunctionLogGroup}"
+                - !GetAtt TestSetBucketNotificationFunctionLogGroup.Arn
+
+  # No LogGroupName on purpose: this group is added to existing stacks, whose
+  # TestSetBucketNotificationFunction has been writing to Lambda's auto-created
+  # /aws/lambda/<function> group, and a generated name cannot collide with
+  # that group or with a group a rolled-back update left behind (#2626).
+  TestSetBucketNotificationFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      KmsKeyId: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      RetentionInDays: !Ref LogRetentionDays
 
   TestSetBucketNotificationConfigurationG2:
     Type: Custom::S3BucketNotification
@@ -16809,14 +17264,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
             reason: "Lambda requires CloudWatch logs permissions"
     # checkov:skip=CKV_AWS_116: "DLQ configured for SQS triggered function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (bucket names and log level)"
     Properties:
@@ -16826,6 +17278,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Lambda function to copy test files from SQS queue
       MemorySize: 1024
@@ -16915,8 +17373,6 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
@@ -16924,7 +17380,6 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for SQS triggered function"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -17008,6 +17463,12 @@ Resources:
                   s3:prefix: config_revisions/*
         - S3ReadPolicy:
             BucketName: !Ref DiscoveryBucket
+        # A LambdaHook discovery model reads the sample document from S3: the
+        # Bedrock client stages it under temp/lambdahook/ (#2606).
+        - Statement:
+            - Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "arn:${AWS::Partition}:s3:::${DiscoveryBucket}/temp/lambdahook/*"
         - DynamoDBCrudPolicy:
             TableName: !Ref DiscoveryTrackingTable
         - DynamoDBCrudPolicy:
@@ -17050,6 +17511,23 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            # Lambda invoke permission for LambdaHook custom inference
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource:
+                - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:GENAIIDP-*"
+              Condition:
+                StringLike:
+                  "lambda:FunctionName": "GENAIIDP-*"
+            # API resolvers take their caller from the invocation event, so only the
+            # REST dispatcher may invoke them; a pattern grant above must not reach
+            # one whatever the stack is named (scripts/tests/test_resolver_invoke_grants.py).
+            - Effect: Deny
+              Action: lambda:InvokeFunction
+              Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
+              Condition:
+                StringEquals:
+                  "aws:ResourceTag/idp:api-resolver": "true"
             - Effect: Allow
               Action:
                 - aws-marketplace:Subscribe
@@ -17089,12 +17567,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ handled at Step Functions level"
-    # checkov:skip=CKV_AWS_117: "No VPC needed"
     # checkov:skip=CKV_AWS_115: "No reserved concurrency needed"
     # checkov:skip=CKV_AWS_173: "No sensitive env vars"
     Properties:
@@ -17107,6 +17582,12 @@ Resources:
       ImageConfig:
         Command:
           - "prepare_handler.handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       FunctionName: !Sub "GENAIIDP-${AWS::StackName}-MultiDocPrepare-img"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Multi-doc discovery - prepare and list documents
@@ -17178,6 +17659,9 @@ Resources:
         BedrockHubRoleSessionName: !Ref BedrockHubRoleSessionName
         BedrockGuardrailId: !Ref BedrockGuardrailId
         BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
+        VpcId: !If [DeployInVPC, !Ref VpcId, ""]
+        PrivateSubnetIds: !If [DeployInVPC, !Join [",", !Ref PrivateSubnetIds], ""]
+        LambdaSecurityGroupId: !If [DeployInVPC, !Ref LambdaSecurityGroupId, ""]
 
   # --- Nested stack for workflows (EnableWorkflows=true only) ---
   # The DMN decision engine, a container image built when the release is
@@ -17235,6 +17719,15 @@ Resources:
         # Applied to agent steps' model calls, as to the pipeline's.
         BedrockGuardrailId: !Ref BedrockGuardrailId
         BedrockGuardrailVersion: !Ref BedrockGuardrailVersion
+        # VPC placement of the workflow functions (issue 2572).
+        PrivateSubnetIds: !If
+          - DeployInVPC
+          - !Join [",", !Ref PrivateSubnetIds]
+          - !Ref AWS::NoValue
+        LambdaSecurityGroupId: !If
+          - DeployInVPC
+          - !Ref LambdaSecurityGroupId
+          - !Ref AWS::NoValue
 
   # --- Step Functions State Machine ---
 
@@ -17306,8 +17799,6 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access as it only interacts with AWS services via APIs"
           - id: W92
             reason: "Function does not require reserved concurrency as it scales based on demand"
           - id: W12
@@ -17315,7 +17806,6 @@ Resources:
           - id: W11
             reason: "Role requires * resource access for CloudWatch Metrics and Logs"
     # checkov:skip=CKV_AWS_116: "DLQ not required for async invoked function - failures are handled internally"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency as it scales based on demand"
     # checkov:skip=CKV_AWS_173: "Environment variables do not contain sensitive data - only configuration values like feature flags and non-sensitive settings"
     Properties:
@@ -17325,6 +17815,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [
           HasPermissionsBoundary,
@@ -17693,6 +18189,10 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub "${WebUIBucket.Arn}/*"
+              # WebUIBucket is encrypted with the deployment's key (#2626).
+              - Effect: Allow
+                Action: kms:Decrypt
+                Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
 
   # The web UI is built once per release by the publisher (webui/webui-<hash>.zip
   # under the release prefix, with webui-manifest.json listing every file, its
@@ -17821,12 +18321,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Placed in the VPC when DeployInVPC is true"
           - id: W92
             reason: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
-    # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
     # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_173: "Environment holds only the log level"
     Properties:
@@ -17856,8 +18353,8 @@ Resources:
       VpcConfig: !If
         - DeployInVPC
         - SecurityGroupIds:
-            - !Ref LambdaSecurityGroupId
-          SubnetIds: !Ref PrivateSubnetIds
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+          SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
         - !Ref AWS::NoValue
 
   WebUIDeployment:
@@ -17870,14 +18367,15 @@ Resources:
       BundleKey: "<ARTIFACT_PREFIX_TOKEN>/<WEBUI_ZIPFILE_TOKEN>"
       WebUIBucket: !Ref WebUIBucket
       DistributionId: !If [UseCloudFrontHosting, !Ref CloudFrontDistribution, ""]
-      # TRANSITIONAL: empty while WebUIBucket's default encryption is SSE-S3 on
-      # this branch, so objects take the bucket's default. When the change that
-      # moves WebUIBucket to the deployment's key (KMSMasterKeyID below in that
-      # change) is merged here, this becomes
-      #   !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
-      # and the handler then writes every object under the key and re-encrypts
-      # what earlier builds left, once per key.
-      KmsKeyArn: ""
+      # WebUIBucket is encrypted with the deployment's key (#2626). The handler
+      # writes every object under it and, once per key, re-encrypts what earlier
+      # deployments left (marker assets/.encrypted-<16 hex of sha256(key ARN)>).
+      KmsKeyArn: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
+      # Orders the deployment after the supplied key's CloudFront grant check, so
+      # a refused key fails the stack operation before any UI object is written
+      # with it. A DependsOn cannot name a resource whose Condition is false. The
+      # handler does not read this property.
+      KmsKeyCloudFrontGrantCheck: !If [UseSuppliedKmsKey, !Ref CustomerManagedKmsKeyCloudFrontGrantCheck, ""]
       # Every stack value the UI reads, written to runtime-config.json. The keys
       # are the RuntimeConfig type of src/ui/src/runtime-config.ts, and
       # scripts/tests/test_webui_deployer_template.py fails if the two differ.
@@ -17964,12 +18462,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for REST API resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (Cognito pool and group IDs)"
     Properties:
@@ -17979,6 +18474,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
@@ -17987,6 +18488,7 @@ Resources:
       Timeout: 30
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           USER_POOL_ID: !Ref UserPool
           ADMIN_GROUP: !Ref AdminGroup
           AUTHOR_GROUP: !Ref AuthorGroup
@@ -18049,12 +18551,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for DynamoDB stream processing"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (Cognito pool and group IDs)"
     Properties:
@@ -18064,12 +18563,19 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !If [UseEgressSubnets, !Ref EgressSubnetIds, !Ref PrivateSubnetIds]
+          SecurityGroupIds:
+            - !If [UseEgressSecurityGroup, !Ref EgressSecurityGroupId, !Ref LambdaSecurityGroupId]
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Lambda function to sync DynamoDB user changes to Cognito
       MemorySize: 256
       Timeout: 30
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           USER_POOL_ID: !Ref UserPool
           ADMIN_GROUP: !Ref AdminGroup
           AUTHOR_GROUP: !Ref AuthorGroup
@@ -18119,12 +18625,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for REST API resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (DynamoDB table name)"
     Properties:
@@ -18134,6 +18637,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       Description: Lambda function to mark HITL section review as complete
       MemorySize: 512
@@ -18146,6 +18655,7 @@ Resources:
         idp:plane: data
       Environment:
         Variables:
+          LOG_LEVEL: !Ref LogLevel
           TRACKING_TABLE_NAME: !Ref TrackingTable
           TRACKING_TABLE: !Ref TrackingTable
           OUTPUT_BUCKET: !Ref OutputBucket
@@ -18341,12 +18851,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18356,6 +18863,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningListDocuments-img"
@@ -18400,12 +18913,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18415,6 +18925,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningProcessDocument-img"
@@ -18458,12 +18974,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18473,6 +18986,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningMergeData-img"
@@ -18516,12 +19035,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18531,6 +19047,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningJobCreator-img"
@@ -18584,12 +19106,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18599,6 +19118,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningJobStatusChecker-img"
@@ -18646,12 +19171,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required - Step Functions handles retries"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18661,6 +19183,12 @@ Resources:
         - ImageRepositoryUri: !If [UseExternalImageRepository, !Ref ExternalImageRepositoryUri, !GetAtt ImageRepository.RepositoryUri]
       Architectures:
         - arm64
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       PermissionsBoundary:
         !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       FunctionName: !Sub "${AWS::StackName}-FinetuningDeploymentHandler-img"
@@ -18828,12 +19356,9 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Function does not require VPC access"
           - id: W92
             reason: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_116: "DLQ not required for REST API resolver"
-    # checkov:skip=CKV_AWS_117: "Function does not require VPC access"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency"
     # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration"
     Properties:
@@ -18846,6 +19371,12 @@ Resources:
       ImageConfig:
         Command:
           - "index.lambda_handler"
+      VpcConfig: !If
+        - DeployInVPC
+        - SubnetIds: !Ref PrivateSubnetIds
+          SecurityGroupIds:
+            - !Ref LambdaSecurityGroupId
+        - !Ref AWS::NoValue
       Tags:
         idp:api-resolver: "true"
       PermissionsBoundary:
@@ -18944,14 +19475,11 @@ Resources:
         recipe: python
       cfn_nag:
         rules_to_suppress:
-          - id: W89
-            reason: "Placed in the VPC when DeployInVPC is true"
           - id: W92
             reason: "Runs only during stack operations; reserved concurrency not needed"
           - id: W11
             reason: "lambda:ListFunctions and lambda:GetLayerVersion on the layers a target already carries (including AWS-owned layers in other accounts) support no narrower resource"
     # checkov:skip=CKV_AWS_116: "DLQ not required for a CloudFormation custom resource function"
-    # checkov:skip=CKV_AWS_117: "Placed in the VPC when DeployInVPC is true"
     # checkov:skip=CKV_AWS_115: "Runs only during stack operations; reserved concurrency not needed"
     # checkov:skip=CKV_AWS_173: "Environment variables hold only the log level"
     Properties:
@@ -19217,6 +19745,7 @@ Resources:
       - CopyConfigurationFilesG2
       - CopySampleFilesG2
       - DashboardMergerFunction
+      - DashboardMergerFunctionLogGroup
       - DataMartMigrationDispatcherFunction
       - DataMartMigrationDispatcherFunctionLogGroup
       - DataMartMigrationStateMachine
@@ -19285,6 +19814,7 @@ Resources:
       - IdentityPool
       - InitializeConcurrencyTableCustomResourceG2
       - InitializeConcurrencyTableLambda
+      - InitializeConcurrencyTableLambdaLogGroup
       - InputBucket
       - InputBucketPolicy
       - LoggingBucket
@@ -19360,6 +19890,7 @@ Resources:
       - TestSetBucketAutoDeleteG2
       - TestSetBucketNotificationConfigurationG2
       - TestSetBucketNotificationFunction
+      - TestSetBucketNotificationFunctionLogGroup
       - TestSetBucketPolicy
       - TestSetFileCopierFunction
       - TestSetFileCopierFunctionDLQ
@@ -19530,6 +20061,9 @@ Resources:
         - !If [ShouldAllowSignUpEmailDomain, !Ref CognitoUserPoolEmailDomainVerifyFunction, !Ref AWS::NoValue]
         - !If [ShouldAllowSignUpEmailDomain, !Ref CognitoUserPoolEmailDomainVerifyFunctionLogGroup, !Ref AWS::NoValue]
         - !If [ShouldAllowSignUpEmailDomain, !Ref CognitoUserPoolEmailDomainVerifyPermission, !Ref AWS::NoValue]
+        - !If [UseSuppliedKmsKey, !Ref CustomerManagedKmsKeyCloudFrontGrantCheck, !Ref AWS::NoValue]
+        - !If [UseSuppliedKmsKey, !Ref CustomerManagedKmsKeyGrantCheckFunction, !Ref AWS::NoValue]
+        - !If [UseSuppliedKmsKey, !Ref CustomerManagedKmsKeyGrantCheckFunctionLogGroup, !Ref AWS::NoValue]
         - !If [ShouldCreateDocumentKnowledgeBase, !Ref DOCUMENTKB, !Ref AWS::NoValue]
         - !If [ShouldCreateEvaluationBaselineBucket, !Ref EvaluationBaselineBucket, !Ref AWS::NoValue]
         - !If [ShouldCreateEvaluationBaselineBucket, !Ref EvaluationBaselineBucketPolicy, !Ref AWS::NoValue]
@@ -19551,7 +20085,7 @@ Resources:
         - !If [DeployApiGateway, !Ref JobTrackerDLQPolicy, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTrackerLogGroup, !Ref AWS::NoValue]
         - !If [DeployApiGateway, !Ref JobTrackerPermission, !Ref AWS::NoValue]
-        - !If [UsePrivateApi, !Ref LambdaVpcSecurityGroup, !Ref AWS::NoValue]
+        - !If [CreateLambdaVpcSecurityGroup, !Ref LambdaVpcSecurityGroup, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref MCPConnectorClient, !Ref AWS::NoValue]
         - !If [CreateAgentCoreLambda, !Ref MCPResourceServer, !Ref AWS::NoValue]
         - !If [MalwareScanningCreatePlan, !Ref MalwareProtectionPlan, !Ref AWS::NoValue]
@@ -19888,11 +20422,15 @@ Outputs:
   LambdaVpcSecurityGroupId:
     Condition: UsePrivateApi
     Description: >-
-      Security Group ID for Lambda functions in private REST API mode.
-      The networking team must allow inbound HTTPS (port 443) from this
-      security group on all VPC Interface Endpoints they create for this stack.
-      See scripts/vpc-endpoints.yaml for the endpoint template.
-    Value: !GetAtt LambdaVpcSecurityGroup.GroupId
+      Security Group ID for Lambda functions in private REST API mode: the
+      supplied LambdaSecurityGroupId when one is set, otherwise the group the
+      stack created. The networking team must allow inbound HTTPS (port 443)
+      from this security group on all VPC Interface Endpoints they create for
+      this stack. See scripts/vpc-endpoints.yaml for the endpoint template.
+    Value: !If
+      - UseSuppliedLambdaSecurityGroup
+      - !Ref LambdaSecurityGroupId
+      - !GetAtt LambdaVpcSecurityGroup.GroupId
   TrackingTableName:
     Description: >-
       Name of the DynamoDB document tracking table. A plain Output with no

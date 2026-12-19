@@ -424,6 +424,10 @@ type ConfigurationVersion @aws_cognito_user_pools @aws_iam {
   # configuration reflects. Null on a profile saved before revision history.
   latestRevision: Int
   publishedRevision: Int
+  # True when the profile is hook-only (model_routing.require_lambda_hook): every
+  # model call must go through a LambdaHook. While the active profile is, the web
+  # UI turns off the features that cannot use a hook (their routes refuse too).
+  requireLambdaHook: Boolean
 }
 
 # One immutable snapshot of a Configuration Profile's configuration, cut on every
@@ -1147,6 +1151,14 @@ type TestRun @aws_cognito_user_pools @aws_iam {
   # of leaving the drop from filesCount to len(weightedOverallScores)
   # unexplained.
   excludedDocumentCount: Int
+  # Names of the per-field and per-document metrics (``fieldMetrics``,
+  # ``confidenceMetrics``, ``weightedOverallScores``, ...) missing from this
+  # response: either the run's record could not hold them even compressed, or they
+  # did not fit the response alongside the rest of the results, in which case they
+  # remain in the record. Those fields read as empty; accuracy, average confidence,
+  # ``avgWeightedOverallScore`` and ``totalCost`` are complete. Empty for every other
+  # run with cached metrics, and null for a run that has none yet.
+  omittedDetail: [String!]
   averageConfidence: Float
   confidenceMetrics: AWSJSON
   accuracyBreakdown: AWSJSON

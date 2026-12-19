@@ -64,6 +64,9 @@ import {
   VALIDATION_ENGINE_OPTIONS,
 } from '../../constants/schemaConstants';
 import { designationProblem } from '../../utils/idpSchemaExtensions';
+import { HOOK_ONLY_POLICY, isHookableSchemaKey } from '../../utils/hook-only-policy';
+import { useEditedProfileHookOnly } from '../../contexts/hook-only-profile';
+import { hookOnlyFieldMessages } from '../common/hook-only-messages';
 import { availableEvaluationMethods, isStructuredArrayAttribute } from './utils/evaluationMethods';
 import { refAttributeUpdates, refNode } from './utils/schemaHelpers';
 
@@ -515,6 +518,23 @@ const SchemaInspector = ({
   specificityFinding = null,
 }: SchemaInspectorProps): React.JSX.Element => {
   const intl = useIntl();
+  // A hook-only profile (model_routing.require_lambda_hook) offers a class only the
+  // global default or LambdaHook for each model override the policy can hook.
+  const hookOnly = useEditedProfileHookOnly();
+  const hookOnlyOverride = (key: string): boolean => hookOnly && isHookableSchemaKey(key);
+  const overrideOptions = (key: string) =>
+    hookOnlyOverride(key)
+      ? [
+          ...EXTRACTION_MODEL_OVERRIDE_OPTIONS.filter((option) => option.value === ''),
+          { label: HOOK_ONLY_POLICY.lambdaHookModel, value: HOOK_ONLY_POLICY.lambdaHookModel },
+        ]
+      : EXTRACTION_MODEL_OVERRIDE_OPTIONS;
+  const overrideConstraint = (key: string): string | undefined =>
+    hookOnlyOverride(key) ? intl.formatMessage(hookOnlyFieldMessages.schemaOverride) : undefined;
+  const overrideWarning = (key: string, value: unknown): string | undefined =>
+    hookOnlyOverride(key) && typeof value === 'string' && value !== '' && value !== HOOK_ONLY_POLICY.lambdaHookModel
+      ? intl.formatMessage(hookOnlyFieldMessages.valueNotAllowed, { value })
+      : undefined;
   // Dynamic labels based on schema type
   const typeLabel = isRuleSchema ? 'policy' : 'document';
   const TypeLabel = isRuleSchema ? 'Policy' : 'Document';
@@ -688,6 +708,8 @@ const SchemaInspector = ({
                   <FormField
                     label="Extraction Model Override (Optional)"
                     description="Override the global extraction model for this class. When set, this model is used instead of the global extraction.model setting. Select empty to use the default."
+                    constraintText={overrideConstraint(X_AWS_IDP_EXTRACTION_MODEL)}
+                    warningText={overrideWarning(X_AWS_IDP_EXTRACTION_MODEL, selectedClass[X_AWS_IDP_EXTRACTION_MODEL])}
                   >
                     <Select
                       selectedOption={
@@ -699,7 +721,7 @@ const SchemaInspector = ({
                           : { label: '(Use global default)', value: '' }
                       }
                       onChange={({ detail }) => onUpdateClass({ [X_AWS_IDP_EXTRACTION_MODEL]: detail.selectedOption.value || undefined })}
-                      options={EXTRACTION_MODEL_OVERRIDE_OPTIONS}
+                      options={overrideOptions(X_AWS_IDP_EXTRACTION_MODEL)}
                       filteringType="auto"
                       placeholder="Select model override"
                     />
@@ -708,6 +730,11 @@ const SchemaInspector = ({
                   <FormField
                     label="Escalation Model Override (Optional)"
                     description="When Schema Validation is enabled with Fail Action 'escalate', failing fields for this class are re-extracted with this stronger model. Overrides the global extraction.agentic.validation.escalation_model. Select empty to use the global default."
+                    constraintText={overrideConstraint(X_AWS_IDP_EXTRACTION_ESCALATION_MODEL)}
+                    warningText={overrideWarning(
+                      X_AWS_IDP_EXTRACTION_ESCALATION_MODEL,
+                      selectedClass[X_AWS_IDP_EXTRACTION_ESCALATION_MODEL],
+                    )}
                   >
                     <Select
                       selectedOption={
@@ -721,7 +748,7 @@ const SchemaInspector = ({
                       onChange={({ detail }) =>
                         onUpdateClass({ [X_AWS_IDP_EXTRACTION_ESCALATION_MODEL]: detail.selectedOption.value || undefined })
                       }
-                      options={EXTRACTION_MODEL_OVERRIDE_OPTIONS}
+                      options={overrideOptions(X_AWS_IDP_EXTRACTION_ESCALATION_MODEL)}
                       filteringType="auto"
                       placeholder="Select escalation model override"
                     />

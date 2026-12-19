@@ -68,6 +68,9 @@ NEW_IN_THIS_RELEASE = frozenset(
         (ROOT, "ImageBootstrap"),
         (ROOT, "WebUIDeployment"),
         (ROOT, "UpgradeNeutraliser"),
+        # The supplied key's CloudFront decrypt-grant check (#2626), first released
+        # in this release.
+        (ROOT, "CustomerManagedKmsKeyCloudFrontGrantCheck"),
     }
     # Each extension stack's own image bootstrap and upgrade neutraliser.
     | {

@@ -12,6 +12,7 @@ import {
 } from '../graphql/generated';
 import useConfiguration from './use-configuration';
 import useUserRole from './use-user-role';
+import { publishConfigVersions } from './use-active-profile-hook-only';
 import { scopeAllows } from '../utils/config-scope';
 import type { ConfigVersion } from '../components/test-studio/utils/configVersionUtils';
 
@@ -91,6 +92,8 @@ const useConfigurationVersions = (): UseConfigurationVersionsReturn => {
         fetchedVersions.map((v) => ({ name: v.versionName, description: v.description, created: v.created, isActive: v.isActive })),
       );
       setAllVersions(fetchedVersions);
+      // The app's one answer to "is the active profile hook-only?" follows every read.
+      publishConfigVersions(fetchedVersions);
       return fetchedVersions;
     } catch (err: unknown) {
       logger.error('Error fetching configuration profiles:', err);

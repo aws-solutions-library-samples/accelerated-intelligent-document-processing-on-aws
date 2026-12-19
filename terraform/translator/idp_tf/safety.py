@@ -123,7 +123,25 @@ def stateful_addresses(tr: Translator, prefix: str = "") -> list[str]:
     for lid, plan in tr.plans.items():
         if plan.kind == "module" or plan.virtual:
             continue
-        if stateful_reason(tr, lid) is not None:
+        reason = stateful_reason(tr, lid)
+        if reason is None:
+            continue
+        if plan.kind == "plugin":
+            # A module address matches no resource in a plan; the plug-in names
+            # the resources inside its module that hold the data, and must.
+            inner = tr.plugin_state_addresses(plan, False)
+            if not inner:
+                from .translate import TranslationError
+
+                raise TranslationError(
+                    f"{lid} ({plan.cfn_type}), plug-in "
+                    f"{tr.plugin.name if tr.plugin else ''}: the type holds data "
+                    f"({reason}), so the call must name the resources inside the "
+                    "module that hold it (ModuleCall.stateful); without them "
+                    "idp-cli's plan guard could not refuse replacing them"
+                )
+            out.extend(prefix + a for a in inner)
+        else:
             out.append(prefix + plan.address)
     for name, child in tr.children.items():
         out.extend(stateful_addresses(child, f"{prefix}module.{name}."))

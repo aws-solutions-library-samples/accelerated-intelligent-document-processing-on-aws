@@ -2869,7 +2869,16 @@ class EmbeddingsConfig(BaseModel):
         description=(
             "A multimodal Bedrock embeddings model. Empty uses the Cohere Embed v4 "
             "profile callable from the stack's Region (the multi-document discovery "
-            "default)."
+            "default). Use 'LambdaHook' to send each embedding request to a custom "
+            "Lambda function instead of Bedrock."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for custom embeddings (used when model is "
+            "'LambdaHook'). Function name must start with GENAIIDP-. The function "
+            "receives a protocolVersion 2 'embed' request; see the LambdaHook guide."
         ),
     )
     min_similarity: float = Field(
@@ -4879,6 +4888,10 @@ class FactExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for fact extraction",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for fact extraction"
     )
@@ -4914,6 +4927,10 @@ class RuleValidationOrchestratorConfig(RegionalModelDefaults):
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for rule validation summarization",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="", description="System prompt for summarization"
     )
@@ -4948,6 +4965,10 @@ class Z3RuleTranslatorConfig(RegionalModelDefaults):
         max_length=256,
         description="Bedrock model ID for rule translation",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     max_tokens: int = Field(default=4096, gt=0)
     system_prompt: str = Field(
@@ -4969,6 +4990,10 @@ class Z3ValueExtractionConfig(RegionalModelDefaults):
         default="us.anthropic.claude-haiku-4-5-20251001-v1:0",
         max_length=256,
         description="Bedrock model ID for value extraction",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
     max_tokens: int = Field(default=2048, gt=0)
@@ -5107,6 +5132,10 @@ class EvaluationLLMMethodConfig(RegionalModelDefaults):
         default="us.amazon.nova-2-lite-v1:0",
         description="Bedrock model ID for evaluation",
     )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
+    )
     system_prompt: str = Field(
         default="You are an evaluator that helps determine if the predicted and expected values match for document attribute extraction. You will consider the context and meaning rather than just exact string matching.",
         description="System prompt for evaluation",
@@ -5125,6 +5154,34 @@ class EvaluationLLMMethodConfig(RegionalModelDefaults):
         return _parse_optional_max_tokens(v)
 
 
+class EvaluationSemanticMethodConfig(BaseModel):
+    """The embedding model ``SEMANTIC`` fields are compared with.
+
+    Laid under every ``SEMANTIC`` field's ``x-aws-idp-evaluation-method-config`` by
+    the Stickler mapper, so a field's own ``model_id`` still wins. Empty values
+    are not laid, so with nothing set each field keeps the model it had: its own
+    ``model_id``, else Stickler's default.
+    """
+
+    model_id: str = Field(
+        default="",
+        description=(
+            "Embedding model for SEMANTIC fields that do not name their own "
+            "(x-aws-idp-evaluation-method-config.model_id). Empty keeps Stickler's "
+            "default model. Use 'LambdaHook' to send the embedding requests to a "
+            "custom Lambda function instead of Bedrock."
+        ),
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for SEMANTIC embeddings (used when model_id is "
+            "'LambdaHook'). Function name must start with GENAIIDP-. The function "
+            "receives a protocolVersion 2 'embed' request; see the LambdaHook guide."
+        ),
+    )
+
+
 class EvaluationConfig(BaseModel):
     """Evaluation configuration for assessment"""
 
@@ -5133,6 +5190,10 @@ class EvaluationConfig(BaseModel):
         default_factory=EvaluationLLMMethodConfig,
         description="LLM method configuration for evaluation",
     )
+    semantic_method: EvaluationSemanticMethodConfig = Field(
+        default_factory=EvaluationSemanticMethodConfig,
+        description="Embedding model configuration for SEMANTIC evaluation",
+    )
 
 
 class DiscoveryModelConfig(RegionalModelDefaults):
@@ -5140,6 +5201,10 @@ class DiscoveryModelConfig(RegionalModelDefaults):
 
     model_id: str = Field(
         default="us.amazon.nova-pro-v1:0", description="Bedrock model ID for discovery"
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model_id is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     system_prompt: str = Field(default="", description="System prompt for discovery")
     temperature: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -5191,11 +5256,27 @@ class MultiDocumentDiscoveryConfig(RegionalModelDefaults):
 
     embedding_model_id: str = Field(
         default="us.cohere.embed-v4:0",
-        description="Bedrock model ID for generating document embeddings",
+        description=(
+            "Bedrock model ID for generating document embeddings. Use 'LambdaHook' "
+            "to send the embedding requests to the function in "
+            "model_lambda_hook_arn instead of Bedrock."
+        ),
     )
     analysis_model_id: str = Field(
         default="us.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for analyzing document clusters",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description=(
+            "Lambda function ARN for custom inference. Function name must start "
+            "with GENAIIDP-. Used for the document embeddings when "
+            "embedding_model_id is 'LambdaHook' (a protocolVersion 2 'embed' "
+            "request) and for the single-call reflection report when "
+            "analysis_model_id is 'LambdaHook'; one function can serve both by "
+            "reading the request's 'operation'. The per-cluster analysis agent "
+            "does not take a hook yet."
+        ),
     )
     temperature: float = Field(
         default=0.0,
@@ -5291,6 +5372,10 @@ class RuleDiscoveryConfig(BaseModel):
     model: str = Field(
         default="global.anthropic.claude-sonnet-4-6",
         description="Bedrock model ID for rule discovery",
+    )
+    model_lambda_hook_arn: Optional[str] = Field(
+        default=None,
+        description="Lambda function ARN for custom inference (used when model is 'LambdaHook'). Function name must start with GENAIIDP-.",
     )
     system_prompt: str = Field(
         default="", description="System prompt for rule discovery"
@@ -5919,6 +6004,34 @@ class SchemaConfig(BaseModel):
     )
 
 
+class ModelRoutingConfig(BaseModel):
+    """Where the profile's model calls may go.
+
+    ``require_lambda_hook`` makes the profile **hook-only**: every model call it
+    selects must go through a LambdaHook. Saving refuses a hook-only profile that
+    selects a Bedrock model, an option with no hook path or a class-schema model
+    override that is not ``LambdaHook``, and while the active profile is hook-only
+    the features that cannot use a hook (Quick Start, the agent companion chat,
+    the error analyzer, multi-document discovery, the Knowledge Base query and
+    workflow agent steps) refuse their requests. The rules are in
+    ``idp_common.config.hook_only``.
+
+    Off (the default), nothing changes: a profile may mix the hook and Bedrock.
+    It is a check at save time and a refusal at those routes, not an IAM control;
+    a deployment that must never reach Bedrock denies it in IAM as well.
+    """
+
+    require_lambda_hook: bool = Field(
+        default=False,
+        description=(
+            "Hook-only profile: every model setting must be 'LambdaHook', options "
+            "and class-schema overrides with no hook path are refused on save, and "
+            "features that cannot use a hook are turned off while this profile is "
+            "active."
+        ),
+    )
+
+
 class IDPConfig(BaseModel):
     """
     Complete IDP configuration model.
@@ -6005,6 +6118,10 @@ class IDPConfig(BaseModel):
     )
 
     notes: Optional[str] = Field(default=None, description="Configuration notes")
+    model_routing: ModelRoutingConfig = Field(
+        default_factory=ModelRoutingConfig,
+        description="Where the profile's model calls may go (hook-only profiles)",
+    )
     malware_scanning: MalwareScanningConfig = Field(
         default_factory=MalwareScanningConfig,
         description="Policy applied to GuardDuty Malware Protection verdicts on "
@@ -6676,6 +6793,8 @@ class ConfigurationRecord(BaseModel):
             # by ConfigRevisionStore, not by this model.
             "LatestRevision",
             "PublishedRevision",
+            # Copied from model_routing.require_lambda_hook on every write.
+            "RequireLambdaHook",
             "_config_format",
             "_config_storage",
         }

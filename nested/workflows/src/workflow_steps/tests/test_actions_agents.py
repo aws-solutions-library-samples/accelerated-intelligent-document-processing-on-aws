@@ -52,6 +52,17 @@ def test_the_handler_wires_actions_and_the_agent_model(monkeypatch):
         assert runner.agents.client.metrics_enabled is False
 
 
+def test_agent_steps_read_the_active_profile_from_the_configuration_table(
+    monkeypatch,
+):
+    # A hook-only active profile refuses every agent step (#2611); the table is
+    # the one this function is given, named CONFIGURATION_TABLE here.
+    monkeypatch.setenv("CONFIGURATION_TABLE", "idp-config")
+    with mock_aws():
+        module = _load(monkeypatch, "us.anthropic.claude-sonnet-5")
+        assert module._RUNNER.agents.config_table_name == "idp-config"
+
+
 def test_without_a_model_agent_steps_refer(monkeypatch):
     with mock_aws():
         module = _load(monkeypatch, "")

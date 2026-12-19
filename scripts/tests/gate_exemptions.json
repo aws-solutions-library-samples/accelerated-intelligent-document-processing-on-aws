@@ -270,6 +270,52 @@
       "reason": "Enforced expectation in a test.",
       "ratchetGap": "No closure check that every refusal shape the endpoint can return is in the set; an unlisted shape would simply not be asserted about."
     },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::UNCOVERED_MODEL_SETTINGS": {
+      "kind": "exemption",
+      "memberKind": "the dotted IDPConfig path of one field that names a model (model, model_id, *_model, *_model_id) and has no LambdaHook route",
+      "turnsOff": "test_lambda_hook_coverage.py's requirement that a model field of IDPConfig be in HOOKABLE_SETTINGS with a model_lambda_hook_arn its call reads, for each listed path",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a model setting whose call cannot reach a LambdaHook today, and each entry carries its own reason beside it in the module: an embedding call the hook protocol has no operation for (#2609), a Strands agent with tools the protocol cannot carry (#2610), or an external Lambda-backed model that is not a Bedrock call at all. Whether a given call path honours a hook is read from the code that makes the call, so it is JUDGEMENT; the list is also product data, read by the hook guide's tables and by hook-only profiles (#2611), not only a gate input. A member leaves the list in the change that gives it a hook path, and the guide's table must move with it, which the same test checks.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603,
+        2609,
+        2610
+      ]
+    },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::SCHEMA_KEYS_NOT_A_MODEL_CALL": {
+      "kind": "exemption",
+      "memberKind": "one x-aws-idp-* class-schema key whose name contains 'model' but whose value names no model call",
+      "turnsOff": "test_lambda_hook_coverage.py's requirement that a class-schema key naming a model be in HOOKABLE_SCHEMA_KEYS with the setting it overrides, for each listed key",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "The one member, x-aws-idp-evaluation-model-name, is the name of the Stickler model class the evaluator builds for a document class (merge_utils.py says so beside _CATALOG_MODEL_FIELDS), not a Bedrock model, so there is no call to route to a hook. What a key's value means is read from the code that consumes it, so it is JUDGEMENT. The schema-key check reads every x-aws-idp-* constant in schema_constants.py whose value contains 'model', plus each <key>.model slot the configuration validator in merge_utils.py checks as a model id, so a new key or slot lands in neither set and fails until it is classified.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603
+      ]
+    },
+    "lib/idp_common_pkg/idp_common/config/lambda_hook_coverage.py::UNCOVERED_MODEL_FEATURES": {
+      "kind": "exemption",
+      "memberKind": "the key of one model call that no IDPConfig field selects and that has no LambdaHook route (the Quick Start agent, the Knowledge Base query, a feature-platform extension, and so on)",
+      "turnsOff": "nothing directly in the settings walk; it is what a MODEL_CLIENT_SITES entry for a call with no config field may name in place of a hookable setting, so a construction site serving only these passes test_lambda_hook_coverage.py's call-site check without reaching a hook",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "reason": "Each member is a model call with no configuration setting of its own whose route cannot reach a LambdaHook, with its own reason in the module: a managed service that calls its model itself (Knowledge Bases retrieve_and_generate, Blueprint mode), a SageMaker endpoint rather than Bedrock, a Strands agent (#2610), the synthetic test-set generator's own clients, local discovery that takes no hook ARN, or a separately deployed feature-platform extension. Whether the route honours a hook is read from the code, so it is JUDGEMENT. Every construction site the scan finds must name the members it serves, so a new model client cannot reach this list without an inventory edit, and the hook guide's table must list exactly these members by name.",
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_lambda_hook_coverage.py",
+      "issues": [
+        2603,
+        2609,
+        2610
+      ]
+    },
     "lib/idp_common_pkg/idp_common/metering_units.py::EXPECTED_CACHE_UNIT_OMISSIONS": {
       "kind": "exemption",
       "memberKind": "(shipped bedrock pricing key, omitted prompt-cache metering unit) pair",
@@ -885,7 +931,7 @@
         "JUDGEMENT"
       ],
       "ratchet": "universe-closure",
-      "reason": "WHAT IS RATCHETED HERE IS THE SET OF EXTENSIONS, NOT A COUNT OF SKIPPED FILES. The gate decides per file whether contents are text by looking for a NUL byte in the first 8 KiB, and this set records which formats are allowed to answer yes; the closure check fails on any skipped file whose extension is not named. Choosing extensions over a count is deliberate: a count would red-line the branch on the next sample PNG, which is friction for no safety, whereas what genuinely needs to fail is a file the gate STOPS being able to read -- a text file that gains a NUL byte in its first 8 KiB, or a new tree in an undeclared binary format. Both of those the closure catches; a hundred more images it does not. No file total is recorded here because it moves with every merge; the skipped set today is almost entirely images and PDFs, and `--summary` prints the live count. Whether a format is text is not something this tree computes, which is why the membership is authored. The residual was measured rather than assumed: none of the six private account ids known to this tree appears as raw bytes in any skipped file, and a review that also unzipped the Office containers and zlib-decompressed the PDFs' FlateDecode streams found none either, so the skip is currently empty of substance -- though it remains a real hole for a future file.",
+      "reason": "WHAT IS RATCHETED HERE IS THE SET OF EXTENSIONS, NOT A COUNT OF SKIPPED FILES. The gate decides per file whether contents are text by looking for a NUL byte in the first 8 KiB, and this set records which formats are allowed to answer yes; the closure check fails on any skipped file whose extension is not named. Choosing extensions over a count is deliberate: a count would red-line the branch on the next sample PNG, which is friction for no safety, whereas what genuinely needs to fail is a file the gate STOPS being able to read -- a text file that gains a NUL byte in its first 8 KiB, or a new tree in an undeclared binary format. Both of those the closure catches; a hundred more images it does not. No file total is recorded here because it moves with every merge; the skipped set today is almost entirely images and PDFs, and `--summary` prints the live count. Whether a format is text is not something this tree computes, which is why the membership is authored. The residual was measured rather than assumed: none of the six private account ids known to this tree appears as raw bytes in any skipped file, and a review that also unzipped the Office containers and zlib-decompressed the PDFs' FlateDecode streams found none either, so the skip is currently empty of substance -- though it remains a real hole for a future file. The `.tgz` member covers npm tarballs vendored as `file:` dependencies; for the one in the tree, src/ui/vendor/xlsx-0.20.2.tgz, the gate's own scan run over every member of the decompressed archive found no account id, its only 12-digit match being a JavaScript hex literal.",
       "memberKind": "file extension",
       "ratchetEvidence": "scripts/check_account_ids.py",
       "issues": [
@@ -1025,7 +1071,7 @@
       "reason": "Not a gate. scripts/deploy-vpc-endpoints.py is an operator helper for PRIVATE deployments. The two absent members are AppSync endpoint parameters that scripts/vpc-endpoints.yaml -- the endpoint template this helper deploys, NOT the root template.yaml -- still declares so an older parameter file keeps deploying, both defaulting to \"false\"; listing them would make the script report 'missing -- will create' for endpoints it never creates. They are deprecated but not inert: that template still defines their conditions and two real AWS::EC2::VPCEndpoint resources gated on them, so a caller whose old parameter file sets one to \"true\" still gets the endpoint from CloudFormation. That is what makes the helper's omission correct rather than lossy. JUDGEMENT applies only to 'an operator helper should not offer to create a retired endpoint'; the membership rule itself is computed, below.",
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_vpc_endpoint_parameter_coverage.py",
-      "ratchetGap": "Parameter NAMES are closed; the service short name each maps to is not checked against anything, so a member pointing at the wrong com.amazonaws.<region>.<service> would deploy the wrong endpoint with every assertion green."
+      "ratchetGap": "Parameter names are closed, and the service short name each maps to is checked against scripts/vpc_endpoint_inventory.yaml (test_every_helper_service_name_matches_the_inventory). What stays unchecked is the inventory's own endpoint name: if it named the wrong com.amazonaws.<region>.<service>, the helper would agree with it and deploy the wrong endpoint with every assertion green."
     },
     "scripts/deploy-vpc-endpoints.py::skip_list": {
       "kind": "enforced-universe",
@@ -2469,17 +2515,21 @@
     },
     "scripts/tests/test_log_group_encryption.py::CUSTOM_RESOURCE_ONLY_EXEMPT": {
       "kind": "exemption",
-      "turnsOff": "the KmsKeyId requirement for the custom-resource-only log groups it lists, each with its own reason beside it",
+      "turnsOff": "the KmsKeyId requirement for the log groups it lists, each with its own reason beside it",
       "premise": [
         "JUDGEMENT"
       ],
       "ratchet": "staleness",
-      "reason": "Same custom-resource-only class as its sibling, and likewise re-derived structurally plus required to carry a cfn_nag W84 suppression with a written reason.",
+      "reason": "Log groups of custom-resource-only Lambdas that the deployment's key itself waits for, so a KmsKeyId naming that key would be a dependency cycle. Each member carries its own reason in the constant and a cfn_nag W84 suppression, the custom-resource-only property is re-derived structurally, and test_exempt_log_groups_belong_to_checks_the_key_waits_for re-derives the cycle per member, so an entry whose function the key stops waiting for is stale and fails.",
       "crossReferences": [
-        "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY"
+        "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY",
+        "scripts/tests/test_bucket_encryption.py::BUCKET_KMS_EXEMPT"
       ],
       "memberKind": "CloudFormation logical id",
-      "ratchetEvidence": "scripts/tests/test_log_group_encryption.py"
+      "ratchetEvidence": "scripts/tests/test_log_group_encryption.py",
+      "issues": [
+        2626
+      ]
     },
     "scripts/tests/test_log_group_encryption.py::OPTIONAL_KEY_TEMPLATES": {
       "kind": "exemption",
@@ -3472,7 +3522,7 @@
       "ratchet": "universe-closure",
       "ratchetEvidence": "scripts/tests/test_model_call_guardrail.py",
       "ratchetDetail": "test_every_model_call_is_accounted_for derives every model call by AST and fails on any site that is in neither the enforced verdicts nor this map (unaccounted). test_exemptions_are_live_and_count_pinned also fails when an entry shields a different number of sites than it records, so a dead entry and a new site inside an exempt function both go red.",
-      "reason": "Each member is a call the guardrail does not apply to for a reason specific to that call: an embedding request whose response is a vector, and three references inside a retry wrapper that forwards its caller's arguments unchanged, so the decision is made at a caller this gate also reads. Why JUDGEMENT: whether a call should carry a guardrail depends on what the call produces, which is not a property of its syntax.",
+      "reason": "Each member is a call the guardrail does not apply to for a reason specific to that call: an embedding request whose response is a vector; three references inside a retry wrapper that forwards its caller's arguments unchanged, so the decision is made at a caller this gate also reads; and the LambdaHook Strands provider, a BedrockModel subclass whose turns go to a GENAIIDP- hook with no guardrailConfig rather than to Bedrock, plus its reference to the BedrockConfig type. Why JUDGEMENT: whether a call should carry a guardrail depends on what the call produces, which is not a property of its syntax.",
       "turnsOff": "the requirement that a Bedrock model call attaches GUARDRAIL_ID_AND_VERSION, for the listed sites only"
     },
     "scripts/tests/test_model_call_guardrail.py::GUARDRAIL_ENV_EXEMPT": {
@@ -3665,6 +3715,23 @@
       "ratchetEvidence": "scripts/tests/test_image_inventory.py",
       "issues": [
         2584
+      ]
+    },
+    "scripts/tests/test_bucket_encryption.py::BUCKET_KMS_EXEMPT": {
+      "kind": "exemption",
+      "turnsOff": "the requirement that an S3 bucket of the main deployment uses the deployment's KMS key, for the buckets it lists, each with its own reason beside it",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "staleness",
+      "reason": "Buckets that receive S3 server access log delivery, which AWS documents as requiring an SSE-S3 destination. The AWS requirement is a judgement cited to the S3 user guide; the per-member half is computed: test_each_exemption_still_holds fails when a member has vanished from its template, is now encrypted with the key (stale), or has stopped being a log delivery destination there.",
+      "crossReferences": [
+        "scripts/tests/test_log_group_encryption.py::CUSTOM_RESOURCE_ONLY_EXEMPT"
+      ],
+      "memberKind": "CloudFormation logical id",
+      "ratchetEvidence": "scripts/tests/test_bucket_encryption.py",
+      "issues": [
+        2626
       ]
     }
   }

@@ -287,8 +287,17 @@ def _counterpart(old: str, old_entry: dict, new_entry: dict) -> str | None:
 
 
 #: A Terraform address as the manifest records one: a resource or a module
-#: call, under any number of module calls, with no instance keys.
-_ADDRESS = re.compile(r"^(?:module\.[A-Za-z0-9_-]+\.)*[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+#: call, under any number of module calls, with no instance keys except the
+#: string key of a managed-policy attachment move (:func:`attachment_key_moves`).
+_ADDRESS = re.compile(
+    r'^(?:module\.[A-Za-z0-9_-]+\.)*[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\["[A-Za-z0-9_-]+"\])?$'
+)
+_INSTANCE_KEY = re.compile(r'\["[A-Za-z0-9_-]+"\]$')
+
+
+def _resource_of(address: str) -> str:
+    """``x.y["k"]`` -> ``x.y``; an address without a string key is unchanged."""
+    return _INSTANCE_KEY.sub("", address)
 
 
 def manifest_errors(previous: dict[str, Any]) -> list[str]:
@@ -501,9 +510,17 @@ def carry_history(
     warnings = []
 
     def exists(address: str) -> bool:
+        # An instance key names an instance of a live resource; the manifest
+        # records resources only, so an instance move is judged by its resource.
+        address = _resource_of(address)
         return address in live or any(a.startswith(address + ".") for a in live)
 
     history = [(m["from"], m["to"]) for m in previous.get("moves") or []]
+    # An instance move this release computed from the previous module replaces
+    # a carried one from the same instance: Terraform refuses two blocks with
+    # one source, and the previous module is what the state was written from.
+    fresh = {src for src, _ in new_moves if src != _resource_of(src)}
+    history = [m for m in history if m[0] not in fresh]
     calls = [
         (src, dst)
         for src, dst in history + new_moves
@@ -529,7 +546,9 @@ def carry_history(
 
     kept = []
     for src, dst in out:
-        if exists(src):
+        # The source of an instance move is a positional key no release writes
+        # any more, so its resource being live is expected, not a conflict.
+        if src == _resource_of(src) and exists(src):
             warnings.append(f"moved {src} -> {dst} dropped: {src} exists again")
             continue
         final = end(dst)
@@ -773,6 +792,239 @@ def instance_key_moves(
         if move not in out:
             out.append(move)
     return out
+
+
+_ATTACHMENT_BLOCK = re.compile(
+    r'^resource "aws_iam_role_policy_attachment" "([a-z0-9_]+)" \{\n(.*?)^\}',
+    re.M | re.S,
+)
+_POSITIONAL_EACH = re.compile(
+    r"\bfor\s+i\s*,\s*a\s+in\s+(.*?)\s*:\s*tostring\(i\)\s*=>\s*a\s*\}", re.S
+)
+_ATTACHMENT_HEADER = re.compile(
+    r'^\s*resource\s+"aws_iam_role_policy_attachment"\s+"([^"]+)"', re.M
+)
+_MAP_KEY = re.compile(r'^\s*"([A-Za-z0-9_-]+)"\s*=', re.M)
+
+
+def attachment_blocks(text: str, prefix: str = "") -> dict[str, str]:
+    """``{address: body}`` for every ``aws_iam_role_policy_attachment`` in
+    ``text``.
+
+    Raises ``ValueError`` for a block declared in a layout this cannot read: a
+    block left out here is one whose instances get no move, so an upgrade
+    would detach them without a word."""
+    out = {
+        f"{prefix}aws_iam_role_policy_attachment.{label}": body
+        for label, body in _ATTACHMENT_BLOCK.findall(text)
+    }
+    declared = {
+        f"{prefix}aws_iam_role_policy_attachment.{label}"
+        for label in _ATTACHMENT_HEADER.findall(text)
+    }
+    unread = sorted(declared - set(out))
+    if unread:
+        raise ValueError(
+            f"cannot read the managed-policy attachment block of {', '.join(unread)}"
+        )
+    return out
+
+
+def module_attachment_blocks(source: Path) -> dict[str, str]:
+    """:func:`attachment_blocks` of every module of a generated module tree (a
+    directory or the published zip), by address from the root module."""
+    out: dict[str, str] = {}
+    for path, texts in _module_files(source).items():
+        prefix = "".join(f"module.{name}." for name in path)
+        for text in texts:
+            out.update(attachment_blocks(text, prefix))
+    return out
+
+
+def _split_top(text: str, sep: str = ",") -> list[str]:
+    """``text`` split at every ``sep`` outside brackets, strings and template
+    interpolations."""
+    parts: list[str] = []
+    buf: list[str] = []
+    # Each frame is [kind, bracket depth]: "code" (top level or inside ${...})
+    # or "str" (a quoted template).
+    stack: list[list[Any]] = [["code", 0]]
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        top = stack[-1]
+        if top[0] == "str":
+            if ch == "\\":
+                buf.append(text[i : i + 2])
+                i += 2
+                continue
+            if text.startswith("${", i):
+                stack.append(["interp", 0])
+                buf.append("${")
+                i += 2
+                continue
+            if ch == '"':
+                stack.pop()
+        elif ch == '"':
+            stack.append(["str", 0])
+        elif ch in "([{":
+            top[1] += 1
+        elif ch in ")]}":
+            if top[0] == "interp" and top[1] == 0:
+                stack.pop()
+            else:
+                top[1] -= 1
+        elif ch == sep and len(stack) == 1 and top[1] == 0:
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return parts
+
+
+def _list_items(text: str) -> list[str] | None:
+    text = text.strip()
+    if not (text.startswith("[") and text.endswith("]")):
+        return None
+    return [e.strip() for e in _split_top(text[1:-1]) if e.strip()]
+
+
+def positional_attachments(body: str) -> list[tuple[str, int | None]] | None:
+    """The ARN expressions of an attachment block keyed by position (``{ for i,
+    a in <list> : tostring(i) => a }``), each with the key the state holds it
+    under: its index, or ``None`` where the index depends on a condition (an
+    element after a conditional part of different lengths). ``None`` for a
+    block that is not keyed by position; ``ValueError`` for a positional block
+    with a part of no shape this reads (not a list literal, nor a conditional
+    between two)."""
+    m = _POSITIONAL_EACH.search(body)
+    if not m:
+        return None
+    expr = m.group(1).strip()
+    args = (
+        _split_top(expr[len("concat(") : -1])
+        if expr.startswith("concat(") and expr.endswith(")")
+        else [expr]
+    )
+    out: list[tuple[str, int | None]] = []
+    index: int | None = 0
+    for arg in args:
+        arg = arg.strip()
+        while (
+            arg.startswith("(") and arg.endswith(")") and len(_split_top(arg, "?")) == 1
+        ):
+            arg = arg[1:-1].strip()
+        items = _list_items(arg)
+        if items is not None:
+            for item in items:
+                out.append((item, index))
+                index = None if index is None else index + 1
+            continue
+        branches = _split_top(arg, "?")
+        sides = _split_top(branches[1], ":") if len(branches) == 2 else []
+        lists = [_list_items(s) for s in sides]
+        if len(lists) != 2 or None in lists:
+            # A part of no shape this reads: its elements, and the keys of
+            # everything after it, are unknown, so no move can be trusted.
+            raise ValueError(f"cannot read the part {arg!r} of its for_each")
+        then, other = lists[0] or [], lists[1] or []
+        # Either side's elements start at the current index (only one side is
+        # in the state); what follows is keyed the same only if both sides are
+        # equally long.
+        for side in (then, other):
+            for i, item in enumerate(side):
+                out.append((item, None if index is None else index + i))
+        if index is not None and len(then) == len(other):
+            index += len(then)
+        else:
+            index = None
+    return out
+
+
+def attachment_key_moves(
+    previous: dict[str, str],
+    current: dict[str, str],
+    moves: list[tuple[str, str]],
+) -> MoveResult:
+    """Instance moves from the positional keys of the previous module's
+    managed-policy attachments to the policy keys of the current ones
+    (:func:`aws_mappers.managed_policy_key`).
+
+    ``previous`` and ``current`` are :func:`attachment_blocks` of each tree;
+    ``moves`` are the resource moves already planned, so an attachment whose
+    role moved is read at the address it had. Each ARN moves from the index the
+    state holds it under to the key that now names the same policy, which
+    Terraform then leaves in place: without the move the upgrade destroys the
+    positional instance and creates the keyed one, both attaching one policy to
+    one role, and when the detach runs last the role loses the policy. An ARN
+    whose index depends on a condition cannot be moved by a static block and is
+    a warning; an ARN the role no longer has keeps no counterpart and is
+    detached. A previous block whose ``for_each`` this cannot read, or an ARN
+    expression that yields no policy key, is an error: its instances would get
+    no move and the upgrade would detach them silently."""
+    # Imported here: translate imports this module, and aws_mappers imports
+    # translate, so a module-level import is a cycle.
+    from .aws_mappers import managed_policy_key
+
+    result = MoveResult()
+    origin = {dst: src for src, dst in moves}
+    for address, body in sorted(current.items()):
+        keys = set(_MAP_KEY.findall(body))
+        if not keys:
+            continue
+        old = address
+        seen = {old}
+        while old not in previous and old in origin and origin[old] not in seen:
+            old = origin[old]
+            seen.add(old)
+        old_body = previous.get(old)
+        if old_body is None:
+            continue
+        try:
+            items = positional_attachments(old_body)
+        except ValueError as exc:
+            result.errors.append(
+                f"{old}: the previous module's attachment block {exc}, so its "
+                f"instances cannot be moved to {address}'s policy keys"
+            )
+            continue
+        if items is None:
+            if "tostring(i)" in old_body or "tomap(" not in old_body:
+                # Neither form this release reads, nor the keyed one it writes:
+                # its instances would get no move and be detached.
+                result.errors.append(
+                    f"{old}: the previous module's attachment block has a "
+                    "for_each this translator cannot read, so its instances "
+                    f"cannot be moved to {address}'s policy keys"
+                )
+            continue
+        for expr, index in items:
+            key = managed_policy_key(expr)
+            if key is None:
+                result.errors.append(
+                    f"{old}: the previous module attaches {expr}, which has no "
+                    f"policy key, so its instance cannot be moved to {address}"
+                )
+                continue
+            if key not in keys:
+                # The role no longer has this policy: destroying the
+                # instance detaches it, as intended.
+                continue
+            if index is None:
+                result.warnings.append(
+                    f"{address}: the previous module keys {expr} by a position "
+                    "that depends on a condition, so it cannot be moved to "
+                    f'["{key}"]; if the upgrade leaves the role without it, '
+                    "apply again"
+                )
+                continue
+            move = (f'{address}["{index}"]', f'{address}["{key}"]')
+            if move not in result.moves:
+                result.moves.append(move)
+    return result
 
 
 def moved_tf(moves: list[tuple[str, str]]) -> str:

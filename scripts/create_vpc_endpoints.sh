@@ -7,6 +7,10 @@
 # s3 (gateway), ecr.api, cloudformation, lambda and kms. The bootstrap's calls are
 # read from its source and checked against these lists by
 # scripts/tests/test_vpc_endpoint_parameter_coverage.py.
+#
+# The endpoint lists below are checked against scripts/vpc_endpoint_inventory.yaml,
+# the maintained list of every service the function code calls, by
+# scripts/tests/test_vpc_endpoint_inventory.py. Add a service there first.
 set -euo pipefail
 
 # Gateway endpoints (no subnet/SG needed — attached to route tables)
@@ -38,7 +42,8 @@ INTERFACE_ENDPOINTS=(
 )
 
 # Interface endpoints created only when named with --with. Each is needed only when
-# the feature that calls it runs in the VPC without an egress route.
+# the feature that calls it runs in the VPC without an egress route; the inventory
+# names the functions behind each one.
 OPTIONAL_INTERFACE_ENDPOINTS=(
   "execute-api"
   "ssmmessages"

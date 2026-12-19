@@ -437,6 +437,17 @@ Resources:
                   - cloudformation:ValidateTemplate
                   - cloudformation:ListStacks
                 Resource: '*'
+              # A template that declares the SAM transform is processed through a
+              # change set, and CloudFormation authorises that change set against
+              # the transform's own AWS-owned ARN as well as the stack. The feature
+              # extensions the variant probes install keep the transform, so
+              # without this their create is refused in its first seconds and
+              # OnFailure=DELETE removes the stack (the piitok probe, 2026-12-18).
+              - Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
         - PolicyName: LimitedIAMAccess
           PolicyDocument:
             Version: '2012-10-17'

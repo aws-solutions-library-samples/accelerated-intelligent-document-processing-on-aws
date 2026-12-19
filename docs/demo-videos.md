@@ -312,6 +312,17 @@ https://github.com/user-attachments/assets/b0bc5df0-cd8f-472c-98c6-299ac3a9bd43
 
 ---
 
+### Amazon Textract Insights in the IDP Accelerator
+Choosing Amazon Textract Insights as the Blueprint service of a configuration profile and syncing its blueprints, then a lending package it split, classified and extracted, with per-field confidence, locations on the page and per-page cost. Test Studio then runs the RealKIE-FCC-Verified test set three ways (Pipeline mode with Amazon Textract and a language model, and Blueprint mode on Amazon Bedrock Data Automation and on Textract Insights) and compares them on cost per page and accuracy, with the configuration comparison showing the settings that separate them. It closes on Textract Insights as the OCR backend of Pipeline mode.
+
+**Duration**: ~4 minutes
+
+https://github.com/user-attachments/assets/2e118262-aea6-40e3-81a3-3be6988700a1
+
+**Related Documentation**: [Amazon Textract Insights](./textract-insights.md#turning-it-on), [Test Studio](./test-studio.md)
+
+---
+
 ### BDA IDP Sync Feature
 Bidirectional synchronization between BDA blueprints and IDP document classes with parallel processing.
 

@@ -171,6 +171,14 @@ routes refuse a Quick Start message, so it cannot be reached by calling the API
 directly either. `idp-cli bootstrap` does not go through the chat routes and still
 works.
 
+Quick Start is also off while the active configuration profile is hook-only
+(`model_routing.require_lambda_hook: true`), because its agent calls Bedrock
+directly and cannot use a LambdaHook. The UI hides it in the same places, and both
+chat routes refuse a Quick Start message with a reply saying the active profile is
+hook-only. Activating a profile that is not hook-only brings it back. `idp-cli
+bootstrap --model-lambda-hook-arn` still works, since it sends its model calls to
+the hook. See [Hook-only profiles](lambda-hook-inference.md#hook-only-profiles).
+
 ---
 
 ## CLI: `idp-cli bootstrap`

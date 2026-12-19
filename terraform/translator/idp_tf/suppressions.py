@@ -73,13 +73,6 @@ SUPPRESSION_EQUIVALENTS: dict[str, Equivalent] = {
         ("aws_lambda_function",),
         "both fail unless reserved concurrency is set",
     ),
-    # cfn LambdaInVPC.py: fails unless Properties/VpcConfig is set. tf
-    # resource/aws/LambdaInVPC.py: fails unless vpc_config is set.
-    "CKV_AWS_117": Equivalent(
-        "CKV_AWS_117",
-        ("aws_lambda_function",),
-        "both fail unless the function has a VPC configuration",
-    ),
     # cfn ECRImageScanning.py: fails unless
     # Properties/ImageScanningConfiguration/ScanOnPush is true. tf
     # resource/aws/ECRImageScanning.py: fails unless

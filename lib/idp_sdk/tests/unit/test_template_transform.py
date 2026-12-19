@@ -759,6 +759,11 @@ WEB_UI_DEPLOYER = (
     "WebUIDeployerLogGroup",
     "WebUIDeployerFunction",
     "WebUIDeployment",
+    # The supplied key's CloudFront grant check and the image function and log
+    # group that serve it alone.
+    "CustomerManagedKmsKeyCloudFrontGrantCheck",
+    "CustomerManagedKmsKeyGrantCheckFunction",
+    "CustomerManagedKmsKeyGrantCheckFunctionLogGroup",
 )
 
 
@@ -783,3 +788,20 @@ def test_headless_id_list_matches_the_image_release(transformed_variant):
     assert not [
         n for n, r in resources.items() if r.get("Type") == "Custom::IdpWebUIDeployment"
     ]
+
+
+def test_headless_drops_the_key_policys_cloudfront_statement():
+    """On the real template: the headless stack keeps its KMS key but has no
+    CloudFront distribution, so the key policy grants CloudFront nothing."""
+    template = _load_real_template_plain()
+    assert isinstance(template, dict)
+    resources = template["Resources"]
+    assert isinstance(resources, dict)
+    key = resources["CustomerManagedEncryptionKey"]
+    assert "cloudfront." in json.dumps(key["Properties"]["KeyPolicy"]), (
+        "the source key policy no longer grants CloudFront; this test reads nothing"
+    )
+    result = HeadlessTemplateTransformer().apply_transforms(template)
+    kept = result["Resources"].get("CustomerManagedEncryptionKey")
+    assert kept is not None
+    assert "cloudfront." not in json.dumps(kept["Properties"]["KeyPolicy"])

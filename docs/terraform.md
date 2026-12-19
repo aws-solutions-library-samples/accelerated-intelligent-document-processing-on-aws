@@ -400,6 +400,86 @@ Whichever registry you use, keep a copy of the `.zip.sha256` beside each version
 upload. The registry stores the bytes you gave it, and the checksum is what ties them to
 the published release.
 
+### Generating the module with your own approved modules
+
+If your organisation allows Terraform only through its own approved modules, for
+example an approved S3 bucket module rather than raw `aws_s3_bucket` resources, you can
+generate the module yourself with a translator **plug-in** instead of rewriting the
+published one after every release. A plug-in is a small Python file you write. It
+names the CloudFormation types it handles, and for each resource of those types it
+returns the `module` block to write (the module's source and arguments) and which of
+the module's outputs stand for the resource's attributes. The translator writes every
+other type exactly as the published module has it, adds the `count` for a resource
+that has a CloudFormation condition, and makes every reference to the resource, IAM
+policy documents and `depends_on` included, read your module's outputs.
+
+⚠️ **A plug-in is code, and the translator runs it.** Loading one executes it with the
+permissions of whoever runs the translator. Use only a plug-in you have reviewed as you
+would any script you run.
+
+Translate the published main template of the release you want, with its nested
+templates fetched from S3 by the AWS credentials of your shell, from a clone of this
+repository at that release's tag (a release whose translator has the `--plugin`
+option):
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli <published idp-main.yaml> \
+    --nested-cache ./nested-templates \
+    --label-template <published idp-main.yaml> --version <version> \
+    --plugin /path/to/your_plugin.py \
+    --out ./idp-module
+```
+
+For every release after the first, regenerate from your **own** previous module, so
+the translator writes the `moved` blocks your state needs. Keep the module you
+generated last time (here `./idp-module-previous`, the directory or the zip you
+deployed) and pass both its manifest and the module itself:
+
+```bash
+cd terraform/translator
+python3 -m idp_tf.cli <published idp-main.yaml> \
+    --nested-cache ./nested-templates \
+    --label-template <published idp-main.yaml> --version <version> \
+    --plugin /path/to/your_plugin.py \
+    --previous-manifest ./idp-module-previous/idp-terraform.json \
+    --previous-module ./idp-module-previous \
+    --out ./idp-module
+```
+
+Pass the manifest your plug-in run produced, not the published release's
+`idp-terraform.json`: the published one records the hand-mapped addresses
+(`aws_s3_bucket.input_bucket`) rather than your module calls, so against it the
+translator warns that each claimed resource will be destroyed and writes no `moved`
+block for it. Without `--previous-manifest`, nothing carries `renames.yaml` or an
+earlier release's moves forward, so a resource a release renames is planned as a
+delete and a create; without `--previous-module`, a nested stack whose `count`
+changed gets no `moved` block (see
+[the translator's documentation](../terraform/README.md#moved-blocks-and-the-rename-table)).
+
+Then deploy `./idp-module` like the published module: point your root configuration's
+`source` at it, or package it as in
+[Publishing the module to a private registry](#publishing-the-module-to-a-private-registry).
+The interface, a worked example for `AWS::S3::Bucket` with a minimal local module, and
+what is checked are described in
+[the translator's documentation](../terraform/README.md#plug-ins-a-deployers-module-for-a-resource-type).
+
+Two limits apply. The module's own custom-resource bridge, including its S3 bucket, is
+written by the translator rather than translated from a template, so a plug-in does
+not replace it. And switching an existing deployment to a plug-in changes the
+Terraform address of every resource the plug-in handles, and the translator writes no
+`moved` blocks for that; use a plug-in from the first deployment, or write `moved`
+blocks for those resources yourself.
+
+⚠️ **The check that refuses a plan which deletes or replaces data runs only inside
+`idp-cli deploy --terraform`.** It reads `statefulAddresses` and `retainedAddresses`
+from the module's `idp-terraform.json` and stops before applying. A plain `terraform
+apply` from your own root configuration, which is where a plug-in module is usually
+deployed, runs no such check: Terraform applies the plan it shows. Before applying a
+regenerated plug-in module from your own configuration, run the `jq` check in
+[Reviewing a plan before it is applied](#reviewing-a-plan-before-it-is-applied) over
+the saved plan, which prints every protected resource the plan would delete.
+
 ## Deploying
 
 There are two ways to deploy. Writing your own root configuration gives you full
@@ -531,17 +611,24 @@ is applied, run the steps from your own root configuration and apply the saved p
 file, so that what is applied is exactly what was reviewed:
 
 ```bash
-# Plan job
+# Plan job. $ARTIFACTS is storage your pipeline keeps between jobs, where the
+# apply job below saves the manifest of the module it applied. On a first
+# deployment there is none: copy the new module's manifest after init instead.
+cp "$ARTIFACTS/idp-terraform.applied.json" idp-terraform.previous.json
 terraform init
 terraform plan -out=idp.tfplan
 terraform show -json idp.tfplan > idp-plan.json
 
 # Every planned deletion or replacement of a resource that holds data, that
 # CloudFormation would retain, or that the module forgets (a renamed custom
-# resource), which is what idp-cli's own check refuses:
-jq -r --slurpfile m .terraform/modules/idp/idp-terraform.json '
-  ($m[0].statefulAddresses + $m[0].retainedAddresses
-    + ($m[0].forgottenAddresses // [])) as $protected
+# resource), in the deployed module or the new one, which is what idp-cli's own
+# check refuses:
+jq -r --slurpfile old idp-terraform.previous.json \
+      --slurpfile new .terraform/modules/idp/idp-terraform.json '
+  ([$old[0], $new[0]]
+     | map((.statefulAddresses // []) + (.retainedAddresses // [])
+           + (.forgottenAddresses // [])) | add)
+    as $protected
   | .resource_changes[]
   | select(.change.actions | index("delete"))
   | select((.address | gsub("\\[[^]]*\\]"; "") | ltrimstr("module.idp."))
@@ -551,10 +638,20 @@ jq -r --slurpfile m .terraform/modules/idp/idp-terraform.json '
 # Apply job, after approval, from the same configuration and lock file
 terraform init
 terraform apply idp.tfplan
+# Keep the manifest of the module just applied, for the next plan job.
+cp .terraform/modules/idp/idp-terraform.json "$ARTIFACTS/idp-terraform.applied.json"
 ```
 
 The `jq` command prints nothing when the plan deletes and replaces none of those
 resources; an action of `delete,create` or `create,delete` is a replacement. It
+reads both manifests because a resource whose address changes, such as a bucket a
+plug-in now writes as a module or one renamed with no `moved` block, is protected
+under its old address only in the deployed module's manifest: the new manifest
+names the new address, so checking it alone reports nothing while the plan
+deletes the bucket. `idp-cli` checks the same union. The deployed manifest comes
+from the apply job rather than from `.terraform/` in the plan job's workspace,
+because a reused workspace in which an earlier plan was rejected already holds
+the new, unapplied module there, and a clean checkout holds none. The command
 assumes the module block is named `idp`, as in the example above. Review the rest of
 the plan as for any change (`terraform show idp.tfplan` prints it readably).
 
@@ -1141,12 +1238,25 @@ month until then. See [The retained KMS key](./idp-cli.md#the-retained-kms-key).
 It also lists the log groups AWS services created on the deployment's behalf, which
 neither `terraform destroy` nor a CloudFormation stack delete removes, because neither
 created them: the `/aws/lambda/<function>` group of each function that logs to Lambda's
-default group (the custom-resource handlers), the `/aws/codebuild/<project>` group of a
+default group, the `/aws/codebuild/<project>` group of a
 build project that logs to CodeBuild's default, and the Glue crawler's log streams.
 Each group exists only if its resource ran, and the service creates it with no
 retention. The crawler writes to `/aws-glue/crawlers`, which every crawler in the
 Region shares, so delete only the streams named after this deployment's crawler, not
 the group.
+
+Every function of this release's module logs to a group the module declares, so on
+a new deployment that list holds no Lambda group. A deployment first applied from an
+earlier release, whose custom-resource handlers logged to Lambda's default group,
+still has those `/aws/lambda/<function>` groups, and the list does not show them,
+because it is derived from each function's current logging configuration. Every
+function name starts with the `stack_name` you deployed with, and the groups the
+module declares are gone after the destroy, so this lists what is left:
+
+```bash
+aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/<stack_name>-" \
+    --query "logGroups[].logGroupName" --output text
+```
 
 If you deployed with your own root configuration, do the same steps yourself. The
 module's `idp-terraform.json` lists the retained resources in `retainedAddresses`,
@@ -1635,7 +1745,7 @@ as a cfn_nag `rules_to_suppress` entry in its `Metadata`. The module carries a
 checkov suppression over as `#checkov:skip=<rule>:<reason>` inside every Terraform
 resource block generated from that CloudFormation resource, with the same reason,
 when checkov's Terraform rule inspects the same setting and fails in the same cases
-as its CloudFormation rule. That covers the Lambda dead-letter, concurrency and VPC
+as its CloudFormation rule. That covers the Lambda dead-letter and concurrency
 rules, the ECR, DynamoDB, CloudWatch Logs, CloudFront, WAF and S3 access-logging
 rules the templates suppress, and the IAM write-access rule, which checkov numbers
 `CKV_AWS_111` for CloudFormation and `CKV_AWS_290` for Terraform. The list of
@@ -1707,27 +1817,6 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W76` | Suppressing W76: SPCM for IAM policy document is higher than 25 | `AgentChatProcessorFunction`, `AgentProcessorFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/ShardRuntimeFunction` |
 | cfn_nag `W78` | Point-in-time recovery not required for concurrency tracking table as data is transient | `ConcurrencyTable` |
 | cfn_nag `W84` | Created before the stack's KMS key, which the preflight check gates; logs image digests, counts, stack names and the supplied key ARN only | `ImageBootstrapLogGroup` |
-| cfn_nag `W84` | LogGroup does not require KMS Key Id | `ReadPreviousIDPPatternFunctionLogGroup` |
-| cfn_nag `W89` | Dispatcher only calls SFN StartExecution + SSM DeleteParameter + urllib to CFN - no VPC needed | `DataMartMigrationDispatcherFunction` |
-| cfn_nag `W89` | Function does not require VPC access | `APIRESOLVERSTACK/ListDocumentsGSIResolverFunction`, `BackfillTriggerFunction`, `CalculateCapacityResolverFunction`, `CompleteSectionReviewFunction`, `FinetuningDeploymentHandlerFunction`, `FinetuningJobCreatorFunction`, `FinetuningJobStatusCheckerFunction`, `FinetuningJobsResolverFunction`, `FinetuningListDocumentsFunction`, `FinetuningMergeDataFunction`, `FinetuningProcessDocumentFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction`, `ReadPreviousIDPPatternFunction`, `UserManagementFunction`, `UserSyncFunction` |
-| cfn_nag `W89` | Function does not require VPC access - only reads from public S3 bucket via unsigned requests | `VersionCheckResolverFunction` |
-| cfn_nag `W89` | Function does not require VPC access as it only interacts with AWS services via APIs | `APIRESOLVERSTACK/AbortTestRunsResolverFunction`, `APIRESOLVERSTACK/AbortWorkflowResolverFunction`, `APIRESOLVERSTACK/AgentChatResolverFunction`, `APIRESOLVERSTACK/AgentRequestHandlerFunction`, `APIRESOLVERSTACK/ConfigurationResolverFunction`, `APIRESOLVERSTACK/CopyToBaselineResolverFunction`, `APIRESOLVERSTACK/CreateDocumentResolverFunction`, `APIRESOLVERSTACK/DeleteAgentChatSessionFunction`, `APIRESOLVERSTACK/DeleteDocumentResolverFunction`, `APIRESOLVERSTACK/DeleteTestsResolverFunction`, `APIRESOLVERSTACK/DiscoveryUploadResolverFunction`, `APIRESOLVERSTACK/DocumentVersionsResolverFunction`, `APIRESOLVERSTACK/GetAgentChatMessagesFunction`, `APIRESOLVERSTACK/GetFileContentsResolverFunction`, `APIRESOLVERSTACK/GetSampleDocumentResolverFunction`, `APIRESOLVERSTACK/GetStepFunctionExecutionResolverFunction`, `APIRESOLVERSTACK/ListAgentChatSessionsFunction`, `APIRESOLVERSTACK/ListDocumentsByDateRangeResolverFunction`, `APIRESOLVERSTACK/ProcessChangesResolverFunction`, `APIRESOLVERSTACK/QueryKnowledgeBaseResolverFunction`, `APIRESOLVERSTACK/ReprocessDocumentResolverFunction`, `APIRESOLVERSTACK/SendChatDocumentMessageResolverFunction`, `APIRESOLVERSTACK/TestResultsResolverFunction`, `APIRESOLVERSTACK/TestRunnerFunction`, `APIRESOLVERSTACK/TestSetResolverFunction`, `APIRESOLVERSTACK/UploadResolverFunction`, `APIRESOLVERSTACK/ValueProtectionResolverFunction`, `AgentChatProcessorFunction`, `AgentCoreGatewayManagerFunction`, `AgentCoreMCPHandlerFunction`, `AgentProcessorFunction`, `BlueprintOptimizationFunction`, `CalculateCapacityFunction`, `ChatStreamProcessorFunction`, `ChatWithDocumentProcessorFunction`, `CognitoUserPoolEmailDomainVerifyFunction`, `DOCUMENTKB/CreateOSSIndexLambdaFunction`, `DOCUMENTKB/GetAdjustedStackNameFunction`, `DOCUMENTKB/GetSeedUrlsFunction`, `DOCUMENTKB/S3VectorManagerFunction`, `DOCUMENTKB/StartIngestionJobFunction`, `DashboardMergerFunction`, `DiscoveryProcessorFunction`, `ExternalIdPGroupMappingFunction`, `ExtractBenchProDeployerFunction`, `FccDatasetDeployerFunction`, `GetDomainLambda`, `InitializeConcurrencyTableLambda`, `LookupFunction`, `McpCredentialManagerFunction`, `McpDefaultCredentialFunction`, `McpIdentityInterceptorFunction`, `McpInterceptorAttachFunction`, `MeteringHourMigrationFunction`, `OcrBenchmarkDeployerFunction`, `PATTERNSTACK/BDAOCRProjectFunction`, `PATTERNSTACK/EvaluationFunction`, `PATTERNSTACK/TextractInsightsOCRProjectFunction`, `PostProcessingDecompressor`, `QueueProcessor`, `QueueSender`, `ResolveOIDCClientSecretFunction`, `ReviewQueueSweeperFunction`, `RvlCdipNmpDeployerFunction`, `SaveReportingDataFunctionV2`, `TestFileCopierFunction`, `TestRunSweeperFunction`, `TestSetBucketAutoDeleteFunction`, `TestSetBucketNotificationFunction`, `TestSetFileCopierFunction`, `UpdateConfigurationFunction`, `UpdateSettingsFunction`, `W2DatasetDeployerFunction`, `WorkflowTracker` |
-| cfn_nag `W89` | Function does not require VPC access as it only interacts with DynamoDB | `BackfillWorkerFunction` |
-| cfn_nag `W89` | Function does not require VPC access as it only interacts with DynamoDB via AWS APIs | `APIRESOLVERSTACK/NotificationsResolverFunction` |
-| cfn_nag `W89` | Function does not require VPC access as it only interacts with DynamoDB, S3, SQS and Cognito via AWS APIs | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/BulkReviewWorkerFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
-| cfn_nag `W89` | Function does not require VPC access as it only interacts with S3 | `ConfigurationCopyFunction` |
-| cfn_nag `W89` | Function does not require VPC access as it only interacts with local agent factory | `APIRESOLVERSTACK/ListAvailableAgentsFunction` |
-| cfn_nag `W89` | Function interacts only with AWS APIs; no VPC access required | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
-| cfn_nag `W89` | Function only calls Cognito control-plane APIs; no VPC access required | `WebUIClientOAuthUrlsFunction` |
-| cfn_nag `W89` | Function only interacts with AWS APIs (Athena, Glue, CloudWatch, S3) - no VPC needed | `DataMartRollupFunction` |
-| cfn_nag `W89` | Lambda function does not need to be deployed inside a VPC | `APIRESOLVERSTACK/SyncBdaIdpResolverFunction` |
-| cfn_nag `W89` | Lambda function does not need to be in VPC | `TestSetZipExtractorFunction` |
-| cfn_nag `W89` | Placed in the VPC when DeployInVPC is true | `ImageBootstrapFunction`, `WebUIDeployerFunction` |
-| cfn_nag `W89` | This Lambda function does not require VPC access as it only interacts with AWS services via AWS APIs | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/MLflowLoggerFunction`, `PATTERNSTACK/OCRFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/ShardRuntimeFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
-| cfn_nag `W89` | This Lambda function does not require VPC access as it only interacts with AWS services via AWS APIs - placed in VPC when ApiGatewayVisibility=PRIVATE | `PATTERNSTACK/BDAProcessResultsFunction` |
-| cfn_nag `W89` | VPC attachment is conditional on ApiGatewayVisibility=PRIVATE (see VpcConfig below). The resolver must live in the same VPC as the private REST API so its DynamoDB reads can traverse a gateway endpoint. On the default/public path the resolver only talks to DynamoDB and Lambda over AWS-managed networking and VPC access is not required. | `APIRESOLVERSTACK/CircuitBreakerResolverFunction` |
-| cfn_nag `W89` | VPC attachment is conditional: required when ApiGatewayVisibility=PRIVATE (the private REST API and its callers only resolve inside the VPC) or DeployInVPC=true (DynamoDB reached via gateway endpoint). On the default/public path the function only talks to DynamoDB, SNS, and CloudWatch over AWS-managed networking and VPC access is not required. | `CircuitBreakerManagerFunction` |
-| cfn_nag `W89` | VPC placement follows the stack's DeployInVPC and IsPrivateApi conditions; without them the function calls only AWS service APIs (DynamoDB, S3, CloudWatch) | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
 | cfn_nag `W92` | Concurrency is bounded by the event source mapping's MaximumConcurrency and the job lock, not reserved concurrency | `APIRESOLVERSTACK/BulkReviewWorkerFunction` |
 | cfn_nag `W92` | Custom resource scales on demand; no reserved concurrency needed | `WebUIClientOAuthUrlsFunction` |
 | cfn_nag `W92` | Function does not require concurrent execution limits as it is designed to scale based on demand | `PATTERNSTACK/AssessmentFunction`, `PATTERNSTACK/BDACompletionFunction`, `PATTERNSTACK/BDAProcessResultsFunction`, `PATTERNSTACK/ClassificationFunction`, `PATTERNSTACK/ExtractionFunction`, `PATTERNSTACK/InvokeBDAFunction`, `PATTERNSTACK/MLflowLoggerFunction`, `PATTERNSTACK/OCRFunction`, `PATTERNSTACK/ProcessResultsFunction`, `PATTERNSTACK/RuleValidationFunction`, `PATTERNSTACK/RuleValidationOrchestrationFunction`, `PATTERNSTACK/RuleValidationPolicyClassificationFunction`, `PATTERNSTACK/ShardRuntimeFunction`, `PATTERNSTACK/SummarizationFunction`, `PATTERNSTACK/TestExecutionAggregationFunction` |
@@ -1743,9 +1832,9 @@ in `terraform/translator`, and a test fails when it is out of date.
 | cfn_nag `W92` | Reserved concurrency not required | `ApiHandlerFunction`, `BatchPreProcessorFunction`, `ConfigurationCopyFunction`, `ReadPreviousIDPPatternFunction` |
 | cfn_nag `W92` | Reserved concurrency not required; scales on demand | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
 | cfn_nag `W92` | ReservedConcurrentExecutions=12 pins concurrency (was 1, bumped to accommodate the migration state machine's Map MaxConcurrency=8 + 3 scheduled crons + 1 headroom); the setting is present, not absent | `DataMartRollupFunction` |
-| cfn_nag `W92` | Runs only during stack operations; reserved concurrency not needed | `ImageBootstrapFunction`, `WebUIDeployerFunction` |
+| cfn_nag `W92` | Runs only during stack operations; reserved concurrency not needed | `CustomerManagedKmsKeyGrantCheckFunction`, `ImageBootstrapFunction`, `WebUIDeployerFunction` |
 | checkov `CKV_AWS_173` | Env vars are non-sensitive (table names, ARNs) | `APIRESOLVERSTACK/HttpApiDispatcherFunction` |
-| checkov `CKV_AWS_173` | Environment holds only the log level | `WebUIDeployerFunction` |
+| checkov `CKV_AWS_173` | Environment holds only the log level | `CustomerManagedKmsKeyGrantCheckFunction`, `GetDomainLambda`, `ResolveOIDCClientSecretFunction`, `TestSetBucketAutoDeleteFunction`, `TestSetBucketNotificationFunction`, `UpdateSettingsFunction`, `WORKFLOWSSTACK/DmnEngineFunction`, `WebUIClientOAuthUrlsFunction`, `WebUIDeployerFunction` |
 | checkov `CKV_AWS_173` | Environment holds table and bucket names and the log level | `WORKFLOWSSTACK/DocumentSignalFunction` |
 | checkov `CKV_AWS_173` | Environment holds table and bucket names, an ARN prefix and the log level | `WORKFLOWSSTACK/WorkflowTriggerFunction` |
 | checkov `CKV_AWS_173` | Environment holds table names, the engine function name and the log level | `WORKFLOWSSTACK/WorkflowsApiFunction` |
@@ -1773,7 +1862,6 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names only | `APIRESOLVERSTACK/ValueProtectionResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
-| checkov `CKV_AWS_173` | No environment variables | `WORKFLOWSSTACK/DmnEngineFunction` |
 | checkov `CKV_AWS_173` | No sensitive env vars | `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryAnalyzeFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryClusterFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoveryEmbedFunction`, `MULTIDOCDISCOVERYSTACK/MultiDocDiscoverySaveFunction`, `MultiDocDiscoveryPrepareFunction` |
 | checkov `CKV_AWS_99` | Encryption is already enabled with SSE-KMS | `DocumentSectionsCrawlerSecurityConfigurationV2` |
 

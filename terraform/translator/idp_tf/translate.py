@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from . import create_only, hcl, moved, oauth_urls, suppressions
 from .awscc_schema import ANY, AwsccSchema, Hint, awscc_type_name
+from .plugin import ClaimedResource, ModuleCall, Plugin, PluginError
 
 NO_VALUE = {"Ref": "AWS::NoValue"}
 INTRINSICS = {
@@ -311,7 +312,7 @@ def may_be_novalue(value: Any) -> bool:
 class Plan:
     logical_id: str
     cfn_type: str
-    kind: str  # awscc | aws | custom
+    kind: str  # awscc | aws | custom | module | plugin
     tf_type: str
     name: str
     condition: str | None
@@ -359,6 +360,7 @@ class Translator:
         nested_loader: Callable[[str], dict[str, Any]] | None = None,
         renames: dict[str, dict[str, str]] | None = None,
         stack_path: str = "",
+        plugin: Plugin | None = None,
     ):
         from . import aws_mappers, mapper_registry
 
@@ -396,6 +398,15 @@ class Translator:
         self.survey = survey
         self.errors: list[str] = []
         self.nested_loader = nested_loader
+        #: A deployer's plug-in (``idp_tf.plugin``): every type it claims becomes
+        #: the module block it returns. ``None`` translates exactly as before.
+        self.plugin = plugin
+        #: Logical id -> (the plug-in's call, the resources its inputs reference);
+        #: filled on first use, so a reference resolves before its target renders.
+        self._plugin_calls: dict[str, tuple[ModuleCall, set[str]]] = {}
+        self._plugin_busy: set[str] = set()
+        #: Nested-stack path of logical ids; "" for the root.
+        self.stack_path = ""
         self.children: dict[str, Translator] = {}
         # Parameters a condition reads. Across a module boundary their values
         # can be resource attributes, unknown until apply, while count must be
@@ -454,6 +465,20 @@ class Translator:
             elif rtype == "AWS::CloudFormation::Stack":
                 plan = Plan(lid, rtype, "module", "module", name, cond, props)
                 self._plan_module(plan)
+            elif self.plugin is not None and rtype in self.plugin.claims:
+                plan = Plan(lid, rtype, "plugin", "module", name, cond, props)
+                refusal = self.plugin_refusal(plan)
+                if refusal is not None:
+                    msg = f"{lid}: {rtype} is claimed by plug-in {self.plugin.name}, {refusal}"
+                    if not self.survey:
+                        raise TranslationError(msg)
+                    self.errors.append(msg)
+                    continue
+                # As for a nested stack: a reference to one output waits only for
+                # what feeds it, while CloudFormation's dependant waits for the
+                # whole resource (a bucket's encryption and public access block
+                # included), so a dependant waits for the whole module.
+                plan.extra_deps.append(plan.address)
             elif (
                 self.mode == "aws"
                 or (self.mode == "hybrid" and rtype in self.aws_mapped)
@@ -621,9 +646,15 @@ class Translator:
                 if self.stack_path
                 else plan.logical_id
             ),
+            plugin=self.plugin,
         )
         child.is_root = False
         child.parent = self
+        child.stack_path = (
+            f"{self.stack_path}/{plan.logical_id}"
+            if self.stack_path
+            else plan.logical_id
+        )
         self.children[plan.name] = child
         # CloudFormation makes anything that references a nested stack wait for
         # the whole stack. A reference to one module output waits only for what
@@ -689,6 +720,15 @@ class Translator:
             self._refs.add(name)
             inner = f"jsondecode({plan.address}{'[0]' if plan.condition else ''}"
             return inner + ".result).PhysicalResourceId"
+        if plan.kind == "plugin":
+            call = self.plugin_call(plan)
+            if call.ref is None:
+                raise TranslationError(
+                    f"{self._current}: Ref {name}, but plug-in "
+                    f"{self.plugin.name if self.plugin else ''} names no output "
+                    "for it (ModuleCall.ref)"
+                )
+            return self._wrap(plan, call.ref)
         if plan.kind == "aws":
             # A Ref that is no single attribute of the aws resource (CloudFormation
             # joins several, as WAFv2's name|id|scope): the mapper renders it.
@@ -725,6 +765,16 @@ class Translator:
             if out not in self.children[plan.name].t.get("Outputs", {}):
                 raise TranslationError(
                     f"{self._current}: nested stack {name} has no output {out}"
+                )
+            return self._wrap(plan, out)
+        if plan.kind == "plugin":
+            call = self.plugin_call(plan)
+            out = call.attributes.get(attr)
+            if out is None:
+                raise TranslationError(
+                    f"{self._current}: GetAtt {name}.{attr}, but plug-in "
+                    f"{self.plugin.name if self.plugin else ''} names no output "
+                    f"for {attr} (ModuleCall.attributes)"
                 )
             return self._wrap(plan, out)
         if (
@@ -1214,6 +1264,150 @@ class Translator:
         )
         return permission + "\n" + invocation
 
+    # -------------------------------------------------------------- plug-in
+    def plugin_refusal(self, plan: Plan) -> str | None:
+        """Why a claimed resource cannot be handed to the plug-in, or None.
+
+        Each of these is a declaration the translator applies to the resources
+        it writes, and cannot apply to a module it does not write: a
+        ``lifecycle`` block (``ignore_changes``, ``replace_triggered_by``) is not
+        an argument of a ``module`` block, and the directory readers get an
+        inline policy on their role and an environment variable. Refusing is
+        what keeps the declaration from being dropped without a word."""
+        lid, cfn_type = plan.logical_id, plan.cfn_type
+        if (cfn_type, lid) in LIFECYCLE_OVERRIDES:
+            return (
+                "but LIFECYCLE_OVERRIDES gives it ignore_changes, which a module "
+                "block cannot carry"
+            )
+        if any((t, n) == (cfn_type, lid) for t, n, _ in STABLE_CUSTOM_OUTPUTS):
+            return (
+                "but STABLE_CUSTOM_OUTPUTS gives it ignore_changes and "
+                "replace_triggered_by, which a module block cannot carry"
+            )
+        if cfn_type in UPDATED_BY_REPLACEMENT:
+            return (
+                "but UPDATED_BY_REPLACEMENT replaces it through "
+                "replace_triggered_by, which a module block cannot carry"
+            )
+        if lid in TERRAFORM_DIRECTORY_READERS or any(
+            self._reader_role(r) == lid for r in TERRAFORM_DIRECTORY_READERS
+        ):
+            return (
+                "but the translator adds the resource-directory variable and read "
+                "policy to it (TERRAFORM_DIRECTORY_READERS)"
+            )
+        return None
+
+    def _reader_role(self, function: str) -> str | None:
+        res = self.t.get("Resources", {}).get(function) or {}
+        role = (res.get("Properties") or {}).get("Role")
+        if isinstance(role, dict) and set(role) == {"Fn::GetAtt"}:
+            arg = role["Fn::GetAtt"]
+            return arg.split(".")[0] if isinstance(arg, str) else arg[0]
+        return None
+
+    def _module_root(self) -> str:
+        """Relative path from this module's directory to the tree's root module:
+        each nested module is ``modules/<name>/`` below its parent."""
+        depth, node = 0, self
+        while node.parent is not None:
+            depth, node = depth + 1, node.parent
+        return "/".join([".."] * (2 * depth)) or "."
+
+    def plugin_call(self, plan: Plan) -> ModuleCall:
+        """The plug-in's call for ``plan``, asked for once.
+
+        Called from the resource's own render and from any reference to it,
+        whichever comes first. The references its inputs make are recorded
+        against the resource, not against whatever was rendering when it was
+        first needed."""
+        lid = plan.logical_id
+        if lid in self._plugin_calls:
+            return self._plugin_calls[lid][0]
+        assert self.plugin is not None
+        if lid in self._plugin_busy:
+            raise TranslationError(
+                f"{lid}: the plug-in's inputs reference {lid} itself"
+            )
+        saved = (self._current, self._refs)
+        self._plugin_busy.add(lid)
+        self.begin(lid)
+        try:
+            resource = ClaimedResource(
+                logical_id=lid,
+                cfn_type=plan.cfn_type,
+                label=plan.name,
+                stack=self.stack_path,
+                condition=plan.condition,
+                properties=dict(plan.props),
+                root=self._module_root(),
+                _expr=self.expr,
+                _type_of=self._type_of,
+            )
+            try:
+                call = self.plugin.emit(resource)
+            except PluginError as exc:
+                raise TranslationError(str(exc)) from exc
+            refs = set(self._refs)
+            self._check_plugin_state(plan, call)
+        finally:
+            self._plugin_busy.discard(lid)
+            self._current, self._refs = saved
+        self._plugin_calls[lid] = (call, refs)
+        return call
+
+    def _check_plugin_state(self, plan: Plan, call: ModuleCall) -> None:
+        """A claimed resource that CloudFormation retains must say what inside its
+        module a delete keeps: idp-cli's delete matches exact resource addresses,
+        so a module address alone would keep nothing. (The same holds for a
+        stateful type and the plan guard; ``safety.stateful_addresses`` checks
+        that, where the stateful types are declared.)"""
+        assert self.plugin is not None
+        where = f"{plan.logical_id} ({plan.cfn_type}), plug-in {self.plugin.name}"
+        if plan.logical_id not in self.retained:
+            return
+        if call.retained is not None and not call.retained:
+            # An explicit empty tuple is not "use the default": it would record
+            # no retained address, and idp-cli delete --terraform would then
+            # empty and destroy what CloudFormation keeps.
+            raise TranslationError(
+                f"{where}: its DeletionPolicy keeps it, but the call sets "
+                "ModuleCall.retained to an empty tuple, so a delete would keep "
+                "nothing; name the resources a delete keeps, or leave retained "
+                "unset to use .stateful"
+            )
+        if not (call.retained or call.stateful):
+            raise TranslationError(
+                f"{where}: its DeletionPolicy keeps it, so the call must name the "
+                "resources a delete keeps (ModuleCall.retained or .stateful)"
+            )
+
+    def _type_of(self, lid: str) -> str | None:
+        res = self.t.get("Resources", {}).get(lid)
+        return res.get("Type") if isinstance(res, dict) else None
+
+    def emit_plugin(self, plan: Plan, res: dict[str, Any]) -> str:
+        """The module block a plug-in describes, with the translator's own
+        ``count`` and ``depends_on``."""
+        call = self.plugin_call(plan)
+        self._refs |= self._plugin_calls[plan.logical_id][1]
+        lines = [f"source = {hcl.string(call.source)}"]
+        if call.version is not None:
+            lines.append(f"version = {hcl.string(call.version)}")
+        lines.extend(f"{name} = {value}" for name, value in call.inputs.items())
+        head, tail = self.meta_lines(plan, res)
+        return hcl.block(f'module "{plan.name}"', head + lines + tail)
+
+    def plugin_state_addresses(self, plan: Plan, retained: bool) -> list[str]:
+        """Addresses, relative to this module, inside a claimed resource's module
+        that hold its data (``retained``: that a delete keeps)."""
+        call = self.plugin_call(plan)
+        inner = call.stateful
+        if retained and call.retained is not None:
+            inner = call.retained
+        return [f"{plan.address}.{a}" for a in inner]
+
     def emit_module(self, plan: Plan, res: dict[str, Any]) -> str:
         child = self.children[plan.name]
         props = dict(plan.props)
@@ -1239,6 +1433,9 @@ class Translator:
                     f"{plan.logical_id}: parameter {p} is not declared by the "
                     "nested template"
                 )
+            value = _omitted_to_default(
+                value, child.params[p], f"{plan.logical_id}.{p}"
+            )
             expr = self.expr(value)
             ptype = child.params[p].get("Type", "String")
             already_list = isinstance(value, list) or (
@@ -1339,6 +1536,7 @@ class Translator:
 
     def render(self) -> dict[str, str]:
         self.custom_tokens: list[str] = []
+        self._plugin_calls = {}
         # Logical id -> the HCL emitted for it; read by the completeness check
         # and by the manifest, which records every address a resource became.
         self.emitted: dict[str, str] = {}
@@ -1372,6 +1570,8 @@ class Translator:
                     chunk = self.emit_custom(plan, res)
                 elif plan.kind == "module":
                     chunk = self.emit_module(plan, res)
+                elif plan.kind == "plugin":
+                    chunk = self.emit_plugin(plan, res)
                 else:
                     chunk = self.mappers[plan.cfn_type].emit(self, plan, res)
                 # The completeness check reads ``emitted``, so it gets the chunk
@@ -1602,6 +1802,9 @@ class Translator:
         for lid in self.retained:
             plan = self.plans.get(lid)
             if plan is None:
+                continue
+            if plan.kind == "plugin":
+                out.extend(self.plugin_state_addresses(plan, retained=True))
                 continue
             if not plan.virtual:
                 out.append(plan.address)
@@ -2116,6 +2319,42 @@ def tags_are_create_only(cfn_type: str, tag_attribute: str) -> bool:
         len(p) == 1 and hcl.norm(p[0]) == hcl.norm(tag_attribute)
         for p in create_only.paths(cfn_type)
     )
+
+
+def _omitted_to_default(value: Any, param: dict[str, Any], where: str) -> Any:
+    """A nested-stack parameter value with ``AWS::NoValue`` replaced by the default.
+
+    CloudFormation leaves a nested parameter whose value resolves to
+    ``AWS::NoValue`` unset, so the nested template's ``Default`` applies. A Terraform
+    module argument cannot be left out conditionally, and ``null`` is not the
+    default (it reaches the variable as null, and ``split`` refuses it), so the
+    branch that would omit the parameter passes the default instead.
+    """
+    if value == NO_VALUE:
+        if "Default" not in param:
+            raise TranslationError(
+                f"{where}: AWS::NoValue for a nested parameter with no Default; "
+                "CloudFormation would refuse the stack"
+            )
+        default = param["Default"]
+        return (
+            ",".join(map(str, default)) if isinstance(default, list) else str(default)
+        )
+    if (
+        isinstance(value, dict)
+        and set(value) == {"Fn::If"}
+        and isinstance(value["Fn::If"], list)
+        and len(value["Fn::If"]) == 3
+    ):
+        cond, yes, no = value["Fn::If"]
+        return {
+            "Fn::If": [
+                cond,
+                _omitted_to_default(yes, param, where),
+                _omitted_to_default(no, param, where),
+            ]
+        }
+    return value
 
 
 def _literal_tag_keys(item: Any) -> list[str] | None:

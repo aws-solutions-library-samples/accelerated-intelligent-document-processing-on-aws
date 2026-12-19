@@ -747,7 +747,7 @@ deployment_validation:
     - apt-get update -y
     - apt-get install curl unzip python3-pip -y
     # Install AWS CLI
-    - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
     - unzip awscliv2.zip
     - ./aws/install
     # Install PyYAML for template analysis
@@ -936,7 +936,7 @@ integration_tests:
     - apt-get update -y
     - apt-get install zip unzip curl python3-pip -y
     # Install AWS CLI
-    - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
     - unzip awscliv2.zip
     - ./aws/install
     # Install boto3 for Python script
@@ -1395,7 +1395,7 @@ load_probe:
   before_script:
     - apt-get update -y
     - apt-get install zip unzip curl python3-pip -y
-    - curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
     - unzip -q awscliv2.zip
     - ./aws/install
     - pip install boto3 rich
@@ -1526,7 +1526,7 @@ load_probe:
     # Verify the exact configured role before creating or deleting resources.
     - apt-get update -y
     - apt-get install -y curl unzip
-    - curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
+    - curl -fsSL --retry 5 --retry-all-errors --retry-max-time 600 --connect-timeout 15 --max-time 300 "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o awscliv2.zip
     - unzip -q awscliv2.zip && ./aws/install && rm -rf awscliv2.zip aws
     - CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
     - |

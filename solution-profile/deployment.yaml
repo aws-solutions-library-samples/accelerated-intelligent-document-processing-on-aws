@@ -110,18 +110,23 @@ options:
     description: >-
       Stack parameter DeployInVPC with an existing VPC, at least 2 private subnets (and
       2 public subnets with NAT Gateways unless images and packages are mirrored) and
-      a Lambda security group places the Lambda functions and CodeBuild image builds
-      in the customer's VPC, reaching AWS services through gateway endpoints (S3,
+      a Lambda security group places every Lambda function of the stack and its nested
+      stacks, and the CodeBuild image builds, in the customer's VPC, reaching AWS services through gateway endpoints (S3,
       DynamoDB) and interface endpoints (SQS, Step Functions, Lambda, CloudWatch, KMS,
       SSM, STS, Bedrock Runtime, Textract, EventBridge, CodeBuild, ECR, Glue,
       execute-api), which a provided script can create. Builds need a NAT Gateway, or
       internally mirrored container images and Python packages where there is no
       internet egress. Blueprint mode additionally needs a bedrock-data-automation-runtime
-      endpoint, which neither the endpoint list nor the script includes.
+      endpoint, which both endpoint tools offer as an optional endpoint. The optional
+      EgressSubnetIds parameter places only the functions and builds that must reach a
+      public endpoint (Cognito, test-set downloads, the image and web UI builds) on
+      separate subnets with a NAT or proxy route, so the Lambda subnets can have none.
     evidence:
       - docs/vpc-secured-mode.md
       - docs/vpc-secured-mode.md#required-vpc-endpoints
       - docs/vpc-secured-mode.md#environments-without-internet-access
+      - docs/deployment-private-network.md#egress-subnets-for-the-functions-that-need-a-public-endpoint
+      - docs/deployment-private-network.md#every-function-runs-in-the-vpc
     status: ga
     partitions: [aws, aws-us-gov]
 
@@ -141,7 +146,7 @@ options:
     evidence:
       - docs/deployment-private-network.md
       - docs/deployment-private-network.md#two-deployment-models
-      - docs/deployment-private-network.md#cognito-idp-egress-browser-only-consideration
+      - docs/deployment-private-network.md#cognito-idp-egress
       - docs/apigateway-hosting.md#configuration
     status: ga
     partitions: [aws]

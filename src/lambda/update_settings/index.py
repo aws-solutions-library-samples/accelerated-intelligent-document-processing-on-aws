@@ -46,7 +46,7 @@ def merge_settings(request):
     try:
         updateSSMParameter(request.properties)
     except Exception as e:
-        logger.error(e)
+        logger.exception("Failed to update the settings parameter")
         raise custom_resource.CustomResourceError(f"Exception thrown: {e}") from e
     return custom_resource.Created(reason="Success")
 

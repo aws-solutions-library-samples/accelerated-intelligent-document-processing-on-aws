@@ -268,6 +268,7 @@ The solution creates various IAM roles to run different components of the system
 * **BDA Integration Role** (Blueprint mode, `use_aws_blueprints: true`):
   * `bedrock:InvokeDataAutomationAsync`
   * `textract:StartDocumentInsights` on the stack's own account and Region's Textract `project/*`, `job/*` and `blueprint/*` (a profile with `blueprint_service: textract-insights`; Textract reads the input and writes the results with this role's S3 and KMS grants)
+  * `textract:GetDocumentInsights` on the account and Region's Textract `job/*`, and `bedrock:GetDataAutomationStatus` on the account's `data-automation-invocation/*` (read-only: when the wait for a job's result ends, `DescribeDataAutomationTimeoutStep` asks the service for the job's status so the step can name it)
   * `bedrock:GetDataAutomationProject`, `bedrock:ListDataAutomationProjects`, `bedrock:GetBlueprint`, `bedrock:GetBlueprintRecommendation`
   * `s3:GetObject`, `s3:PutObject`
   * `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`
@@ -507,6 +508,12 @@ The solution creates various IAM roles to run different components of the system
   * `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` (scoped to `metering/*` under the reporting bucket) for the copy-then-delete relocation
   * KMS on the stack CMK
   * See [Reporting SQL Layer](reporting-sql-layer.md) §2.3 for the migration's purpose (backwards-compat upgrade to the `hour`-partitioned metering layout)
+
+* **Customer Managed KMS Key Grant Check Role** (the SAM-generated role of `CustomerManagedKmsKeyGrantCheckFunction`, the `Custom::CustomerManagedKmsKeyCloudFrontGrantCheck` handler that checks a supplied [`CustomerManagedKmsKeyArn`](./customer-managed-kms-key.md) lets the Web UI's CloudFront distribution decrypt). The function and its role exist only when a key is supplied (condition `UseSuppliedKmsKey`):
+  * `kms:GetKeyPolicy` on the supplied key only (the key ARN the image bootstrap's `CustomerManagedKmsKeyCheckG2` returns)
+  * `cloudformation:DescribeStacks` on the stack's own stack ARN only, which the custom-resource contract reads to tell a create, an update, a rollback and a delete apart
+  * A deny of `logs:CreateLogGroup` on the function's own log group, so Lambda cannot recreate the group after a stack delete removes it
+  * No data-plane access and no other KMS action
 
 * **Control-Plane Lambda cost-telemetry (in-band, all control-plane Lambdas that hit Athena or Bedrock):**
   * `cloudwatch:PutMetricData` scoped to namespace `IDPControlPlane` (already granted via the existing app-metrics grant)

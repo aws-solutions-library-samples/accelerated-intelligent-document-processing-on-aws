@@ -1062,6 +1062,7 @@ export const getConfigVersions = /* GraphQL */ `
         description
         managed
         adminOnlyWrite
+        requireLambdaHook
         bdaProjectArn
         bdaSyncStatus
         bdaLastSyncedAt
@@ -1865,7 +1866,9 @@ export const getTestRun = /* GraphQL */ `
       failedFiles
       overallAccuracy
       weightedOverallScores
+      avgWeightedOverallScore
       excludedDocumentCount
+      omittedDetail
       averageConfidence
       confidenceMetrics
       accuracyBreakdown

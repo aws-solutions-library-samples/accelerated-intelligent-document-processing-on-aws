@@ -482,6 +482,54 @@ def lambda_hook_metering_name(lambda_arn: str) -> str:
     return name.split(":")[0]
 
 
+def embedding_metering_key(
+    context: str, model_id: str, model_lambda_hook_arn: Optional[str] = None
+) -> str:
+    """The metering key of one embedding request made by ``generate_embedding``.
+
+    ``{context}/lambda_hook/{function name}`` when ``model_id`` is ``LambdaHook``,
+    the same key a hook's Converse call is metered under, and
+    ``{context}/bedrock/{model}`` otherwise.
+    """
+    if model_id == LAMBDA_HOOK_MODEL_ID and model_lambda_hook_arn:
+        return (
+            f"{context}/lambda_hook/{lambda_hook_metering_name(model_lambda_hook_arn)}"
+        )
+    from .model_utils import metering_model_id
+
+    return f"{context}/bedrock/{metering_model_id(model_id)}"
+
+
+def validate_lambda_hook_arn(lambda_arn: Optional[str]) -> str:
+    """``lambda_arn`` when it names a function a hook call may invoke.
+
+    Raises:
+        ValueError: When it is empty, or is an ARN whose function name does not
+            start with ``GENAIIDP-`` (the prefix the stack's invoke grants are
+            scoped to). A bare function name is not checked, as before.
+    """
+    from .lambda_hook_protocol import LambdaHookConfigurationError
+
+    if not lambda_arn:
+        raise LambdaHookConfigurationError(
+            "model_lambda_hook_arn is required when model is 'LambdaHook'. "
+            "Configure the Lambda function ARN in the configuration."
+        )
+    # The ARN -> function-name parse is lambda_hook_metering_name's, not a
+    # second copy of it: two copies of one rule is how the UI's copy of the
+    # pricing lookup drifted from the backend's (see PR #952). The
+    # ':function:' guard is kept so this validation's scope is unchanged — a
+    # bare function name is still not checked here.
+    if ":function:" in lambda_arn:
+        func_name = lambda_hook_metering_name(lambda_arn)
+        if not func_name.startswith("GENAIIDP-"):
+            raise LambdaHookConfigurationError(
+                f"Lambda function name must start with 'GENAIIDP-'. "
+                f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
+            )
+    return lambda_arn
+
+
 def is_claude_effort_model(model_id: str) -> bool:
     """True if the Claude model accepts output_config.effort.
 
@@ -1101,6 +1149,7 @@ class BedrockClient:
         initial_backoff: float = DEFAULT_INITIAL_BACKOFF,
         max_backoff: float = DEFAULT_MAX_BACKOFF,
         metrics_enabled: bool = True,
+        lambda_hook_staging_bucket: Optional[str] = None,
     ):
         """
         Initialize a Bedrock client.
@@ -1111,6 +1160,9 @@ class BedrockClient:
             initial_backoff: Initial backoff time in seconds
             max_backoff: Maximum backoff time in seconds
             metrics_enabled: Whether to publish metrics
+            lambda_hook_staging_bucket: Bucket a ``LambdaHook`` call stages
+                inline images and documents in. Defaults to ``WORKING_BUCKET``,
+                read at call time.
         """
         self.region = region or os.environ.get("AWS_REGION")
         self.max_retries = max_retries
@@ -1121,6 +1173,11 @@ class BedrockClient:
         self._bedrock_control_client = None
         self._lambda_client = None
         self._s3_client = None
+        self._lambda_hook_staging_bucket = lambda_hook_staging_bucket or None
+
+    def _lambda_hook_bucket(self) -> Optional[str]:
+        """The bucket a LambdaHook call stages images and documents in."""
+        return self._lambda_hook_staging_bucket or os.environ.get("WORKING_BUCKET")
 
     @property
     def client(self):
@@ -2670,6 +2727,8 @@ class BedrockClient:
         image_bytes: Optional[bytes] = None,
         input_type: Optional[str] = "search_document",
         usage: Optional[Dict[str, int]] = None,
+        model_lambda_hook_arn: Optional[str] = None,
+        context: str = "Embedding",
     ) -> List[float]:
         """
         Generate an embedding vector for text and/or image using Amazon Bedrock.
@@ -2679,6 +2738,11 @@ class BedrockClient:
         - Amazon Titan Multimodal Embedding (text + image)
         - Cohere Embed v3/v4 (a text or an image per call, never both: a
           Cohere call given both raises ``ValueError``)
+        - ``LambdaHook``: the request goes to the ``GENAIIDP-`` function in
+          ``model_lambda_hook_arn`` as a protocol version 2 ``embed`` request
+          (``idp_common.bedrock.lambda_hook_protocol``), through the same retry
+          ladder as a hook's Converse call, and no Bedrock model is called. An
+          image is passed by S3 reference, staged like a Converse image.
 
         Args:
             text: The text to generate embeddings for (optional if image_bytes provided)
@@ -2694,6 +2758,11 @@ class BedrockClient:
                    ``x-amzn-bedrock-input-token-count`` response header (absent
                    when the response carries no such header). A caller that meters
                    the call reads it from here; the return value is unchanged.
+                   On the hook route it is the reply's ``usage.inputTokens``.
+            model_lambda_hook_arn: The hook to call when ``model_id`` is
+                   ``LambdaHook``; required then, ignored otherwise.
+            context: The ``context`` the hook receives, naming the caller. Not
+                   sent to Bedrock.
 
         Returns:
             List of floats representing the embedding vector
@@ -2706,6 +2775,22 @@ class BedrockClient:
         effective_max_retries = (
             max_retries if max_retries is not None else self.max_retries
         )
+
+        if model_id == LAMBDA_HOOK_MODEL_ID:
+            hook_text = " ".join(text.split()) if text else None
+            if not hook_text and image_bytes is None:
+                # Whitespace only: an input with neither text nor image is not a
+                # request the protocol allows, and an empty input embeds to [].
+                return []
+            return self._generate_embedding_via_lambda_hook(
+                lambda_arn=model_lambda_hook_arn,
+                text=hook_text,
+                image_bytes=image_bytes,
+                input_type=input_type,
+                context=context,
+                max_retries=effective_max_retries,
+                usage=usage,
+            )
 
         # Track total embedding requests
         self._put_metric("BedrockEmbeddingRequestsTotal", 1)
@@ -2739,6 +2824,8 @@ class BedrockClient:
         max_concurrent: int = 5,
         input_type: Optional[str] = "search_document",
         progress_callback: Optional[Any] = None,
+        model_lambda_hook_arn: Optional[str] = None,
+        context: str = "Embedding",
     ) -> List[Optional[List[float]]]:
         """
         Generate embeddings for a batch of items with concurrency control.
@@ -2753,6 +2840,9 @@ class BedrockClient:
             max_concurrent: Maximum concurrent embedding requests
             input_type: Input type for Cohere models
             progress_callback: Optional callable(completed, total) for progress updates
+            model_lambda_hook_arn: The hook each item goes to when ``model_id`` is
+                ``LambdaHook`` (see ``generate_embedding``)
+            context: The ``context`` the hook receives
 
         Returns:
             List of embedding vectors (None for failed items)
@@ -2772,6 +2862,8 @@ class BedrockClient:
                     max_retries=max_retries,
                     image_bytes=item.get("image_bytes"),
                     input_type=input_type,
+                    model_lambda_hook_arn=model_lambda_hook_arn,
+                    context=context,
                 )
                 return (index, embedding)
             except Exception as e:
@@ -2896,6 +2988,220 @@ class BedrockClient:
         if isinstance(embeddings_obj, dict):
             embeddings_obj = embeddings_obj.get("float") or []
         return embeddings_obj[0] if embeddings_obj else []
+
+    @staticmethod
+    def _image_format(image_bytes: bytes) -> str:
+        """The Converse image format of ``image_bytes``, read from its magic bytes."""
+        if image_bytes.startswith(b"\xff\xd8"):
+            return "jpeg"
+        if image_bytes.startswith(b"GIF8"):
+            return "gif"
+        if image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+            return "webp"
+        return "png"
+
+    def _generate_embedding_via_lambda_hook(
+        self,
+        lambda_arn: Optional[str],
+        text: Optional[str],
+        image_bytes: Optional[bytes],
+        input_type: Optional[str],
+        context: str,
+        max_retries: int,
+        usage: Optional[Dict[str, int]] = None,
+    ) -> List[float]:
+        """One ``embed`` request to a LambdaHook, returning its one vector.
+
+        The request is protocol version 2 with ``operation: embed``; its one input
+        carries the text, the image as an S3 reference, or both. The hook is
+        invoked through ``_invoke_lambda_hook_with_retry``, the ladder a hook's
+        Converse call takes, and its reply must echo ``protocolVersion: 2`` and
+        carry one vector (``lambda_hook_protocol.parse_embed_reply``).
+
+        Raises:
+            ValueError: When the ARN is missing or not a ``GENAIIDP-`` function,
+                or an image cannot be staged in S3 (a JSON payload cannot carry
+                its bytes).
+            LambdaHookProtocolError: When the reply does not follow the protocol.
+        """
+        from .lambda_hook_protocol import build_embed_payload, parse_embed_reply
+
+        lambda_arn = validate_lambda_hook_arn(lambda_arn)
+        self._put_metric("LambdaHookRequestsTotal", 1)
+
+        embed_input: Dict[str, Any] = {}
+        if text:
+            embed_input["text"] = text
+        if image_bytes is not None:
+            staged = self._convert_images_to_s3_refs(
+                [
+                    {
+                        "image": {
+                            "format": self._image_format(image_bytes),
+                            "source": {"bytes": image_bytes},
+                        }
+                    }
+                ]
+            )
+            image_block = staged[0]["image"]
+            if "s3Location" not in image_block.get("source", {}):
+                # Unlike a Converse image, which falls back to inline bytes, an
+                # embed image is refused: serialised, the bytes reach the hook as
+                # the text of a Python bytes literal it cannot use.
+                raise ValueError(
+                    "A LambdaHook embedding request carries an image, and it could "
+                    "not be staged in S3 to pass it to the hook by reference (set "
+                    "WORKING_BUCKET, or the client's lambda_hook_staging_bucket)."
+                )
+            embed_input["image"] = image_block
+
+        payload = build_embed_payload(
+            inputs=[embed_input], input_type=input_type, context=context
+        )
+        result = self._invoke_lambda_hook_with_retry(
+            lambda_arn=lambda_arn,
+            lambda_payload=payload,
+            retry_count=0,
+            max_retries=max_retries,
+            request_start_time=time.time(),
+            context=context,
+        )
+        reply = result.get("response")
+        (vector,) = parse_embed_reply(reply, lambda_arn, expected=1)
+        if usage is not None and isinstance(reply, dict):
+            tokens = (reply.get("usage") or {}).get("inputTokens")
+            if isinstance(tokens, (int, float)) and not isinstance(tokens, bool):
+                usage["inputTokens"] = int(tokens)
+        return vector
+
+    def _stage_blocks_for_hook(
+        self, content: Any, staged: Optional[Dict[str, Dict[str, Any]]] = None
+    ) -> Any:
+        """``content`` with every image and document passed by S3 reference.
+
+        Walks a Converse content list, including the content of each
+        ``toolResult`` block (a tool may return an image). An image or document
+        whose bytes ``staged`` already holds, keyed by their SHA-256, reuses that
+        upload, so a conversation that re-sends the same page every turn uploads
+        it once.
+
+        Raises:
+            ValueError: When an image or document carries bytes and cannot be
+                staged; a JSON payload cannot carry the bytes.
+        """
+        import hashlib
+
+        if not isinstance(content, list):
+            return content
+        staged = {} if staged is None else staged
+        result: List[Any] = []
+        for block in content:
+            if not isinstance(block, dict):
+                result.append(block)
+                continue
+            if "toolResult" in block and isinstance(block["toolResult"], dict):
+                tool_result = block["toolResult"]
+                result.append(
+                    {
+                        "toolResult": {
+                            **tool_result,
+                            "content": self._stage_blocks_for_hook(
+                                tool_result.get("content"), staged
+                            ),
+                        }
+                    }
+                )
+                continue
+            kind = (
+                "image"
+                if "image" in block
+                else "document"
+                if "document" in block
+                else None
+            )
+            data = (
+                ((block[kind] or {}).get("source") or {}).get("bytes") if kind else None
+            )
+            if kind is None or data is None:
+                result.append(block)
+                continue
+            raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+            key = f"{kind}:{hashlib.sha256(raw).hexdigest()}"
+            if key not in staged:
+                convert = (
+                    self._convert_images_to_s3_refs
+                    if kind == "image"
+                    else self._convert_documents_to_s3_refs
+                )
+                (converted,) = convert([block])
+                if "s3Location" not in converted[kind].get("source", {}):
+                    raise ValueError(
+                        f"A LambdaHook conversation carries an {kind}, and it could "
+                        "not be staged in S3 to pass it to the hook by reference "
+                        "(set WORKING_BUCKET, or the client's "
+                        "lambda_hook_staging_bucket)."
+                    )
+                staged[key] = converted[kind]["source"]
+            result.append({kind: {**block[kind], "source": copy.deepcopy(staged[key])}})
+        return result
+
+    def invoke_lambda_hook_converse(
+        self,
+        lambda_arn: Optional[str],
+        request: Dict[str, Any],
+        context: str = "Unspecified",
+        max_retries: Optional[int] = None,
+        staged: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """Send one Converse request, every turn and its tools, to a LambdaHook.
+
+        ``request`` is the keyword arguments of a Bedrock ``converse`` call. It is
+        sent as a protocol version 2 ``converse`` request
+        (``lambda_hook_protocol.build_converse_payload``), with images and
+        documents in every turn passed by S3 reference, through the ladder a
+        version 1 hook call takes, and its reply must echo ``protocolVersion: 2``
+        and carry a ``stopReason`` (``parse_converse_reply``).
+
+        Args:
+            lambda_arn: The ``GENAIIDP-`` function to invoke.
+            request: The Converse request.
+            context: The ``context`` the hook receives, and the metering prefix.
+            max_retries: Override of the client's retry count.
+            staged: Uploads already made for this conversation, by content hash;
+                updated in place (see ``_stage_blocks_for_hook``).
+
+        Returns:
+            ``(response, metering)``: the reply as a Converse response
+            (``output``, ``stopReason``, ``usage``), and its metering under
+            ``{context}/lambda_hook/{function name}``.
+
+        Raises:
+            ValueError: For a missing or non-``GENAIIDP-`` ARN, or an image or
+                document that cannot be staged.
+            LambdaHookProtocolError: When the reply does not follow version 2.
+        """
+        from .lambda_hook_protocol import build_converse_payload, parse_converse_reply
+
+        lambda_arn = validate_lambda_hook_arn(lambda_arn)
+        self._put_metric("LambdaHookRequestsTotal", 1)
+        staged = {} if staged is None else staged
+        messages = [
+            {**m, "content": self._stage_blocks_for_hook(m.get("content"), staged)}
+            if isinstance(m, dict)
+            else m
+            for m in request.get("messages") or []
+        ]
+        payload = build_converse_payload({**request, "messages": messages}, context)
+        result = self._invoke_lambda_hook_with_retry(
+            lambda_arn=lambda_arn,
+            lambda_payload=payload,
+            retry_count=0,
+            max_retries=max_retries if max_retries is not None else self.max_retries,
+            request_start_time=time.time(),
+            context=context,
+        )
+        response = parse_converse_reply(result.get("response"), lambda_arn)
+        return response, result.get("metering") or {}
 
     def _generate_embedding_with_retry(
         self,
@@ -3323,25 +3629,7 @@ class BedrockClient:
             ValueError: If lambda_arn is not provided or invalid
             Exception: If Lambda invocation fails after retries
         """
-        if not lambda_arn:
-            raise ValueError(
-                "model_lambda_hook_arn is required when model is 'LambdaHook'. "
-                "Configure the Lambda function ARN in the configuration."
-            )
-
-        # Validate Lambda function name starts with GENAIIDP-.
-        # The ARN -> function-name parse is lambda_hook_metering_name's, not a
-        # second copy of it: two copies of one rule is how the UI's copy of the
-        # pricing lookup drifted from the backend's (see PR #952). The
-        # ':function:' guard is kept so this validation's scope is unchanged — a
-        # bare function name is still not checked here.
-        if ":function:" in lambda_arn:
-            func_name = lambda_hook_metering_name(lambda_arn)
-            if not func_name.startswith("GENAIIDP-"):
-                raise ValueError(
-                    f"Lambda function name must start with 'GENAIIDP-'. "
-                    f"Got function name: '{func_name}' from ARN: '{lambda_arn}'"
-                )
+        lambda_arn = validate_lambda_hook_arn(lambda_arn)
 
         self._put_metric("LambdaHookRequestsTotal", 1)
 
@@ -3366,6 +3654,8 @@ class BedrockClient:
 
         # Convert inline image bytes to S3 references to avoid 6MB Lambda payload limit
         processed_content = self._convert_images_to_s3_refs(processed_content)
+        # Documents too: a JSON payload cannot carry their bytes at all.
+        processed_content = self._convert_documents_to_s3_refs(processed_content)
 
         # Convert temperature to float
         if isinstance(temperature, str):
@@ -3450,7 +3740,12 @@ class BedrockClient:
         import base64
         import uuid
 
-        working_bucket = os.environ.get("WORKING_BUCKET")
+        # Text-only content (a Chat with Document turn, which runs with no staging
+        # bucket) has nothing to stage, so it is not warned about below.
+        if not any("image" in item for item in content):
+            return content
+
+        working_bucket = self._lambda_hook_bucket()
         if not working_bucket:
             logger.warning(
                 "WORKING_BUCKET not set - cannot convert images to S3 refs for LambdaHook. "
@@ -3548,6 +3843,105 @@ class BedrockClient:
             )
 
         return converted_content
+
+    #: MIME types for the Converse ``DocumentBlock`` formats.
+    _DOCUMENT_CONTENT_TYPES = {
+        "pdf": "application/pdf",
+        "csv": "text/csv",
+        "doc": "application/msword",
+        "docx": (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ),
+        "xls": "application/vnd.ms-excel",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "html": "text/html",
+        "txt": "text/plain",
+        "md": "text/markdown",
+    }
+
+    def _convert_documents_to_s3_refs(
+        self, content: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Replace inline ``document`` block bytes with an S3 reference.
+
+        The hook payload is JSON, so a document's bytes cannot reach the hook as
+        bytes: serialized, they arrive as the text of a Python ``b'...'`` literal
+        the hook cannot use. Each such block is uploaded to the staging bucket
+        under ``temp/lambdahook/`` and sent as ``document.source.s3Location``, the
+        same shape images take; ``format`` and ``name`` are kept. A block that
+        already uses ``s3Location`` (or carries no bytes) is passed through.
+
+        Unlike an image, a document that cannot be staged is refused rather than
+        sent inline, since an inline document is never usable by the hook.
+
+        Raises:
+            ValueError: When a document carries bytes and no staging bucket is
+                set, or its upload fails.
+        """
+        import base64
+        import uuid
+
+        if not any("document" in item for item in content):
+            return content
+
+        bucket = self._lambda_hook_bucket()
+        converted: List[Dict[str, Any]] = []
+        document_count = 0
+        for item in content:
+            if "document" not in item:
+                converted.append(item)
+                continue
+            document = item["document"]
+            source = document.get("source", {})
+            doc_bytes = source.get("bytes")
+            if "s3Location" in source or doc_bytes is None:
+                converted.append(item)
+                continue
+            if isinstance(doc_bytes, str):
+                doc_bytes = base64.b64decode(doc_bytes)
+            if not bucket:
+                raise ValueError(
+                    "A LambdaHook call carries a document, and no staging bucket "
+                    "is set to pass it to the hook by S3 reference. Set "
+                    "WORKING_BUCKET or DISCOVERY_BUCKET to a bucket the hook can "
+                    "read; the document is written under temp/lambdahook/. "
+                    "idp-cli and the SDK stage in the stack's DiscoveryBucket "
+                    "when run with a stack that has one, and a headless stack "
+                    "has none."
+                )
+            doc_format = str(document.get("format") or "pdf")
+            key = f"temp/lambdahook/{uuid.uuid4().hex}.{doc_format}"
+            try:
+                self.s3_client.put_object(
+                    Bucket=bucket,
+                    Key=key,
+                    Body=doc_bytes,
+                    ContentType=self._DOCUMENT_CONTENT_TYPES.get(
+                        doc_format, "application/octet-stream"
+                    ),
+                )
+            except Exception as e:
+                raise ValueError(
+                    f"Failed to stage a document in S3 for LambdaHook: {e}"
+                ) from e
+            s3_location: Dict[str, str] = {"uri": f"s3://{bucket}/{key}"}
+            account_id = os.environ.get("AWS_ACCOUNT_ID", "")
+            if account_id and len(account_id) == 12:
+                s3_location["bucketOwner"] = account_id
+            block: Dict[str, Any] = {
+                "format": doc_format,
+                "source": {"s3Location": s3_location},
+            }
+            if document.get("name"):
+                block["name"] = document["name"]
+            converted.append({"document": block})
+            document_count += 1
+        if document_count:
+            logger.info(
+                f"Converted {document_count} inline document(s) to S3 references "
+                "for LambdaHook"
+            )
+        return converted
 
     def _invoke_lambda_hook_with_retry(
         self,
@@ -3653,7 +4047,11 @@ class BedrockClient:
                     # out-of-time raise above: ``except Exception`` below counts it on
                     # the way out. Counting it at both points reported every request
                     # that ended on a function error as two failures (#1706).
-                    raise RuntimeError(f"LambdaHook function error: {error_message}")
+                    # ``function_error`` says which kind it was, for a caller that
+                    # retries in its own ladder (LambdaHookConverseClient).
+                    error = RuntimeError(f"LambdaHook function error: {error_message}")
+                    error.function_error = function_error  # type: ignore[attr-defined]
+                    raise error
             else:
                 # Parse response payload
                 response_payload = json.loads(
@@ -3666,7 +4064,14 @@ class BedrockClient:
                 )
 
                 # Extract usage/metering from the Lambda response
-                usage = response_payload.get("usage", {})
+                # A reply that is JSON but not an object (a bare list, null) has
+                # no usage; it is returned for the caller to refuse, not retried
+                # as an unexpected error that every attempt would repeat.
+                usage = (
+                    response_payload.get("usage", {})
+                    if isinstance(response_payload, dict)
+                    else {}
+                )
                 if not usage:
                     # Provide default metering if Lambda doesn't return usage
                     usage = {

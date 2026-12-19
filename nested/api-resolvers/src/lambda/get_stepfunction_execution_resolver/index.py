@@ -33,7 +33,7 @@ from idp_common.utils.log_sanitizer import sanitize_event_for_logging
 
 # Configure detailed logging
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(os.environ.get("LOG_LEVEL", "INFO"))
 
 # Create boto3 client with logging
 stepfunctions = boto3.client("stepfunctions")

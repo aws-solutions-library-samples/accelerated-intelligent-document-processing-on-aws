@@ -264,6 +264,7 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
             DISCOVERY_SAVE_ATTEMPTS,
             ConfigurationConflictError,
             ConfigurationManager,
+            ConfigurationValidationError,
             sleep_before_conflict_retry,
         )
 
@@ -292,6 +293,12 @@ def _clear_version_schema(version, discovery_type='classes', created_by=None):
                     raise
                 logger.info(f"Replace mode: '{version}' changed while clearing; re-reading it")
                 sleep_before_conflict_retry(attempt)
+            except ConfigurationValidationError as e:
+                # A refused save (a hook-only profile that already breaks the
+                # check, #2611) is written for the caller. Re-raised as a plain
+                # ValueError: the dispatcher maps a resolver error to a status by
+                # class NAME, and only ValueError keeps its message as a 400.
+                raise ValueError(str(e)) from e
     except Exception as e:
         # Surface the failure — silently augmenting when the user asked to
         # replace would be worse than failing the request.
@@ -802,6 +809,64 @@ def _multi_doc_source_buckets():
     )
 
 
+def _target_profile_is_hook_only(version):
+    """Whether the profile discovery would save into is hook-only.
+
+    The same rule, and the same ``GetItem``-only read, as the active profile's
+    check (``hook_only.profile_hook_only_state``): a profile with nothing stored
+    of its own follows ``default``, and a missing ``default`` counts as hook-only.
+    A read error reads as not hook-only, with a WARNING, as the active profile's
+    reading does: the pipeline reads the same profile and fails there.
+    """
+    from idp_common.config.configuration_manager import ConfigurationManager
+    from idp_common.config.hook_only import HOOK_ONLY_OFF, profile_hook_only_state
+
+    try:
+        return (
+            profile_hook_only_state(ConfigurationManager(), version) != HOOK_ONLY_OFF
+        )
+    except Exception as e:  # noqa: BLE001 - any failure reads as not hook-only
+        logger.warning(
+            "event=hook_only_target_profile_unreadable reason=%s", type(e).__name__
+        )
+        return False
+
+
+def _refuse_multi_doc_if_hook_only(version):
+    """Refuse multi-document discovery for a hook-only profile (HTTP 400).
+
+    Its analysis agent and embeddings call Bedrock directly and cannot go through
+    a LambdaHook, so it is refused while the active profile is hook-only, and when
+    the profile it would save into is, since that profile's own settings choose the
+    models the pipeline calls.
+
+    Raised as a plain ``ValueError``: the dispatcher maps a resolver error to a
+    status by its class NAME, and only ``ValueError`` and ``KeyError`` are a 400;
+    ``HookOnlyFeatureRefused`` by name would be a generic 500 with the message
+    lost.
+    """
+    from idp_common.config.hook_only import (
+        REQUIRE_LAMBDA_HOOK_SETTING,
+        HookOnlyFeatureRefused,
+        refuse_if_active_profile_is_hook_only,
+    )
+
+    try:
+        refuse_if_active_profile_is_hook_only("multi_document_discovery")
+    except HookOnlyFeatureRefused as e:
+        raise ValueError(str(e)) from None
+    if _target_profile_is_hook_only(version):
+        logger.info(
+            "event=hook_only_feature_refused feature=multi_document_discovery "
+            "target=profile"
+        )
+        raise ValueError(
+            f"Multi-document discovery cannot run for configuration profile "
+            f"'{version}': it is hook-only ({REQUIRE_LAMBDA_HOOK_SETTING}: true) "
+            "and this feature's model calls cannot go through a LambdaHook."
+        )
+
+
 def handle_start_multi_doc_discovery(event, context):
     """
     Start a multi-document discovery pipeline via Step Functions.
@@ -835,6 +900,9 @@ def handle_start_multi_doc_discovery(event, context):
         raise ValueError("Either s3Bucket/s3Prefix or zipFileName is required")
 
     _assert_may_write_profile(event, config_version)
+
+    # Before anything is cleared, recorded or started (#2611).
+    _refuse_multi_doc_if_hook_only(config_version)
 
     # The pipeline lists and reads whatever bucket it is given, so a bucket outside
     # the ones the multi-document panel offers is refused here, before a job is

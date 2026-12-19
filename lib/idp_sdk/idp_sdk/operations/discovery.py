@@ -301,6 +301,7 @@ class DiscoveryOperation:
                 input_bucket="local",
                 input_prefix=doc_path.name,
                 region=self._client._region,
+                lambda_hook_staging_bucket=self._hook_staging_bucket(stack_name),
             )
 
             sections = discovery.auto_detect_sections(
@@ -470,6 +471,7 @@ class DiscoveryOperation:
         try:
             # Table and bucket: this mode saves the schema into a profile.
             self._configure_config_env(stack_name)
+            staging_bucket = self._hook_staging_bucket(stack_name)
 
             from idp_common.discovery.classes_discovery import ClassesDiscovery
 
@@ -481,6 +483,7 @@ class DiscoveryOperation:
                     input_prefix=doc_path.name,
                     region=self._client._region,
                     version=config_version,
+                    lambda_hook_staging_bucket=staging_bucket,
                 )
             except Exception:
                 if config_version is None:
@@ -494,6 +497,7 @@ class DiscoveryOperation:
                     input_prefix=doc_path.name,
                     region=self._client._region,
                     version=None,
+                    lambda_hook_staging_bucket=staging_bucket,
                 )
                 discovery.version = config_version
 
@@ -1048,6 +1052,29 @@ class DiscoveryOperation:
         own the lookup of both and the region bridge.
         """
         return self._client.config._configure_config_env(stack_name)
+
+    def _hook_staging_bucket(self, stack_name: str) -> Optional[str]:
+        """Where a LambdaHook discovery call for `stack_name` stages its document.
+
+        A discovery model set to `LambdaHook` receives the sample document by S3
+        reference, staged under `temp/lambdahook/`. The discovery Lambdas stage in
+        `DISCOVERY_BUCKET`; from the CLI or SDK it is this stack's
+        `DiscoveryBucket`, looked up per operation and passed to the discovery
+        object rather than written to the process environment, so a second stack
+        in the same process never stages in the first one's bucket. A staging
+        bucket the caller set (`WORKING_BUCKET` or `DISCOVERY_BUCKET`) wins. A
+        stack with no `DiscoveryBucket` (a headless one) gives None, and a hook
+        call that has to stage a document then fails naming both variables.
+        """
+        from idp_common.discovery.lambda_hook import (
+            discovery_lambda_hook_staging_bucket,
+        )
+
+        return discovery_lambda_hook_staging_bucket() or (
+            self._client.config._lookup_stack_resources(
+                stack_name, {"DiscoveryBucket"}
+            ).get("DiscoveryBucket")
+        )
 
 
 # --- Helpers for local mode ---

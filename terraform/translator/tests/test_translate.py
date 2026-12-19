@@ -651,6 +651,57 @@ def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):
     assert tr2.children["pattern"].bridge_access_log_bucket() is None
 
 
+def test_a_nested_parameter_left_out_with_novalue_takes_its_default(vendored):
+    """CloudFormation applies the nested Default when the value is AWS::NoValue."""
+    child = {
+        "Parameters": {
+            "Subnets": {"Type": "CommaDelimitedList", "Default": ""},
+            "Name": {"Type": "String", "Default": "fallback"},
+        },
+        "Resources": {
+            "Thing": {"Type": "Custom::Thing", "Properties": {"ServiceToken": "arn:fn"}}
+        },
+    }
+    t = _bridge_template()
+    t["Parameters"] = {
+        **(t.get("Parameters") or {}),
+        "Use": {"Type": "String", "Default": "false"},
+        "Picked": {"Type": "CommaDelimitedList", "Default": ""},
+    }
+    t["Conditions"] = {
+        **(t.get("Conditions") or {}),
+        "UseIt": {"Fn::Equals": [{"Ref": "Use"}, "true"]},
+    }
+    no_value = {"Ref": "AWS::NoValue"}
+    t["Resources"]["Pattern"] = {
+        "Type": "AWS::CloudFormation::Stack",
+        "Properties": {
+            "TemplateURL": "./p/.aws-sam/packaged.yaml",
+            "Parameters": {
+                "Subnets": {
+                    "Fn::If": [
+                        "UseIt",
+                        {"Fn::Join": [",", {"Ref": "Picked"}]},
+                        no_value,
+                    ]
+                },
+                "Name": {"Fn::If": ["UseIt", "given", no_value]},
+            },
+        },
+    }
+    tr = Translator(t, vendored, nested_loader=lambda url: child)
+    module = _block(tr.render()["main.tf"], 'module "pattern"')
+    assert "null" not in module.split("subnets", 1)[1].splitlines()[0], module
+    assert re.search(r'subnets\s*=\s*compact\(split\(",", \(.* : ""\)\)\)', module), (
+        module
+    )
+    assert re.search(r'name\s*=\s*\(.*"given" : "fallback"\)', module), module
+
+    child["Parameters"]["Name"].pop("Default")
+    with pytest.raises(TranslationError, match="no Default"):
+        Translator(t, vendored, nested_loader=lambda url: child).render()
+
+
 def test_the_bridge_bucket_aborts_incomplete_uploads_bucket_wide():
     from idp_tf.static_files import bridge_tf
 

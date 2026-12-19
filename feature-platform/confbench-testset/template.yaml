@@ -981,6 +981,14 @@ Resources:
                 Resource: !Sub
                   - 'arn:${AWS::Partition}:s3:::${Bucket}/features/${FeatureId}/*'
                   - Bucket: { 'Fn::ImportValue': !Sub '${MainStackName}-WebUIBucketName' }
+              # The main stack encrypts WebUIBucket with its deployment key
+              # (#2626), so copying the bundle in needs GenerateDataKey; Decrypt
+              # covers a multipart copy.
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
         - PolicyName: InvokeHostResolvers
           PolicyDocument:
             Version: '2012-10-17'

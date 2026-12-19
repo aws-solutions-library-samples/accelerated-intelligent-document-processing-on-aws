@@ -1392,6 +1392,17 @@ def configure(
             except Exception as e:
                 logger.error(f"Error activating version during create, error: {e}")
 
+        # Every stack has the active-profile pointer after a deploy (#2611): a
+        # stack deployed before it existed gets it here, once, so the
+        # per-request readers (the hook-only refusals) only ever GetItem it
+        # and never fall back to scanning the table. Runs on a Create during an
+        # update of the stack too, which is how an upgrade to an image release
+        # reaches this handler. Never fails the deploy.
+        try:
+            manager.ensure_active_pointer()
+        except Exception as e:
+            logger.error(f"Could not backfill the active-profile pointer: {e}")
+
         # Auto-enable BDA on ALL config versions when upgrading from a Pattern-1 stack
         previous_idp_pattern = properties.get("PreviousIDPPattern", "").strip()
         if (

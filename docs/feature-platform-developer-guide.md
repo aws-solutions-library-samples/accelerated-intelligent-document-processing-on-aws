@@ -209,6 +209,24 @@ only those whose logical id is one of its `Targets`. On a new stack it has nothi
 After adding a custom resource, run the script and commit the result;
 `scripts/tests/test_feature_stack_host_contract.py` fails while the block is stale.
 
+**The UI deployer needs the host's KMS key.** The host encrypts its web UI
+bucket with its deployment key, so the role that copies your bundle into
+`features/<featureId>/` must hold `kms:GenerateDataKey` (for each upload) and
+`kms:Decrypt` (for a multipart copy) on that key, beside its `s3:PutObject`.
+Without them the copy is refused and the feature's install or update fails.
+The host exports the key's ARN as `<MainStackName>-CustomerManagedEncryptionKeyArn`,
+and hosts from earlier releases export it too, so adding the grant does not tie a
+feature to a newer host. The scaffold's `UiDeployerRole` carries it; a feature started from an earlier
+scaffold adds the statement to the policy that grants the bucket write:
+
+```yaml
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+```
+
 Validate the manifest against the schema any time:
 
 ```bash
@@ -1165,6 +1183,12 @@ the [feature SDK README](../lib/idp_feature_sdk/README.md).
 > the template's Lambda `CodeUri:` paths to `s3://...` (CloudFormation runs the
 > SAM transform server-side when deploying via TemplateURL and rejects local
 > paths). The `--template-url` path needs neither SAM nor Docker.
+
+Because CloudFormation runs that transform through a change set, the identity that
+deploys needs `cloudformation:CreateChangeSet` on the transform's own ARN,
+`arn:<partition>:cloudformation:<region>:aws:transform/Serverless-2016-10-31`, as
+well as on the feature stack. A role scoped to stack ARNs alone is refused within
+seconds of the create, and with `--wait` the deploy stops with that refusal.
 
 With `--from-code` it publishes the feature (version-free layout, version +
 artifact-prefix tokens baked into the template); either way it then

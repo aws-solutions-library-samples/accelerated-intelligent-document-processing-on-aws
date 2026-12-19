@@ -278,6 +278,11 @@ del _stage
 #: Fields that arguably SHOULD have a control and do not. Accepted, not
 #: endorsed — shrinking this dict is progress.
 KNOWN_UI_GAPS: dict[str, str] = {
+    "discovery.multi_document.model_lambda_hook_arn": (
+        "LambdaHook for the multi-document reflection report only (#2606). YAML-only "
+        "because the analysis-model picklist does not offer LambdaHook: the "
+        "per-cluster analysis agent reads the same model and has no hook route yet."
+    ),
     "extraction.prompt_attributes": (
         "Document attribute keys sent to the extraction prompt (#1851); a list of "
         "strings, which the configuration editor has no control for. YAML-only."

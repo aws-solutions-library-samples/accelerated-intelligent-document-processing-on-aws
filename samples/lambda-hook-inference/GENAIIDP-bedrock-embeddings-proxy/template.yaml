@@ -1,0 +1,113 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  GENAIIDP-bedrock-embeddings-proxy: Sample Lambda Hook that answers LambdaHook
+  protocol version 2 'embed' requests with a Bedrock embeddings model. Use as a
+  starting template for an embedding gateway.
+
+Parameters:
+  LogRetentionDays:
+    Type: Number
+    Default: 30
+    Description: >
+      Days to retain this sample hook's CloudWatch logs. Without an explicit log
+      group, Lambda auto-creates one with NO retention and the logs are billed
+      indefinitely - these hooks run per document, so that adds up (issue #826).
+    AllowedValues:
+      [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
+
+  IDPWorkingBucket:
+    Type: String
+    Description: >
+      Name of the IDP stack's working S3 bucket. Required for reading images
+      that are uploaded as S3 references in the LambdaHook payload.
+
+  IDPDiscoveryBucket:
+    Type: String
+    Default: ""
+    Description: >
+      (Optional) Name of the IDP stack's discovery S3 bucket. Multi-document
+      discovery stages its document images there, so set it when
+      discovery.multi_document.embedding_model_id is LambdaHook.
+
+  CustomerManagedEncryptionKeyArn:
+    Type: String
+    Default: ""
+    Description: >
+      (Optional) ARN of the KMS key used to encrypt the IDP buckets.
+      Required if they use customer-managed KMS encryption.
+
+  TargetModelId:
+    Type: String
+    Default: ""
+    Description: >
+      Bedrock embeddings model to embed with, for example us.cohere.embed-v4:0
+      (used when empty). Cohere Embed v3/v4 and Amazon Titan (Multimodal)
+      Embeddings request shapes are supported.
+
+Conditions:
+  HasKMSKey: !Not [!Equals [!Ref CustomerManagedEncryptionKeyArn, ""]]
+  HasDiscoveryBucket: !Not [!Equals [!Ref IDPDiscoveryBucket, ""]]
+
+Resources:
+  BedrockEmbeddingsProxyFunction:
+    Type: AWS::Serverless::Function
+    # checkov:skip=CKV_AWS_173: "Environment variables contain non-sensitive configuration values (model ID and log level)"
+    # checkov:skip=CKV_AWS_116: "DLQ not required for sample Lambda hook function - errors handled by IDP pipeline"
+    # checkov:skip=CKV_AWS_117: "Function does not require VPC access as it only interacts with AWS services via APIs"
+    # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency - sample function for demonstration purposes"
+    Properties:
+      FunctionName: GENAIIDP-bedrock-embeddings-proxy
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      CodeUri: .
+      Timeout: 120
+      MemorySize: 512
+      Environment:
+        Variables:
+          TARGET_MODEL_ID: !Ref TargetModelId
+          LOG_LEVEL: INFO
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource:
+                - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
+                - !If
+                  - HasDiscoveryBucket
+                  - !Sub "arn:${AWS::Partition}:s3:::${IDPDiscoveryBucket}/temp/lambdahook/*"
+                  - !Ref AWS::NoValue
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
+                - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
+            - !If
+              - HasKMSKey
+              - Effect: Allow
+                Action:
+                  - kms:Decrypt
+                Resource: !Ref CustomerManagedEncryptionKeyArn
+              - !Ref AWS::NoValue
+      LoggingConfig:
+        LogGroup: !Ref BedrockEmbeddingsProxyFunctionLogGroup
+
+  BedrockEmbeddingsProxyFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/lambda/BedrockEmbeddingsProxyFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      KmsKeyId: !If [HasKMSKey, !Ref CustomerManagedEncryptionKeyArn, !Ref 'AWS::NoValue']
+
+Outputs:
+  FunctionArn:
+    Description: ARN of the Bedrock embeddings proxy Lambda hook function
+    Value: !GetAtt BedrockEmbeddingsProxyFunction.Arn
+
+  Usage:
+    Description: How to use in IDP configuration
+    Value: !Sub |
+      Set an embedding model setting to "LambdaHook" and its model_lambda_hook_arn to "${BedrockEmbeddingsProxyFunction.Arn}"

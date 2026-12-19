@@ -47,6 +47,15 @@ CHECK_FUNCTION = "ImageBootstrapFunction"
 CHECK_ROLE = "ImageBootstrapRole"
 CHECK_LOG_GROUP = "ImageBootstrapLogGroup"
 ALIAS = "CustomerManagedEncryptionKeyAlias"
+# Exists only with a supplied key (#2626), served by an image function of its own
+# that runs after the distribution, long after the key exists.
+GRANT_CHECK = "CustomerManagedKmsKeyCloudFrontGrantCheck"
+GRANT_CHECK_FUNCTION = "CustomerManagedKmsKeyGrantCheckFunction"
+GRANT_CHECK_LOG_GROUP = "CustomerManagedKmsKeyGrantCheckFunctionLogGroup"
+GRANT_CHECK_TRIO = {GRANT_CHECK, GRANT_CHECK_FUNCTION, GRANT_CHECK_LOG_GROUP}
+# The one UseSuppliedKmsKey choice that is not a key reference: it orders the
+# UI deployment after the grant check, and is "" on the default branch.
+GRANT_CHECK_ORDERING = "Resources/WebUIDeployment/Properties/KmsKeyCloudFrontGrantCheck"
 
 
 @pytest.fixture(scope="module")
@@ -68,8 +77,10 @@ def _walk(node: Any, path: str, out: list[tuple[str, Any]]) -> None:
     if dk.is_deployment_key_arn(node) or dk.is_deployment_key_id(node):
         out.append(("ok", path))
         return
-    if dk.branches(node) is not None and not path.startswith(
-        f"Resources/{CHECK_ROLE}/"
+    if (
+        dk.branches(node) is not None
+        and not path.startswith(f"Resources/{CHECK_ROLE}/")
+        and path != GRANT_CHECK_ORDERING
     ):
         # Any other UseSuppliedKmsKey choice would change what the default
         # branch deploys, or what a supplied key replaces.
@@ -168,6 +179,10 @@ DEFAULT_FORM_BY_PROPERTY = {
     # ImageRepository is new with the prebuilt images, so no stack has an earlier
     # form; the ARN is what the unified stack's repository has always been given.
     ("AWS::ECR::Repository", "/EncryptionConfiguration/KmsKey"): "arn",
+    # The key the UI deployer writes and re-encrypts the Web UI under, new with the
+    # deployer: an ARN, because HeadObject reports SSEKMSKeyId as one and the
+    # handler compares the two.
+    ("Custom::IdpWebUIDeployment", "/KmsKeyArn"): "arn",
     ("AWS::SQS::Queue", "/KmsMasterKeyId"): "id",
     ("AWS::SNS::Topic", "/KmsMasterKeyId"): "id",
     ("AWS::DynamoDB::Table", "/SSESpecification/KMSMasterKeyId"): "id",
@@ -262,6 +277,15 @@ def test_the_default_branch_is_the_template_without_the_feature(template):
     outputs = _collapse(t.get("Outputs") or {}, 2)
     assert CHECK in resources, f"{CHECK} is gone; revisit this test"
     del resources[CHECK]
+    # The grant check, its function and its log group exist only with a supplied
+    # key, so the one property that orders the UI deployment after it is "" in the
+    # default render.
+    for lid in GRANT_CHECK_TRIO:
+        assert lid in resources, f"{lid} is gone; revisit this test"
+        assert resources[lid]["Condition"] == dk.USE_SUPPLIED
+        del resources[lid]
+    deployment = resources["WebUIDeployment"]["Properties"]
+    assert deployment.pop("KmsKeyCloudFrontGrantCheck") == ""
     key = resources[dk.KEY]
     assert key.pop("Condition") == dk.CREATE_OWN
     assert resources[ALIAS].pop("Condition") == dk.CREATE_OWN
@@ -311,6 +335,81 @@ def test_the_check_runs_first_and_is_unconditional(template):
     assert CHECK_FUNCTION in str(token), token
     # The check's log group cannot use the key the check orders.
     assert "KmsKeyId" not in resources[CHECK_LOG_GROUP]["Properties"]
+
+
+def test_the_cloudfront_grant_check_exists_exactly_where_it_is_needed(template):
+    """With a supplied key only; it reads the key as the first check accepted
+    it, for this stack's distribution when there is one, and the UI deployment
+    waits for it (#2626)."""
+    resources = template["Resources"]
+    check = resources[GRANT_CHECK]
+    assert check["Condition"] == dk.USE_SUPPLIED
+    props = check["Properties"]
+    assert props["ServiceToken"] == {"!GetAtt": f"{GRANT_CHECK_FUNCTION}.Arn"}
+    assert props["Check"] == "CloudFrontDecryptGrant"
+    assert dk.is_checked_supplied_key(props["KeyArn"])
+    hosting, cloudfront, apigateway = props["DistributionArn"]["!If"]
+    assert hosting == "UseCloudFrontHosting" and apigateway == ""
+    assert "${CloudFrontDistribution}" in cloudfront["!Sub"]
+    deployment = resources["WebUIDeployment"]["Properties"]
+    ordering = deployment["KmsKeyCloudFrontGrantCheck"]
+    assert ordering == {"!If": [dk.USE_SUPPLIED, {"!Ref": GRANT_CHECK}, ""]}
+    # The deployer writes the UI under the deployment key.
+    assert dk.is_deployment_key_arn(deployment["KmsKeyArn"])
+
+
+def test_the_cloudfront_grant_check_function_reads_only_the_key_policy(template):
+    """Its own image function, not the bootstrap (whose inline size is budgeted):
+    it exists only with a supplied key, its log group is encrypted with that key
+    (it runs long after the key exists), and it is granted the stack's status for
+    the custom-resource contract and the supplied key's policy, nothing else."""
+    resources = template["Resources"]
+    function = resources[GRANT_CHECK_FUNCTION]
+    assert function["Condition"] == dk.USE_SUPPLIED
+    props = function["Properties"]
+    assert props["PackageType"] == "Image"
+    assert props["LoggingConfig"]["LogGroup"] == {"!Ref": GRANT_CHECK_LOG_GROUP}
+    group = resources[GRANT_CHECK_LOG_GROUP]
+    assert group["Condition"] == dk.USE_SUPPLIED
+    assert dk.is_checked_supplied_key(group["Properties"]["KmsKeyId"])
+    allows: list[tuple[Any, Any]] = []
+    for policy in props["Policies"]:
+        for s in policy["Statement"]:
+            if s["Effect"] == "Allow":
+                allows.append((s["Action"], s["Resource"]))
+    assert sorted(map(str, allows)) == sorted(
+        map(
+            str,
+            [
+                ("cloudformation:DescribeStacks", {"!Ref": "AWS::StackId"}),
+                ("kms:GetKeyPolicy", {"!GetAtt": f"{CHECK}.KeyArn"}),
+            ],
+        )
+    )
+
+
+def test_the_stack_key_lets_cloudfront_read_the_web_ui(template):
+    """WebUIBucket is encrypted with the key, so CloudFront hosting needs a
+    decrypt grant for this account's distributions (#2626)."""
+    statements = template["Resources"][dk.KEY]["Properties"]["KeyPolicy"]["Statement"]
+    found = [
+        s["!If"]
+        for s in statements
+        if isinstance(s, dict) and "!If" in s and s["!If"][0] == "UseCloudFrontHosting"
+    ]
+    assert len(found) == 1, "no CloudFront statement in the key policy"
+    statement = found[0][1]
+    assert statement["Principal"] == {
+        "Service": {"!Sub": "cloudfront.${AWS::URLSuffix}"}
+    }
+    assert statement["Action"] == "kms:Decrypt"
+    assert statement["Condition"] == {
+        "ArnLike": {
+            "AWS:SourceArn": {
+                "!Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*"
+            }
+        }
+    }
 
 
 def test_the_check_is_granted_only_what_it_calls(template):

@@ -4079,6 +4079,14 @@
     "defaultMessage": "Model",
     "description": "Label of the model picker in the document chat panel."
   },
+  "documents.chat.model.lambdaHook": {
+    "defaultMessage": "Custom Lambda function (LambdaHook)",
+    "description": "Shown in place of the chat model picker when the configuration profile sends every chat question to a custom Lambda function (the LambdaHook option) instead of a model."
+  },
+  "documents.chat.model.lambdaHookDescription": {
+    "defaultMessage": "Set by configuration profile \"{profile}\". Each answer appears when the function returns it, not word by word.",
+    "description": "Hint under the chat model name when the configuration profile sends chat to a custom Lambda function, whose answers arrive whole rather than streamed. {profile} is the name of the configuration profile."
+  },
   "documents.chat.model.pending": {
     "defaultMessage": "(pending)",
     "description": "Shown in place of the chat model name while no default model is known yet."
@@ -9770,6 +9778,82 @@
   "home.toolsPanels.whoUsesIt": {
     "defaultMessage": "Who uses it",
     "description": "Sub-heading in a Home info panel, above the list of roles that use the page."
+  },
+  "hookOnly.feature.agentCompanionChat": {
+    "defaultMessage": "The agent chat is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the agents have no hook path.",
+    "description": "Shown on the Agent Companion Chat and Agent Analysis pages in place of the question box, and as the reason a setting of the agent chat is disabled. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.errorAnalyzer": {
+    "defaultMessage": "Troubleshoot is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the error analyzer has no hook path.",
+    "description": "Reason on the disabled Troubleshoot button of a document, which runs the error analyzer agent, and on its model setting. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.generic": {
+    "defaultMessage": "This feature is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and this feature has no hook path.",
+    "description": "Why a feature is not offered, for a feature with no message of its own. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.knowledgeBaseQuery": {
+    "defaultMessage": "Knowledge base queries are turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and the knowledge base has no hook path.",
+    "description": "Shown on the Knowledge Base page in place of the question box. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.multiDocumentDiscovery": {
+    "defaultMessage": "Multi-document discovery is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and multi-document discovery has no hook path.",
+    "description": "Shown on the Multiple Documents tab of the Discovery page in place of the upload form, and as the reason its model settings are disabled. Keep LambdaHook as it is."
+  },
+  "hookOnly.feature.quickStart": {
+    "defaultMessage": "Quick Start is turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and Quick Start has no hook path.",
+    "description": "Why Quick Start is not offered. A hook-only configuration profile sends every model call to a custom Lambda function (the LambdaHook); keep LambdaHook as it is."
+  },
+  "hookOnly.feature.workflowAgentSteps": {
+    "defaultMessage": "Workflow agent steps are turned off because the active configuration profile is hook-only: every model call must go through a LambdaHook, and an agent step has no hook path.",
+    "description": "Why the agent steps of a workflow do not run. Keep LambdaHook as it is."
+  },
+  "hookOnly.field.enterLambdaHook": {
+    "defaultMessage": "Hook-only profile: enter LambdaHook and set its hook ARN.",
+    "description": "Under a free-text model setting (the embeddings model) on the Configuration page when the profile is hook-only. Keep LambdaHook and ARN as they are."
+  },
+  "hookOnly.field.lambdaHookOnly": {
+    "defaultMessage": "Hook-only profile: LambdaHook is the only model offered. Set its hook ARN below.",
+    "description": "Under a model setting on the Configuration page when the profile is hook-only, so the picker offers only LambdaHook (a custom Lambda function). Keep LambdaHook and ARN as they are."
+  },
+  "hookOnly.field.lambdaHookOrEmpty": {
+    "defaultMessage": "Hook-only profile: choose LambdaHook, or leave it empty so that no other model is named.",
+    "description": "Under an escalation model setting on the Configuration page when the profile is hook-only: the picker offers LambdaHook (a custom Lambda function) and an empty choice. Keep LambdaHook as it is."
+  },
+  "hookOnly.field.schemaOverride": {
+    "defaultMessage": "Hook-only profile: an override can only be LambdaHook, or empty to use the global setting.",
+    "description": "Under the model override pickers of a document class in the schema editor, when the profile is hook-only (every model call goes through a LambdaHook). Keep LambdaHook as it is."
+  },
+  "hookOnly.field.valueNotAllowed": {
+    "defaultMessage": "{value} is not allowed in a hook-only profile, and a save is refused: choose LambdaHook.",
+    "description": "Warning under a model setting on the Configuration page when the profile is hook-only and the setting still names another model. {value} is that model id, as stored. Keep LambdaHook as it is."
+  },
+  "hookOnly.option.bdaOcrBackend": {
+    "defaultMessage": "Bedrock Data Automation is not offered in a hook-only profile: it runs its own models on the document, which cannot go through a LambdaHook.",
+    "description": "Under the OCR backend picker on the Configuration page, when the profile is hook-only, so the Bedrock Data Automation choice is not offered. Keep the product name and LambdaHook as they are."
+  },
+  "hookOnly.option.blueprintMode": {
+    "defaultMessage": "Blueprint mode cannot be on in a hook-only profile: the managed service calls its own models, which cannot go through a LambdaHook.",
+    "description": "Under the Blueprint mode toggle on the Configuration page, when the profile is hook-only. Keep LambdaHook as it is."
+  },
+  "hookOnly.option.generic": {
+    "defaultMessage": "Some choices are not offered in a hook-only profile, because their model calls cannot go through a LambdaHook.",
+    "description": "Under a setting on the Configuration page when the profile is hook-only, for an option with no message of its own. Keep LambdaHook as it is."
+  },
+  "hookOnly.setting.agentCompanionChat": {
+    "defaultMessage": "Not used in a hook-only profile: the agent chat is turned off while a hook-only profile is active.",
+    "description": "Under a disabled model setting of the agent chat on the Configuration page, when the profile being edited is hook-only (every model call goes through a LambdaHook)."
+  },
+  "hookOnly.setting.errorAnalyzer": {
+    "defaultMessage": "Not used in a hook-only profile: Troubleshoot (the error analyzer) is turned off while a hook-only profile is active.",
+    "description": "Under the disabled model setting of the error analyzer agent on the Configuration page, when the profile being edited is hook-only. Troubleshoot is the name of the button on a document."
+  },
+  "hookOnly.setting.generic": {
+    "defaultMessage": "Not used in a hook-only profile: the feature this setting belongs to is turned off while a hook-only profile is active.",
+    "description": "Under a disabled setting on the Configuration page, when the profile being edited is hook-only, for a feature with no message of its own."
+  },
+  "hookOnly.setting.multiDocumentDiscovery": {
+    "defaultMessage": "Not used in a hook-only profile: multi-document discovery is turned off while a hook-only profile is active.",
+    "description": "Under a disabled model setting of multi-document discovery on the Configuration page, when the profile being edited is hook-only."
   },
   "i18n.switcher.ariaLabel": {
     "defaultMessage": "Language, currently {language}",
@@ -15838,6 +15922,42 @@
   "testStudio.results.olderSectionsNotScored": {
     "defaultMessage": "{sections, plural, one {# older section not scored} other {# older sections not scored}}",
     "description": "Appended to the empty-predictions value when some sections were evaluated before this measure existed."
+  },
+  "testStudio.results.omittedDetail.body": {
+    "defaultMessage": "{count, plural, one {This run’s {parts} is not shown because its data is too large to store or to return with the rest of the results.} other {This run’s {parts} are not shown because their data is too large to store or to return with the rest of the results.}} Its accuracy, average confidence, average weighted score and total cost are complete.",
+    "description": "Body of the notice on a test run results page. {parts} is a list of the names of the results panels and metrics left out of the page because of their size, joined with \"and\"; {count} is how many there are. Average cost per page is deliberately not in the closing list: it needs the cost breakdown, which can be one of the parts not stored."
+  },
+  "testStudio.results.omittedDetail.classificationErrors": {
+    "defaultMessage": "Classification errors",
+    "description": "Heading of the results panel listing misclassified sections, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.confidenceMetrics": {
+    "defaultMessage": "confidence calibration metrics",
+    "description": "Name of a group of results metrics (AUROC, ECE, Brier score) in the notice about metrics that were not stored: how well confidence scores predicted correctness."
+  },
+  "testStudio.results.omittedDetail.costBreakdown": {
+    "defaultMessage": "Estimated Cost",
+    "description": "Heading of the results panel of cost per service and step, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.fieldMetrics": {
+    "defaultMessage": "Field Level Metrics",
+    "description": "Heading of the results panel of accuracy per extracted field, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.omittedDetail.gradedPacketMetrics": {
+    "defaultMessage": "graded packet metrics",
+    "description": "Name of a group of results metrics in the notice about metrics that were not stored: scores for multi-document packets."
+  },
+  "testStudio.results.omittedDetail.header": {
+    "defaultMessage": "Some detailed metrics for this run are too large to show",
+    "description": "Header of a notice on a test run results page, shown when parts of the run’s metrics are left out of the page because of their size: either they did not fit the run’s record, or they did not fit the response with the rest of the results."
+  },
+  "testStudio.results.omittedDetail.splitClassificationMetrics": {
+    "defaultMessage": "split metrics",
+    "description": "Name of a group of results metrics in the notice about metrics that were not stored: page classification and document splitting accuracy."
+  },
+  "testStudio.results.omittedDetail.weightedOverallScores": {
+    "defaultMessage": "Weighted Overall Score Distribution",
+    "description": "Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
   },
   "testStudio.resultsList.ceilingReached": {
     "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
