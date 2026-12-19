@@ -433,15 +433,26 @@ class TestAdoptAwsccOperation:
         assert not result.applied
 
 
-def _replaced(address, paths):
-    change = _change(address, ["delete", "create"])
-    change["change"]["replace_paths"] = paths
+URL = "module.idp.aws_lambda_function_url.chat_url"
+FN = "module.idp.aws_lambda_function.chat"
+URL_IMPORT = [adopt.Import(to=URL, id="idp-Chat-1")]
+
+
+def _scoped(address, rtype, paths, function="idp-Chat-1", importing=True):
+    change = _change(address, ["delete", "create"], importing=importing)
+    change["type"] = rtype
+    change["change"]["before"] = {"function_name": function}
+    if paths is not None:
+        change["change"]["replace_paths"] = paths
     return change
 
 
-URL_IMPORT = [
-    adopt.Import(to="module.idp.aws_lambda_function_url.chat_url", id="fn-old")
-]
+def _function_deleted(name="idp-Chat-1"):
+    return {
+        "address": FN,
+        "type": "aws_lambda_function",
+        "change": {"actions": ["create", "delete"], "before": {"function_name": name}},
+    }
 
 
 def test_a_function_scoped_resource_follows_its_replaced_function():
@@ -450,42 +461,59 @@ def test_a_function_scoped_resource_follows_its_replaced_function():
     replaced along with its function, and only because ``function_name`` changed."""
     plan = {
         "resource_changes": [
-            _replaced(
-                "module.idp.aws_lambda_function_url.chat_url", [["function_name"]]
-            )
+            _function_deleted(),
+            _scoped(URL, "aws_lambda_function_url", [["function_name"]]),
         ]
     }
     assert adopt.adoption_findings(plan, URL_IMPORT) == []
 
 
 @pytest.mark.parametrize(
-    "paths",
+    "rtype,paths,function,deleted",
     [
-        [["function_name"], ["qualifier"]],
-        [["authorization_type"]],
-        [],
-        None,
+        (
+            "aws_lambda_function_url",
+            [["function_name"], ["qualifier"]],
+            "idp-Chat-1",
+            True,
+        ),
+        ("aws_lambda_function_url", [["authorization_type"]], "idp-Chat-1", True),
+        ("aws_lambda_function_url", [], "idp-Chat-1", True),
+        ("aws_lambda_function_url", None, "idp-Chat-1", True),
+        ("aws_lambda_function_url", [["function_name"]], "idp-Chat-1", False),
+        ("aws_lambda_function_url", [["function_name"]], "idp-Other-1", True),
+        ("aws_lambda_alias", [["function_name"]], "idp-Chat-1", True),
     ],
-    ids=["another-path-too", "another-path", "no-paths", "paths-absent"],
+    ids=[
+        "another-path-too",
+        "another-path",
+        "no-paths",
+        "paths-absent",
+        "function-kept",
+        "another-function-deleted",
+        "not-function-scoped",
+    ],
 )
-def test_any_other_replacement_of_an_adopted_resource_is_refused(paths):
-    change = _change(
-        "module.idp.aws_lambda_function_url.chat_url", ["delete", "create"]
-    )
-    if paths is not None:
-        change["change"]["replace_paths"] = paths
-    findings = adopt.adoption_findings({"resource_changes": [change]}, URL_IMPORT)
+def test_any_other_replacement_of_an_adopted_resource_is_refused(
+    rtype, paths, function, deleted
+):
+    changes = [_scoped(URL, rtype, paths, function)]
+    if deleted:
+        changes.append(_function_deleted())
+    findings = adopt.adoption_findings({"resource_changes": changes}, URL_IMPORT)
     assert any("must not recreate it" in f for f in findings), findings
 
 
-def _prior(*addresses):
+def _prior(**ids):
     return {
         "values": {
             "root_module": {
                 "child_modules": [
                     {
                         "address": "module.idp",
-                        "resources": [{"address": a} for a in addresses],
+                        "resources": [
+                            {"address": a, "values": {"id": i}} for a, i in ids.items()
+                        ],
                     }
                 ]
             }
@@ -493,24 +521,33 @@ def _prior(*addresses):
     }
 
 
+QUEUE = "module.idp.aws_sqs_queue.a"
+
+
 def test_an_import_an_earlier_failed_apply_made_is_not_asked_again():
     """The adoption file outlives an apply that failed after importing, so the next
-    deploy plans those resources as already in state. That is the adoption done."""
+    deploy plans those resources as already in state. The object in state under the
+    import id is the adoption done."""
     plan = {
-        "prior_state": _prior("module.idp.aws_sqs_queue.a"),
-        "resource_changes": [
-            _change("module.idp.aws_sqs_queue.a", ["no-op"], importing=False)
-        ],
+        "prior_state": _prior(**{QUEUE: "u1"}),
+        "resource_changes": [_change(QUEUE, ["no-op"], importing=False)],
     }
     assert adopt.adoption_findings(plan, IMPORTS) == []
 
 
+def test_another_object_at_the_address_is_not_the_adoption():
+    plan = {
+        "prior_state": _prior(**{QUEUE: "u-other"}),
+        "resource_changes": [_change(QUEUE, ["no-op"], importing=False)],
+    }
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any("not as the object the import names" in f for f in findings), findings
+
+
 def test_a_resource_in_state_is_still_refused_a_replacement():
     plan = {
-        "prior_state": _prior("module.idp.aws_sqs_queue.a"),
-        "resource_changes": [
-            _change("module.idp.aws_sqs_queue.a", ["delete", "create"], importing=False)
-        ],
+        "prior_state": _prior(**{QUEUE: "u1"}),
+        "resource_changes": [_change(QUEUE, ["delete", "create"], importing=False)],
     }
     findings = adopt.adoption_findings(plan, IMPORTS)
     assert any("must not recreate it" in f for f in findings), findings
@@ -519,10 +556,8 @@ def test_a_resource_in_state_is_still_refused_a_replacement():
 
 def test_a_resource_not_in_state_and_not_imported_is_still_refused():
     plan = {
-        "prior_state": _prior("module.idp.aws_sqs_queue.other"),
-        "resource_changes": [
-            _change("module.idp.aws_sqs_queue.a", ["create"], importing=False)
-        ],
+        "prior_state": _prior(**{"module.idp.aws_sqs_queue.other": "u1"}),
+        "resource_changes": [_change(QUEUE, ["create"], importing=False)],
     }
     findings = adopt.adoption_findings(plan, IMPORTS)
     assert any("not as an import" in f for f in findings), findings

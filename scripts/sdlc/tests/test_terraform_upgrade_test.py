@@ -1484,9 +1484,19 @@ def test_a_bridge_bucket_the_release_removes_is_retired_and_no_other():
         "idp-root-cfnbridge": "cfn_bridge",
         "idp-input": "input_bucket",
     }
+    modules = {
+        "idp-multidoc-cfnbridge": "module.idp.module.multidocdiscoverystack",
+        "idp-root-cfnbridge": "module.idp",
+        "idp-input": "module.idp",
+    }
     after = _bucket_state(("cfn_bridge", "idp-root-cfnbridge"))
-    retired = tut.retired_bridge_buckets(list(roles), roles, after)
+    retired = tut.retired_bridge_buckets(list(roles), roles, modules, after)
     assert retired == ["idp-multidoc-cfnbridge"]
+    # The root module's bridge bucket is never retired, nor one no record places.
+    assert tut.retired_bridge_buckets(list(roles), roles, modules, _bucket_state()) == [
+        "idp-multidoc-cfnbridge"
+    ]
+    assert tut.retired_bridge_buckets(list(roles), roles, {}, after) == []
 
 
 @pytest.mark.parametrize(

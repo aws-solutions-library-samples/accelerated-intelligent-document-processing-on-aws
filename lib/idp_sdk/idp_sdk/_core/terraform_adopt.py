@@ -313,17 +313,48 @@ def _plan_state_resources(values: Any) -> Iterable[Dict[str, Any]]:
         stack.extend(module.get("child_modules") or [])
 
 
-def follows_a_replaced_function(change: Dict[str, Any]) -> bool:
-    """Whether a planned replacement is forced by nothing but ``function_name``.
+#: The resource types that are a function's own configuration: Lambda deletes them
+#: with the function, so they hold nothing a replaced function does not lose anyway.
+FUNCTION_SCOPED_TYPES = frozenset(
+    ("aws_lambda_function_url", "aws_lambda_function_event_invoke_config")
+)
 
-    That is the shape of a function-scoped resource (``aws_lambda_function_url``,
-    ``aws_lambda_function_event_invoke_config``) whose function the plan replaces:
-    the module gives a replaced function a new name. ``replace_paths`` lists the
-    arguments that force the replacement; any other one, or none recorded, is not
-    this case.
+
+def replaced_function_names(plan: Dict[str, Any]) -> set:
+    """The names of the functions the plan deletes, replaced or removed."""
+    out = set()
+    for change in plan.get("resource_changes") or []:
+        body = change.get("change") or {}
+        if change.get("type") != "aws_lambda_function":
+            continue
+        if "delete" not in (body.get("actions") or []):
+            continue
+        name = (body.get("before") or {}).get("function_name")
+        if name:
+            out.add(name)
+    return out
+
+
+def follows_a_replaced_function(
+    change: Dict[str, Any], replaced_functions: Iterable[str]
+) -> bool:
+    """Whether a planned replacement is that of a function's own configuration
+    whose function the same plan deletes, forced by nothing but ``function_name``.
+
+    The module gives a replaced function a new name, so its URL and its
+    asynchronous-invoke configuration (:data:`FUNCTION_SCOPED_TYPES`) are
+    replaced with it. ``replace_paths`` lists the arguments that force the
+    replacement; any other one, or none recorded, another type, or a function
+    the plan keeps, is not this case.
     """
-    paths = change.get("replace_paths") or []
-    return bool(paths) and all(p == FUNCTION_SCOPED_REPLACE_PATH for p in paths)
+    if change.get("type") not in FUNCTION_SCOPED_TYPES:
+        return False
+    body = change.get("change") or {}
+    paths = body.get("replace_paths") or []
+    if not paths or any(p != FUNCTION_SCOPED_REPLACE_PATH for p in paths):
+        return False
+    function = (body.get("before") or {}).get("function_name")
+    return bool(function) and function in set(replaced_functions)
 
 
 def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
@@ -332,7 +363,9 @@ def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
     Every expected import must be planned as an import, and no adopted address
     may be deleted or replaced (an import followed by a replacement destroys the
     resource it was meant to keep), except a function-scoped resource whose
-    function the same plan replaces (:func:`follows_a_replaced_function`). In-place
+    function the same plan deletes (:func:`follows_a_replaced_function`). An
+    import an earlier, failed apply made is in state under the import id, and
+    counts as done. In-place
     updates after an import are allowed: they bring the adopted resource to the
     module's configuration.
     """
@@ -340,10 +373,13 @@ def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
     # An apply that failed part-way may already have imported some of them: the
     # adoption file is removed only after a successful apply, so the next deploy
     # plans those as in state rather than as imports.
-    adopted = {
-        str(r.get("address") or "")
+    # An object counts only when it is the one the import names: its state id is
+    # the import id. A type whose state id is not its import id is asked again.
+    in_state = {
+        str(r.get("address") or ""): (r.get("values") or {}).get("id")
         for r in _plan_state_resources((plan.get("prior_state") or {}).get("values"))
     }
+    replaced_functions = replaced_function_names(plan)
     seen: Dict[str, Dict[str, Any]] = {}
     for change in plan.get("resource_changes") or []:
         address = change.get("address") or ""
@@ -360,9 +396,17 @@ def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
         body = change.get("change") or {}
         importing = body.get("importing")
         actions = body.get("actions") or []
-        if not importing and address not in adopted:
-            findings.append(f"{address}: planned as {actions}, not as an import")
-        if "delete" in actions and follows_a_replaced_function(body):
+        if not importing and in_state.get(address, object()) != import_id:
+            if address in in_state:
+                findings.append(
+                    f"{address}: in state as {in_state[address]!r}, not as the "
+                    f"object the import names ({import_id!r})"
+                )
+            else:
+                findings.append(f"{address}: planned as {actions}, not as an import")
+        if "delete" in actions and follows_a_replaced_function(
+            change, replaced_functions
+        ):
             # A function's own configuration (its asynchronous-invoke settings,
             # its URL) belongs to that function, and the function is replaced in
             # the same plan: Lambda deletes the configuration with the earlier

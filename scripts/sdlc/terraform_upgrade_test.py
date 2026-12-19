@@ -401,16 +401,39 @@ def compare_bucket(
 
 
 def retired_bridge_buckets(
-    buckets: Sequence[str], roles: Dict[str, str], state: Dict[str, Any]
+    buckets: Sequence[str],
+    roles: Dict[str, str],
+    modules: Dict[str, str],
+    state: Dict[str, Any],
 ) -> List[str]:
     """The snapshotted custom-resource bridge buckets the upgraded state no longer
     holds. A nested module keeps a bridge only while it has a custom resource, so
     a release that removes a module's last one (the multi-document stack's image
     build, on the image release) removes that module's bridge and its bucket,
     which holds nothing but the bridge's records of those custom resources. Any
-    other bucket that is gone is still a finding."""
+    other bucket that is gone is still a finding, the root module's bridge
+    bucket included: ``modules`` (recorded before the upgrade) must place the
+    bucket in a nested module, and a bucket it does not place is not retired."""
     present = set(bucket_roles(state))
-    return [b for b in buckets if roles.get(b) == "cfn_bridge" and b not in present]
+    return [
+        b
+        for b in buckets
+        if roles.get(b) == "cfn_bridge"
+        and b not in present
+        and modules.get(b, MODULE_PREFIX.rstrip(".")).count("module.") > 1
+    ]
+
+
+def bucket_modules(state: Dict[str, Any]) -> Dict[str, str]:
+    """Physical bucket name -> the module path that holds it."""
+    out = {}
+    for inst in tmt.state_instances(state):
+        if inst["type"] not in ("aws_s3_bucket", "awscc_s3_bucket"):
+            continue
+        name = inst["attributes"].get("bucket") or inst["attributes"].get("bucket_name")
+        if name:
+            out[name] = inst.get("module") or ""
+    return out
 
 
 def bucket_roles(state: Dict[str, Any]) -> Dict[str, str]:
@@ -1356,6 +1379,7 @@ class Run(tmt.Run):
         state = self.state()
         self.ctx["tableKinds"] = table_kinds(state)
         self.ctx["bucketRoles"] = bucket_roles(state)
+        self.ctx["bucketModules"] = bucket_modules(state)
         self.ctx["bridgeRecordIds"] = self.bridge_record_ids(snap)
         objects = sum(len(v) for v in snap["buckets"].values())
         items = sum(len(v) for v in snap["tables"].values())
@@ -1460,7 +1484,10 @@ class Run(tmt.Run):
         # module (retired_bridge_buckets) is not a loss.
         roles = self.ctx["bucketRoles"]
         retired = retired_bridge_buckets(
-            self.snapshot_targets()["buckets"], roles, self.state()
+            self.snapshot_targets()["buckets"],
+            roles,
+            self.ctx.get("bucketModules") or {},
+            self.state(),
         )
 
         # Every data-holding resource still has the identity it had before.

@@ -1281,10 +1281,10 @@ What the plan does, and why it is safe:
   short time during the apply they are absent, and documents that arrive then can
   fail. Upgrade while no documents are being processed. The two functions that are
   not images are the custom-resource bridge and the image bootstrap. The Lambda
-  layer versions,
-  the CodeBuild projects that built the web UI and the container images during
-  deployment, their ECR repositories and the custom resources that ran those builds
-  are destroyed and not replaced, because nothing is built at deployment any more.
+  layer versions, the CodeBuild projects that built the web UI and the container
+  images during deployment, their ECR repositories and the custom resources that
+  ran those builds are destroyed and not replaced, because nothing is built at
+  deployment any more.
 - **The image bootstrap fills the repository first.** A new
   `aws_ecr_repository.image_repository` is created, and
   `aws_lambda_invocation.image_bootstrap` copies the release's images into it from
@@ -1360,10 +1360,10 @@ renames received an event: the bridge sent none for an old logical id, the handl
 logged none, and Lambda recorded no invocation of those functions during the upgrade.
 The five custom resources the release removes (the web UI and image builds, the image
 repository cleanup and the stack-name check) received their Delete, which is what a
-CloudFormation update sends them too. The upgraded deployment was then destroyed with
-`idp-cli delete --terraform`. OpenTofu, a hand-written root configuration and
-`DeployInVPC=true` have not been run through this upgrade.
-
+CloudFormation update sends them too. An upgraded deployment was then destroyed with
+`idp-cli delete --terraform`, leaving nothing behind. OpenTofu, a hand-written root
+configuration, `DeployInVPC=true` and a customer-managed KMS key have not been run
+through this upgrade.
 
 ### Upgrading from a module that used awscc
 
@@ -1397,8 +1397,13 @@ under a new name, as the upgrade to the release whose functions are container im
 does. Lambda deletes such a configuration with the function it belongs to. The
 adoption file is deleted after the apply that performs the imports. If a deploy stops
 after step 3, the next one finds the old addresses gone from state and the file still
-there, and retries the imports from it; an import an apply that failed part way
-already made is in state, and counts as done.
+there, and retries the imports from it. An import that an apply which failed part
+way already made is in state under its import id, and counts as done. One case the
+retry does not handle by itself: if the failed apply already deleted an object an
+import names (an asynchronous-invoke configuration, deleted with the function it
+replaced), the retry refuses it as `planned as ['create'], not as an import`.
+Delete that one `import` block from `idp-adopt-awscc.tf` and deploy again; the
+module then creates the configuration on the new function.
 The output names every adoption. Three kinds of `awscc` resource are not adopted:
 
 - The Lambda layer versions (the `idp_common` layers) are destroyed and published
@@ -1781,6 +1786,13 @@ CloudFormation deployment of the same version, but these things differ:
   module with `WebUIHosting=CloudFront` also creates that custom resource's function,
   role and log group, which a CloudFormation stack creates only for API Gateway
   hosting. See [API Gateway hosting](apigateway-hosting.md#oauth--cognito-callbacks).
+- On the upgrade to the release whose functions are container images, the functions
+  that were already images (the pattern stack's and the multi-document stack's) are
+  replaced once under a new generated name, where CloudFormation updates them in
+  place; every other function is replaced on both.
+- The Cognito user pool's domain is kept for the life of the user pool, where
+  CloudFormation would replace it if `GetDomainG2` returned a different value; it
+  returns the pool's existing prefix, so the two agree.
 - A managed IAM policy keeps the description it was created with. A description
   forces a new policy, which CloudFormation creates under a new generated name; the
   module keeps a policy's name for its life, so it keeps the description too (see
