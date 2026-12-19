@@ -33,7 +33,10 @@ helpers is correct rather than lossy: a caller whose old parameter file sets one
 from __future__ import annotations
 
 import ast
+import os
 import re
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -178,3 +181,223 @@ def test_the_deprecated_arm_is_not_vacuous() -> None:
         "the deprecation arm of this closure is untested. If the retired parameters "
         "were removed outright, delete that arm rather than leaving it unexercised."
     )
+
+
+# --------------------------------------------------------------------------- #
+# The image bootstrap's endpoints
+# --------------------------------------------------------------------------- #
+#
+# With DeployInVPC the image bootstrap (ImageBootstrapFunction) is the first function
+# a create or an update runs, and it runs in the VPC's private subnets. In a VPC with
+# no NAT route every service it calls needs an endpoint before the stack exists, so
+# both endpoint tools must create each one by default. The set is read from the
+# bootstrap's own source rather than listed here, so a call added to it fails below
+# until both tools create its endpoint. Gateway endpoints are created by the template
+# when RouteTableIds is set.
+
+_CREATE_SCRIPT = _REPO / "scripts" / "create_vpc_endpoints.sh"
+_BOOTSTRAP_SOURCES = (
+    _REPO / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "image_bootstrap_handler.py",
+    _REPO / "lib" / "idp_sdk" / "idp_sdk" / "_core" / "oci_ecr.py",
+)
+#: boto3 service name -> VPC endpoint suffix, where the two differ.
+_ENDPOINT_OF = {"ecr": "ecr.api"}
+_GATEWAY = {"s3", "dynamodb"}
+#: Endpoints no function of this release calls: the images are built at publish, not
+#: by a CodeBuild project in the stack, the bootstrap uses ECR's API rather than the
+#: registry, and Lambda pulls each function's image outside the VPC.
+RETIRED_ENDPOINTS = ("codebuild", "ecr.dkr")
+_SERVICE_NAME = re.compile(
+    r'ServiceName:\s*!Sub\s*"com\.amazonaws\.\$\{AWS::Region\}\.([a-z0-9.-]+)"'
+)
+
+
+def _bootstrap_endpoints() -> set[str]:
+    """The endpoint of every service the bootstrap's source names in a client call."""
+    services: set[str] = set()
+    for path in _BOOTSTRAP_SOURCES:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else getattr(func, "id", "")
+            )
+            first = node.args[0]
+            if (
+                name == "client"
+                and isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+            ):
+                services.add(first.value)
+    return {_ENDPOINT_OF.get(s, s) for s in services}
+
+
+def _template_resources() -> dict[str, tuple[str, str]]:
+    """Endpoint suffix -> (resource block, condition) for every endpoint resource."""
+    text = _TEMPLATE.read_text(encoding="utf-8")
+    resources = text[text.index("\nResources:") :]
+    found: dict[str, tuple[str, str]] = {}
+    for block in re.split(r"\n(?=  [A-Za-z0-9]+:\n)", resources):
+        match = _SERVICE_NAME.search(block)
+        if not match:
+            continue
+        condition = re.search(r"^    Condition:\s*(\S+)", block, re.MULTILINE)
+        found[match.group(1)] = (block, condition.group(1) if condition else "")
+    return found
+
+
+def _parameter_of_condition(condition: str) -> str:
+    text = _TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(
+        rf"^  {re.escape(condition)}:\s*!Equals\s*\[\s*!Ref\s+(\w+)\s*,",
+        text,
+        re.MULTILINE,
+    )
+    assert match, f"{condition} is not a Create*Endpoint condition in {_TEMPLATE.name}"
+    return match.group(1)
+
+
+def _bash_array(name: str) -> list[str]:
+    text = _CREATE_SCRIPT.read_text(encoding="utf-8")
+    match = re.search(rf"^{name}=\((.*?)^\)", text, re.MULTILINE | re.DOTALL)
+    assert match, f"{name} not found in {_CREATE_SCRIPT.name}"
+    values = re.findall(r'^\s*"([^"]+)"\s*$', match.group(1), re.MULTILINE)
+    assert values, f"{name} in {_CREATE_SCRIPT.name} parsed as empty"
+    return values
+
+
+def _python_helper_map() -> dict[str, str]:
+    tree = ast.parse(_PY_HELPER.read_text(encoding="utf-8"), filename=str(_PY_HELPER))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "REQUIRED_ENDPOINTS"
+            for t in node.targets
+        ):
+            assert isinstance(node.value, ast.Dict)
+            return {
+                k.value: v.value
+                for k, v in zip(node.value.keys, node.value.values)
+                if isinstance(k, ast.Constant)
+                and isinstance(k.value, str)
+                and isinstance(v, ast.Constant)
+                and isinstance(v.value, str)
+            }
+    raise AssertionError(f"REQUIRED_ENDPOINTS not found in {_PY_HELPER.name}")
+
+
+def _run_create_script(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """A default dry run with an offline ``aws`` stand-in on PATH and no endpoint yet."""
+    stub = tmp_path / "aws"
+    stub.write_text(
+        '#!/bin/sh\ncase "$*" in\n  *describe-route-tables*) echo "rtb-1" ;;\nesac\n',
+        encoding="utf-8",
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}"}
+    return subprocess.run(
+        ["bash", str(_CREATE_SCRIPT), "--vpc-id", "vpc-1", "--subnet-ids", "subnet-a",
+         "--security-group-id", "sg-1", "--region", "r", "--dry-run"],
+        capture_output=True, text=True, env=env, check=False,
+    )  # fmt: skip
+
+
+def test_the_bootstrap_scan_finds_its_calls() -> None:
+    """Non-vacuity: a scan that found nothing would let every test below pass."""
+    assert {
+        "ecr.api",
+        "cloudformation",
+        "lambda",
+        "s3",
+        "kms",
+    } <= _bootstrap_endpoints()
+
+
+@pytest.mark.parametrize("endpoint", sorted(_bootstrap_endpoints()))
+def test_the_template_creates_each_bootstrap_endpoint_by_default(endpoint: str) -> None:
+    resources = _template_resources()
+    assert endpoint in resources, (
+        f"the image bootstrap calls {endpoint}, and {_TEMPLATE.name} declares no "
+        "endpoint for it, so a stack in a VPC with no NAT route fails at "
+        "ImageBootstrapPreflight or ImageBootstrap"
+    )
+    block, condition = resources[endpoint]
+    if endpoint in _GATEWAY:
+        assert (
+            "VpcEndpointType: Gateway" in block
+            and condition == "CreateGatewayEndpoints"
+        )
+        return
+    parameter = _parameter_of_condition(condition)
+    declared = _declared_parameters()[parameter]
+    assert re.search(r'Default:\s*"true"', declared), (
+        f'{parameter} must default to "true": the image bootstrap calls {endpoint} on '
+        "every create and update"
+    )
+    assert _python_helper_map().get(parameter) == endpoint, (
+        f"{_PY_HELPER.name}'s REQUIRED_ENDPOINTS must map {parameter} to {endpoint!r}"
+    )
+
+
+@pytest.mark.parametrize("endpoint", sorted(_bootstrap_endpoints()))
+def test_the_create_script_creates_each_bootstrap_endpoint_by_default(
+    endpoint: str,
+) -> None:
+    array = "GATEWAY_ENDPOINTS" if endpoint in _GATEWAY else "INTERFACE_ENDPOINTS"
+    assert endpoint in _bash_array(array), (
+        f"the image bootstrap calls {endpoint}, and {_CREATE_SCRIPT.name} does not create "
+        f"it by default ({array}); that script is the one that can run before the stack "
+        "exists"
+    )
+
+
+def test_a_default_create_script_run_creates_the_bootstrap_endpoints(tmp_path) -> None:
+    result = _run_create_script(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    created = re.findall(r"^CREATE \w+ +com\.amazonaws\.r\.(\S+)$", result.stdout, re.M)
+    assert len(created) == len(set(created)), created
+    assert _bootstrap_endpoints() <= set(created), (
+        f"a default run did not create {sorted(_bootstrap_endpoints() - set(created))}"
+    )
+    assert not set(created) & set(RETIRED_ENDPOINTS), created
+
+
+@pytest.mark.parametrize("endpoint", RETIRED_ENDPOINTS)
+def test_no_tool_creates_a_retired_endpoint(endpoint: str) -> None:
+    assert endpoint not in _template_resources(), f"{_TEMPLATE.name} creates {endpoint}"
+    for array in ("GATEWAY_ENDPOINTS", "INTERFACE_ENDPOINTS"):
+        assert endpoint not in _bash_array(array), (
+            f"{_CREATE_SCRIPT.name} creates {endpoint}"
+        )
+    assert endpoint not in _python_helper_map().values()
+    assert endpoint not in _bootstrap_endpoints(), (
+        f"the image bootstrap calls {endpoint} again; take it out of RETIRED_ENDPOINTS"
+    )
+
+
+def test_a_create_script_run_with_a_failed_endpoint_exits_non_zero(tmp_path) -> None:
+    """A real run whose ecr.api create fails: every other endpoint is still tried,
+    and the run exits non-zero, so the endpoint is not first missed at deploy time."""
+    stub = tmp_path / "aws"
+    stub.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '  *describe-route-tables*) echo "rtb-1" ;;\n'
+        "  *com.amazonaws.r.ecr.api*) exit 255 ;;\n"
+        '  *create-vpc-endpoint*) echo "vpce-1" ;;\n'
+        "esac\n",
+        encoding="utf-8",
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}"}
+    result = subprocess.run(
+        ["bash", str(_CREATE_SCRIPT), "--vpc-id", "vpc-1", "--subnet-ids", "subnet-a",
+         "--security-group-id", "sg-1", "--region", "r"],
+        capture_output=True, text=True, env=env, check=False,
+    )  # fmt: skip
+    assert result.returncode != 0, result.stdout
+    assert "FAILED to create com.amazonaws.r.ecr.api" in result.stdout
+    assert "1 failed" in result.stdout
+    assert "CREATE interface com.amazonaws.r.glue" in result.stdout, result.stdout

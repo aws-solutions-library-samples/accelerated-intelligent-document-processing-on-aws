@@ -56,11 +56,20 @@ class UpgradeOperation:
 
         name = self._client._require_stack(stack_name)
         cfn, lam, s3 = self._clients()
+        ddb = boto3.client(
+            "dynamodb", region_name=self._client._region, config=_RETRIES
+        )
         facts = None
+        notes: List[str] = []
         text = upgrade.read_template(s3, template_path, template_url)
         if text is not None:
             facts = upgrade.template_facts(text, name)
-        return upgrade.check(cfn, lam, name, facts)
+            notes = upgrade.add_nested_tables(
+                facts, lambda url: upgrade.read_template(s3, None, url) or ""
+            )
+        plan = upgrade.check(cfn, lam, name, facts, ddb=ddb)
+        plan.notes.extend(notes)
+        return plan
 
     def shimmed_functions(self, stack_name: Optional[str] = None) -> List[Any]:
         """The functions of the stack's tree that carry the upgrade shim now."""

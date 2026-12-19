@@ -17,10 +17,13 @@ resource copies them into an Amazon ECR repository the stack owns before any fun
 is created. The web UI is built once at publish time, and the stack writes its settings
 to a `runtime-config.json` file beside it.
 
-An existing stack upgrades with one ordinary stack update, from the console or with
-`idp-cli deploy`, from v0.5.16 or any later release, and keeps its configuration
-versions, documents, tracking records, test sets, knowledge base and issued MCP
-credentials. What you have to do depends on whether extensions are installed, whether
+An existing stack on v0.6.14 or any later release upgrades with one ordinary stack
+update, from the console or with `idp-cli deploy`, and keeps its configuration versions,
+documents, tracking records, test sets, knowledge base and issued MCP credentials. A
+stack on v0.5.16 through v0.6.13 needs two updates, first to v0.6.16 and then to
+v0.7.0, because its tracking table lacks two indexes that DynamoDB cannot add in one
+update ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)).
+What you have to do depends on whether extensions are installed, whether
 you publish from source, and whether you deploy with Terraform. This page lists each
 case, the reasons an upgrade can be refused and how to resolve each one, and the
 names and values that change.
@@ -82,11 +85,11 @@ upgrade deletes.
 **A stack of your own that imports `<StackName>-DmnEngineFunctionArn`** (an export of
 the workflows stack, present with `EnableWorkflows=true`) must remove that import before
 the main stack's update, and read the export again afterwards: the DMN engine function
-is replaced, so the export changes value. Neither `idp-cli upgrade check` nor the
-stack's preflight checks this export, so nothing refuses the update at its start; the
-update would fail late, when the workflows stack tries to change the export, and roll
-back. (That last step is inferred from how CloudFormation locks an imported export; it
-was not run.)
+becomes an image, which replaces it, and its `live` alias, whose ARN is the export's
+value, is replaced with it, so the export changes value. While any stack imports it,
+`idp-cli upgrade check` reports it and `ImageBootstrapPreflight` refuses the update at
+its start, as for the three exports above, and the update rolls back with nothing
+changed.
 
 **The Test Set Generator on a main stack older than v0.6.14.** The v0.7.0 Test Set
 Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before v0.6.14
@@ -101,6 +104,32 @@ contained one.
 
 [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files)
 describes what the update does in more detail, including the neutraliser.
+
+### From v0.6.13 or earlier: two updates
+
+The stack's `TrackingTable` gained the `TypeDateIndexV2` index in v0.6.14 and the
+`AttributeLookupIndex` index in v0.6.17. DynamoDB creates or deletes at most one global
+secondary index of a table in one update, so an update from v0.6.13 or earlier straight to
+v0.7.0 fails at `TrackingTable` ("Cannot perform more than one GSI creation or deletion in
+a single update") and rolls back, leaving the stack as it was. Update in two steps
+instead:
+
+1. Update the stack to v0.6.16 with its published template,
+   `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
+   (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`). It adds
+   `TypeDateIndexV2` only. Follow the migration pages of the releases this step crosses,
+   for example [v0.5 to v0.6](./migration-v05-to-v06.md) from a v0.5 stack and
+   [v0.6.12 to v0.6.13](./migration-v0612-to-v0613.md) from v0.6.12 or earlier; measured
+   from v0.5.16 and from v0.6.8, the step completed in 37 and 22 minutes and the stack
+   processed documents afterwards.
+2. Update it to v0.7.0 as described above. This adds `AttributeLookupIndex` only.
+
+`idp-cli upgrade check` and `idp-cli deploy` refuse the direct update before it is
+submitted, comparing each table's live indexes with the template's and naming v0.6.16.
+A console update has no such check and fails at `TrackingTable` a few minutes into the
+update. From v0.6.8 or earlier its rollback can take half an hour or more, because it
+also turns off the time to live that v0.6.9 added to the concurrency table, and DynamoDB
+accepts that change only some time after the update turned it on.
 
 ## Check the upgrade first
 
@@ -122,29 +151,31 @@ case below before any other function is replaced.
 | Refusal | Reported by | What to do |
 |---|---|---|
 | The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_ROLLBACK_COMPLETE`, `IMPORT_COMPLETE` or `IMPORT_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
-| The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.5.16 or a later v0.6 release first, then to v0.7.0. |
+| The deployed release is older than v0.5.16 | `upgrade check` | Update through releases that each add at most one tracking-table index: from v0.5.1 or later to v0.6.16, from v0.5.0 or earlier to v0.5.16 and then v0.6.16; then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
+| The update would create or delete more than one global secondary index of a table (a stack on v0.6.13 or earlier, whose `TrackingTable` lacks two of v0.7.0's indexes) | `upgrade check`; otherwise CloudFormation fails the update at that table and rolls back | Update to v0.6.16 first, then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
 | Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
-| Another stack imports `DmnEngineFunctionArn` | not checked in advance; CloudFormation fails the update late and rolls back | Remove the import before the update ([Upgrade order](#upgrade-order)). |
+| Another stack imports `DmnEngineFunctionArn` | `upgrade check`, `ImageBootstrapPreflight` | Remove the import before the update, and read the export again afterwards ([Upgrade order](#upgrade-order)). |
 | Functions still carry the upgrade shim from an earlier upgrade whose rollback did not remove it | `upgrade check` | Run `idp-cli upgrade restore-shims --stack-name <your-stack>` ([After a failed upgrade](#after-a-failed-upgrade)). |
 | A previous-release function already has five layers | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Remove a layer you added to that function, then upgrade. |
 | A previous-release function has a code signing configuration that enforces signatures | `upgrade check`; otherwise the neutraliser fails the update, which rolls back | Set that configuration's policy to `Warn` for the upgrade. |
 | A previous-release function's handler, once encoded for the shim, would be longer than Lambda's 128 characters | the neutraliser only (not `upgrade check`); it fails the update, which rolls back | None from the stack side: the functions of the supported releases are not expected to reach this. If an upgrade is refused for it, report it as an issue. |
 | `ExternalImageRepositoryUri` names the v0.6.18 pattern stack's image repository | `ImageBootstrapPreflight` | Push the images to a repository of your own with `idp-cli publish --ecr-repository`, or leave the parameter empty ([Using your own image repository](#using-your-own-image-repository)). |
 | `CustomerManagedKmsKeyArn` is set on a stack that was created with its own key | `CustomerManagedKmsKeyCheckG2` (the image bootstrap's function, in its key-check mode) | Update with the parameter empty. The key is fixed when a stack is created; to use your own key, deploy a new stack. |
+| `CustomerManagedKmsKeyArn` is empty, or names a different key, on a stack that was created with a key you supplied | `CustomerManagedKmsKeyCheckG2` | Update with the value the stack was created with. To use a different key, deploy a new stack. |
 
 A refusal from `ImageBootstrapPreflight` happens before any function other than the image
 bootstrap's, and any custom resource other than the key check, is created or updated, and the update rolls back with nothing changed; a refusal
-from the key check happens before anything that uses the key is changed.
+from the key check happens before anything that uses the key is changed. A refusal from
+the neutraliser happens at the end of the update phase, and the rollback restores every
+function's handler and layers (the shim never changes a function's code).
 
-⚠️ **Keep `CustomerManagedKmsKeyArn` unchanged on this upgrade.** The key check is a
-renamed resource, so this update creates it rather than updating it, and its Create
-cannot compare the value with the one the stack was created with. On a stack created
-with a key you supplied, this upgrade therefore does **not** refuse a different key or
-an empty value, and data already written stays encrypted with the original key. From
-v0.7.0 on, a later update that changes the value is refused. A refusal from the neutraliser happens at the end of the update phase, and the
-rollback restores every function's handler and layers (the shim never changes a
-function's code).
+The key check is a renamed resource, so this update creates it rather than updating
+it, and it has no previous value to compare with. On a stack created with a key you
+supplied, it reads the key the stack's tracking table is encrypted with instead, and
+refuses an empty value or a different key as a later update would; if it cannot read
+that key (for example, because a policy denies `dynamodb:DescribeTable` on the table),
+it refuses the update too.
 
 ### After a failed upgrade
 
@@ -165,6 +196,14 @@ idp-cli upgrade restore-shims --stack-name <your-stack>
 It lists the functions that carry the shim, asks for confirmation (`--yes` skips it),
 restores each one's original handler and layers, and exits non-zero if any restore did
 not complete.
+
+A rollback does not return the stack-managed configuration profiles to their previous
+content. The update saves v0.7.0's version of the `default` profile, of every other
+stack-managed profile and of the schema as a new published revision, and the rollback
+leaves that revision in place, because the previous release's configuration resource is
+not run again. Each profile keeps its earlier revisions, and profiles you created are
+not touched. To return a stack-managed profile to exactly what it held before the
+upgrade, publish its previous revision again in the configuration editor.
 
 These commands see only the main stack and its nested stacks. An extension stack has
 its own neutraliser, which also undoes its shim on rollback but sends no alert, and
@@ -244,9 +283,14 @@ route it needs the S3 gateway endpoint and the `ecr.api`, `cloudformation` and `
 interface endpoints, and `kms` when `CustomerManagedKmsKeyArn` is set, before the create
 or update starts; without them it fails at `ImageBootstrapPreflight` or `ImageBootstrap`.
 Lambda pulls each function's image itself, outside the VPC, so no `ecr.dkr` endpoint is
-needed for that, and no stack needs a `codebuild` endpoint any more. The endpoint
-template `scripts/vpc-endpoints.yaml` does not create the `ecr.api` endpoint and is
-deployed only after the stack; see
+needed for that, and no stack needs a `codebuild` endpoint any more. On an upgrade of a
+stack created with `CustomerManagedKmsKeyArn` set, the key check also reads the key the
+stack's tracking table is encrypted with, through the DynamoDB gateway endpoint the
+stack's functions already use. `scripts/create_vpc_endpoints.sh` creates all of these
+and needs no stack, so it can run before the update; the endpoint template
+`scripts/vpc-endpoints.yaml` creates them too but is deployed only after the stack
+exists. Neither creates a `codebuild` or `ecr.dkr` endpoint any more, and a v0.7.0 stack
+uses neither. See
 [Endpoints the stack needs before it is created](./deployment-private-network.md#endpoints-the-stack-needs-before-it-is-created)
 and [VPC Secured Mode](./vpc-secured-mode.md).
 
