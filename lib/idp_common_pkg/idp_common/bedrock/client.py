@@ -64,6 +64,7 @@ from idp_common.timeout_budget import (
 )
 
 from .converse_stream import (
+    StreamDeadlineExceeded,
     StreamIncomplete,
     assemble_converse_stream,
     bounded_by_deadline,
@@ -2758,8 +2759,12 @@ class BedrockClient:
         except StreamIncomplete as e:
             # A named, expected outcome of a streamed call (a deadline stop or a
             # reply cut off), transient by its own verdict: Step Functions retries
-            # the step. Not an "unexpected" error, and not retried here.
+            # the step. Not an "unexpected" error, and not retried here. A deadline
+            # stop is counted with the refusal metric the other budget gates emit,
+            # so running out of time is told apart from a Bedrock failure.
             self._put_metric("BedrockRequestsFailed", 1)
+            if isinstance(e, StreamDeadlineExceeded):
+                self._put_metric("BedrockRetryAbandonedOutOfTime", 1)
             logger.warning(f"Streamed Bedrock call ended without a reply: {e}")
             raise
         except Exception as e:
@@ -2815,6 +2820,7 @@ class BedrockClient:
         the stream's last event.
         """
         refuse_if_out_of_time()
+        unstreamed = False
         try:
             raw = self.client.converse_stream(**converse_params)
         except ClientError as e:
@@ -2824,6 +2830,12 @@ class BedrockClient:
                 "Bedrock does not stream this request (%s); sending it unstreamed",
                 (e.response or {}).get("Error", {}).get("Message", ""),
             )
+            # The streamed attempt's request, page images included, stays reachable
+            # from this handler's exception, so it is released and the unstreamed
+            # call is made after the handler has exited (#1678).
+            _drop_failed_attempt(e)
+            unstreamed = True
+        if unstreamed:
             return self.client.converse(**converse_params)
         events = raw["stream"]
         try:

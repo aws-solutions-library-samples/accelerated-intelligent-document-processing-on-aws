@@ -570,3 +570,30 @@ def test_a_deadline_stop_is_not_counted_as_an_unexpected_error(monkeypatch):
 
     assert "BedrockUnexpectedErrors" not in metrics
     assert "BedrockRequestsFailed" in metrics
+    assert "BedrockRetryAbandonedOutOfTime" in metrics
+
+
+@pytest.mark.unit
+def test_the_unstreamed_fallback_is_sent_after_the_refusal_is_released(monkeypatch):
+    """#1678: the streamed attempt's request stays reachable from its exception, so
+    the second call must not be made from inside that handler."""
+    import sys
+
+    from tests.unit._botocore_errors import named_reply
+
+    refused = named_reply(
+        "ValidationException", message="This model doesn't support streaming."
+    )
+    bedrock, _, _ = _bedrock_with([refused, _converse_ok_reply()])
+    handling = []
+    real_converse = bedrock._client.converse
+
+    def converse(**kwargs):
+        handling.append(sys.exc_info()[1])
+        return real_converse(**kwargs)
+
+    monkeypatch.setattr(bedrock._client, "converse", converse)
+
+    _invoke(bedrock, stream=True)
+
+    assert handling == [None]

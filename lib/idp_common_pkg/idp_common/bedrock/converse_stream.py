@@ -61,6 +61,13 @@ class StreamDeadlineExceeded(StreamIncomplete):
     (``Sandbox.Timedout``). Stopping inside ``DEADLINE_RESERVE_SECONDS`` returns a
     retryable error instead; a new invocation has a full budget. The same reserve
     and the same verdict as ``extraction.agent_deadline``.
+
+    Compared with the reserve directly rather than through
+    ``lambda_deadline.attempt_cannot_finish``, on purpose: that gate asks whether a
+    whole next attempt can finish and keeps no reserve, while a stream stopped
+    mid-way needs the reserve to return its error before the invocation ends, which
+    is the agentic stream guard's reasoning too. The client counts a stop with
+    ``BedrockRetryAbandonedOutOfTime``, the refusal metric the other gates emit.
     """
 
 
