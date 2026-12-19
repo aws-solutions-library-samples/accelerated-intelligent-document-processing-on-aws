@@ -26,6 +26,7 @@ import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/Metri
 import {
   averageWeightedScoreOf,
   calculateAvgCostPerPage,
+  hasFieldMetricEntries,
   parseComparisonMetrics,
   parseConfidenceMetrics,
   parseConfigSettingValues,
@@ -649,7 +650,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
     // Add field metrics rows (only when same test set)
     const fieldMetricsRows: string[][] = [];
     const testSetNames = new Set(Object.values(completeTestRuns).map((r) => r.testSetName));
-    const hasFieldMetrics = Object.values(completeTestRuns).some((r) => r.fieldMetrics);
+    const hasFieldMetrics = Object.values(completeTestRuns).some(hasFieldMetricEntries);
 
     // Parse confidence metrics for CSV export (outside if block for later reference)
     const confidenceDataMapCsv: Record<string, ReturnType<typeof parseConfidenceMetrics>> = {};
@@ -1831,7 +1832,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
           {(() => {
             const testSetNames = new Set(Object.values(completeTestRuns).map((r) => r.testSetName));
             const isSameTestSet = testSetNames.size === 1;
-            const hasFieldData = Object.values(completeTestRuns).some((r) => r.fieldMetrics);
+            const hasFieldData = Object.values(completeTestRuns).some(hasFieldMetricEntries);
 
             if (!isSameTestSet || !hasFieldData) return null;
 
