@@ -17,10 +17,13 @@ resource copies them into an Amazon ECR repository the stack owns before any fun
 is created. The web UI is built once at publish time, and the stack writes its settings
 to a `runtime-config.json` file beside it.
 
-An existing stack upgrades with one ordinary stack update, from the console or with
-`idp-cli deploy`, from v0.5.16 or any later release, and keeps its configuration
-versions, documents, tracking records, test sets, knowledge base and issued MCP
-credentials. What you have to do depends on whether extensions are installed, whether
+An existing stack on v0.6.14 or any later release upgrades with one ordinary stack
+update, from the console or with `idp-cli deploy`, and keeps its configuration versions,
+documents, tracking records, test sets, knowledge base and issued MCP credentials. A
+stack on v0.5.16 through v0.6.13 needs two updates, first to v0.6.16 and then to
+v0.7.0, because its tracking table lacks two indexes that DynamoDB cannot add in one
+update ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)).
+What you have to do depends on whether extensions are installed, whether
 you publish from source, and whether you deploy with Terraform. This page lists each
 case, the reasons an upgrade can be refused and how to resolve each one, and the
 names and values that change.
@@ -102,6 +105,28 @@ contained one.
 [Upgrading from a release whose functions were zip files](./deployment.md#upgrading-from-a-release-whose-functions-were-zip-files)
 describes what the update does in more detail, including the neutraliser.
 
+### From v0.6.13 or earlier: two updates
+
+The stack's `TrackingTable` gained the `TypeDateIndexV2` index in v0.6.14 and the
+`AttributeLookupIndex` index in v0.6.17. DynamoDB creates or deletes at most one global
+secondary index of a table in one update, so an update from v0.6.13 or earlier straight to
+v0.7.0 fails at `TrackingTable` ("Cannot perform more than one GSI creation or deletion in
+a single update") and rolls back, leaving the stack as it was. Update in two steps
+instead:
+
+1. Update the stack to v0.6.16 with its published template,
+   `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
+   (in `ca-central-1`, the bucket is `aws-bigdata-blog-replica-ca-central-1`). This is an
+   ordinary update between two v0.6 releases, and it adds `TypeDateIndexV2` only.
+2. Update it to v0.7.0 as described above. This adds `AttributeLookupIndex` only.
+
+`idp-cli upgrade check` and `idp-cli deploy` refuse the direct update before it is
+submitted, comparing each table's live indexes with the template's and naming v0.6.16.
+A console update has no such check and fails at `TrackingTable` a few minutes into the
+update. From v0.6.8 or earlier its rollback can take half an hour or more, because it
+also turns off the time to live that v0.6.9 added to the concurrency table, and DynamoDB
+accepts that change only some time after the update turned it on.
+
 ## Check the upgrade first
 
 ```bash
@@ -123,6 +148,7 @@ case below before any other function is replaced.
 |---|---|---|
 | The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_ROLLBACK_COMPLETE`, `IMPORT_COMPLETE` or `IMPORT_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
 | The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.5.16 or a later v0.6 release first, then to v0.7.0. |
+| The update would create or delete more than one global secondary index of a table (a stack on v0.6.13 or earlier, whose `TrackingTable` lacks two of v0.7.0's indexes) | `upgrade check`; otherwise CloudFormation fails the update at that table and rolls back | Update to v0.6.16 first, then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
 | Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
 | Another stack imports `DmnEngineFunctionArn` | not checked in advance; CloudFormation fails the update late and rolls back | Remove the import before the update ([Upgrade order](#upgrade-order)). |
