@@ -82,7 +82,7 @@ ROUTE_TABLE_TEXT=$(aws ec2 describe-route-tables \
 read -r -a ROUTE_TABLES <<< "$ROUTE_TABLE_TEXT"
 IFS=',' read -r -a SUBNETS <<< "$SUBNET_IDS"
 
-created=0 skipped=0 failed=0
+created=0 existing=0 failed=0
 
 # Runs its arguments as given (no eval, so no value is re-split or re-expanded).
 run_cmd() {
@@ -98,7 +98,7 @@ for svc in "${GATEWAY_ENDPOINTS[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
   if grep -Fqx "$SVC_NAME" <<< "$EXISTING"; then
     echo "SKIP  (exists) $SVC_NAME"
-    skipped=$((skipped + 1))
+    existing=$((existing + 1))
     continue
   fi
   echo "CREATE gateway  $SVC_NAME"
@@ -121,7 +121,7 @@ for svc in "${ALL_INTERFACE[@]}"; do
   SVC_NAME="com.amazonaws.${REGION}.${svc}"
   if grep -Fqx "$SVC_NAME" <<< "$EXISTING"; then
     echo "SKIP  (exists) $SVC_NAME"
-    skipped=$((skipped + 1))
+    existing=$((existing + 1))
     continue
   fi
   echo "CREATE interface $SVC_NAME"
@@ -142,7 +142,7 @@ for svc in "${ALL_INTERFACE[@]}"; do
 done
 
 echo ""
-echo "Done: $created created, $skipped skipped (already exist), $failed failed"
+echo "Done: $created created, $existing skipped (already exist), $failed failed"
 
 # A failed endpoint fails the run, so a caller cannot read a partial fabric as done.
 [ "$failed" -eq 0 ]
