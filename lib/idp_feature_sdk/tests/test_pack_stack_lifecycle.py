@@ -290,18 +290,18 @@ def test_the_wait_polls_until_the_terminal_success_state(aws_env) -> None:
 def test_a_stack_that_vanishes_mid_wait_is_reported_with_its_last_status(
     aws_env,
 ) -> None:
-    """What `OnFailure=DELETE` produces. The wait polls by StackId precisely so it
-    keeps working after the named stack is gone; when even the id 404s, the last
-    status observed is the only diagnostic there is, so it has to be in the
-    message rather than a bare "stack not found"."""
+    """The wait polls by StackId so it keeps working after the named stack is
+    gone; a stack OnFailure=DELETE removed still answers by id, with a DELETE_*
+    status, and is caught by the test below. When even the id is unknown (its
+    history expired, or the region or account changed), the last status observed
+    is the only diagnostic there is, so it has to be in the message."""
     cfn = _ScriptedCfn([None, "CREATE_IN_PROGRESS", "ROLLBACK_IN_PROGRESS", None])
     with pytest.raises(RuntimeError) as exc:
         create_or_update_stack(
             cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
         )
-    assert "no longer exists" in str(exc.value)
+    assert "no longer known to CloudFormation" in str(exc.value)
     assert "ROLLBACK_IN_PROGRESS" in str(exc.value)
-    assert "OnFailure=DELETE" in str(exc.value)
 
 
 def test_a_terminal_failure_carries_the_first_failure_event_reason(
@@ -1224,6 +1224,7 @@ _REFUSED_CREATE_EVENTS = [
     },
     {
         "LogicalResourceId": "s",
+        "PhysicalResourceId": _ARN,
         "ResourceType": "AWS::CloudFormation::Stack",
         "ResourceStatus": "DELETE_IN_PROGRESS",
         "ResourceStatusReason": (
@@ -1275,8 +1276,39 @@ def test_the_refusal_is_the_reported_failure_reason() -> None:
 def test_an_update_that_reads_delete_is_not_taken_for_a_failed_create(aws_env) -> None:
     """The DELETE_* rule is for a create; an update is never deleted by
     OnFailure, so it keeps the existing paths."""
-    cfn = _ScriptedCfn(["UPDATE_COMPLETE", "UPDATE_IN_PROGRESS", "UPDATE_COMPLETE"])
+    cfn = _ScriptedCfn(["UPDATE_COMPLETE", "DELETE_IN_PROGRESS", "UPDATE_COMPLETE"])
     arn = create_or_update_stack(
         cfn=cfn, stack_name="s", template_url="https://b/t.yaml", parameters=[]
     )
     assert arn == _ARN and cfn.updated
+
+
+def test_a_nested_stacks_delete_is_not_taken_for_the_cause() -> None:
+    """During an update rollback a nested stack can be deleted after the root
+    records its failure summary; the scan must report the summary, not the
+    nested stack's cleanup."""
+    events = [
+        {
+            "LogicalResourceId": "NESTEDSTACK",
+            "PhysicalResourceId": "arn:aws:cloudformation:us-east-1:123456789012:stack/s-NESTED/def",
+            "ResourceType": "AWS::CloudFormation::Stack",
+            "ResourceStatus": "DELETE_IN_PROGRESS",
+            "ResourceStatusReason": "Resource cleanup",
+        },
+        {
+            "LogicalResourceId": "s",
+            "PhysicalResourceId": _ARN,
+            "ResourceType": "AWS::CloudFormation::Stack",
+            "ResourceStatus": "UPDATE_ROLLBACK_IN_PROGRESS",
+            "ResourceStatusReason": "The following resource(s) failed to update: [Fn].",
+        },
+        {
+            "LogicalResourceId": "s",
+            "PhysicalResourceId": _ARN,
+            "ResourceType": "AWS::CloudFormation::Stack",
+            "ResourceStatus": "UPDATE_IN_PROGRESS",
+            "ResourceStatusReason": "User Initiated",
+        },
+    ]
+    reason = _first_failure_reason(_ScriptedCfn([], events=events), _ARN)
+    assert reason and "failed to update: [Fn]" in reason

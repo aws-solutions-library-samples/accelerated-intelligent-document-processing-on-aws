@@ -12,14 +12,11 @@ and `OnFailure=DELETE` removed the stack, which is what the `piitok` probe met.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_iam_trust_policy_partitions import load_template  # noqa: E402
-from test_stale_bucket_reaper import (  # noqa: E402
+from test_iam_trust_policy_partitions import load_template
+from test_stale_bucket_reaper import (
     _as_list,
     _runs_as_role,
     _statements_for_role,

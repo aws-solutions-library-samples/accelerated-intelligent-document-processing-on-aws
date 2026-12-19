@@ -490,9 +490,13 @@ def _first_failure_reason(cfn: Any, stack_arn: str) -> Optional[str]:
         # permission it needs for the template's transform, for one) records no
         # *_FAILED event: with OnFailure=DELETE the cause is the reason on the
         # stack's own DELETE_IN_PROGRESS event.
+        # Only the stack's own event: a nested stack's DELETE_IN_PROGRESS during an
+        # update rollback is cleanup, not the cause, and the root stack's event is
+        # the one whose PhysicalResourceId is the stack's id.
         if (
             status == "DELETE_IN_PROGRESS"
             and ev.get("ResourceType") == "AWS::CloudFormation::Stack"
+            and ev.get("PhysicalResourceId") == stack_arn
             and reason
         ):
             return f"{logical}: {reason}".strip(": ").strip()
@@ -595,9 +599,10 @@ def create_or_update_stack(
         desc = _describe_one(cfn, stack_arn)
         if desc is None:
             raise RuntimeError(
-                f"Stack {stack_name} no longer exists (a CREATE_FAILED event "
-                f"with OnFailure=DELETE likely tore it down). Last observed "
-                f"status was {last_status!r}. Check the CloudFormation Console."
+                f"Stack {stack_name} is no longer known to CloudFormation by its "
+                f"id {stack_arn} (its history expired, or the region or account "
+                f"changed). Last observed status was {last_status!r}. Check the "
+                f"CloudFormation Console."
             )
         status = desc["StackStatus"]
         last_status = status
