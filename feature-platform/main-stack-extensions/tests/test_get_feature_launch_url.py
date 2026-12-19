@@ -617,3 +617,33 @@ def test_marketplace_incomplete_catalog_entry_raises(
     )
     with pytest.raises(RuntimeError, match="incomplete"):
         mod.handler(event, None)
+
+
+def test_an_installed_extension_left_out_of_the_catalog_is_not_found(
+    monkeypatch, mock_stack, load_lambda
+):
+    """A publish that left an extension out (its images were not built) drops its
+    catalog entry, while a stack may still have it installed from an earlier
+    release. Its update link must answer "not in this catalog" (404), not fail
+    with a 500 or build a URL to a template that was not published.
+    """
+    bucket = mock_stack["bucket"]
+    table = mock_stack["table_name"]
+    _put_catalog(bucket, [_oss_entry("pii-anonymizer", "0.3.3", bucket)])
+    boto3.resource("dynamodb", region_name="us-east-1").Table(table).put_item(
+        Item={
+            "featureId": "decision-model-decider",
+            "displayName": "Decider",
+            "installedVersion": "0.1.2",
+            "stackName": "host-feature-decision-model-decider",
+            "stackRegion": "us-east-1",
+            "uiBundlePath": "features/decision-model-decider/v0.1.2/",
+            "installedAt": "2026-01-01T00:00:00Z",
+        }
+    )
+    mod = _preload(monkeypatch, mock_stack, load_lambda)
+    event = make_appsync_event(
+        "getFeatureLaunchUrl", {"featureId": "decision-model-decider"}, groups=["Admin"]
+    )
+    with pytest.raises(mod.ResourceNotFound, match="decision-model-decider"):
+        mod.handler(event, None)

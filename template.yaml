@@ -2168,8 +2168,10 @@ Resources:
                 Action: cloudformation:ListImports
                 Resource: "*"
               # The published OCI layout of this and earlier versions (the previous
-              # generation's images.json is read for garbage collection, and a
-              # rollback reads the previous version's layout).
+              # generation's image list is read for garbage collection, and a
+              # rollback reads the previous version's layout). The image list's
+              # content-addressed copy, images/manifests/sha256-<hex>.json, is
+              # inside this grant too.
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub "arn:${AWS::Partition}:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*"
@@ -2315,8 +2317,12 @@ Resources:
       # by the change that changes its value, and only then: listed early, the
       # refusal blocks every update of a stack with an importer for nothing.
       # The feature platform's three host-function exports change because their
-      # functions became images (FeaturePlatformStack); an extension still on a
-      # release that imports them has to be updated first.
+      # functions became images and took fixed names (FeaturePlatformStack); an
+      # extension still on a release that imports them has to be updated first.
+      # The values are built from those names, so they do not change again.
+      # An upgrade's cleanup deletes the previous pattern stack's ECRRepository, so
+      # the preflight refuses a customer repository that is that one.
+      ExternalImageRepositoryUri: !Ref ExternalImageRepositoryUri
       ExportsChangingThisRelease:
         - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
         - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
@@ -2386,9 +2392,10 @@ Resources:
         - !GetAtt ImageRepository.RepositoryUri
       UrlSuffix: !Ref AWS::URLSuffix
       SourceBucket: "<ARTIFACT_BUCKET_TOKEN>"
-      # The publisher's images.json under <prefix>/<version>/images/, and its
-      # SHA-256; both are empty for a publish with no image, and the bootstrap
-      # then copies nothing.
+      # The publisher's image list under its content-addressed key,
+      # <prefix>/<version>/images/manifests/sha256-<hex>.json, which a re-publish
+      # of the version cannot replace, and its SHA-256; both are empty for a
+      # publish with no image, and the bootstrap then copies nothing.
       ManifestKey: "<IMAGES_MANIFEST_KEY_TOKEN>"
       ManifestSha256: "<IMAGES_MANIFEST_SHA256_TOKEN>"
       # images.json also lists the bundled extensions' images, which are not

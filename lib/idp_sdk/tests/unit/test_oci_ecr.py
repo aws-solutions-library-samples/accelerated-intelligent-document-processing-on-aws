@@ -524,6 +524,91 @@ class TestDigestMismatch:
             oci_ecr.load_images_manifest(source, expected_sha256="0" * 64)
 
 
+class _DictS3:
+    """An S3 client holding objects in a dict, recording the keys it is asked for."""
+
+    def __init__(self, objects):
+        self.objects = dict(objects)
+        self.gets = []
+
+    def get_object(self, Bucket, Key, Range=None):  # noqa: N803 - boto3's names
+        self.gets.append(Key)
+        return {"Body": _Body(self.objects[Key])}
+
+
+FIXTURE_LIST = (FIXTURE / "images.json").read_bytes()
+FIXTURE_LIST_SHA256 = hashlib.sha256(FIXTURE_LIST).hexdigest()
+
+
+class TestManifestKeys:
+    """The two ``ManifestKey`` forms: ``images.json`` and the content-addressed one."""
+
+    CONTENT = f"manifests/sha256-{FIXTURE_LIST_SHA256}.json"
+
+    @pytest.mark.parametrize(
+        "key, expected",
+        [
+            ("idp/0.7.0/images/images.json", ("idp/0.7.0/images", "images.json")),
+            ("images.json", ("", "images.json")),
+            (
+                f"idp/0.7.0/images/manifests/sha256-{'a' * 64}.json",
+                ("idp/0.7.0/images", f"manifests/sha256-{'a' * 64}.json"),
+            ),
+            (
+                f"manifests/sha256-{'a' * 64}.json",
+                ("", f"manifests/sha256-{'a' * 64}.json"),
+            ),
+            ("idp/0.7.0/images/index.json", None),
+            (f"idp/0.7.0/images/manifests/sha256-{'A' * 64}.json", None),
+            (f"idp/0.7.0/images/manifests/sha256-{'a' * 63}.json", None),
+            (f"idp/0.7.0/images/other/sha256-{'a' * 64}.json", None),
+            ("", None),
+        ],
+    )
+    def test_split_manifest_key(self, key, expected):
+        assert oci_ecr.split_manifest_key(key) == expected
+
+    def _source(self, objects):
+        s3 = _DictS3(objects)
+        source = oci_ecr.S3Source(
+            "artifacts", "v/images", s3_client=s3, manifest_name=self.CONTENT
+        )
+        return source, s3
+
+    def test_the_named_list_is_read_and_its_bytes_checked_by_the_name(self):
+        other = b'{"schemaVersion": 1, "images": []}'
+        source, s3 = self._source(
+            {f"v/images/{self.CONTENT}": FIXTURE_LIST, "v/images/images.json": other}
+        )
+
+        assert len(oci_ecr.load_images_manifest(source)) == 2
+        assert s3.gets == [f"v/images/{self.CONTENT}"]
+
+    def test_bytes_that_do_not_match_the_name_are_refused(self):
+        source, _ = self._source({f"v/images/{self.CONTENT}": FIXTURE_LIST + b" "})
+
+        with pytest.raises(oci_ecr.DigestMismatchError, match=self.CONTENT):
+            oci_ecr.load_images_manifest(source)
+
+    def test_a_name_and_a_manifest_sha256_that_disagree_are_refused_unread(self):
+        source, s3 = self._source({f"v/images/{self.CONTENT}": FIXTURE_LIST})
+
+        with pytest.raises(
+            oci_ecr.LayoutError, match="differs from ManifestSha256 0000"
+        ):
+            oci_ecr.load_images_manifest(source, "0" * 64)
+        assert s3.gets == []
+        assert len(oci_ecr.load_images_manifest(source, FIXTURE_LIST_SHA256)) == 2
+
+    def test_blobs_are_read_from_the_layout_prefix_not_the_manifest_directory(self):
+        record = json.loads(FIXTURE_LIST)["images"][0]
+        blob_key = f"v/images/blobs/sha256/{record['digest'][7:]}"
+        source, s3 = self._source({blob_key: b"x"})
+
+        assert source.read_blob(record["digest"]) == b"x"
+        assert s3.gets == [blob_key]
+
+
 class TestAwsErrors:
     def test_kms_failure_on_put_names_the_key_policy(self, ecr, stub):
         expect_check(stub, available=set(SIZES))

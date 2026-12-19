@@ -228,3 +228,15 @@ def test_delete_follows_the_table(monkeypatch, row, adopted):
 `DELETE_ROWS` includes both rollback statuses, the Terraform bridge and an unreadable
 status. `expected_action` is written out from the design's table rather than calling
 `delete_action`, so a test comparing the two does not compare the function with itself.
+
+## Finding the feature platform host's functions (`idp_common.cfn.host_functions`)
+
+An extension's `RegisterFeature` custom resource calls three functions of the host
+stack. `host_functions.HostFunctions.shared(<MainStackName>, lambda_client)` finds them
+when the handler runs, so that the extension template imports none of their ARNs (an
+import would lock the export and block the host's upgrade): it invokes the fixed name
+`<MainStackName>-fp-<function>` that a host of this release gives each one, and on an
+older host, where that name does not exist, reads the ARN from the host's export with
+`ListExports`, which takes no lock. `invoke_resolver(function, field_name, arguments)`
+sends the resolver event shape the host functions parse. The module uses only the
+standard library and boto3; `tests/unit/cfn/test_host_functions.py` holds its rules.

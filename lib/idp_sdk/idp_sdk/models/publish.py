@@ -44,10 +44,21 @@ class ImageLayoutResult(BaseModel):
     """What a publish put under ``<prefix>/<version>/images/`` of the artifacts bucket."""
 
     manifest_key: str = Field(
-        description="Key of the published images.json (the stack's ManifestKey)"
+        description=(
+            "Content-addressed key of the published image list, "
+            "<prefix>/<version>/images/manifests/sha256-<hex>.json (the stack's "
+            "ManifestKey); a re-publish of the version never replaces it"
+        )
     )
     manifest_sha256: str = Field(
         description="SHA-256 of images.json, which the stack's image bootstrap checks"
+    )
+    images_json_key: str = Field(
+        default="",
+        description=(
+            "Key of the plain images.json beside it, which a re-publish of the "
+            "version replaces"
+        ),
     )
     images: int = Field(default=0, description="Images the layout holds")
     blobs_total: int = Field(
@@ -64,6 +75,10 @@ class ImageLayoutResult(BaseModel):
     bytes_uploaded: int = Field(default=0, description="Bytes this publish uploaded")
     manifest_uploaded: bool = Field(
         default=False, description="Whether images.json was written (it had changed)"
+    )
+    content_manifest_uploaded: bool = Field(
+        default=False,
+        description="Whether the content-addressed image list was written (it was absent)",
     )
     manifests_only: bool = Field(
         default=False,

@@ -78,6 +78,11 @@ def _key(digest):
     return f"{PREFIX_AND_VERSION}/images/blobs/sha256/{digest[7:]}"
 
 
+FIXTURE_SHA256 = image_publish.file_sha256(FIXTURE / "images.json")
+IMAGES_JSON_KEY = f"{PREFIX_AND_VERSION}/images/images.json"
+CONTENT_KEY = f"{PREFIX_AND_VERSION}/images/manifests/sha256-{FIXTURE_SHA256}.json"
+
+
 @pytest.fixture
 def s3(aws_credentials):
     with mock_aws():
@@ -118,15 +123,14 @@ def test_the_layout_lands_where_the_bootstrap_reads_it_and_images_json_last(s3):
         recording, BUCKET, PREFIX_AND_VERSION, FIXTURE, workers=1
     )
 
-    expected = sorted(
-        [_key(d) for d in _all_blobs()] + [f"{PREFIX_AND_VERSION}/images/images.json"]
-    )
+    expected = sorted([_key(d) for d in _all_blobs()] + [IMAGES_JSON_KEY, CONTENT_KEY])
     assert _blob_keys(s3) == expected
-    assert recording.writes[-1] == f"{PREFIX_AND_VERSION}/images/images.json"
-    assert result.manifest_key == "idp/0.7.0/images/images.json"
-    assert result.manifest_sha256 == image_publish.file_sha256(FIXTURE / "images.json")
+    assert recording.writes[-2:] == [CONTENT_KEY, IMAGES_JSON_KEY]
+    assert result.images_json_key == "idp/0.7.0/images/images.json"
+    assert result.manifest_sha256 == FIXTURE_SHA256
     assert (result.blobs_uploaded, result.blobs_total) == (len(_all_blobs()),) * 2
     assert result.manifest_uploaded is True
+    assert result.content_manifest_uploaded is True
     # Byte for byte, so the bootstrap's digest checks hold.
     for digest in _all_blobs():
         body = s3.get_object(Bucket=BUCKET, Key=_key(digest))["Body"].read()
@@ -142,6 +146,8 @@ def test_a_second_upload_of_the_same_layout_uploads_nothing(s3):
     assert recording.writes == []
     assert (again.blobs_uploaded, again.bytes_uploaded) == (0, 0)
     assert again.manifest_uploaded is False
+    assert again.content_manifest_uploaded is False
+    assert again.manifest_key == CONTENT_KEY
 
 
 def test_a_blob_of_the_wrong_size_is_replaced(s3):
@@ -167,8 +173,9 @@ def test_a_changed_images_json_is_rewritten(s3, tmp_path):
     again = image_publish.upload_layout(s3, BUCKET, PREFIX_AND_VERSION, layout)
 
     assert again.manifest_uploaded is True
-    published = s3.get_object(Bucket=BUCKET, Key=again.manifest_key)["Body"].read()
-    assert published == (layout / "images.json").read_bytes()
+    for key in (again.images_json_key, again.manifest_key):
+        published = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read()
+        assert published == (layout / "images.json").read_bytes()
 
 
 def test_manifests_only_uploads_what_verify_mode_reads(s3):
@@ -177,14 +184,66 @@ def test_manifests_only_uploads_what_verify_mode_reads(s3):
     )
 
     expected = sorted(
-        [_key(r["digest"]) for r in FIXTURE_RECORDS]
-        + [f"{PREFIX_AND_VERSION}/images/images.json"]
+        [_key(r["digest"]) for r in FIXTURE_RECORDS] + [IMAGES_JSON_KEY, CONTENT_KEY]
     )
     assert _blob_keys(s3) == expected
     assert result.manifests_only and result.blobs_total == len(FIXTURE_RECORDS)
     # The bootstrap's verify mode reads exactly these through its S3 source.
-    source = oci_ecr.S3Source(BUCKET, f"{PREFIX_AND_VERSION}/images", s3_client=s3)
+    prefix, name = oci_ecr.split_manifest_key(result.manifest_key)
+    source = oci_ecr.S3Source(BUCKET, prefix, s3_client=s3, manifest_name=name)
     assert len(oci_ecr.load_images_manifest(source, result.manifest_sha256)) == 2
+
+
+def test_the_content_key_is_a_function_of_the_hash_the_bootstrap_reads_back():
+    key = image_publish.content_manifest_key("idp/0.7.0/", "sha256:" + "B" * 64)
+
+    assert key == f"idp/0.7.0/images/manifests/sha256-{'b' * 64}.json"
+    assert oci_ecr.split_manifest_key(key) == (
+        "idp/0.7.0/images",
+        f"manifests/sha256-{'b' * 64}.json",
+    )
+    with pytest.raises(image_publish.ImagePublishError, match="not a SHA-256"):
+        image_publish.content_manifest_key("idp/0.7.0", "abc")
+
+
+def test_the_content_addressed_list_goes_up_only_after_every_blob(s3):
+    """Each time the content-addressed key is written, every blob it names is there."""
+    seen = []
+
+    class Checking(_Recording):
+        def put_object(self, **kwargs):
+            if kwargs["Key"] == CONTENT_KEY:
+                seen.append(set(_blob_keys(self.inner)))
+            return super().put_object(**kwargs)
+
+    image_publish.upload_layout(
+        Checking(s3), BUCKET, PREFIX_AND_VERSION, FIXTURE, workers=4
+    )
+
+    every_blob = {_key(d) for d in _all_blobs()}
+    assert seen and all(every_blob <= present for present in seen)
+
+
+def test_a_republish_with_another_list_leaves_the_earlier_content_key_intact(
+    s3, tmp_path
+):
+    """images.json is replaced; the key a deploying stack was stamped with is not."""
+    layout = tmp_path / "oci"
+    shutil.copytree(FIXTURE, layout)
+    first = image_publish.upload_layout(s3, BUCKET, PREFIX_AND_VERSION, layout)
+    data = json.loads((layout / "images.json").read_text())
+    data["images"] = data["images"][:1]
+    (layout / "images.json").write_text(json.dumps(data))
+
+    second = image_publish.upload_layout(s3, BUCKET, PREFIX_AND_VERSION, layout)
+
+    assert second.manifest_key != first.manifest_key
+    assert second.images_json_key == first.images_json_key
+    assert second.content_manifest_uploaded and second.manifest_uploaded
+    earlier = s3.get_object(Bucket=BUCKET, Key=first.manifest_key)["Body"].read()
+    assert earlier == (FIXTURE / "images.json").read_bytes()
+    latest = s3.get_object(Bucket=BUCKET, Key=second.images_json_key)["Body"].read()
+    assert latest == (layout / "images.json").read_bytes()
 
 
 def test_a_missing_blob_is_refused_before_anything_is_uploaded(s3, tmp_path):
@@ -333,10 +392,8 @@ def test_the_publisher_uploads_the_layout_and_names_it_in_the_bootstrap(s3, layo
 
     assert result.blobs_uploaded == len(_all_blobs())
     tokens = pub.image_bootstrap_replacements()
-    assert tokens["<IMAGES_MANIFEST_KEY_TOKEN>"] == "idp/0.7.0/images/images.json"
-    assert tokens["<IMAGES_MANIFEST_SHA256_TOKEN>"] == image_publish.file_sha256(
-        FIXTURE / "images.json"
-    )
+    assert tokens["<IMAGES_MANIFEST_KEY_TOKEN>"] == CONTENT_KEY
+    assert tokens["<IMAGES_MANIFEST_SHA256_TOKEN>"] == FIXTURE_SHA256
     assert pub.image_digests == {r["key"]: r["digest"] for r in FIXTURE_RECORDS}
 
 
@@ -365,8 +422,7 @@ def test_with_an_ecr_repository_the_images_are_pushed_and_only_manifests_uploade
     assert pub.image_push.blobs_uploaded == 4
     assert result.manifests_only is True
     assert _blob_keys(s3) == sorted(
-        [_key(r["digest"]) for r in FIXTURE_RECORDS]
-        + [f"{PREFIX_AND_VERSION}/images/images.json"]
+        [_key(r["digest"]) for r in FIXTURE_RECORDS] + [IMAGES_JSON_KEY, CONTENT_KEY]
     )
 
 
@@ -737,6 +793,10 @@ def test_every_image_token_in_the_published_templates_resolves_and_every_image_i
         baked = text.replace("<FEATURE_VERSION_TOKEN>", "1.0.0").replace(
             "<FEATURE_ARTIFACT_PREFIX_TOKEN>", "idp/extensions/x"
         )
+        # The extension's own image bootstrap, as _upload_sample_feature_artifacts
+        # bakes it (the inline code is built from the checkout).
+        monkeypatch.chdir(REPO)
+        baked = pub.bake_feature_bootstrap(baked)
         stamped = pub.stamp_image_digests(
             baked, feature_dir, scope=Path(feature_dir).name
         )
@@ -794,3 +854,74 @@ def test_an_extension_template_is_uploaded_stamped_from_its_own_scope(
     assert f"r@{DIGEST_B}" in body and DIGEST_A not in body
     assert image_publish.unresolved_tokens(body) == []
     assert pub.stamped_image_keys == {"pii-anonymizer/hook"}
+
+
+def test_the_upload_bakes_the_extensions_own_image_bootstrap(tmp_path, monkeypatch, s3):
+    """Through the real upload: the bootstrap's code, list, bucket and prefix are set.
+
+    An extension stack copies its own images, so the uploaded template must carry the
+    inline bootstrap code (built from the checkout) and name the release's
+    content-addressed image list; any token left would make the publish refuse it.
+    """
+    from types import SimpleNamespace
+
+    from idp_sdk._core import image_bootstrap_inline
+
+    feature_dir = tmp_path / "feature-platform" / "sample-feature"
+    packaged = _write(
+        feature_dir,
+        ".aws-sam/packaged.yaml",
+        "Resources:\n"
+        "  ImageBootstrapFunction:\n    Properties:\n      Code:\n"
+        "        ZipFile: '<IMAGE_BOOTSTRAP_CODE_TOKEN>'\n"
+        "  ImageBootstrap:\n    Properties:\n"
+        "      SourceBucket: '<ARTIFACT_BUCKET_TOKEN>'\n"
+        "      ManifestKey: '<IMAGES_MANIFEST_KEY_TOKEN>'\n"
+        "      ManifestSha256: '<IMAGES_MANIFEST_SHA256_TOKEN>'\n"
+        "      Read: 'arn:s3:::<ARTIFACT_BUCKET_TOKEN>/<PUBLIC_ARTIFACTS_PREFIX_TOKEN>/*/images/*'\n"
+        "      V: '<FEATURE_VERSION_TOKEN>'\n",
+    )
+    bundle = _write(feature_dir, "feature-ui/dist/ui-bundle.js", 'v="1.0.0"\n')
+    manifest = SimpleNamespace(
+        featureId="sample-feature",
+        version="1.0.0",
+        template=SimpleNamespace(path="template.yaml"),
+        displayName="Sample",
+        description="",
+        iconUrl="",
+        capabilities=[],
+        defaultParameters={},
+        marketplace=SimpleNamespace(productCode="", listingUrl=""),
+        configPreset=None,
+        agentSource=None,
+    )
+    pub = _publisher(s3)
+    pub.image_digests = {}
+    key = f"{PREFIX_AND_VERSION}/images/manifests/sha256-{'c' * 64}.json"
+    pub.layout_upload = image_publish.LayoutUploadResult(
+        prefix=f"{PREFIX_AND_VERSION}/images",
+        manifest_key=key,
+        manifest_sha256="c" * 64,
+    )
+    # The inline code is built from the checkout being published.
+    monkeypatch.chdir(REPO)
+
+    pub._upload_sample_feature_artifacts(
+        feature_dir, manifest, bundle, packaged_template_path=packaged
+    )
+
+    body = (
+        s3.get_object(Bucket=BUCKET, Key="idp/extensions/sample-feature/template.yaml")[
+            "Body"
+        ]
+        .read()
+        .decode()
+    )
+    resources = load_cfn_yaml(body)["Resources"]
+    code = resources["ImageBootstrapFunction"]["Properties"]["Code"]["ZipFile"]
+    assert code == image_bootstrap_inline.build_inline_code(REPO)
+    props = resources["ImageBootstrap"]["Properties"]
+    assert props["SourceBucket"] == BUCKET
+    assert props["ManifestKey"] == key
+    assert props["ManifestSha256"] == "c" * 64
+    assert props["Read"] == f"arn:s3:::{BUCKET}/idp/*/images/*"

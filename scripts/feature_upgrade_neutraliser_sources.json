@@ -1,0 +1,30 @@
+{
+  "supportedFrom": "0.5.16",
+  "source": "the functions behind a custom resource in each extension template of every release tag from supportedFrom; regenerate with python3 scripts/feature_upgrade_neutraliser.py --write-snapshot",
+  "backers": {
+    "feature-platform/confbench-testset": [
+      "UiDeployerFunction"
+    ],
+    "feature-platform/decision-model-decider": [
+      "DeciderImageBuildFunction",
+      "UiDeployerFunction"
+    ],
+    "feature-platform/feature-template": [
+      "UiDeployerFunction"
+    ],
+    "feature-platform/idp-data-generator": [
+      "AgentCoreRuntimeManagerFunction",
+      "DockerBuildRunFunction",
+      "UiDeployerFunction"
+    ],
+    "feature-platform/pii-anonymizer": [
+      "UiDeployerFunction"
+    ],
+    "feature-platform/sample-feature": [
+      "UiDeployerFunction"
+    ],
+    "feature-platform/sample-health-insurance-review": [
+      "UiDeployerFunction"
+    ]
+  }
+}

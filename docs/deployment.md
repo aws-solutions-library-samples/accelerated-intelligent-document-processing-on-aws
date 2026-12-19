@@ -374,14 +374,15 @@ The publish exports every image into one OCI image layout. Its blobs are content
 
 ```
 <prefix>/<version>/images/blobs/sha256/<hex>   every image manifest, config and layer
-<prefix>/<version>/images/images.json          one record per image: key, digest, size, layers, templates that use it
+<prefix>/<version>/images/manifests/sha256-<hex>.json   the image list, named by the SHA-256 of its bytes
+<prefix>/<version>/images/images.json          the same list: one record per image (key, digest, size, layers, templates that use it)
 ```
 
-Every blob not already there is uploaded, largest first, and `images.json` last, so a stack never reads a manifest whose blobs are missing. A blob whose key already exists with the same size is skipped without being read, and `images.json` is rewritten only when its bytes change, so publishing the same checkout again uploads no image data. Each image's manifest digest is then written into the templates: a function's `ImageUri` is `${ImageRepositoryUri}@sha256:<digest>`, and the root template's `ImageBootstrap` names `images.json` and its SHA-256. A publish fails before uploading a template that still holds an unresolved publish token (`<IMAGE_DIGEST:...>`, `<..._TOKEN>`), and fails if an image it built is named by no template it uploaded.
+Every blob not already there is uploaded, largest first, then the image list under its content-addressed name, then `images.json`, so a stack never reads a list whose blobs are missing. A blob whose key already exists with the same size is skipped without being read, and each list is rewritten only when its bytes change, so publishing the same checkout again uploads no image data. Each image's manifest digest is then written into the templates: a function's `ImageUri` is `${ImageRepositoryUri}@sha256:<digest>`, and each `ImageBootstrap` names the content-addressed list (`ManifestKey`) and its SHA-256. A publish fails before uploading a template that still holds an unresolved publish token (`<IMAGE_DIGEST:...>`, `<..._TOKEN>`), and fails if an image it built is named by no template it uploaded.
 
-A publish for another Region reuses every image from the local build cache, because no cache key depends on the Region or bucket, and uploads the same bytes; every Region's templates therefore pin the same digests. Nothing is deleted from the layout prefix: a blob that a later publish of the same version no longer uses stays there. Re-publishing a version with different images also replaces its `images.json`, so a stack still deploying from the earlier template of that version fails at `ImageBootstrap` with a SHA-256 mismatch; publish a new version rather than re-publishing one a stack is deploying from.
+A publish for another Region reuses every image from the local build cache, because no cache key depends on the Region or bucket, and uploads the same bytes; every Region's templates therefore pin the same digests. Nothing is deleted from the layout prefix: a blob that a later publish of the same version no longer uses stays there. Re-publishing a version with different images replaces its `images.json` but not the content-addressed list an earlier template names, so a stack still deploying from the earlier template of that version, and the garbage collection of its next update, read the list they were published with. A stack deployed from a publish made before the list was content-addressed names `images.json` itself; for that stack, a re-publish of its version while it deploys still fails `ImageBootstrap` with a SHA-256 mismatch, and the first update after it deletes no old images.
 
-The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack does not copy them into its repository yet, so installing a bundled extension from a publish of this release fails at its first function.
+The bundled extensions' images are in the same layout, keyed `<extension directory>/<key>`, and each extension template names its own by digest. An extension stack has its own image repository and its own `ImageBootstrap`, the same code as the main stack's in copy mode, which copies only the images of that extension's template from the release's layout before any of its functions is created; the extension template names the release's image list and the artifacts bucket, which the publish writes into it. Installing, updating and uninstalling an extension therefore needs nothing from the main stack's repository. A publish that leaves an extension's images out (`IDP_SKIP_DOCKERFILE_IMAGES=1`) leaves that extension out of the catalog; the host answers a launch or update link for it with "not in this deployment's extension catalog".
 
 ### How the stack gets its images
 
@@ -389,7 +390,7 @@ At deployment, `ImageBootstrap` (a custom resource, the first thing the stack cr
 
 ### Pushing the images to a repository you own (`--ecr-repository`)
 
-`idp-cli publish --ecr-repository <account>.dkr.ecr.<region>.amazonaws.com/<name>` pushes every image the publish built straight into an ECR repository you own, in the publish Region, instead of uploading the layout to S3. The push runs before any template is uploaded and uses the same byte-preserving copy, so the digests in the templates are the digests in your repository, and a second push of the same build uploads nothing. Only `images.json` and the image manifests (a few kilobytes each) go to the artifacts bucket, because that is all a stack needs to check the images. Deploy a stack from such a publish with `idp-cli deploy --ecr-repository <the same URI>` (the `ExternalImageRepositoryUri` parameter): the stack then creates no repository of its own, and its `ImageBootstrap` checks that every image of the release is in yours and fails, naming the missing ones, if any is not. A stack deployed from that publish without the parameter has no image blobs to copy and fails at `ImageBootstrap`. The permissions the push needs and the repository policy the stack needs are in [IDP CLI](./idp-cli.md#publish).
+`idp-cli publish --ecr-repository <account>.dkr.ecr.<region>.amazonaws.com/<name>` pushes every image the publish built straight into an ECR repository you own, in the publish Region, instead of uploading the layout to S3. The push runs before any template is uploaded and uses the same byte-preserving copy, so the digests in the templates are the digests in your repository, and a second push of the same build uploads nothing. Only `images.json` and the image manifests (a few kilobytes each) go to the artifacts bucket, because that is all a stack needs to check the images. Deploy a stack from such a publish with `idp-cli deploy --ecr-repository <the same URI>` (the `ExternalImageRepositoryUri` parameter): the stack then creates no repository of its own, and its `ImageBootstrap` checks that every image of the release is in yours and fails, naming the missing ones, if any is not. A stack deployed from that publish without the parameter has no image blobs to copy and fails at `ImageBootstrap`. Do not use the previous release's pattern-stack repository (`<stack>-patternstack-...-ecrrepository-...`) as your repository: an upgrade deletes it with everything in it, so the upgrade's preflight refuses it. The permissions the push needs and the repository policy the stack needs are in [IDP CLI](./idp-cli.md#publish).
 
 ### Monitoring Container Deployments
 
@@ -478,10 +479,47 @@ rollback, or a function that cannot carry it (five layers, or a code signing
 configuration that enforces signatures). `idp-cli deploy` runs the same check before it
 updates an existing stack and submits nothing when the check refuses.
 
-> **Note**: A stack with extensions installed cannot be upgraded yet. The extensions
-> import exports this release changes, and the update is refused at its first step
-> (`ImageBootstrapPreflight`), naming the extension stacks, until extensions of this
-> release are published. Nothing is changed by the refusal.
+#### A stack with extensions installed: update the extensions first
+
+An extension of 0.6.18 or earlier imports three exports of the main stack
+(`<StackName>-RegisterFeatureFunctionArn`, `-RegisterFeatureHooksFunctionArn` and
+`-ApplyFeatureConfigPresetFunctionArn`) whose value this release changes, and
+CloudFormation cannot change an export while another stack imports it. The extensions
+of this release import none of them, and they install, update and uninstall on a 0.6.18
+main stack as well as on one of this release. So upgrade in this order:
+
+1. Update each installed extension to this release: from its page in the web UI
+   (**Update**), or by updating its stack (`<StackName>-feature-<id>`) with the
+   extension's template from this release. The extension's own `UpgradeNeutraliser`
+   stops its previous release's uninstall from running during that update, so the
+   extension stays registered and its configuration preset is kept (the update does
+   re-save the preset, and records a new install time and installer).
+2. Update the main stack.
+
+If the main stack is updated first, its update is refused at its first step
+(`ImageBootstrapPreflight`), within a few minutes, naming each extension stack that
+still imports a changing export, and rolls back with nothing changed. `idp-cli upgrade
+check` reports the same before you start. A stack that imports one of those exports and
+has no version in this release (an extension you wrote yourself, or another stack of
+yours) must be changed by you before the main stack's update. Replace each such
+`Fn::ImportValue` with the ARN the export takes after the upgrade, which is built from
+the function's new fixed name:
+`arn:<partition>:lambda:<region>:<account>:function:<StackName>-fp-register-feature`,
+`-fp-register-feature-hooks` or `-fp-apply-feature-config-preset`. Do not hardcode the
+value `aws cloudformation list-exports` shows today: it names the previous release's
+function, which the upgrade deletes. The fixed-name function exists only once the main
+stack's update has created it, so the importer cannot call it in between. A stack
+importing `<StackName>-DmnEngineFunctionArn` must remove the import and read the export
+again after the upgrade.
+
+An extension of this release imports the host exports a 0.6.18 main stack has. The Test
+Set Generator imports `<StackName>-ConfigurationBucketName`, which main stacks before
+0.6.14 do not export, so on a main stack older than 0.6.14 with that extension installed,
+upgrade the main stack to 0.6.18 first (its extension then updates as above), or uninstall
+the extension before the upgrade and install it again afterwards.
+
+If the main stack's update fails and rolls back after the extensions were updated, the
+extensions keep working against the previous main stack.
 
 > **Note**: Upgrade with the published template, never with a template downloaded from
 > the deployed stack. CloudFormation's `GetTemplate` returns every non-ASCII character

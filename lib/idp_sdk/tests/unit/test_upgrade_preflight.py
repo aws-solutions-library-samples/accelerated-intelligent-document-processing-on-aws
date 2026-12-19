@@ -261,6 +261,30 @@ def test_an_importer_of_a_changing_export_is_refused(lam):
     assert EXPORTS[0] in plan.refusals[0]
 
 
+def test_an_extension_importer_is_told_to_update_the_extension_first(lam):
+    plan = _run(lam, importers={EXPORTS[0]: ["idp-feature-pii-anonymizer"]})
+    (refusal,) = plan.refusals
+    assert "Update the extension stack idp-feature-pii-anonymizer" in refusal
+    assert "not published" not in refusal
+    assert "not an extension" not in refusal
+
+
+def test_another_importer_is_told_to_remove_its_import(lam):
+    plan = _run(
+        lam,
+        importers={EXPORTS[0]: ["customer-stack", "idp-feature-sample-feature"]},
+    )
+    (refusal,) = plan.refusals
+    assert "customer-stack is not an extension stack" in refusal
+    # The value to hardcode is the one the export takes after the upgrade.
+    assert "function:idp-fp-register-feature" in refusal
+    assert "names a function the upgrade deletes" in refusal
+    assert "Update the extension stack idp-feature-sample-feature" in refusal
+    # Named after another main stack, it is not this one's extension.
+    plan = _run(lam, importers={EXPORTS[0]: ["idpx-feature-pii-anonymizer"]})
+    assert "idpx-feature-pii-anonymizer is not an extension stack" in plan.refusals[0]
+
+
 def test_a_leftover_shim_is_refused_with_the_remedy(lam):
     lam.functions["idp-QueueSender-C"]["Handler"] = (
         "idp_upgrade_shim." + upgrade_shim.encode("index.handler")
@@ -502,3 +526,15 @@ def test_the_client_operation_reads_the_template_and_passes_the_stack(
     assert plan.ok and seen == {"name": "idp", "version": (0, 7, 0)}
     assert client.upgrade.shimmed_functions() == ["idp"]
     assert client.upgrade.restore_shims() == [{"name": "idp"}]
+
+
+def test_an_importer_of_an_export_without_a_fixed_name_is_told_to_remove_it(lam):
+    plan = _run(lam, importers={EXPORTS[0]: ["customer-stack"]})
+    assert "fp-register-feature" in plan.refusals[0]
+    from idp_sdk._core import upgrade
+
+    text = upgrade.importer_refusal(
+        "idp-DmnEngineFunctionArn", ["customer-stack"], "idp"
+    )
+    assert "remove its Fn::ImportValue of idp-DmnEngineFunctionArn" in text
+    assert "fp-" not in text
