@@ -824,22 +824,12 @@ STDERR:
             self.console.print(f"[red]Error: {e}[/red]")
             sys.exit(1)
         os.environ.update(self.mirror_settings.tool_environment())
-        mirrors = self.mirror_settings.registry_mirrors
-        if self.mirror_settings.buildkit_image:
-            name, digest = image_settings.split_digest(
-                image_settings.normalize_reference(self.mirror_settings.buildkit_image)
-            )
-            name = image_settings.apply_mirrors(name, mirrors)
-            buildkit = f"{name}@{digest}" if digest else name
-        else:
-            pinned = lock["buildkit"]
-            buildkit = image_settings.ImageRef(
-                image_settings.apply_mirrors(pinned.name, mirrors), pinned.digest
-            ).pinned
-        os.environ["BUILDKIT_IMAGE"] = buildkit
+        os.environ["BUILDKIT_IMAGE"] = image_settings.buildkit_reference(
+            self.mirror_settings, lock
+        )
 
     #: Set to 1 (or true/yes) to leave the dockerfile-recipe images out of the build.
-    SKIP_DOCKERFILE_IMAGES_VARIABLE = "IDP_SKIP_DOCKERFILE_IMAGES"
+    SKIP_DOCKERFILE_IMAGES_VARIABLE = image_publish.SKIP_DOCKERFILE_IMAGES_VARIABLE
 
     def _buildable_image_specs(self, specs, environ=None):
         """``specs`` without the dockerfile-recipe images when they are left out.
@@ -861,8 +851,7 @@ STDERR:
         left_out = [s for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
         if not left_out:
             return specs
-        skip = environ.get(self.SKIP_DOCKERFILE_IMAGES_VARIABLE, "").strip().lower()
-        if skip not in ("1", "true", "yes", "y", "on"):
+        if not image_publish.dockerfile_images_skipped(environ):
             return specs
         reason = f"{self.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set"
         self.images_left_out = [s.key for s in left_out]
@@ -911,14 +900,13 @@ STDERR:
         created (or found and reused) only when an image first needs it. ``None``
         when the mode forbids it or the publish has no bucket.
         """
-        if mode == "never" or not getattr(self, "bucket", None):
-            return None
-        from .remote_arm64_builder import CodeBuildArm64Builder
+        from .remote_arm64_builder import publish_remote_builder
 
-        return CodeBuildArm64Builder(
-            self.region,
-            self.bucket,
-            expected_bucket_owner=getattr(self, "expected_bucket_owner", None),
+        return publish_remote_builder(
+            mode,
+            getattr(self, "region", ""),
+            getattr(self, "bucket", None),
+            getattr(self, "expected_bucket_owner", None),
         )
 
     def _print_remote_progress(self, line):
@@ -980,11 +968,7 @@ STDERR:
                     log=self.log_verbose,
                     remote_arm64_builder=mode,
                     remote_builder=remote_builder,
-                    remote_unavailable=(
-                        "it is forbidden by --remote-arm64-builder never"
-                        if mode == "never"
-                        else "no artifacts bucket is set up for this publish"
-                    ),
+                    remote_unavailable=remote.remote_unavailable_reason(mode),
                     progress=self._print_remote_progress,
                 ),
             )
@@ -1086,11 +1070,7 @@ STDERR:
             return None
         if self.ecr_repository:
             self.image_push = self.push_images_to_ecr(layout)
-        transfer = TransferConfig(
-            multipart_threshold=64 * 1024 * 1024,
-            multipart_chunksize=64 * 1024 * 1024,
-            max_concurrency=4,
-        )
+        transfer = image_publish.layout_transfer_config()
         what = (
             "images.json and the image manifests"
             if self.ecr_repository
@@ -3760,15 +3740,14 @@ STDERR:
         which is a complete YAML double-quoted scalar.
         """
         replacements = self.image_bootstrap_replacements(text)
-        code = replacements.pop(image_bootstrap_inline.PLACEHOLDER, None)
-        if code is not None:
-            token = re.escape(image_bootstrap_inline.PLACEHOLDER)
-            text = re.sub(rf"'{token}'|\"{token}\"|{token}", lambda _m: code, text)
-        replacements["<ARTIFACT_BUCKET_TOKEN>"] = self.bucket
-        replacements["<PUBLIC_ARTIFACTS_PREFIX_TOKEN>"] = self.prefix
-        for token, value in replacements.items():
-            text = text.replace(token, value)
-        return text
+        return image_publish.bake_bootstrap_tokens(
+            text,
+            code=replacements.get(image_bootstrap_inline.PLACEHOLDER),
+            manifest_key=replacements["<IMAGES_MANIFEST_KEY_TOKEN>"],
+            manifest_sha256=replacements["<IMAGES_MANIFEST_SHA256_TOKEN>"],
+            bucket=self.bucket,
+            prefix=self.prefix,
+        )
 
     def get_component_dependencies(self):
         """Map each component to its dependencies for smart rebuild detection"""

@@ -1,0 +1,485 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+"""The images of one extension template, for ``idp-feature-cli publish``.
+
+``idp-cli publish`` builds the images of the extensions bundled with the accelerator
+(``config_library/extensions-oss.yaml``), uploads them in the release's image layout
+and stamps their digests into each extension template. An extension that is not
+bundled is published with ``idp-feature-cli publish``
+(``idp_feature_sdk/publisher.py``), which does the same for that one template,
+through this module (reached as ``IDPClient().publish.extension_images``, since a
+package outside the SDK may not import ``_core``), with the main publisher's own
+code at every step:
+
+Plan
+    ``images.inventory.specs_from_inventory`` reads the template's
+    ``Metadata.IdpImage`` records with the checkout's ``scripts/image_inventory.py``,
+    as it does for every bundled template. ``IDP_SKIP_DOCKERFILE_IMAGES`` is read by
+    ``image_publish.dockerfile_images_skipped``; an extension one of whose images
+    it leaves out cannot be published, because its template would keep a digest
+    token, so the publish refuses before it builds or uploads anything (the main
+    publisher leaves such an extension out of its catalog for the same reason).
+Build
+    ``images.build_images`` into a layout of the extension's own,
+    ``<project>/.aws-sam/images/oci``, with the mirror settings of
+    ``images.settings`` (the same flags and environment variables, the pinned base
+    images of the checkout's ``images/base-images.lock.json``, the same
+    ``BUILDKIT_IMAGE``), and the same remote arm64 builder
+    (``remote_arm64_builder.publish_remote_builder``) for a ``dockerfile``-recipe image
+    this host cannot build.
+Bake
+    ``image_publish.bake_bootstrap_tokens`` writes the inline bootstrap code
+    (``image_bootstrap_inline``, built from the checkout), the content-addressed key
+    and SHA-256 of the image list, and the bucket and prefix the bootstrap role may
+    read. ``image_publish.stamp_image_digests`` replaces every
+    ``<IMAGE_DIGEST:<key>>``, and a built image no token names is refused, as
+    ``IDPPublisher.check_every_image_is_stamped`` refuses one.
+Upload
+    ``image_publish.upload_layout`` to ``<extension base>/<version>/images/``: every
+    blob, then the image list under its content-addressed key, then
+    ``images.json``.
+
+The extension's own bootstrap contract is the bundled extensions' unchanged: its
+``ImageBootstrap`` copies the records of ``images.json`` whose ``stacks`` name the
+template's repository-relative path, from ``SourceBucket``, into the extension's
+``ImageRepository``. The prefix baked into the role's read grant is the extension
+base (``[<prefix>/]extensions/<id>``), so the grant covers this version's layout and
+every earlier version's, which an update's garbage collection reads.
+
+The project must be inside a checkout of this repository: the inventory, the base
+image pins, the first-party packages a requirements file names by path
+(``lib/idp_common_pkg``), the bootstrap's source and the upgrade neutraliser's
+image source are all read from it, and an image source is named relative to its
+root. The ``idp_sdk`` that runs this must be that checkout's, or the images would be
+built by one tree's engine and copied by another tree's bootstrap;
+``IDP_ALLOW_FOREIGN_FIRST_PARTY=1`` downgrades that refusal to a note, as it does
+for the test suites' provenance guard.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from idp_sdk.exceptions import IDPValidationError
+
+from . import image_bootstrap_inline, image_publish
+
+#: What marks a directory as a checkout of this repository, for the image build.
+CHECKOUT_MARKERS = (
+    Path("scripts") / "image_inventory.py",
+    Path("images") / "base-images.lock.json",
+)
+#: The extension's own layout and build caches, under its project directory.
+LAYOUT_DIR = Path(".aws-sam") / "images" / "oci"
+WORK_DIR = Path(".aws-sam") / "images" / "work"
+#: The bootstrap custom resource every extension stack with images declares.
+BOOTSTRAP_TYPE = "Custom::IdpImageBootstrap"
+#: Downgrades the provenance refusal to a note (``scripts/tests/first_party_provenance.py``).
+FOREIGN_OVERRIDE_VARIABLE = "IDP_ALLOW_FOREIGN_FIRST_PARTY"
+_AFFIRMATIVE = ("1", "true", "yes", "y", "on")
+
+
+class ExtensionImageError(IDPValidationError):
+    """The extension's images cannot be built, uploaded or stamped."""
+
+
+def declares_images(text: str) -> bool:
+    """Whether a template names a digest-form image or carries the inline bootstrap."""
+    return bool(image_publish.DIGEST_TOKEN.search(text)) or (
+        image_bootstrap_inline.PLACEHOLDER in text
+    )
+
+
+def find_checkout(start: Path) -> Optional[Path]:
+    """The nearest directory at or above ``start`` that is a checkout of this repository."""
+    start = Path(start).resolve()
+    for candidate in (start, *start.parents):
+        if all((candidate / marker).is_file() for marker in CHECKOUT_MARKERS):
+            return candidate
+    return None
+
+
+@dataclass
+class ImageBuildRequest:
+    """What the caller asked for: the publish flags of the image build.
+
+    ``mirror_flags`` maps a setting of ``images.settings.ENVIRONMENT_DEFAULTS`` to
+    its flag value (a list for ``python_extra_index_url`` and ``registry_mirrors``);
+    a setting with no flag defaults from its environment variables.
+    ``remote_arm64_builder`` is ``auto``, ``always``, ``never`` or ``None``
+    (``IDP_REMOTE_ARM64_BUILDER``, then ``auto``).
+    """
+
+    mirror_flags: Dict[str, Any] = field(default_factory=dict)
+    remote_arm64_builder: Optional[str] = None
+    jobs: Optional[int] = None
+
+
+def mirror_settings(flags: Mapping[str, Any], environ: Mapping[str, str]):
+    """The resolved mirror settings, refusing an unknown setting or a bad value."""
+    from .images import settings as image_settings
+
+    try:
+        return image_settings.MirrorSettings.from_sources(dict(flags), environ)
+    except image_settings.SettingsError as error:
+        raise ExtensionImageError(str(error)) from None
+
+
+class ExtensionImages:
+    """The images of one extension template: plan, build, bake and upload them."""
+
+    def __init__(
+        self,
+        project_dir: Path,
+        template_path: Path,
+        request: Optional[ImageBuildRequest] = None,
+        *,
+        environ: Optional[Mapping[str, str]] = None,
+        log: Callable[[str], None] = print,
+        progress: Optional[Callable[[str], None]] = None,
+        engine: Optional[Callable[..., Any]] = None,
+    ):
+        self.project_dir = Path(project_dir).resolve()
+        self.template_path = Path(template_path).resolve()
+        self.request = request or ImageBuildRequest()
+        self.environ = os.environ if environ is None else environ
+        self.log = log
+        self.progress = progress
+        #: The image engine, ``images.build_images`` unless a test replaces it.
+        self.engine = engine
+        checkout = find_checkout(self.project_dir)
+        if checkout is None:
+            raise ExtensionImageError(
+                f"{self.project_dir} is not inside a checkout of the IDP accelerator, "
+                "and its template names container images. The image build reads the "
+                "image inventory, the pinned base images, the first-party packages "
+                "and the image bootstrap from the checkout, and an image source is "
+                "named relative to its root, so move the extension project into the "
+                "checkout (idp-feature-cli init does that when it is run there)"
+            )
+        self.checkout = checkout
+        try:
+            self.template = self.template_path.relative_to(checkout).as_posix()
+        except ValueError:
+            raise ExtensionImageError(
+                f"{self.template_path} is not inside the checkout {checkout}"
+            ) from None
+        #: An extension's images are keyed by its template's directory in images.json.
+        self.scope = Path(self.template).parent.name
+        self.layout_dir = self.project_dir / LAYOUT_DIR
+        self.work_dir = self.project_dir / WORK_DIR
+        self.specs: List[Any] = []
+        self.digests: Dict[str, str] = {}
+        self.report: Any = None
+        self.upload_result: Optional[image_publish.LayoutUploadResult] = None
+        self._check_provenance()
+
+    # ------------------------------------------------------------------ #
+    # Plan
+    # ------------------------------------------------------------------ #
+
+    def _check_provenance(self) -> None:
+        here = Path(__file__).resolve()
+        if here.is_relative_to(self.checkout):
+            return
+        message = (
+            f"the idp_sdk running this publish is {here.parent.parent}, which is not "
+            f"the checkout the extension is in ({self.checkout}); install the "
+            "checkout's packages with `make setup`, or pin PYTHONPATH to its lib/ "
+            "package roots"
+        )
+        override = (self.environ.get(FOREIGN_OVERRIDE_VARIABLE) or "").strip().lower()
+        if override in _AFFIRMATIVE:
+            self.log(f"Note: {message} ({FOREIGN_OVERRIDE_VARIABLE} is set)")
+            return
+        raise ExtensionImageError(message)
+
+    def plan(self) -> List[Any]:
+        """The template's images; refuses what the publish could not complete.
+
+        Read before anything is built or uploaded: an image the build would leave
+        out, a template that is part of the main stack, and a bootstrap whose
+        ``Stacks`` would select none of the template's images.
+        """
+        from .images import BuildError, recipes, specs_from_inventory
+        from .images.inventory import load_inventory_module
+
+        try:
+            module = load_inventory_module(self.checkout)
+            root_closure = (
+                module.root_stack_templates(self.checkout)
+                if (self.checkout / module.ROOT_TEMPLATE).is_file()
+                else []
+            )
+            if self.template in root_closure:
+                raise ExtensionImageError(
+                    f"{self.template} is part of the main stack; publish it with "
+                    "idp-cli publish"
+                )
+            specs = specs_from_inventory(self.checkout, [self.template])
+            document = module.load_template(self.template, self.checkout)
+        except (BuildError, ValueError, OSError) as error:
+            raise ExtensionImageError(str(error)) from None
+        skipped = [s.key for s in specs if s.recipe in recipes.DOCKERFILE_RECIPES]
+        if skipped and image_publish.dockerfile_images_skipped(self.environ):
+            raise ExtensionImageError(
+                f"{image_publish.SKIP_DOCKERFILE_IMAGES_VARIABLE} is set, so "
+                f"{', '.join(skipped)} would not be built, and an extension "
+                "template that names an image the publish did not build cannot be "
+                "uploaded (every function that pulls it would fail to create). "
+                f"Unset {image_publish.SKIP_DOCKERFILE_IMAGES_VARIABLE} to build it"
+            )
+        if specs:
+            self._check_bootstrap(document)
+        self.specs = specs
+        return specs
+
+    def _check_bootstrap(self, document: Mapping[str, Any]) -> None:
+        """Refuse a template whose bootstrap would copy none of its images."""
+        resources = document.get("Resources") or {}
+        bootstraps = {
+            name: (body.get("Properties") or {})
+            for name, body in resources.items()
+            if isinstance(body, dict) and body.get("Type") == BOOTSTRAP_TYPE
+        }
+        if not bootstraps:
+            raise ExtensionImageError(
+                f"{self.template} names container images but declares no "
+                f"{BOOTSTRAP_TYPE}, so nothing would copy them into its repository; "
+                "start from feature-platform/feature-template/template.yaml"
+            )
+        for name, properties in sorted(bootstraps.items()):
+            stacks = properties.get("Stacks")
+            if isinstance(stacks, str):
+                stacks = [s for s in stacks.split(",") if s]
+            if not isinstance(stacks, list) or self.template not in stacks:
+                raise ExtensionImageError(
+                    f"{self.template}: {name} copies the images of Stacks "
+                    f"{stacks!r}, which does not name this template, so it would copy "
+                    f"none of its images; set Stacks to [{self.template}]"
+                )
+
+    # ------------------------------------------------------------------ #
+    # Settings and build
+    # ------------------------------------------------------------------ #
+
+    def apply_settings(self) -> Any:
+        """Resolve the mirror settings and export them, as ``idp-cli publish`` does.
+
+        The tool environment (package indexes, npm registry, Node and Maven mirrors)
+        and ``BUILDKIT_IMAGE`` go into this process's environment, so every tool the
+        publish starts uses the same mirrors as the image build.
+        """
+        from .images import settings as image_settings
+
+        settings = mirror_settings(self.request.mirror_flags, self.environ)
+        try:
+            lock = image_settings.load_lock(self.checkout)
+            buildkit = image_settings.buildkit_reference(settings, lock)
+        except image_settings.SettingsError as error:
+            raise ExtensionImageError(str(error)) from None
+        os.environ.update(settings.tool_environment())
+        os.environ["BUILDKIT_IMAGE"] = buildkit
+        self.settings = settings
+        return settings
+
+    def build(
+        self,
+        *,
+        region: str,
+        bucket: str,
+        expected_bucket_owner: Optional[str] = None,
+        build: Optional[Callable[..., Any]] = None,
+    ) -> Any:
+        """Build the planned images into the extension's layout; the engine's report."""
+        from .images import (
+            BuildError,
+            BuildOptions,
+            SettingsError,
+            build_images,
+            recipes,
+            remote,
+        )
+        from .remote_arm64_builder import (
+            publish_remote_builder,
+        )
+
+        if not hasattr(self, "settings"):
+            self.apply_settings()
+        try:
+            if any(s.recipe in recipes.DOCKERFILE_RECIPES for s in self.specs):
+                mode = remote.resolve_mode(
+                    self.request.remote_arm64_builder, self.environ
+                )
+                remote_builder = publish_remote_builder(
+                    mode, region, bucket, expected_bucket_owner
+                )
+            else:
+                mode, remote_builder = remote.DEFAULT_MODE, None
+            self.log(
+                f"Building {len(self.specs)} container images (arm64, into "
+                f"{self.layout_dir})"
+            )
+            report = (build or self.engine or build_images)(
+                self.specs,
+                BuildOptions(
+                    source_dir=self.checkout,
+                    work_dir=self.work_dir,
+                    store_dir=self.layout_dir,
+                    settings=self.settings,
+                    jobs=self.request.jobs,
+                    log=self.log,
+                    remote_arm64_builder=mode,
+                    remote_builder=remote_builder,
+                    remote_unavailable=remote.remote_unavailable_reason(mode),
+                    progress=self.progress,
+                ),
+            )
+        except (BuildError, SettingsError, ValueError) as error:
+            raise ExtensionImageError(
+                f"Container image build failed: {error}"
+            ) from None
+        self.report = report
+        try:
+            self.digests = image_publish.image_digests(report.records)
+        except image_publish.ImagePublishError as error:
+            raise ExtensionImageError(str(error)) from None
+        return report
+
+    # ------------------------------------------------------------------ #
+    # Bake and upload
+    # ------------------------------------------------------------------ #
+
+    def manifest_location(self, prefix_and_version: str) -> Dict[str, str]:
+        """The content-addressed key and SHA-256 the upload will give the image list.
+
+        Computed from the local layout, so the template can be baked and checked
+        before anything is uploaded; :meth:`upload` checks the upload agrees.
+        """
+        sha256 = image_publish.file_sha256(
+            self.layout_dir / image_publish.IMAGES_MANIFEST
+        )
+        return {
+            "key": image_publish.content_manifest_key(prefix_and_version, sha256),
+            "sha256": sha256,
+        }
+
+    def bake(self, text: str, *, bucket: str, extension_base: str, version: str) -> str:
+        """``text`` with the bootstrap's tokens and every image digest written in.
+
+        ``extension_base`` is ``[<prefix>/]extensions/<id>``; the layout is under
+        ``<extension_base>/<version>/images/``. Refuses a digest token whose image was
+        not built and an image no token names.
+        """
+        location = self.manifest_location(f"{extension_base}/{version}")
+        code = None
+        if image_bootstrap_inline.PLACEHOLDER in text:
+            try:
+                code = image_bootstrap_inline.yaml_scalar(
+                    image_bootstrap_inline.build_inline_code(self.checkout)
+                )
+            except image_bootstrap_inline.InlineBuildError as error:
+                raise ExtensionImageError(str(error)) from None
+        text = image_publish.bake_bootstrap_tokens(
+            text,
+            code=code,
+            manifest_key=location["key"],
+            manifest_sha256=location["sha256"],
+            bucket=bucket,
+            prefix=extension_base,
+        )
+        return self._stamp(text, self.digests, "were built")
+
+    def precheck(self, text: str, *, bucket: str, extension_base: str) -> str:
+        """``text`` baked as :meth:`bake` bakes it, with placeholders for what the
+        build has not produced yet: each planned image's digest, the image list's key
+        and hash, and the inline code.
+
+        So the caller can run the same refusals on the source template before
+        anything is built or uploaded: a digest token naming no planned image, a
+        planned image no token names, and (through the caller's token check) any
+        publish token the publish would leave in it. :meth:`bake` runs them again on
+        the template it uploads.
+        """
+        placeholder = "sha256:" + "0" * 64
+        text = image_publish.bake_bootstrap_tokens(
+            text,
+            code='"placeholder"',
+            manifest_key="placeholder",
+            manifest_sha256="0" * 64,
+            bucket=bucket,
+            prefix=extension_base,
+        )
+        planned = {spec.key: placeholder for spec in self.specs}
+        return self._stamp(text, planned, "are planned")
+
+    def _stamp(self, text: str, digests: Dict[str, str], verb: str) -> str:
+        """``text`` with every digest token replaced; refuses a token or image left over."""
+        try:
+            text, used = image_publish.stamp_image_digests(
+                text, digests, scope=self.scope, where=self.template
+            )
+        except image_publish.ImagePublishError as error:
+            raise ExtensionImageError(str(error)) from None
+        unused = image_publish.unused_images(digests, used)
+        if unused:
+            raise ExtensionImageError(
+                f"These images {verb} but {self.template} names none of them: "
+                + ", ".join(unused)
+            )
+        return text
+
+    def upload(
+        self,
+        s3: Any,
+        bucket: str,
+        prefix_and_version: str,
+        *,
+        transfer_config: Any = None,
+    ) -> image_publish.LayoutUploadResult:
+        """Upload the layout to ``<prefix_and_version>/images/``."""
+        expected = self.manifest_location(prefix_and_version)
+        try:
+            result = image_publish.upload_layout(
+                s3,
+                bucket,
+                prefix_and_version,
+                self.layout_dir,
+                transfer_config=(
+                    transfer_config
+                    if transfer_config is not None
+                    else image_publish.layout_transfer_config()
+                ),
+                log=self.log,
+            )
+        except image_publish.ImagePublishError as error:
+            raise ExtensionImageError(
+                f"Uploading the image layout failed: {error}"
+            ) from None
+        if result.manifest_key != expected["key"]:
+            raise ExtensionImageError(
+                f"the image list was uploaded as {result.manifest_key}, and the "
+                f"template was baked with {expected['key']}"
+            )
+        self.upload_result = result
+        return result
+
+
+def refuse_unresolved_tokens(text: str, where: str) -> None:
+    """Refuse ``text`` while it holds any publish token; see ``image_publish``."""
+    image_publish.refuse_unresolved_tokens(text, where)
+
+
+__all__ = [
+    "ExtensionImageError",
+    "ExtensionImages",
+    "ImageBuildRequest",
+    "declares_images",
+    "find_checkout",
+    "mirror_settings",
+    "refuse_unresolved_tokens",
+]

@@ -751,6 +751,96 @@ class PublishOperation:
             raise IDPProcessingError(f"{type(e).__name__}: {e}") from None
         return _image_push_result(result)
 
+    def extension_images(
+        self,
+        project_dir: str,
+        template_path: str,
+        *,
+        mirror_flags: Optional[dict] = None,
+        remote_arm64_builder: Optional[str] = None,
+        jobs: Optional[int] = None,
+        log=None,
+        progress=None,
+        engine=None,
+    ):
+        """The image build of one extension template, as ``idp-cli publish`` does it.
+
+        For ``idp-feature-cli publish``, which publishes an extension that is not
+        bundled with the accelerator. When the template names a container image
+        (``<IMAGE_DIGEST:<key>>``) or carries the inline image bootstrap, returns the
+        planned build, whose ``build(region=, bucket=, expected_bucket_owner=)``,
+        ``bake(text, bucket=, extension_base=, version=)`` and
+        ``upload(s3, bucket, prefix_and_version)`` build the images into the
+        project's own layout, write the bootstrap and every digest into a template,
+        and upload the layout. The plan has already refused what the publish could
+        not complete, before anything is built. When the template names no image,
+        returns ``None``. Either way the mirror settings' package-index and npm
+        environment is exported, as ``idp-cli publish`` exports it, so the
+        extension's UI build uses the same mirrors.
+
+        Args:
+            project_dir: The extension project (holding ``feature.yaml``), inside a
+                checkout of the accelerator when the template names images.
+            template_path: The extension's source template.
+            mirror_flags: ``{setting: value}`` for the mirror settings of
+                ``idp-cli publish`` (``python_index_url``, ``registry_mirrors``, ...);
+                a setting not given defaults from its environment variable.
+            remote_arm64_builder: ``auto``, ``always``, ``never`` or ``None``
+                (``IDP_REMOTE_ARM64_BUILDER``, then ``auto``).
+            jobs: Images built at a time (default: the CPU count, at most 8).
+            log: Called with each progress line.
+            progress: Called with each line of a remote arm64 build's log.
+            engine: Replaces the image engine (tests only).
+
+        Raises:
+            IDPValidationError: The extension's images cannot be published: see
+                ``idp_sdk/_core/extension_images.py`` for each refusal.
+        """
+        from pathlib import Path
+
+        from idp_sdk._core import extension_images as ext
+
+        request = ext.ImageBuildRequest(
+            mirror_flags=dict(mirror_flags or {}),
+            remote_arm64_builder=remote_arm64_builder,
+            jobs=jobs,
+        )
+        text = Path(template_path).read_text(encoding="utf-8")
+        if not ext.declares_images(text):
+            settings = ext.mirror_settings(request.mirror_flags, os.environ)
+            os.environ.update(settings.tool_environment())
+            return None
+        images = ext.ExtensionImages(
+            project_dir,
+            template_path,
+            request,
+            log=log or print,
+            progress=progress,
+            engine=engine,
+        )
+        images.plan()
+        images.apply_settings()
+        return images
+
+    def refuse_unresolved_tokens(self, text: str, where: str) -> None:
+        """Refuse a template that still holds a publish token.
+
+        The check ``idp-cli publish`` runs on every template it uploads:
+        ``<IMAGE_DIGEST:...>``, any ``<..._TOKEN>``, and the bare ``<VERSION>``,
+        ``<BUILD_DATE_TIME>`` and ``<PUBLIC_SAMPLE_UDOP_MODEL>``. A template with
+        one left in it deploys a function CloudFormation cannot create, or a value
+        that names nothing.
+
+        Raises:
+            IDPValidationError: naming up to ten of the tokens found.
+        """
+        from idp_sdk._core import image_publish
+
+        try:
+            image_publish.refuse_unresolved_tokens(text, where)
+        except image_publish.UnresolvedTokenError as e:
+            raise IDPValidationError(str(e)) from None
+
     def publish_terraform(
         self,
         source_dir: str,

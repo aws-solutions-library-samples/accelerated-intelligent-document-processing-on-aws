@@ -203,7 +203,7 @@ Stable interface owned by the accelerator (must not break):
 ```bash
 # idp-feature-sdk is first-party (lib/idp_feature_sdk) and is NOT installed from
 # PyPI — install it from the local checkout. See docs/dependency-confusion.md.
-pip install -e lib/idp_feature_sdk        # run from the repo root
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk   # from the repo root
 cd feature-platform/idp-data-generator
 idp-feature-cli publish --feature-bucket <your-bucket>                 # dev
 idp-feature-cli publish --feature-bucket <dist-bucket> --make-public   # release

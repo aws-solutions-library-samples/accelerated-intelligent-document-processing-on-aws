@@ -1045,6 +1045,27 @@ class CodeBuildArm64Builder:
         return removed
 
 
+def publish_remote_builder(
+    mode: str,
+    region: str,
+    bucket: str | None,
+    expected_bucket_owner: str | None = None,
+) -> CodeBuildArm64Builder | None:
+    """The remote arm64 builder a publish offers the image engine, or ``None``.
+
+    ``None`` when ``mode`` is ``never`` or the publish has no bucket to stage the
+    build's input and output in (``remote.remote_unavailable_reason`` says which).
+    Constructing it calls no AWS API: its project, role and log group are created
+    (or found and reused) only when an image first needs it. ``idp-cli publish``
+    and ``idp-feature-cli publish`` both use it.
+    """
+    if mode == "never" or not bucket:
+        return None
+    return CodeBuildArm64Builder(
+        region, bucket, expected_bucket_owner=expected_bucket_owner
+    )
+
+
 def _build_seconds(build: dict) -> float | None:
     start, end = build.get("startTime"), build.get("endTime")
     if start is None or end is None:

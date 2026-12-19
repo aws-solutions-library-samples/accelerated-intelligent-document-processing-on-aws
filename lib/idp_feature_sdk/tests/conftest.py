@@ -208,7 +208,7 @@ def feature_bucket(aws_credentials):
         yield bucket
 
 
-FIRST_PARTY_UNDER_TEST = ("idp_feature_sdk",)
+FIRST_PARTY_UNDER_TEST = ("idp_feature_sdk", "idp_sdk")
 
 
 # Fail fast if a first-party package resolves outside this checkout. These tests import

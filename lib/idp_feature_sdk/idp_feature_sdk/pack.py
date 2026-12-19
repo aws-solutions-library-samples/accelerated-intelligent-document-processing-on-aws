@@ -38,7 +38,7 @@ import boto3
 from rich.console import Console
 
 from .manifest import FeatureManifest, bake_marketplace_identity, load_manifest
-from .publisher import FeaturePublisher
+from .publisher import FeaturePublisher, refuse_unresolved_template_tokens
 from .s3_owner import (
     BucketNotOwnedError,
     bind_expected_bucket_owner,
@@ -218,6 +218,7 @@ class PackPublisher:
         host_template_url: str,
         region: str,
         make_public: bool = False,
+        image_request: Any = None,
     ) -> PackPublishResult:
         manifest = load_manifest(self.project_dir)
         if manifest.pack is None:
@@ -260,6 +261,7 @@ class PackPublisher:
             region=region,
             s3_prefix=artifacts_prefix,
             make_public=make_public,
+            image_request=image_request,
         )
 
         # Version-free artifact base the feature stack reads from (matches
@@ -299,6 +301,12 @@ class PackPublisher:
             artifact_prefix=feat_prefix,
         )
         baked_wrapper = _bake_wrapper_defaults(baked_wrapper, param_defaults=defaults)
+        # The token check every template idp-feature-cli uploads gets (the feature
+        # template's is in FeaturePublisher), on the wrapper's content: a token
+        # left in it would reach the deploy as a literal.
+        refuse_unresolved_template_tokens(
+            baked_wrapper, f"{feature_id} {manifest.pack.wrapperTemplatePath}"
+        )
         wrapper_key = f"{feat_prefix}/deploy.yaml"
         # Mirror FeaturePublisher's per-object publicness: with --public, tag
         # the wrapper public-read just like every feature artifact (the bucket

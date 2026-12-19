@@ -116,7 +116,7 @@ S3 locations into the published template: the artifacts bucket and image list th
 extension stack's `ImageBootstrap` copies its images from, and, for a function
 packaged as a zip, the absolute `s3://bucket/key` `CodeUri` that `sam package`
 writes, which must live in the function's own Region — so each supported Region
-needs its own published copy. `idp-cli publish` writes the image locations for the bundled extensions it builds; `idp-feature-cli publish` builds no images and fills in none of them, so an extension whose functions are container images cannot yet be published with it. Catalog schema **1.1** therefore maps each
+needs its own published copy. `idp-cli publish` writes the image locations for the bundled extensions it builds, and `idp-feature-cli publish` writes them for any other extension, after building its images (see [Extensions whose functions are container images](feature-platform-developer-guide.md#extensions-whose-functions-are-container-images)). Catalog schema **1.1** therefore maps each
 Region to an *explicit* bucket + template key:
 
 ```yaml
@@ -1041,7 +1041,7 @@ dependency graph).
 Scaffold a new feature project from the bundled template with one CLI command:
 
 ```bash
-pip install -e lib/idp_feature_sdk
+pip install -e lib/idp_common_pkg -e lib/idp_sdk -e lib/idp_feature_sdk
 idp-feature-cli init ./my-feature \
     --feature-id my-feature \
     --display-name "My Feature"
