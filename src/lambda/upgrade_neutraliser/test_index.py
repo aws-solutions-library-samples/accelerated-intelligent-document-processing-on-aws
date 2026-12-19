@@ -222,8 +222,9 @@ def test_a_build_project_the_properties_do_not_name_is_left_alone(world, monkeyp
 def test_a_listed_project_named_outside_the_stacks_prefix_is_not_deleted(
     world, monkeypatch
 ):
-    """The role allows /aws/codebuild/<stack>-*; a project the list names whose
-    physical name does not start with the stack's is reported, never attempted."""
+    """The role names only the legacy projects' groups under this stack's name; a
+    project the list names whose physical name does not start with the stack's is
+    reported, never attempted."""
     world.cfn.stacks[ROOT_ID].append(
         summary_of("Renamed", "AWS::CodeBuild::Project", "elsewhere-webui-build")
     )
@@ -250,6 +251,31 @@ def test_a_name_that_only_extends_the_stacks_name_is_not_deleted(world, monkeypa
     assert response.status == cr.SUCCESS
     assert _deleted_groups(world) == []
     assert f"/aws/codebuild/{ROOT}x-webui-build" in world.logs.groups
+
+
+def test_the_logs_client_gives_up_in_seconds():
+    """An unreachable CloudWatch Logs endpoint must cost seconds, not the reserve the
+    neutraliser keeps for answering: at most 4 attempts of 5 s to connect and 15 s to
+    read, per group."""
+    index._CLIENTS.clear()
+    request = cr.Request(
+        testing.event(
+            "Update",
+            {"ServiceToken": "x"},
+            logical_id="UpgradeNeutraliser",
+            stack_id=ROOT_ID,
+        ),
+        None,
+    )
+    config = index._logs_client(request).meta.config
+    index._CLIENTS.clear()
+    assert config.connect_timeout <= 5
+    assert config.read_timeout <= 15
+    assert config.retries["total_max_attempts"] <= 4
+    attempts = config.retries["total_max_attempts"]
+    assert attempts * (config.connect_timeout + config.read_timeout) < (
+        index.RESERVE_SECONDS
+    )
 
 
 def test_a_deadline_already_passed_deletes_nothing_and_says_so(world):
