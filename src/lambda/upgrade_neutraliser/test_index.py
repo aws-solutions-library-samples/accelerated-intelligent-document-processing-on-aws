@@ -14,8 +14,10 @@ import json
 
 import index
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
 from conftest import OLD_EVENTS, PATTERN_ID, ROOT, ROOT_ID
+from conftest import summary as summary_of
 
 from idp_common.cfn import custom_resource as cr
 from idp_common.cfn import testing, upgrade_shim
@@ -177,6 +179,179 @@ def test_a_legacy_bucket_already_gone_is_not_an_error(world, monkeypatch):
     world.s3.buckets.clear()
     response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
         index.handler, _event(world)
+    )
+    assert response.status == cr.SUCCESS
+
+
+def _deleted_groups(world):
+    return [p["logGroupName"] for op, p in world.logs.calls if op == "DeleteLogGroup"]
+
+
+def test_the_old_build_projects_codebuild_log_groups_are_deleted(world, monkeypatch):
+    """Exactly the groups named by this tree's older build projects: another stack's
+    group with the same shape stays, and so does the generated-name project's, which
+    is reported for deleting by hand."""
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
+    assert response.status == cr.SUCCESS
+    assert sorted(_deleted_groups(world)) == [
+        f"/aws/codebuild/{ROOT}-PATTERNSTACK-ABC-docker-build",
+        f"/aws/codebuild/{ROOT}-webui-build",
+    ]
+    assert world.logs.groups == {
+        "/aws/codebuild/GeneratedBuildProject-AbCdEf123456",
+        f"/aws/codebuild/{ROOT}x-webui-build",
+        "/aws/codebuild/unrelated-webui-build",
+    }
+    assert f"deleted /aws/codebuild/{ROOT}-" in response.reason
+    assert (
+        "delete by hand /aws/codebuild/GeneratedBuildProject-AbCdEf123456"
+        in response.reason
+    )
+
+
+def test_a_build_project_the_properties_do_not_name_is_left_alone(world, monkeypatch):
+    testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler,
+        _event(world, props={"LegacyBuildProjects": ["UICodeBuildProject"]}),
+    )
+    assert _deleted_groups(world) == [f"/aws/codebuild/{ROOT}-webui-build"]
+
+
+def test_a_listed_project_named_outside_the_stacks_prefix_is_not_deleted(
+    world, monkeypatch
+):
+    """The role names only the legacy projects' groups under this stack's name; a
+    project the list names whose physical name does not start with the stack's is
+    reported, never attempted."""
+    world.cfn.stacks[ROOT_ID].append(
+        summary_of("Renamed", "AWS::CodeBuild::Project", "elsewhere-webui-build")
+    )
+    world.logs.groups.add("/aws/codebuild/elsewhere-webui-build")
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler,
+        _event(world, props={"LegacyBuildProjects": ["Renamed"]}),
+    )
+    assert response.status == cr.SUCCESS
+    assert _deleted_groups(world) == []
+    assert "/aws/codebuild/elsewhere-webui-build" in world.logs.groups
+    assert "delete by hand /aws/codebuild/elsewhere-webui-build" in response.reason
+
+
+def test_a_name_that_only_extends_the_stacks_name_is_not_deleted(world, monkeypatch):
+    """The guard is the stack's name and a dash: <stack>x-... is another stack's."""
+    world.cfn.stacks[ROOT_ID].append(
+        summary_of("Sibling", "AWS::CodeBuild::Project", f"{ROOT}x-webui-build")
+    )
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler,
+        _event(world, props={"LegacyBuildProjects": ["Sibling"]}),
+    )
+    assert response.status == cr.SUCCESS
+    assert _deleted_groups(world) == []
+    assert f"/aws/codebuild/{ROOT}x-webui-build" in world.logs.groups
+
+
+def test_the_logs_client_gives_up_inside_the_reserve():
+    """An unreachable CloudWatch Logs endpoint must cost less than the reserve the
+    neutraliser keeps for answering: at most 4 attempts of 5 s to connect and 15 s to
+    read, about 80 s per group."""
+    index._CLIENTS.clear()
+    request = cr.Request(
+        testing.event(
+            "Update",
+            {"ServiceToken": "x"},
+            logical_id="UpgradeNeutraliser",
+            stack_id=ROOT_ID,
+        ),
+        None,
+    )
+    config = index._logs_client(request).meta.config
+    index._CLIENTS.clear()
+    assert config.connect_timeout <= 5
+    assert config.read_timeout <= 15
+    assert config.retries["total_max_attempts"] <= 4
+    attempts = config.retries["total_max_attempts"]
+    assert attempts * (config.connect_timeout + config.read_timeout) < (
+        index.RESERVE_SECONDS
+    )
+
+
+def test_a_deadline_already_passed_deletes_nothing_and_says_so(world):
+    tree = index.walk(world.cfn, ROOT_ID)
+    report = index.Report()
+    index.legacy_build_log_groups(
+        world.logs, tree, ["UICodeBuildProject"], [], report, until=0.0
+    )
+    assert _deleted_groups(world) == []
+    assert report.log_group_errors == [
+        f"/aws/codebuild/{ROOT}-webui-build: not reached in time"
+    ]
+
+
+def test_a_group_that_never_existed_is_not_an_error(world, monkeypatch):
+    """A project that always had a LogsConfig group, or never built, has none."""
+    world.logs.groups.clear()
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
+    assert response.status == cr.SUCCESS
+    assert len(_deleted_groups(world)) == 2
+    assert "could not delete" not in response.reason
+    assert f"deleted /aws/codebuild/{ROOT}" not in response.reason
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "op"
+        ),
+        EndpointConnectionError(endpoint_url="https://logs.example"),
+    ],
+    ids=["refused", "unreachable"],
+)
+def test_a_group_that_cannot_be_deleted_does_not_fail_the_upgrade(
+    world, monkeypatch, error
+):
+    """Old build logs are not worth rolling an upgrade back for: the failure is in
+    the reason and the log, every function stays shimmed, and the other group still
+    goes."""
+    world.logs.errors[f"/aws/codebuild/{ROOT}-webui-build"] = error
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event(world)
+    )
+    assert response.status == cr.SUCCESS
+    assert f"could not delete /aws/codebuild/{ROOT}-webui-build" in response.reason
+    assert all(index.is_shimmed(world.lam.functions[n]) for n in world.old)
+    assert f"/aws/codebuild/{ROOT}-PATTERNSTACK-ABC-docker-build" not in (
+        world.logs.groups
+    )
+
+
+def test_a_rollback_deletes_no_log_group(world, monkeypatch):
+    harness = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS")
+    harness.status = "UPDATE_ROLLBACK_IN_PROGRESS"
+    harness.invoke(
+        index.handler,
+        _event(world, "Update", physical_id="p", old_properties=world.properties()),
+    )
+    harness.status = ROLLBACK_CLEANUP
+    harness.invoke(index.handler, _event(world, "Delete", physical_id="p"))
+    assert _deleted_groups(world) == []
+
+
+def test_without_the_properties_no_logs_client_is_used(world, monkeypatch):
+    """An extension stack's neutraliser carries neither list."""
+
+    def no_client(request):
+        raise AssertionError("the logs client was built")
+
+    monkeypatch.setattr(index, "_logs_client", no_client)
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler,
+        _event(world, props={"LegacyBuildProjects": [], "UnscopedBuildProjects": []}),
     )
     assert response.status == cr.SUCCESS
 

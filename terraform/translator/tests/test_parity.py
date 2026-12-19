@@ -587,6 +587,39 @@ def test_a_denied_schema_or_template_read_stops_the_run(parity):
     assert report.compared == 1
 
 
+class MessageError(ClientError):
+    def __init__(self, code, message):
+        super().__init__(code)
+        self.args = (message,)
+
+
+def test_a_handler_refusing_the_id_is_a_refusal_not_a_stop(parity):
+    """The gateway-response handler refuses a Terraform deployment's id under
+    GeneralServiceException; the run lists it as refused and goes on."""
+    refusal = MessageError(
+        "GeneralServiceException",
+        "An error occurred (GeneralServiceException) when calling the GetResource "
+        "operation: AWS::ApiGateway::GatewayResponse Handler returned status "
+        "FAILED: Invalid Id for GatewayResponse resource",
+    )
+
+    class Refusing(ReadingCloudControl):
+        def get_resource(self, TypeName, Identifier):
+            if Identifier == "gr2":
+                raise refusal
+            return super().get_resource(TypeName, Identifier)
+
+    assert parity.read_or_refused(Refusing({}), "T", "gr2") == parity.REFUSED
+    other = MessageError("GeneralServiceException", "Internal failure")
+
+    class Failing(ReadingCloudControl):
+        def get_resource(self, TypeName, Identifier):
+            raise other
+
+    with pytest.raises(MessageError):
+        parity.read_or_refused(Failing({}), "T", "x")
+
+
 def test_another_cloud_control_error_still_stops_the_run(parity):
     cc = ReadingCloudControl({}, errors={"b1": "ThrottlingException"})
     with pytest.raises(ClientError):

@@ -40,6 +40,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -2195,6 +2196,75 @@ def protected_addresses(*manifests: Dict[str, Any]) -> Dict[str, str]:
     return out
 
 
+#: The manifest of the module a deployment was on before an upgrade, kept beside
+#: the configuration from the deploy that installs a different module version until
+#: one of its applies succeeds. The deploy installs the new module before it plans,
+#: so without it a deploy run again after a refused or failed plan reads the new
+#: module as the installed one and loses the protection of everything only the
+#: earlier module listed: measured on an upgrade of a 0.6.17 deployment with
+#: ``EnableWorkflows=true``, whose second deploy, without
+#: ``--terraform-allow-replace-stateful``, planned the DMN engine's artifact bucket
+#: for deletion unrefused.
+PREVIOUS_MANIFEST_FILE = ".idp-cli-previous-manifest.json"
+#: The manifest keys :func:`protected_addresses` reads, which are all that is kept.
+PROTECTION_KEYS = (
+    "version",
+    "statefulAddresses",
+    "forgottenAddresses",
+    "retainedAddresses",
+)
+
+
+def keep_previous_manifest(
+    directory: Path, previous: Dict[str, Any], manifest: Dict[str, Any]
+) -> None:
+    """Record ``previous`` (:data:`PREVIOUS_MANIFEST_FILE`) when this deploy moves
+    the deployment to another module version and none is recorded yet. An existing
+    record is kept: it names the module the last successful apply left, which is
+    the one whose resources the state still holds."""
+    path = Path(directory) / PREVIOUS_MANIFEST_FILE
+    if path.exists() or not previous:
+        return
+    if previous.get("version") == (manifest or {}).get("version"):
+        return
+    kept = {k: previous[k] for k in PROTECTION_KEYS if k in previous}
+    path.write_text(json.dumps(kept, indent=2) + "\n")
+
+
+def read_previous_manifest(directory: Path) -> Dict[str, Any]:
+    """The recorded :data:`PREVIOUS_MANIFEST_FILE`, or ``{}`` when there is none.
+    One that cannot be read is an error: guessing would drop protection."""
+    path = Path(directory) / PREVIOUS_MANIFEST_FILE
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+        problem = None
+        if not isinstance(data, dict):
+            problem = "it is not a JSON object"
+        else:
+            for key in PROTECTION_KEYS[1:]:
+                value = data.get(key, [])
+                if not isinstance(value, list) or not all(
+                    isinstance(a, str) for a in value
+                ):
+                    problem = f"{key} is not a list of addresses"
+        if problem:
+            raise ValueError(problem)
+    except (OSError, ValueError) as e:
+        raise IDPConfigurationError(
+            f"{path} cannot be read ({e}). It records the module this deployment "
+            "was on before an upgrade that has not applied yet; restore it, or "
+            "delete it if you have checked the plan yourself."
+        ) from e
+    return data
+
+
+def clear_previous_manifest(directory: Path) -> None:
+    """Drop the record once an apply has succeeded."""
+    (Path(directory) / PREVIOUS_MANIFEST_FILE).unlink(missing_ok=True)
+
+
 def protected_deletions(plan: Dict[str, Any], protected: Iterable[str]) -> List[str]:
     """Planned deletions (replacements included) of protected resources.
 
@@ -3304,6 +3374,37 @@ class TerraformRunner:
     def plan(self, plan_file: str) -> None:
         self.run("plan", "-input=false", f"-out={plan_file}")
 
+    def plan_or_cycle(self, plan_file: str) -> bool:
+        """``plan``, returning ``True`` instead of raising when Terraform refused it
+        with ``Error: Cycle``. The plan streams its output as ``plan`` does; only a
+        plan that failed is run again with its output captured, to tell a cycle
+        apart from any other failure, so a plan that succeeds costs nothing more."""
+        try:
+            self.plan(plan_file)
+            return False
+        except IDPStackError:
+            pass
+        cmd = [self.binary, "plan", "-input=false", f"-out={plan_file}"]
+        logger.info("Running %s in %s", " ".join(cmd), self.directory)
+        proc = subprocess.run(
+            cmd,
+            cwd=self.directory,
+            env=self._env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        sys.stderr.write(proc.stdout or "")
+        if proc.returncode == 0:
+            return False
+        if PLAN_CYCLE_MARKER in strip_ansi(proc.stdout or ""):
+            return True
+        raise IDPStackError(
+            f"`{Path(self.binary).name} plan -input=false -out={plan_file}` failed "
+            f"with exit code {proc.returncode}"
+        )
+
     def show_plan(self, plan_file: str) -> Dict[str, Any]:
         return json.loads(self.capture("show", "-json", plan_file))
 
@@ -3336,6 +3437,189 @@ class TerraformRunner:
     def state_rm(self, addresses: List[str]) -> None:
         if addresses:
             self.run("state", "rm", *addresses)
+
+    def state_pull(self) -> Dict[str, Any]:
+        """The state as ``terraform state pull`` prints it, or ``{}`` when there
+        is none."""
+        text = self.capture("state", "pull")
+        return json.loads(text) if text.strip() else {}
+
+    def state_push(self, path: Path) -> None:
+        """``terraform state push`` of the state file ``path``. The state's
+        lineage must be the deployment's, and its serial higher."""
+        self.run("state", "push", str(path))
+
+
+# ---------------------------------------------------------------------------
+# Recorded dependencies that cross the boundary of what the module still declares
+#
+# Terraform records each resource's dependencies in the state, transitively, as
+# the configuration had them when the resource was last written, and orders a
+# plan's destroy and forget nodes by those records. An upgrade that replaces a
+# resource create-before-destroy (every function, in the release whose functions
+# are images) while it deletes or forgets a resource that the replaced one, and
+# some resource the plan updates, both recorded as a dependency is refused at plan
+# with ``Error: Cycle``: the update waits for the delete, the delete for the
+# deposed object's destroy, and that destroy for the update. Measured on an
+# upgrade of a 0.6.17 deployment (whose role sleeps the 0.6.18 module renamed,
+# and whose image-build log group this module no longer has) and of a 0.6.18 one,
+# both with Terraform 1.17.1, and reproduced in three ``terraform_data`` resources
+# with every pinned Terraform and OpenTofu binary
+# (scripts/tests/test_terraform_stale_dependency_cycle.py).
+#
+# When an update's plan is refused for a cycle, two kinds of record are removed,
+# and the plan is made again:
+#
+# - a resource the module still declares loses its records of resources it no
+#   longer declares. Its order against what it still depends on comes from the
+#   configuration, which no longer names the removed ones. This gives up the
+#   kept resource's order against the removed ones: an old object the plan
+#   replaces is no longer destroyed before them, and an in-place update no longer
+#   waits for their delete. That is why the rewrite runs only for a plan Terraform
+#   has already refused.
+# - a removed resource whose removal does nothing (a ``time_sleep`` or a
+#   ``terraform_data``, or one the module forgets with a ``removed`` block) loses
+#   its records of resources the module still declares. Nothing in AWS waits on
+#   its destroy or forget, so that order protects nothing.
+#
+# Every other removed resource keeps its records, so its delete still comes before
+# the destroy of a kept resource it depended on (a policy before its replaced role,
+# a permission before its replaced function), and the removed resources keep their
+# order among themselves. On the 0.6.17 deployment's live state the first kind
+# alone left cycles through forgotten custom resources and renamed sleeps; with
+# both, none was left.
+# ---------------------------------------------------------------------------
+
+_DECLARED_BLOCK = re.compile(r'^(resource|data) "([^"]+)" "([^"]+)"', re.MULTILINE)
+_MODULE_CALL = re.compile(r'^module "([^"]+)" \{(.*?)^\}', re.MULTILINE | re.DOTALL)
+_MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.MULTILINE)
+_REMOVED_BLOCK = re.compile(
+    r"^removed \{\s*\n\s*from\s*=\s*([A-Za-z0-9_.\-]+)", re.MULTILINE
+)
+#: The resource types whose destroy changes nothing outside the state.
+INERT_REMOVAL_TYPES = frozenset(("time_sleep", "terraform_data"))
+#: What Terraform and OpenTofu print when a plan's graph has a cycle.
+PLAN_CYCLE_MARKER = "Error: Cycle"
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def strip_ansi(text: str) -> str:
+    """``text`` without terminal colour codes."""
+    return _ANSI.sub("", text)
+
+
+def configuration_addresses(directory: Path) -> Optional[Tuple[set, set]]:
+    """``(declared, forgotten)`` for the root configuration in ``directory``:
+    every resource and data source it declares, and every address a ``removed``
+    block forgets, as addresses without instance keys
+    (``module.idp.module.workflowsstack.aws_lambda_function.x``), following each
+    module call whose source is a local path. ``None`` when a module call names a
+    source that is not a local path: what that module declares is then unknown,
+    and the rewrite must not guess."""
+    declared: set = set()
+    forgotten: set = set()
+
+    def walk(folder: Path, prefix: str, depth: int) -> bool:
+        if depth > 16:
+            return False
+        for tf_file in sorted(folder.glob("*.tf")):
+            text = tf_file.read_text(errors="replace")
+            for kind, rtype, name in _DECLARED_BLOCK.findall(text):
+                declared.add(
+                    f"{prefix}{'data.' if kind == 'data' else ''}{rtype}.{name}"
+                )
+            for address in _REMOVED_BLOCK.findall(text):
+                forgotten.add(prefix + strip_instance_keys(address))
+            for name, body in _MODULE_CALL.findall(text):
+                source = _MODULE_SOURCE.search(body)
+                if not source or not source.group(1).startswith(("./", "../")):
+                    return False
+                child = (folder / source.group(1)).resolve()
+                if not child.is_dir() or not walk(
+                    child, f"{prefix}module.{name}.", depth + 1
+                ):
+                    return False
+        return True
+
+    return (declared, forgotten) if walk(Path(directory), "", 0) else None
+
+
+def declared_resource_addresses(directory: Path) -> Optional[set]:
+    """The ``declared`` half of :func:`configuration_addresses`."""
+    found = configuration_addresses(directory)
+    return found[0] if found is not None else None
+
+
+def _state_resource_address(resource: Dict[str, Any]) -> str:
+    module = resource.get("module") or ""
+    data = "data." if resource.get("mode") == "data" else ""
+    return f"{module + '.' if module else ''}{data}{resource.get('type')}.{resource.get('name')}"
+
+
+def strip_boundary_dependencies(
+    state: Dict[str, Any], declared: set, forgotten: Iterable[str] = ()
+) -> int:
+    """Rewrite ``state`` in place as the section comment above describes. Returns
+    how many recorded dependencies were removed."""
+    forgotten = set(forgotten)
+    removed = 0
+    for resource in state.get("resources") or []:
+        address = strip_instance_keys(_state_resource_address(resource))
+        if address in declared:
+            keep_kind = True
+        elif resource.get("type") in INERT_REMOVAL_TYPES or address in forgotten:
+            keep_kind = False
+        else:
+            continue
+        for instance in resource.get("instances") or []:
+            deps = instance.get("dependencies") or []
+            keep = [
+                d for d in deps if (strip_instance_keys(d) in declared) == keep_kind
+            ]
+            if len(keep) != len(deps):
+                removed += len(deps) - len(keep)
+                instance["dependencies"] = keep
+    return removed
+
+
+def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) -> int:
+    """Pull the state, strip the records :func:`strip_boundary_dependencies`
+    removes, and push it back when anything changed. Returns how many were
+    removed; 0, with nothing pushed, when there is no state, nothing to remove, or
+    the configuration names a module this cannot read (which is logged)."""
+    found = configuration_addresses(directory)
+    if found is None:
+        logger.info(
+            "Not rewriting the recorded dependencies: the configuration in %s calls "
+            "a module from a source that is not a local path, so what it declares "
+            "is unknown. If the plan reports a cycle, see docs/terraform.md.",
+            directory,
+        )
+        return 0
+    declared, forgotten = found
+    if not declared:
+        return 0
+    state = runner.state_pull()
+    if not state.get("resources"):
+        return 0
+    removed = strip_boundary_dependencies(state, declared, forgotten)
+    if not removed:
+        return 0
+    state["serial"] = int(state.get("serial") or 0) + 1
+    # Outside the deployment directory: the copy holds every value in the state.
+    with tempfile.TemporaryDirectory(prefix="idp-cli-state-") as private:
+        path = Path(private) / "rewritten.tfstate"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f)
+        runner.state_push(path)
+    logger.info(
+        "Removed %d recorded dependencies between resources the module still "
+        "declares and resources it no longer declares, so the plan orders those "
+        "deletes without a cycle",
+        removed,
+    )
+    return removed
 
 
 def read_installed_manifest(directory: Path) -> Dict[str, Any]:

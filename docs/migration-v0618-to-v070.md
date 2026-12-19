@@ -216,6 +216,54 @@ to the original, which the shim's handler name encodes after `idp_upgrade_shim.h
 (`_d` stands for `.`, `_s` for `/`, `_m` for `-` and `__` for `_`, so
 `idp_upgrade_shim.h_index_dhandler` is `index.handler`).
 
+## CodeBuild log groups of earlier releases
+
+Until v0.6.15 the web UI build, the pattern image build and the multi-document
+discovery image build wrote their logs to log groups that CodeBuild creates itself,
+named `/aws/codebuild/<project name>`. CloudFormation does not own those groups, so
+they survive every later update and a stack delete. From v0.6.15 those three builds
+log to groups the stack declares, which the upgrade to v0.7.0 removes with the
+projects. So the main stack has such groups only if it ran a build while it was on
+v0.6.14 or earlier. The `idp-data-generator` extension's build never had a group of
+its own, so every installation of that extension up to v0.6.18 has one.
+
+The upgrade deletes two of the main stack's, at the end of its update phase, once
+every other resource has updated:
+
+- `/aws/codebuild/<stack>-webui-build`, the web UI build's;
+- `/aws/codebuild/<stack>-PATTERNSTACK-<suffix>-docker-build`, the pattern image
+  build's.
+
+It finds each by the physical name of the stack's own build project, so it deletes no
+group of another stack. The neutraliser's role may delete only groups with those two
+names. A group it cannot delete does not stop the upgrade: the
+neutraliser logs its name, with `to delete by hand`, in its own log group.
+
+It does **not** delete the multi-document discovery build's group, or the
+`idp-data-generator` extension's, which is of the same kind. Those projects had
+no name of their own, so CloudFormation named them `DockerBuildProject-<random>`, and
+an account can hold many groups of that shape from other stacks and other products.
+No IAM pattern can tie such a group to one stack, so a role that could delete it could
+delete the others too. Delete it yourself after the upgrade. Its name is the project's
+physical id, which the nested stack's events still carry after the project is gone:
+
+```bash
+# The multi-document discovery nested stack of <your-stack>
+NESTED=$(aws cloudformation describe-stack-resource --stack-name <your-stack> \
+  --logical-resource-id MULTIDOCDISCOVERYSTACK \
+  --query StackResourceDetail.PhysicalResourceId --output text)
+PROJECT=$(aws cloudformation describe-stack-events --stack-name "$NESTED" \
+  --query "StackEvents[?LogicalResourceId=='DockerBuildProject'].PhysicalResourceId | [0]" \
+  --output text)
+aws logs delete-log-group --log-group-name "/aws/codebuild/$PROJECT"
+```
+
+For the `idp-data-generator` extension, run the last two commands with the extension
+stack's name in place of `$NESTED`, after updating the extension. The main stack's
+neutraliser also logs the multi-document group's name. If the delete answers
+`ResourceNotFoundException`, the stack never ran that build without a log group of its
+own, and there is nothing to remove.
+
 ## Publishing from source
 
 Publishing now builds every container image and the web UI on the publishing host, so
@@ -409,8 +457,9 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   (`aws_s3_bucket.engine_artifact_bucket`), which the earlier module listed as stateful,
   so `idp-cli deploy --terraform` refuses it and names it. Check that it is the only
   address named, and run the same deploy again with `--terraform-allow-replace-stateful`;
-  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again. This step
-  is worked out from the two modules and has not been run.
+  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again. Run
+  again without the flag, the deploy is refused the same way until an apply succeeds.
+  This was run on an upgrade from 0.6.17, with Terraform 1.17.1.
 
 See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images),
 [Upgrading](./terraform.md#upgrading) and

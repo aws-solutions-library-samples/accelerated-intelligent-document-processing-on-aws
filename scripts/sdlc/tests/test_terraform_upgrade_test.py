@@ -139,6 +139,52 @@ def test_plan_summary_reads_the_last_plan_line():
     assert tut.plan_summary(text) == {"add": 9, "change": 131, "destroy": 9}
 
 
+def test_plan_summary_reads_a_plan_that_imports_and_forgets():
+    # The upgrade from 0.6.18 imports the awscc adoptions and forgets the renamed
+    # custom resources, so its plan line leads with imports and ends with forgets
+    # (OpenTofu 1.13.9's wording; Terraform 1.7.5 prints the same leading clause).
+    text = (
+        "\x1b[1mPlan:\x1b[0m 110 to import, 351 to add, 200 to change, "
+        "317 to destroy, 31 to forget.\n"
+    )
+    assert tut.plan_summary(text) == {
+        "import": 110,
+        "add": 351,
+        "change": 200,
+        "destroy": 317,
+        "forget": 31,
+    }
+    assert tut.plan_summary(
+        "Plan: 2 to import, 0 to add, 1 to change, 0 to destroy."
+    ) == {
+        "import": 2,
+        "add": 0,
+        "change": 1,
+        "destroy": 0,
+    }
+
+
+def test_the_summary_names_imports_and_forgets():
+    text = tut.summarise(
+        {
+            "status": "PASSED",
+            "stackName": "tfup1",
+            "region": "us-west-2",
+            "upgradePlan": {
+                "import": 110,
+                "add": 351,
+                "change": 200,
+                "destroy": 317,
+                "forget": 31,
+            },
+        }
+    )
+    assert (
+        "Upgrade plan: 110 to import, 351 to add, 200 to change, 317 to destroy, "
+        "31 to forget"
+    ) in text
+
+
 def test_plan_summary_is_none_when_the_log_holds_no_plan():
     assert tut.plan_summary("Apply complete!") is None
 
