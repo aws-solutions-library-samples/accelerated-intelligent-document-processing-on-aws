@@ -1519,6 +1519,7 @@ def deploy(
 
         # Check if stack exists
         stack_exists = client.stack.exists()
+        upgrade_plan = None
 
         if stack_exists:
             # Stack exists - updating (all parameters are optional)
@@ -1527,6 +1528,20 @@ def deploy(
             )
             if admin_email:
                 console.print(f"Admin Email: {admin_email}")
+            # Refuse here what the update would refuse later (an importer of an
+            # export this release changes, a function still carrying the upgrade
+            # shim, a release older than the supported one), and say what the
+            # update will do to the previous release's functions.
+            from .upgrade import preflight as _upgrade_preflight
+
+            upgrade_plan = _upgrade_preflight(
+                client, stack_name, template_path, template_url, console.print
+            )
+            if upgrade_plan is not None and not upgrade_plan.ok:
+                console.print(
+                    "[red]✗ The update was not submitted; nothing was changed.[/red]"
+                )
+                sys.exit(1)
         else:
             # New stack - require admin_email unless --headless (headless template
             # strips Cognito and has no AdminEmail parameter, so the value is
@@ -1610,6 +1625,18 @@ def deploy(
                 role_arn=role_arn,
                 ecr_repository=ecr_repository,
             )
+
+        # An upgrade that finished (or rolled back) leaves no function carrying the
+        # upgrade shim unless the neutraliser's undo failed; say which.
+        if (
+            stack_exists
+            and wait
+            and upgrade_plan is not None
+            and upgrade_plan.is_upgrade
+        ):
+            from .upgrade import after_update as _upgrade_after_update
+
+            _upgrade_after_update(client, stack_name, console.print)
 
         # Show results
         # Success if operation completed successfully OR was successfully initiated
@@ -9372,6 +9399,11 @@ def bootstrap(
 from .tenancy import tenancy as _tenancy_group  # noqa: E402
 
 cli.add_command(_tenancy_group)
+
+# `idp-cli upgrade ...`, likewise.
+from .upgrade import upgrade as _upgrade_group  # noqa: E402
+
+cli.add_command(_upgrade_group)
 
 # `idp-cli mcp credentials ...`, likewise.
 from .mcp import mcp as _mcp_group  # noqa: E402

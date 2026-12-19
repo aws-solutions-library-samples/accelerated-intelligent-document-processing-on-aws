@@ -1,0 +1,495 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+"""The upgrade neutraliser covers every previous-release Delete that would destroy state.
+
+An upgrade from a supported release (``SUPPORTED_FROM`` onward) renames or removes
+every custom resource, and each old one's Delete then runs the old release's code.
+``UpgradeNeutraliser`` in ``template.yaml`` shims the old functions behind them so that
+those Deletes are answered without acting. This file holds that coverage, derived from
+the templates rather than from a list:
+
+* the snapshot of the released templates (``scripts/upgrade_source_releases.json``)
+  covers every release from ``SUPPORTED_FROM`` to the newest one CHANGELOG.md records,
+  and, where the tags are present, is what the tags say;
+* the neutraliser's blocks in ``template.yaml`` (its targets, the role's logical-id
+  condition, the pass-through list, the legacy buckets and its ordering) are what
+  ``scripts/upgrade_neutraliser_targets.py`` computes;
+* **every old custom resource the upgrade renames or removes is covered**: each of its
+  backing functions is a target, and its Delete is passed to the old code only when
+  its own identity is in ``PASS_DELETES``, so a shared logical id cannot carry a
+  destructive Delete through;
+* every pass-through entry names a custom resource the upgrade removes (never one it
+  renames, whose successor has adopted the state), and holds in the snapshot;
+* the rename list (``renames.yaml``'s ``neutralise``, when present) is covered: every
+  core-stack entry's old function is a target, and no entry's ``from`` is passed;
+* the premise the neutraliser relies on holds for every target in every supported
+  release: a Python zip function with at most four layers, no code signing, a handler
+  whose encoded form fits Lambda's limit, and a name the neutraliser finds;
+* the neutraliser is ordered after every other root resource;
+* no upgrade code calls ``DescribeStackResources``, which stops at 100 resources.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO / "lib" / "idp_common_pkg"))
+
+import upgrade_neutraliser_targets as unt  # noqa: E402
+
+from idp_common.cfn import upgrade_shim  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+TEMPLATE = REPO / "template.yaml"
+#: Every module that walks a stack or talks to CloudFormation for an upgrade.
+UPGRADE_CODE = (
+    "src/lambda/upgrade_neutraliser/index.py",
+    "lib/idp_common_pkg/idp_common/cfn/upgrade_shim.py",
+    "lib/idp_common_pkg/idp_common/cfn/custom_resource.py",
+    "lib/idp_sdk/idp_sdk/_core/image_bootstrap_handler.py",
+    "lib/idp_sdk/idp_sdk/_core/upgrade.py",
+    "lib/idp_sdk/idp_sdk/operations/upgrade.py",
+    "lib/idp_cli_pkg/idp_cli/upgrade.py",
+    "scripts/upgrade_neutraliser_targets.py",
+)
+
+
+@pytest.fixture(scope="module")
+def snapshot():
+    return unt.load_snapshot()
+
+
+@pytest.fixture(scope="module")
+def current():
+    return unt.read_tree(unt.working_tree_reader())
+
+
+@pytest.fixture(scope="module")
+def result(snapshot, current):
+    return unt.classify(
+        snapshot, current, unt.forget_old_renames(), unt.neutralise_list()
+    )
+
+
+@pytest.fixture(scope="module")
+def neutraliser():
+    template = unt.image_inventory.load_template("template.yaml")
+    return template["Resources"][unt.NEUTRALISER]
+
+
+def _role_statements():
+    template = unt.image_inventory.load_template("template.yaml")
+    function = template["Resources"][unt.NEUTRALISER_FUNCTION]
+    out = []
+    for policy in function["Properties"]["Policies"]:
+        out.extend(policy["Statement"])
+    return out
+
+
+def _actions(statement):
+    action = statement["Action"]
+    return [action] if isinstance(action, str) else list(action)
+
+
+# --- the snapshot ---------------------------------------------------------------------
+
+
+def test_the_snapshot_covers_every_supported_release(snapshot):
+    assert snapshot["supportedFrom"] == unt.SUPPORTED_FROM
+    expected = unt.released_changelog_versions()
+    assert expected, "CHANGELOG.md records no release; the walk read nothing"
+    assert sorted(snapshot["releases"], key=unt.version_key) == expected, (
+        "the snapshot of the released templates does not match the releases "
+        "CHANGELOG.md records; refresh it with "
+        "`python3 scripts/upgrade_neutraliser_targets.py --write` and then "
+        "`--write-template`"
+    )
+
+
+def _have_tags() -> bool:
+    tags = subprocess.run(
+        ["git", "tag", "--list", f"v{unt.SUPPORTED_FROM}"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    return bool(tags)
+
+
+@pytest.mark.skipif(not _have_tags(), reason="this clone has no release tags")
+def test_the_snapshot_is_what_the_tags_say(snapshot):
+    rebuilt = unt.build_snapshot(sorted(snapshot["releases"], key=unt.version_key))
+    assert json.loads(json.dumps(rebuilt, sort_keys=True)) == snapshot, (
+        "the snapshot differs from the tagged templates; refresh it with "
+        "`python3 scripts/upgrade_neutraliser_targets.py --write`"
+    )
+
+
+def test_the_snapshot_reads_the_tree(snapshot):
+    """Non-vacuity: every release has custom resources in the root and nested stacks,
+    including the cross-stack ServiceToken the pattern stack's configuration uses."""
+    for version, record in snapshot["releases"].items():
+        crs = record["customResources"]
+        assert len(crs) > 20, version
+        assert any("/" in cr for cr in crs), f"{version}: no nested custom resource"
+        assert crs["PATTERNSTACK/UpdateSchemaConfig"]["backers"] == [
+            "UpdateConfigurationFunction"
+        ], version
+
+
+# --- the template ------------------------------------------------------------------------
+
+
+def test_the_template_blocks_are_what_the_releases_say(result, current):
+    text = TEMPLATE.read_text(encoding="utf-8")
+    found = unt.template_blocks(text)
+    expected = unt.render_blocks(result, current)
+    assert set(found) == set(unt.BLOCKS), sorted(set(unt.BLOCKS) ^ set(found))
+    stale = sorted(name for name in expected if found[name] != expected[name])
+    assert not stale, (
+        f"the upgrade-neutraliser blocks {stale} in template.yaml are stale; run "
+        "`python3 scripts/upgrade_neutraliser_targets.py --write-template`"
+    )
+
+
+def test_the_template_targets_and_the_role_condition_agree(neutraliser):
+    targets = neutraliser["Properties"]["Targets"]
+    statement = next(
+        s
+        for s in _role_statements()
+        if "lambda:UpdateFunctionConfiguration" in _actions(s)
+    )
+    listed = statement["Condition"]["StringEquals"][
+        "aws:ResourceTag/aws:cloudformation:logical-id"
+    ]
+    assert sorted(listed) == unt.target_logical_ids(targets)
+
+
+# --- coverage -----------------------------------------------------------------------------
+
+
+def test_every_old_custom_resource_that_receives_a_delete_is_covered(
+    result, neutraliser
+):
+    props = neutraliser["Properties"]
+    targets = set(props["Targets"])
+    passed = set(props["PassDeleteLogicalIds"])
+    uncovered, carried = [], []
+    for cr, cls in result.classes.items():
+        if cls == "kept":
+            continue
+        missing = [b for b in result.backers[cr] if b not in targets]
+        if missing:
+            uncovered.append(f"{cr} ({cls}) <- {missing}")
+        if cr.rsplit("/", 1)[-1] in passed and cr not in unt.PASS_DELETES:
+            carried.append(cr)
+    assert not uncovered, (
+        "these old custom resources receive a Delete from the previous release's "
+        f"code during an upgrade, and the neutraliser does not shim it: {uncovered}"
+    )
+    assert not carried, (
+        "these old custom resources share a logical id with a pass-through entry, "
+        "so their old Delete would run; list each in PASS_DELETES with its own "
+        f"reason, or rename the entry: {carried}"
+    )
+
+
+def test_the_universe_is_not_empty(result):
+    counts = {c: sum(1 for v in result.classes.values() if v == c) for c in unt.CLASSES}
+    assert counts["removed"] >= 5, counts
+    assert counts["removed"] + counts["renamed"] + counts["token-changes"] > 40, counts
+
+
+def test_every_pass_delete_names_a_removed_custom_resource(result):
+    bad = {
+        cr: result.classes.get(cr, "not in any supported release")
+        for cr in unt.PASS_DELETES
+        if result.classes.get(cr) != "removed"
+    }
+    assert not bad, (
+        "a pass-through entry must name an old custom resource this release removes; "
+        "a renamed one's successor has adopted the state its old Delete would "
+        f"destroy: {bad}"
+    )
+    for cr, reason in unt.PASS_DELETES.items():
+        assert len(reason) > 40, f"{cr}: give the reason its old Delete may run"
+
+
+def test_the_repository_the_old_cleanup_empties_cannot_be_the_new_one():
+    """``PATTERNSTACK/EcrRepositoryCleanup``'s old Delete empties the repository its
+    ``RepositoryName`` names, which in every supported release is the pattern
+    stack's ``!Ref ECRRepository``, a repository with a generated name. That is safe
+    only while the repository this release's functions pull from is a different
+    one. The new ``ImageRepository`` is created during the update, while the old
+    repository still exists, and ECR names are unique per account and Region, so a
+    generated name cannot coincide with the old one; an explicit ``RepositoryName``
+    could, and so could another core template keeping a repository of its own."""
+    root = unt.REPO_ROOT
+    paths = ["template.yaml"] + sorted(
+        str(p.relative_to(root))
+        for pattern in ("nested/*/template.yaml", "patterns/*/template.yaml")
+        for p in root.glob(pattern)
+    )
+    assert len(paths) > 5, paths
+    found = {}
+    for path in paths:
+        template = unt.image_inventory.load_template(path)
+        for lid, res in (template.get("Resources") or {}).items():
+            if res.get("Type") == "AWS::ECR::Repository":
+                found[f"{path}:{lid}"] = res.get("Properties", {})
+    assert set(found) == {"template.yaml:ImageRepository"}, found
+    assert "RepositoryName" not in found["template.yaml:ImageRepository"]
+
+
+def test_the_rename_list_is_covered(neutraliser, current, result, snapshot):
+    """Every core-stack ``neutralise`` entry of ``renames.yaml`` is covered, and its
+    ``oldFunction`` is checked against the releases rather than the current tree: for
+    a resource a supported release declared, it must be the function that release's
+    template backs the resource with (``CustomerManagedKmsKeyCheckFunction`` exists in
+    no current template), in every release that declares the resource. Feature-stack
+    entries (``stack: null``) are stacks of their own that a main-stack update does
+    not reach; the feature platform's upgrade neutralises them."""
+    entries = unt.neutralise_list()
+    assert entries is not None, "renames.yaml has no neutralise list"
+    assert entries, "the neutralise list is empty; the walk read nothing"
+    props = neutraliser["Properties"]
+    targets = set(props["Targets"])
+    passed = set(props["PassDeleteLogicalIds"])
+    released = set(result.classes)
+    missing, carried, wrong, unknown = [], [], [], []
+    core = [e for e in entries if e.get("stack") is not None]
+    assert core, "no core-stack entry; the filter reads nothing"
+    for entry in core:
+        old = unt.old_function_identity(entry, current)
+        renamed = unt.identity(str(entry["stack"]), str(entry["from"]))
+        if entry["from"] in passed:
+            carried.append(entry["from"])
+        if old not in targets:
+            missing.append(f"{renamed} <- {old}")
+        if renamed in released:
+            for version, record in snapshot["releases"].items():
+                body = record["customResources"].get(renamed)
+                if body and body["backers"] != [old]:
+                    wrong.append(
+                        f"{renamed} in {version}: {body['backers']}, not {old}"
+                    )
+        elif renamed not in current.custom_resources and (
+            unt.identity(str(entry["stack"]), str(entry["to"]))
+            not in current.custom_resources
+        ):
+            unknown.append(renamed)
+    assert not missing, (
+        f"renamed resources whose old function is not a target: {missing}"
+    )
+    assert not carried, f"renamed resources whose old Delete would be passed: {carried}"
+    assert not wrong, f"oldFunction is not what the release backs it with: {wrong}"
+    assert not unknown, f"rename entries naming nothing released or current: {unknown}"
+
+
+def test_every_released_rename_is_in_the_neutralise_list(result, current):
+    """The other direction: each custom resource a supported release declared and this
+    release renames appears in the list with the right new name."""
+    entries = {
+        unt.identity(str(e["stack"]), str(e["from"])): str(e["to"])
+        for e in unt.neutralise_list() or []
+        if e.get("stack") is not None
+    }
+    renamed = [cr for cr, cls in result.classes.items() if cls == "renamed"]
+    assert renamed, "nothing is renamed; the classification read nothing"
+    absent = [cr for cr in renamed if cr not in entries]
+    assert not absent, f"renamed but not in the neutralise list: {absent}"
+
+
+def test_a_template_that_renames_custom_resources_carries_the_neutraliser(neutraliser):
+    """Without the neutraliser, an upgrade runs the previous release's destructive
+    Deletes for every renamed custom resource, so a release that renames any must
+    keep it, ordered and pointing at its function."""
+    if not (unt.forget_old_renames() or unt.neutralise_list()):
+        pytest.skip("this release renames no custom resource")
+    assert neutraliser["Type"] == "Custom::IdpUpgradeNeutraliser"
+    token = neutraliser["Properties"]["ServiceToken"]
+    assert token in (
+        {"!GetAtt": f"{unt.NEUTRALISER_FUNCTION}.Arn"},
+        {"Fn::GetAtt": [unt.NEUTRALISER_FUNCTION, "Arn"]},
+    ), token
+    assert neutraliser["DependsOn"] and neutraliser["Properties"]["Targets"]
+
+
+def test_no_target_is_a_zip_function_this_release_declares(result, neutraliser):
+    assert result.current_zip, "the walk found no zip function (the bootstrap is one)"
+    overlap = set(neutraliser["Properties"]["Targets"]) & set(result.current_zip)
+    assert not overlap, f"these would shim a current function: {overlap}"
+
+
+# --- the premise -----------------------------------------------------------------------------
+
+
+def test_every_target_can_carry_the_shim_in_every_supported_release(snapshot, result):
+    problems = []
+    for version, record in snapshot["releases"].items():
+        for ident, fn in record["backingFunctions"].items():
+            if ident not in result.targets or fn["package"] != "Zip":
+                continue
+            where = f"{version} {ident}"
+            if not str(fn["runtime"] or "").startswith("python3."):
+                problems.append(f"{where}: runtime {fn['runtime']}")
+            if fn["layers"] > 4:
+                problems.append(f"{where}: {fn['layers']} layers")
+            if fn["codeSigning"]:
+                problems.append(f"{where}: code signing")
+            handler = fn["handler"] or ""
+            encoded = f"{upgrade_shim.MODULE}.{upgrade_shim.encode(handler)}"
+            if not handler or len(encoded) > 128:
+                problems.append(
+                    f"{where}: shimmed handler of {len(encoded)} characters"
+                )
+            if not fn["nameHasStackPrefix"]:
+                problems.append(f"{where}: FunctionName {fn['functionName']} hides it")
+    assert not problems, problems
+
+
+# --- ordering -------------------------------------------------------------------------------
+
+
+def test_the_neutraliser_waits_for_every_other_root_resource(current, neutraliser):
+    depends = set(neutraliser["DependsOn"])
+    order = set()
+    for item in neutraliser["Properties"]["OrderAfter"]:
+        condition, then, otherwise = item["!If"]
+        assert otherwise == {"!Ref": "AWS::NoValue"}
+        order.add(then["!Ref"])
+        assert current.root_resources[then["!Ref"]] == condition
+    implied = unt.already_ordered(current)
+    key = {
+        lid
+        for lid, cond in current.root_resources.items()
+        if cond == unt.STACK_KEY_CONDITION
+    }
+    every = set(current.root_resources) - {unt.NEUTRALISER}
+    assert every - depends - order - implied - key == set()
+    assert not {lid for lid in depends if current.root_resources[lid]}, (
+        "DependsOn names a conditional resource, which CloudFormation refuses when "
+        "the condition is false"
+    )
+    assert (
+        unt.NEUTRALISER_FUNCTION in implied
+        and "UpgradeNeutraliserFunctionLogGroup" in implied
+    )
+    # The key itself is waited for through the log group's KmsKeyId.
+    assert "CustomerManagedEncryptionKey" in implied
+
+
+def test_the_ordering_rule_reaches_a_new_resource(current, result):
+    """Mutation: a resource added to the template appears in the computed ordering."""
+    probe = copy.deepcopy(current)
+    probe.root_resources["ZzProbeQueue"] = None
+    probe.root_resources["ZzProbeTopic"] = "IsWorkflowsEnabled"
+    depends, order = unt.ordering(probe)
+    assert "ZzProbeQueue" in depends
+    assert ("IsWorkflowsEnabled", "ZzProbeTopic") in order
+
+
+# --- the role -------------------------------------------------------------------------------
+
+
+def test_the_role_grants_only_what_the_neutraliser_calls():
+    granted = set()
+    for statement in _role_statements():
+        if statement["Effect"] == "Allow":
+            granted.update(_actions(statement))
+    assert granted == {
+        "cloudformation:DescribeStacks",
+        "cloudformation:ListStackResources",
+        "lambda:ListFunctions",
+        "lambda:ListTags",
+        "lambda:GetFunctionConfiguration",
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:InvokeFunction",
+        "lambda:GetCodeSigningConfig",
+        "lambda:PublishLayerVersion",
+        "lambda:ListLayerVersions",
+        "lambda:DeleteLayerVersion",
+        "lambda:GetLayerVersion",
+        "s3:ListBucketVersions",
+        "s3:DeleteObjectVersion",
+        "sns:Publish",
+        "kms:GenerateDataKey",
+        "kms:Decrypt",
+    }
+    for statement in _role_statements():
+        if "lambda:UpdateFunctionConfiguration" in _actions(statement):
+            condition = statement["Condition"]
+            assert set(condition) == {"StringLike", "StringEquals"}
+            assert set(condition["StringLike"]) == {
+                "aws:ResourceTag/aws:cloudformation:stack-id"
+            }
+        if statement["Resource"] == "*":
+            assert set(_actions(statement)) <= {
+                "lambda:ListFunctions",
+                "lambda:GetLayerVersion",
+            }
+
+
+def test_the_legacy_bucket_grant_names_each_legacy_bucket(neutraliser):
+    resources = []
+    for statement in _role_statements():
+        if "s3:DeleteObjectVersion" in _actions(statement):
+            resources = [r["!Sub"] for r in statement["Resource"]]
+    for lid in neutraliser["Properties"]["LegacyCleanup"]:
+        assert any(f"-{lid.lower()}-" in r for r in resources), lid
+
+
+# --- no truncated resource lists ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", UPGRADE_CODE)
+def test_no_upgrade_code_calls_describe_stack_resources(path):
+    source = REPO / path
+    assert source.is_file(), f"{path} is gone; update UPGRADE_CODE"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("describe_stack_resources", "describe_stack_resource")
+    ]
+    assert not calls, f"{path}:{calls} calls DescribeStackResources, which stops at 100"
+
+
+def test_every_name_the_neutraliser_resources_refer_to_is_declared():
+    """A rename elsewhere in the template (``GetLowercase`` to ``GetLowercaseG2``)
+    must reach the neutraliser's hand-written properties too: every ``Ref``,
+    ``GetAtt`` and ``Sub`` name in its three resources is a declared resource,
+    parameter or condition, or a pseudo-parameter."""
+    template = unt.image_inventory.load_template("template.yaml")
+    known = (
+        set(template["Resources"])
+        | set(template.get("Parameters") or {})
+        | set(template.get("Conditions") or {})
+    )
+    for lid in (
+        unt.NEUTRALISER,
+        unt.NEUTRALISER_FUNCTION,
+        "UpgradeNeutraliserFunctionLogGroup",
+    ):
+        body = template["Resources"][lid]
+        dangling = sorted(
+            n
+            for n in unt.references(body)
+            if n not in known and not n.startswith("AWS::")
+        )
+        assert not dangling, (
+            f"{lid} names what the template does not declare: {dangling}"
+        )

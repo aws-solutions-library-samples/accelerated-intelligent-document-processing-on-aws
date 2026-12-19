@@ -1726,7 +1726,7 @@ in `terraform/translator`, and a test fails when it is out of date.
 | checkov `CKV_AWS_173` | Environment variables hold only a table name, log level and stack name - no sensitive data | `APIRESOLVERSTACK/NotificationsResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold only resource names and settings - no sensitive data | `ReviewQueueSweeperFunction`, `TestRunSweeperFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold only resource names, log level and stack name - no sensitive data | `APIRESOLVERSTACK/BulkReviewResolverFunction`, `APIRESOLVERSTACK/BulkReviewWorkerFunction`, `APIRESOLVERSTACK/ReviewQueuesResolverFunction` |
-| checkov `CKV_AWS_173` | Environment variables hold only the log level | `ImageBootstrapFunction` |
+| checkov `CKV_AWS_173` | Environment variables hold only the log level | `ImageBootstrapFunction`, `UpgradeNeutraliserFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names and ids only | `McpCredentialManagerFunction`, `McpIdentityInterceptorFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold resource names only | `APIRESOLVERSTACK/ValueProtectionResolverFunction` |
 | checkov `CKV_AWS_173` | Environment variables hold table and bucket names and the log level, no secret | `PATTERNSTACK/ApplyReviewChangesFunction`, `PATTERNSTACK/RoutingFunction` |
