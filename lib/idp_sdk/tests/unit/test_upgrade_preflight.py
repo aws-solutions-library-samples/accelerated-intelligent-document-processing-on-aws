@@ -661,7 +661,8 @@ def test_two_missing_indexes_on_one_table_are_refused_naming_the_intermediate_re
         in refusal
     )
     assert "TrackingTable (idp-Tracking)" in refusal
-    assert "release 0.6.16 first" in refusal
+    assert "Update the stack to release 0.6.16 (https://" in refusal
+    assert ") first, each of which adds one index" in refusal
     assert (
         "https://s3.us-east-1.amazonaws.com/aws-ml-blog-us-east-1/artifacts/genai-idp/"
         "idp-main_0.6.16.yaml" in refusal
@@ -747,7 +748,52 @@ def test_the_published_buckets_match_the_0_6_16_templates_in_the_changelog():
 
 def test_a_region_with_no_published_template_is_told_so():
     refusal = upgrade.gsi_refusal(
-        "TrackingTable", "t", ["A", "B"], [], region="ap-southeast-2"
+        "TrackingTable", "t", ["A", "B"], [], region="ap-southeast-2", steps=["0.6.16"]
     )
     assert "publishes no template in ap-southeast-2" in refusal
     assert "https://" not in refusal
+
+
+TRACKING = ["AttributeLookupIndex", "TypeDateIndex", "TypeDateIndexV2"]
+
+
+@pytest.mark.parametrize(
+    "live, steps",
+    [
+        # 0.5.1 to 0.6.13: TypeDateIndex only.
+        (["TypeDateIndex"], ["0.6.16"]),
+        # 0.5.0 and every 0.4: no index at all, so 0.6.16 alone would add two.
+        ([], ["0.5.16", "0.6.16"]),
+        # An index added outside CloudFormation: no release sequence is known.
+        (["Extra", "TypeDateIndex"], None),
+    ],
+    ids=["v0.5.16-to-v0.6.13", "v0.5.0-or-earlier", "out-of-band-index"],
+)
+def test_the_steps_add_one_index_per_update(live, steps):
+    assert upgrade.intermediate_steps("TrackingTable", live, TRACKING) == steps
+    if steps:
+        current = set(live)
+        for release in steps:
+            declared = dict(upgrade.INTERMEDIATE_RELEASES["TrackingTable"])[release]
+            assert len(declared ^ current) == 1
+            current = set(declared)
+        assert len(set(TRACKING) ^ current) == 1
+
+
+def test_a_stack_whose_table_has_no_index_is_sent_through_0_5_16_first():
+    refusal = upgrade.gsi_refusal(
+        "TrackingTable",
+        "t",
+        TRACKING,
+        [],
+        region="us-west-2",
+        steps=upgrade.intermediate_steps("TrackingTable", [], TRACKING),
+    )
+    assert "release 0.5.16 (https://s3.us-west-2.amazonaws.com/" in refusal
+    assert "idp-main_0.5.16.yaml), then 0.6.16 (" in refusal
+
+
+def test_another_table_gets_the_general_remedy():
+    assert upgrade.intermediate_steps("CaseTable", [], ["A", "B"]) is None
+    refusal = upgrade.gsi_refusal("CaseTable", "c", ["A", "B"], [])
+    assert "each add or remove at most one of them" in refusal

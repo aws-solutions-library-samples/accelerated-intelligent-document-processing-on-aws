@@ -47,8 +47,6 @@ def _listed(name: str) -> list:
     return re.findall(r'^\s*"([^"]+)"', body, re.M)
 
 
-
-
 def _run(tmp_path: Path, fail: str = "", existing: str = ""):
     stub = tmp_path / "bin" / "aws"
     stub.parent.mkdir()
@@ -124,7 +122,8 @@ def test_interface_endpoints_receive_each_subnet_as_its_own_argument(tmp_path):
 def test_an_existing_endpoint_of_a_longer_name_does_not_skip_a_shorter_one(tmp_path):
     """s3express contains s3; only an exact service name means the endpoint exists."""
     proc, creates = _run(
-        tmp_path, existing="com.amazonaws.us-west-2.s3express com.amazonaws.us-west-2.sqs"
+        tmp_path,
+        existing="com.amazonaws.us-west-2.s3express com.amazonaws.us-west-2.sqs",
     )
     services = [_value(c, "--service-name") for c in creates]
     assert "com.amazonaws.us-west-2.s3" in services

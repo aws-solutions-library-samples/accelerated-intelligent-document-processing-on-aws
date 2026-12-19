@@ -94,12 +94,38 @@ class TemplateFacts:
 #: to the same table fails at that table ("Cannot perform more than one GSI creation or
 #: deletion in a single update") and rolls back.
 MAX_GSI_CHANGES = 1
-#: For a table whose GSIs arrived over several releases, a published release that adds
-#: only some of them, which an older stack can update to first. ``TrackingTable``
-#: gained ``TypeDateIndexV2`` in 0.6.14 and ``AttributeLookupIndex`` in 0.6.17, so a
-#: stack on 0.6.13 or earlier needs two updates; 0.6.16 is the last release with only
-#: the first.
-INTERMEDIATE_RELEASE = {"TrackingTable": "0.6.16"}
+#: For a table whose GSIs arrived over several releases, supported published releases
+#: an older stack can update through, oldest first, each with the indexes its template
+#: declares. ``TrackingTable`` had none before 0.5.1, gained ``TypeDateIndex`` in 0.5.1,
+#: ``TypeDateIndexV2`` in 0.6.14 and ``AttributeLookupIndex`` in 0.6.17 (read from every
+#: release's template), so 0.5.16 and 0.6.16 are the steps.
+INTERMEDIATE_RELEASES = {
+    "TrackingTable": (
+        ("0.5.16", frozenset({"TypeDateIndex"})),
+        ("0.6.16", frozenset({"TypeDateIndex", "TypeDateIndexV2"})),
+    )
+}
+
+
+def intermediate_steps(
+    table: str, live: List[str], wanted: List[str]
+) -> Optional[List[str]]:
+    """The releases to update through, in order, so that no update changes more than one
+    index of ``table``, ending with the one to this release; None when there is none."""
+    steps: List[str] = []
+    current = set(live)
+    for release, declared in INTERMEDIATE_RELEASES.get(table.rsplit("/", 1)[-1], ()):
+        if not declared <= set(wanted) or declared <= current:
+            continue
+        if len(declared ^ current) > MAX_GSI_CHANGES:
+            return None
+        steps.append(release)
+        current = set(declared)
+    if not steps or len(set(wanted) ^ current) > MAX_GSI_CHANGES:
+        return None
+    return steps
+
+
 #: The bucket each Region's published templates are in (the release's CHANGELOG
 #: ``Templates`` list); ca-central-1's is not named after the others.
 PUBLISHED_BUCKETS = {
@@ -166,8 +192,13 @@ def gsi_refusal(
     created: List[str],
     deleted: List[str],
     region: str = "",
+    steps: Optional[List[str]] = None,
 ) -> str:
-    """Why an update that changes several GSIs of one table fails, and the way round."""
+    """Why an update that changes several GSIs of one table fails, and the way round.
+
+    ``steps`` are the releases to update through first (:func:`intermediate_steps`);
+    without them the remedy is stated in general terms.
+    """
 
     def count(verb: str, names: List[str]) -> str:
         noun = (
@@ -184,24 +215,25 @@ def gsi_refusal(
         "table update, so CloudFormation would fail the update at that table and roll "
         "it back."
     )
-    leaf = table.rsplit("/", 1)[-1]
-    step = INTERMEDIATE_RELEASE.get(leaf)
-    if step:
-        url = published_template_url(step, region)
-        where = (
-            f"its published template is {url}"
-            if url
-            else f"the project publishes no template in {region or 'this Region'}; "
-            f"use release {step}'s template as you deployed this stack"
-        )
+    if steps:
+        wheres = []
+        for step in steps:
+            url = published_template_url(step, region)
+            wheres.append(
+                f"{step} ({url})"
+                if url
+                else f"{step} (the project publishes no template in "
+                f"{region or 'this Region'}; use that release's template as you "
+                "deployed this stack)"
+            )
         text += (
-            f" Update the stack to release {step} first ({where}), which adds only "
-            "one of them, then to this release."
+            f" Update the stack to release {', then '.join(wheres)} first, each of "
+            "which adds one index, then to this release."
         )
     else:
         text += (
-            " Update first to a release that adds or removes at most one of them, "
-            "then to this release."
+            " Update first through releases that each add or remove at most one of "
+            "them, then to this release."
         )
     return text
 
@@ -545,9 +577,9 @@ def check(
         plan.refusals.append(
             f"the deployed release {version_text(plan.deployed_version)} is older "
             f"than {SUPPORTED_FROM}, the oldest an upgrade into this release is "
-            "supported from. Upgrade to 0.6.16 first, then to this one: 0.6.16 is "
-            "supported and already adds one of the two tracking-table indexes this "
-            "release needs, which a single update cannot add together."
+            "supported from. Update it through releases that each add at most one "
+            "tracking-table index: from 0.5.1 or later to 0.6.16, from 0.5.0 or "
+            "earlier to 0.5.16 and then 0.6.16, then to this one."
         )
     if (
         plan.deployed_version
@@ -671,7 +703,14 @@ def gsi_changes(
             deleted = sorted(set(live) - set(wanted))
             if len(created) + len(deleted) > MAX_GSI_CHANGES:
                 plan.refusals.append(
-                    gsi_refusal(table, physical, created, deleted, region)
+                    gsi_refusal(
+                        table,
+                        physical,
+                        created,
+                        deleted,
+                        region,
+                        intermediate_steps(table, live, wanted),
+                    )
                 )
 
 

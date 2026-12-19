@@ -120,7 +120,7 @@ import time
 import urllib.request
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Mapping, Optional, Set, Tuple
 
 import boto3
 from botocore.config import Config
@@ -261,7 +261,7 @@ def client(service: str, region: str = "") -> Any:
 #: ``(StackId, RequestId) -> status``, for the request being handled only.
 _STATUS_CACHE: Dict[Tuple[str, str], Optional[str]] = {}
 #: The ``(StackId, RequestId)`` whose status read was refused by IAM, if any.
-_STATUS_DENIED: set = set()
+_STATUS_DENIED: Set[Tuple[str, str]] = set()
 #: The error codes of a refused ``DescribeStacks``.
 DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
 #: What IAM says when the refusal is the role's own policy granting nothing, which is

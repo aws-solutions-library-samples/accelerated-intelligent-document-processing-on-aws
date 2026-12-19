@@ -151,7 +151,7 @@ case below before any other function is replaced.
 | Refusal | Reported by | What to do |
 |---|---|---|
 | The stack is in a state an update cannot start from | `upgrade check`, CloudFormation | Bring it to `CREATE_COMPLETE`, `UPDATE_COMPLETE`, `UPDATE_ROLLBACK_COMPLETE`, `IMPORT_COMPLETE` or `IMPORT_ROLLBACK_COMPLETE` first; for `UPDATE_ROLLBACK_FAILED`, continue the rollback from the console. |
-| The deployed release is older than v0.5.16 | `upgrade check` | Upgrade to v0.6.16 first, then to v0.7.0: two updates, because v0.6.16 already has one of the two tracking-table indexes ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
+| The deployed release is older than v0.5.16 | `upgrade check` | Update through releases that each add at most one tracking-table index: from v0.5.1 or later to v0.6.16, from v0.5.0 or earlier to v0.5.16 and then v0.6.16; then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
 | The update would create or delete more than one global secondary index of a table (a stack on v0.6.13 or earlier, whose `TrackingTable` lacks two of v0.7.0's indexes) | `upgrade check`; otherwise CloudFormation fails the update at that table and rolls back | Update to v0.6.16 first, then to v0.7.0 ([From v0.6.13 or earlier: two updates](#from-v0613-or-earlier-two-updates)). |
 | An extension stack imports a changing export | `upgrade check`, `ImageBootstrapPreflight` | Update that extension to v0.7.0 first, then the main stack ([Upgrade order](#upgrade-order)). |
 | Another stack imports one of the three feature platform exports | `upgrade check`, `ImageBootstrapPreflight` | Replace its import with the function's fixed-name ARN ([Upgrade order](#upgrade-order)). |
