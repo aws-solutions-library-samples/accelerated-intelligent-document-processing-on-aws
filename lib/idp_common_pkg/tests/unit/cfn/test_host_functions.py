@@ -257,3 +257,36 @@ def test_a_cached_older_function_deleted_by_the_host_upgrade_is_resolved_again(g
         "idp-host-fp-register-feature",
         "idp-host-fp-register-feature",
     ]
+
+
+def test_an_unknown_export_name_is_refused():
+    with pytest.raises(ValueError):
+        hf.export_name(HOST, "list-installed-features")
+
+
+def test_resolve_names_the_fixed_function_until_an_export_is_known():
+    host = hf.HostFunctions(
+        HOST, lambda_client=_Lambda(set()), cloudformation_client=_Cfn([])
+    )
+    assert host.resolve("register-feature") == "idp-host-fp-register-feature"
+
+
+def test_a_cached_older_function_that_fails_otherwise_is_raised():
+    lam = _Lambda({OLD_ARN})
+    host = hf.HostFunctions(
+        HOST, lambda_client=lam, cloudformation_client=_Cfn(_old_host_exports())
+    )
+    host.invoke("register-feature", {})
+    real = lam.invoke
+
+    def throttled(FunctionName, InvocationType, Payload):
+        if FunctionName == OLD_ARN:
+            raise _error("TooManyRequestsException")
+        return real(
+            FunctionName=FunctionName, InvocationType=InvocationType, Payload=Payload
+        )
+
+    lam.invoke = throttled
+    with pytest.raises(ClientError):
+        host.invoke("register-feature", {})
+    assert host.resolve("register-feature") == OLD_ARN
