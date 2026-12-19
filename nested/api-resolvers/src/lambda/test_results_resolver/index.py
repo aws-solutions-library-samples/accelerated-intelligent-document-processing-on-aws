@@ -694,18 +694,19 @@ def _detail_default(key):
     return None if key == "confidenceMetrics" else {}
 
 
-# Ceiling on the uncompressed size of the detail a compressed write stores.
-# The item limit bounds only the compressed bytes, and per-field metric JSON
-# compresses about thirty times over, so without this the detail alone could
-# grow a ``get_test_results`` response by tens of megabytes. It bounds that term
-# only: the same response also carries the run's captured configuration, and
-# ``compare_test_runs`` returns one response per run compared, so it does not
-# bound the whole response. 3 MB holds the detail of a full ExtractBench Pro run
-# (about 2.4 MB, of which ``fieldMetrics`` is most), which a lower ceiling dropped
-# although its compressed form fitted the item many times over; with that run's
-# captured configuration (about 1.9 MB) the response stays under the 6 MB
-# synchronous Lambda limit. A detail over this size is treated as not fitting and
-# goes to the next omission step.
+# Ceiling on the uncompressed size of the detail a compressed write stores,
+# measured as compact JSON (the response serialises it with spaces, about an
+# eighth larger). The item limit bounds only the compressed bytes, and per-field
+# metric JSON compresses many times over, so without this the detail alone could
+# grow a ``get_test_results`` response by tens of megabytes. 3 MB holds the
+# detail of a full ExtractBench Pro run (about 2.4 MB, most of it
+# ``fieldMetrics``); a ceiling below that drops detail whose compressed form fits
+# the item many times over. A ``getTestRun`` response holding that much detail and
+# the run's captured configuration (about 1.9 MB) stays under the 6 MB
+# synchronous Lambda limit. ``compareTestRuns`` returns every compared run in ONE
+# response, so it is bounded separately: see ``_COMPARE_METRICS_BUDGET_BYTES``. A
+# detail over this size is treated as not fitting and goes to the next omission
+# step.
 _CACHE_DETAIL_MAX_BYTES = 3_000_000
 
 # What the compressed form drops, cumulatively and in this order, when even it
@@ -1256,6 +1257,63 @@ def _build_comparator_diff(runs_methods):
     return diff_rows
 
 
+# Ceiling on the compact JSON size of the ``metrics`` a ``compareTestRuns``
+# response carries for all its runs together. Unlike ``getTestRun``, which returns
+# one run, a comparison returns every run in one synchronous response, which the
+# dispatcher re-encodes as an escaped string (adding roughly a fifth) under the 6 MB
+# Lambda limit. Two full ExtractBench Pro runs carry about 2.4 MB of detail each.
+_COMPARE_METRICS_BUDGET_BYTES = 4_000_000
+
+#: What a comparison drops first when its runs are over the budget, run by run,
+#: largest first: the two maps with one entry per field.
+_COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics")
+
+
+def _compact_size(value):
+    return len(json.dumps(value, cls=DecimalEncoder, separators=(",", ":")))
+
+
+def _fit_comparison_to_budget(results, budget=None):
+    """Drop per-field detail from ``results`` until they fit the response budget.
+
+    Each run's captured ``config`` is removed first and always: the comparison
+    returns the differences between the configurations separately, from
+    ``_get_test_run_config``, and no reader of ``metrics`` uses the copy, which is
+    about 1.9 MB per run on a profile with one class per document. Then, while the
+    runs are over ``budget``, the largest remaining ``fieldMetrics`` (then
+    ``confidenceMetrics``) is emptied and its name added to that run's
+    ``omittedDetail``, so the comparison names what it is missing instead of a
+    response the Lambda cannot return. Mutates ``results`` and returns it.
+    """
+    budget = _COMPARE_METRICS_BUDGET_BYTES if budget is None else budget
+    for result in results:
+        result.pop("config", None)
+    size = _compact_size(results)
+    for key in _COMPARE_SHEDDABLE_KEYS:
+        while size > budget:
+            candidates = [r for r in results if r.get(key)]
+            if not candidates:
+                break
+            largest = max(candidates, key=lambda r: _compact_size(r[key]))
+            largest[key] = _detail_default(key)
+            omitted = list(largest.get("omittedDetail") or [])
+            if key not in omitted:
+                omitted.append(key)
+            largest["omittedDetail"] = [k for k in _CACHE_DETAIL_KEYS if k in omitted]
+            size = _compact_size(results)
+            logger.warning(
+                f"compareTestRuns: dropped {key} of test run "
+                f"{largest.get('testRunId')} to keep the response under "
+                f"{budget} bytes"
+            )
+    if size > budget:
+        logger.error(
+            f"compareTestRuns: {size} bytes of metrics after dropping per-field "
+            f"detail, over the {budget}-byte budget"
+        )
+    return results
+
+
 def compare_test_runs(test_run_ids):
     """Compare multiple test runs"""
     logger.info(f"Comparing test runs: {test_run_ids}")
@@ -1372,6 +1430,7 @@ def compare_test_runs(test_run_ids):
         logger.warning(f"Insufficient results for comparison: {len(results)}")
         return {"metrics": [], "configs": []}
 
+    _fit_comparison_to_budget(results)
     metrics_comparison = {result["testRunId"]: result for result in results}
     # Plant the comparator diff inside the metrics AWSJSON payload under a
     # ``_``-prefixed key so it rides on the response without a new GraphQL

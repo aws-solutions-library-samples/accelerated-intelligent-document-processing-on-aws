@@ -4458,3 +4458,72 @@ def test_the_log_names_the_item_limit_when_it_caused_the_drop(caplog):
     )
     assert "to stay within the DynamoDB item limit;" in line
     assert "response budget" not in line
+
+
+# --- compareTestRuns returns every run in one response (#2687) ---------------
+
+
+def _compared_run(run_id, field_count, config_bytes=0):
+    fields = {
+        f"Class.Field{i}": {"accuracy": 0.5, "tp": i % 7} for i in range(field_count)
+    }
+    return {
+        "testRunId": run_id,
+        "overallAccuracy": 0.8,
+        "totalCost": 10.0,
+        "fieldMetrics": fields,
+        "confidenceMetrics": {"fields": {name: {"auroc": 0.7} for name in fields}},
+        "weightedOverallScores": {"a.pdf": 0.9},
+        "config": {"classes": ["x" * config_bytes]} if config_bytes else {},
+    }
+
+
+def _compare(runs):
+    by_id = {run["testRunId"]: run for run in runs}
+    with (
+        patch.object(
+            index, "get_test_results", side_effect=lambda rid, **_: by_id[rid]
+        ),
+        patch.object(index, "_get_test_run_config", return_value={}),
+        patch.object(index, "_load_sample_attribute_methods", return_value={}),
+    ):
+        return index.compare_test_runs(list(by_id))
+
+
+@pytest.mark.unit
+def test_a_comparison_never_carries_the_runs_configurations_twice():
+    out = _compare([_compared_run("r1", 5, 50_000), _compared_run("r2", 5, 50_000)])
+
+    assert all("config" not in out["metrics"][rid] for rid in ("r1", "r2"))
+    assert len(out["metrics"]["r1"]["fieldMetrics"]) == 5
+
+
+@pytest.mark.unit
+def test_a_comparison_over_the_budget_drops_the_largest_field_metrics_first():
+    runs = [_compared_run("big", 4000), _compared_run("small", 50)]
+    one_run = index._compact_size([dict(_compared_run("big", 4000), config=None)])
+
+    with patch.object(index, "_COMPARE_METRICS_BUDGET_BYTES", one_run // 2):
+        out = _compare(runs)
+
+    big, small = out["metrics"]["big"], out["metrics"]["small"]
+    assert big["fieldMetrics"] == {}
+    assert "fieldMetrics" in big["omittedDetail"]
+    assert len(small["fieldMetrics"]) == 50
+    assert "omittedDetail" not in small
+    assert big["overallAccuracy"] == 0.8
+
+
+@pytest.mark.unit
+def test_two_full_extractbench_pro_runs_fit_one_comparison_response():
+    """Each about 2.4 MB of detail and 1.9 MB of configuration."""
+    runs = [_compared_run(f"r{i}", 13_500, 1_900_000) for i in (1, 2)]
+
+    out = _compare(runs)
+
+    metrics = {k: v for k, v in out["metrics"].items() if not k.startswith("_")}
+    assert (
+        index._compact_size(list(metrics.values()))
+        <= index._COMPARE_METRICS_BUDGET_BYTES
+    )
+    assert any(m.get("fieldMetrics") for m in metrics.values())
