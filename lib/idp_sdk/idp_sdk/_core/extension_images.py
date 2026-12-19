@@ -90,7 +90,7 @@ class ExtensionImageError(IDPValidationError):
 def declares_images(text: str) -> bool:
     """Whether a template names a digest-form image or carries the inline bootstrap."""
     return bool(image_publish.DIGEST_TOKEN.search(text)) or (
-        image_publish.BOOTSTRAP_CODE_TOKEN in text
+        image_bootstrap_inline.PLACEHOLDER in text
     )
 
 

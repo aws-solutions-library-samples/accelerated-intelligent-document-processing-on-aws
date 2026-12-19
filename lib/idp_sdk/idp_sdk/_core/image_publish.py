@@ -54,6 +54,8 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, 
 
 from botocore.exceptions import ClientError
 
+from . import image_bootstrap_inline
+
 IMAGES_MANIFEST = "images.json"
 #: Where the content-addressed copies of the image list sit in the layout; the
 #: bootstrap reads the name back with ``oci_ecr.split_manifest_key``.
@@ -216,9 +218,6 @@ def unused_images(digests: Dict[str, str], stamped: Iterable[str]) -> List[str]:
 # An extension template's image bootstrap
 # --------------------------------------------------------------------------- #
 
-#: The inline bootstrap code's token (``image_bootstrap_inline.PLACEHOLDER``).
-BOOTSTRAP_CODE_TOKEN = "<IMAGE_BOOTSTRAP_CODE_TOKEN>"
-
 
 def bake_bootstrap_tokens(
     text: str,
@@ -246,7 +245,7 @@ def bake_bootstrap_tokens(
     both bake through here.
     """
     if code is not None:
-        token = re.escape(BOOTSTRAP_CODE_TOKEN)
+        token = re.escape(image_bootstrap_inline.PLACEHOLDER)
         text = re.sub(rf"'{token}'|\"{token}\"|{token}", lambda _m: code, text)
     for token, value in (
         ("<IMAGES_MANIFEST_KEY_TOKEN>", manifest_key),
