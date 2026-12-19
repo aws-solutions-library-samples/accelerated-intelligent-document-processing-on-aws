@@ -638,6 +638,7 @@ def main(argv: list[str] | None = None) -> int:
             tree_attachment_blocks(tr),
             move.moves + [(m["from"], m["to"]) for m in previous.get("moves") or []],
         )
+        errors.extend(rekeyed_attachments.errors)
         moves, dropped = moved.carry_history(
             previous, move.moves + rekeyed_attachments.moves, live
         )

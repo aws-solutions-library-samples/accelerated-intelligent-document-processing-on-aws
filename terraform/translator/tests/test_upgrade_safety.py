@@ -1668,8 +1668,8 @@ def _detached_after_attach(before: dict[str, str], after: dict[str, str]) -> set
     instance destroyed or replaced) and attaches (an instance created or
     replaced). IAM holds one attachment per role and ARN, and Terraform does not
     order one instance's destroy against another's create, so the detach can
-    run last and leave the role without the policy (the 0.6.18 -> 0.6.19
-    upgrade's non-converging re-plan)."""
+    run last and leave the role without the policy (the non-converging re-plan
+    after upgrading a 0.6.18 deployment to a develop build)."""
     gone = {v for k, v in before.items() if after.get(k) != v}
     made = {v for k, v in after.items() if before.get(k) != v}
     return gone & made
@@ -1806,6 +1806,75 @@ def test_an_index_after_a_conditional_part_is_reported_not_moved():
         )
     ]
     assert len(result.warnings) == 1 and '["S"]' in result.warnings[0]
+
+
+_KEYED = '  for_each = tomap({\n    "S" = "arn:x:policy/S"\n  })\n'
+
+
+@pytest.mark.parametrize(
+    ("old_body", "match"),
+    [
+        # A for_each of neither the positional nor the keyed form.
+        ('  for_each = toset(["arn:x:policy/S"])\n', "cannot read"),
+        # Positional, but over an expression that is not a list.
+        ("  for_each = { for i, a in var.arns : tostring(i) => a }\n", "cannot read"),
+        # Positional, with an ARN expression that yields no policy key.
+        (
+            "  for_each = { for i, a in [\n    local.arns[0],\n"
+            "  ] : tostring(i) => a }\n",
+            "no policy key",
+        ),
+        # Positional, with a part of no shape positional_attachments reads.
+        (
+            '  for_each = { for i, a in concat(["arn:x:policy/S"], local.more)'
+            " : tostring(i) => a }\n",
+            "cannot read the part",
+        ),
+    ],
+)
+def test_a_previous_attachment_block_that_cannot_be_read_fails(old_body, match):
+    """A block whose instances get no move is detached by the upgrade, so not
+    reading one is an error naming it rather than a silent omission."""
+    address = "aws_iam_role_policy_attachment.r"
+    result = moved.attachment_key_moves({address: old_body}, {address: _KEYED}, [])
+    assert len(result.errors) == 1, result.errors
+    assert address in result.errors[0] and match in result.errors[0]
+
+
+def test_a_keyed_previous_attachment_block_moves_nothing_and_is_no_error():
+    address = "aws_iam_role_policy_attachment.r"
+    result = moved.attachment_key_moves({address: _KEYED}, {address: _KEYED}, [])
+    assert result.errors == [] and result.moves == [] and result.warnings == []
+
+
+def test_an_attachment_block_in_an_unread_layout_fails_the_translation(tmp_path):
+    """A declared block the block pattern does not match is refused when the
+    previous module is read, naming it, instead of being left out."""
+    prev = tmp_path / "prev"
+    prev.mkdir()
+    (prev / "main.tf").write_text(
+        POSITIONAL_0618
+        + 'resource "aws_iam_role_policy_attachment" "one_line" { role = "x" }\n'
+    )
+    with pytest.raises(ValueError, match="one_line"):
+        moved.module_attachment_blocks(prev)
+    out = tmp_path / "m"
+    template = tmp_path / "t.json"
+    template.write_text(json.dumps(_managed_role_template([BASIC, SQS])))
+    args = [str(template), "--offline", "--out", str(out)]
+    assert main(args + ["--previous-module", str(prev)]) == 1
+    # A block that is read but whose for_each is not: the translation fails too,
+    # and a readable positional one translates.
+    (prev / "main.tf").write_text(
+        'resource "aws_iam_role_policy_attachment" "sm_role" {\n'
+        "  for_each   = { for i, a in local.arns : tostring(i) => a }\n"
+        "  role       = aws_iam_role.sm_role.name\n"
+        "  policy_arn = each.value\n"
+        "}\n"
+    )
+    assert main(args + ["--previous-module", str(prev)]) == 1
+    (prev / "main.tf").write_text(POSITIONAL_0618)
+    assert main(args + ["--previous-module", str(prev)]) == 0
 
 
 def test_the_published_0618_attachments_move_to_policy_keys_and_validate(

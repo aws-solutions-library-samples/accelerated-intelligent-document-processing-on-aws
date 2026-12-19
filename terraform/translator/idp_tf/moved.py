@@ -688,16 +688,33 @@ _ATTACHMENT_BLOCK = re.compile(
 _POSITIONAL_EACH = re.compile(
     r"\bfor\s+i\s*,\s*a\s+in\s+(.*?)\s*:\s*tostring\(i\)\s*=>\s*a\s*\}", re.S
 )
+_ATTACHMENT_HEADER = re.compile(
+    r'^\s*resource\s+"aws_iam_role_policy_attachment"\s+"([^"]+)"', re.M
+)
 _MAP_KEY = re.compile(r'^\s*"([A-Za-z0-9_-]+)"\s*=', re.M)
 
 
 def attachment_blocks(text: str, prefix: str = "") -> dict[str, str]:
     """``{address: body}`` for every ``aws_iam_role_policy_attachment`` in
-    ``text``."""
-    return {
+    ``text``.
+
+    Raises ``ValueError`` for a block declared in a layout this cannot read: a
+    block left out here is one whose instances get no move, so an upgrade
+    would detach them without a word."""
+    out = {
         f"{prefix}aws_iam_role_policy_attachment.{label}": body
         for label, body in _ATTACHMENT_BLOCK.findall(text)
     }
+    declared = {
+        f"{prefix}aws_iam_role_policy_attachment.{label}"
+        for label in _ATTACHMENT_HEADER.findall(text)
+    }
+    unread = sorted(declared - set(out))
+    if unread:
+        raise ValueError(
+            f"cannot read the managed-policy attachment block of {', '.join(unread)}"
+        )
+    return out
 
 
 def module_attachment_blocks(source: Path) -> dict[str, str]:
@@ -767,7 +784,9 @@ def positional_attachments(body: str) -> list[tuple[str, int | None]] | None:
     a in <list> : tostring(i) => a }``), each with the key the state holds it
     under: its index, or ``None`` where the index depends on a condition (an
     element after a conditional part of different lengths). ``None`` for a
-    block that is not keyed by position."""
+    block that is not keyed by position; ``ValueError`` for a positional block
+    with a part of no shape this reads (not a list literal, nor a conditional
+    between two)."""
     m = _POSITIONAL_EACH.search(body)
     if not m:
         return None
@@ -795,9 +814,9 @@ def positional_attachments(body: str) -> list[tuple[str, int | None]] | None:
         sides = _split_top(branches[1], ":") if len(branches) == 2 else []
         lists = [_list_items(s) for s in sides]
         if len(lists) != 2 or None in lists:
-            # A part of no shape this reads: nothing after it has a known key.
-            index = None
-            continue
+            # A part of no shape this reads: its elements, and the keys of
+            # everything after it, are unknown, so no move can be trusted.
+            raise ValueError(f"cannot read the part {arg!r} of its for_each")
         then, other = lists[0] or [], lists[1] or []
         # Either side's elements start at the current index (only one side is
         # in the state); what follows is keyed the same only if both sides are
@@ -829,8 +848,10 @@ def attachment_key_moves(
     positional instance and creates the keyed one, both attaching one policy to
     one role, and when the detach runs last the role loses the policy. An ARN
     whose index depends on a condition cannot be moved by a static block and is
-    reported; an ARN the role no longer has keeps no counterpart and is
-    detached."""
+    a warning; an ARN the role no longer has keeps no counterpart and is
+    detached. A previous block whose ``for_each`` this cannot read, or an ARN
+    expression that yields no policy key, is an error: its instances would get
+    no move and the upgrade would detach them silently."""
     result = MoveResult()
     origin = {dst: src for src, dst in moves}
     for address, body in sorted(current.items()):
@@ -845,12 +866,35 @@ def attachment_key_moves(
         old_body = previous.get(old)
         if old_body is None:
             continue
-        items = positional_attachments(old_body)
+        try:
+            items = positional_attachments(old_body)
+        except ValueError as exc:
+            result.errors.append(
+                f"{old}: the previous module's attachment block {exc}, so its "
+                f"instances cannot be moved to {address}'s policy keys"
+            )
+            continue
         if items is None:
+            if "tostring(i)" in old_body or "tomap(" not in old_body:
+                # Neither form this release reads, nor the keyed one it writes:
+                # its instances would get no move and be detached.
+                result.errors.append(
+                    f"{old}: the previous module's attachment block has a "
+                    "for_each this translator cannot read, so its instances "
+                    f"cannot be moved to {address}'s policy keys"
+                )
             continue
         for expr, index in items:
             key = managed_policy_key(expr)
-            if key is None or key not in keys:
+            if key is None:
+                result.errors.append(
+                    f"{old}: the previous module attaches {expr}, which has no "
+                    f"policy key, so its instance cannot be moved to {address}"
+                )
+                continue
+            if key not in keys:
+                # The role no longer has this policy: destroying the
+                # instance detaches it, as intended.
                 continue
             if index is None:
                 result.warnings.append(

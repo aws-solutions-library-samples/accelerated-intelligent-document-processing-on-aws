@@ -396,8 +396,9 @@ def managed_policy_key(expr: str) -> str | None:
     key: the upgrade replaced the old key's attachment and created the new
     key's, both naming the same policy. Terraform does not order one instance's
     destroy against another's create, so the old key's detach could run after
-    the new key's attach and remove it, and the re-plan after the 0.6.18 ->
-    0.6.19 upgrade wanted to create six such attachments again.
+    the new key's attach and remove it, and the re-plan after upgrading a
+    0.6.18 deployment to a develop build wanted to create six such
+    attachments again.
 
     The key must be known at plan time, so it is read from the expression and
     not from the value: a literal ARN gives its policy name (the last segment of

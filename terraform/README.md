@@ -382,7 +382,10 @@ the key that now names the same policy (`["1"]` to
 deployment that skips releases still follows it. An index that depends on a
 condition (an element after a conditional part of a different length) cannot be
 moved by a static block and is reported as a warning; no published module has
-that shape.
+that shape. A previous attachment block the translator cannot read (an
+unrecognised layout or `for_each`, or an ARN expression that yields no policy
+key) fails the translation, naming the block, because its instances would get
+no move and the upgrade would detach their policies.
 
 A `moved` block is written in the module that holds both of its ends, as
 `modules/<name>/moved.tf` with module-relative addresses, and only a move
