@@ -28,30 +28,13 @@ You need an existing VPC with:
 - VPC endpoints for required AWS services (see below)
 - Security groups for lambda and VPC endpoints (see below)
 
-> **Why a NAT Gateway?** When configured in `VPC Secured Mode`, AWS CodeBuild runs in the configured private subnets of your VPC to build Docker images and needs internet access to pull base images and Python dependencies. The NAT Gateway provides outbound internet access from private subnets without exposing inbound access.
+> **Why a NAT Gateway?** The deployed stack builds nothing: every Lambda function's container image and the web UI are built by `idp-cli publish` on the publishing machine, and the stack contains no CodeBuild project. The NAT Gateway gives the functions in the private subnets a route to any AWS service for which your VPC has no endpoint, such as the `bedrock-data-automation` calls described below. With an endpoint for every service the functions call, the private subnets need no route to the internet.
 
 #### Environments Without Internet Access
 
-The solution above assumes a NAT Gateway with an Internet Gateway is available. If your environment does not permit outbound internet access (e.g. air-gapped or fully isolated VPCs), you must make the following external dependencies available internally:
+A stack in a VPC with no outbound internet access downloads no package, base image or build tool: it needs only the VPC endpoints below. Its functions' images are copied at deployment from the artifacts bucket into the stack's own ECR repository by the image bootstrap (`ImageBootstrapFunction`, which runs in `PrivateSubnetIds`), using S3, `ecr.api`, `cloudformation` and `lambda`; the Lambda service then pulls each function's image from that repository itself. The prebuilt web UI is copied into the Web UI bucket by `WebUIDeployerFunction`, which also runs in `PrivateSubnetIds` and uses S3; under CloudFront hosting it also asks CloudFront to invalidate the UI, and CloudFront has no VPC endpoint, so without a NAT route that call fails once its retries time out, which the deployer logs as a warning without failing the deployment.
 
-Dependencies to mirror:
-
-| Dependency Type | Source | Used By |
-|-----------------|--------|---------|
-| Container image | ghcr.io/astral-sh/uv:0.9.6 | Dockerfile.optimized (build stage) |
-| Container image | public.ecr.aws/lambda/python:3.12-arm64 | Dockerfile.optimized (runtime base) |
-| Container image | moby/buildkit:buildx-stable-1 | docker buildx (pulled implicitly) |
-| Python packages | pypi.org | uv pip install during Docker build |
-
-Options for providing these dependencies:
-
-1. Private registry + code changes — Mirror images to your internal container registry (e.g., private ECR, Artifactory, Nexus) and update 
-`Dockerfile.optimized` and `patterns/unified/buildspec.yml` to reference your internal URLs. For Python packages, configure uv to use your internal PyPI 
-mirror (e.g., AWS CodeArtifact) by setting UV_INDEX_URL in the Dockerfile.
-
-2. Private DNS overrides — Configure your VPC's private hosted zone to resolve public registry domains (ghcr.io, public.ecr.aws, pypi.org) to internal 
-endpoints that serve mirrored content. This approach requires no code changes but requires DNS infrastructure and internal mirrors that respond at those 
-domains.
+The package registries, base images and BuildKit image are needed only on the machine that runs `idp-cli publish`. To publish from an environment without internet access, point the publish at your internal mirrors with its mirror flags; see [Dependency Mirroring](./dependency-mirroring.md).
 
 ### Required VPC Endpoints
 
@@ -98,10 +81,8 @@ domains.
 - **Bedrock Runtime**: `com.amazonaws.region.bedrock-runtime` — classification, extraction, assessment, summarization, evaluation, rule validation
 - **Textract**: `com.amazonaws.region.textract` — OCR processing
 - **EventBridge**: `com.amazonaws.region.events` — workflow event routing
-- **CodeBuild**: `com.amazonaws.region.codebuild` — Docker image builds
-- **ECR API**: `com.amazonaws.region.ecr.api` — container registry
+- **ECR API**: `com.amazonaws.region.ecr.api` — the image bootstrap writes the release's images into the stack's ECR repository through ECR's layer-upload API; without it, or a NAT route, a deployment in the VPC fails at `ImageBootstrap`
 - **CloudFormation**: `com.amazonaws.region.cloudformation` — the image bootstrap's preflight reads the stack's status and lists the stacks importing an export the release changes; without it a deployment in a VPC with no internet route fails at `ImageBootstrapPreflight`, naming this endpoint. Every other custom-resource handler also reads its stack's status, and some its resource list, to decide what a Delete may remove; one that cannot reach CloudFormation removes nothing, so without this endpoint a stack delete leaves behind what those handlers would have cleaned up (the test-set bucket's contents, issued MCP credentials, the analytics gateway and similar)
-- **ECR Docker**: `com.amazonaws.region.ecr.dkr` — container image pulls
 - **Glue**: `com.amazonaws.region.glue` — reporting catalog
 - **Execute API**: `com.amazonaws.region.execute-api` — private API Gateway access
 
@@ -177,12 +158,15 @@ After deployment, verify VPC configuration:
 
 ### Common Issues
 
-#### ECR Image Pull Failures
-**Symptoms**: Lambda functions fail to start with image pull errors
-**Cause**: Missing ECR VPC endpoints
+#### Image Bootstrap Failures
+**Symptoms**: The deployment fails or times out at `ImageBootstrapPreflight` or `ImageBootstrap`, before any other function is created
+**Cause**: The image bootstrap runs in the VPC and cannot reach one of the services it calls: S3 (the published images), ECR API (the stack's repository), CloudFormation (the stack's status) or Lambda (continuing a long copy)
 **Solution**:
-- Create both ECR API and ECR DKR VPC endpoints
+- Create the S3 gateway endpoint and the `ecr.api`, `cloudformation` and `lambda` interface endpoints, or give the private subnets a NAT route
 - Verify security group allows HTTPS traffic to VPC endpoints
+- Read the bootstrap's log group (`ImageBootstrapLogGroup` in the stack's resources) for the call that failed
+
+The Lambda service pulls each function's image from the stack's ECR repository itself, outside your VPC, so a function's image pull needs no VPC endpoint.
 
 ### Diagnostic Commands
 

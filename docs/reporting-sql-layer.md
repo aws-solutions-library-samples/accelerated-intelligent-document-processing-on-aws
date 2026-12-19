@@ -705,7 +705,7 @@ passes a naive test — while matching nothing a real deployment emits.
 its trigger is a schedule rather than a document arrival; `test-results`
 component),
 `MLflowLoggerFunction` (per-run write-up),
-`CodeBuildTrigger` / `BDAOCRProjectFunction` (one-shot CFN custom
+`BDAOCRProjectFunction` / `TextractInsightsOCRProjectFunction` (one-shot CFN custom
 resources), `TestFileCopierFunction` (test-run seeding — scales with
 test volume, not prod docs — `test-runner` component),
 `CircuitBreakerManagerFunction` (alarm/health-check),
@@ -1008,19 +1008,6 @@ dependency-sensitive; tracks are independent.
   the follow-up OK notification. Real outages of ≥ 4 h are still caught
   — and any real outage of that duration is separately visible via the
   DLQ alarm. See the alarm's own block comment for the same rationale.
-- **Rollup-Lambda layer swap-in-place guard.** Both the rollup and the
-  migration Lambdas now use `IDPCommonReportingLayer` for pyarrow +
-  `idp_common`. External customers install this feature via
-  CreateFunction so the layer attaches
-  cleanly under the 250 MB "combined code + layers" limit. A *future*
-  release that swaps the rollup Lambda's runtime shape in-place
-  (bundled ↔ layer, or a much larger layer) risks the same
-  update-stack size trap seen once during dev iteration — CFN's
-  `UpdateFunctionConfiguration` call validates old-code + new-layer
-  before `UpdateFunctionCode` runs. If Phase 2 changes the layer
-  materially, deliver the swap via a custom resource that
-  delete-then-recreates the function rather than an in-place
-  configuration update.
 
 - **Doc updates going forward.** Any Phase 2 table added must include
   a doc-drift lint check that fails if the doc's grain description

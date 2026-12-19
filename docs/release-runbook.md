@@ -146,8 +146,8 @@ The publisher checks for `aws`, `sam` (1.129.0 or later) and `uv` on the `PATH`,
 Python 3.12 or later. It also checks for Docker with a reachable daemon, the buildx
 plugin, a docker-container builder named `idp-publish` running BuildKit 0.13 or later
 (created if missing, from `BUILDKIT_IMAGE` when that is set), and Node.js 26 or later
-with npm. `make check-build-tools` reports all of these with the install command for
-the host, and `make setup-build-tools` installs the buildx plugin for the user and
+with npm. `make check-build-tools` reports the Docker, buildx, Node.js, npm and uv part
+of these with the install command for the host, and `make setup-build-tools` installs the buildx plugin for the user and
 creates the builder. It also needs tools it does not check for in advance:
 
 - **A Web UI that builds.** The publish builds the Web UI with `npm ci` and
@@ -159,10 +159,6 @@ creates the builder. It also needs tools it does not check for in advance:
   through `uv tool run`, which needs network access the first time. When neither
   works the publish fails and names both versions; `--lint off` skips both linters
   explicitly.
-- **An interpreter with pip.** Components built with `BuildMethod: makefile` run
-  `$(PYTHON) -m pip`, and the publisher sets `PYTHON` to the interpreter it runs
-  under when that interpreter has pip, so run the publish with a Python 3.12 or
-  later that does.
 
 Container images are built by the publish, with the Docker toolchain above; a
 stack builds nothing when it deploys.

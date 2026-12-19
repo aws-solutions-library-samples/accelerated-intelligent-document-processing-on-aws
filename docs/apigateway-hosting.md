@@ -215,8 +215,10 @@ If you previously deployed with `WebUIHosting=ALB`:
   stage that still answers `GET /api/` with `index.html` itself instead of a 302
   was deployed from an older template.
 - **"The web UI could not load its configuration"**: `runtime-config.json` beside
-  `index.html` is missing or invalid; the page names the problem. The stack's UI
-  build writes it, so rerun that build (see
+  `index.html` is missing or invalid; the page names the problem. The stack's
+  `WebUIDeployment` custom resource writes it when the stack is created and on every
+  update that changes one of its values, so check that resource in the stack's
+  events and its function's log group (`WebUIDeployerLogGroup`) (see
   [Runtime configuration](./web-ui.md#runtime-configuration-runtime-configjson)).
 - **UI unreachable in PRIVATE mode**: verify you are inside the VPC and the
   execute-api endpoint has `PrivateDnsEnabled: true`; check the endpoint SG

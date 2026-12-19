@@ -1530,7 +1530,7 @@ through the API, not by CloudFormation, so deleting the stack does not delete th
 
 The workflows stack adds:
 
-* `WorkflowStepsFunction` (Python 3.12, on the base layer's x86_64), with its own
+* `WorkflowStepsFunction` (a Python 3.12 container image, arm64), with its own
   KMS-encrypted log group `/<StackName>/lambda/WorkflowStepsFunction`. Its role reads
   the definitions table, writes the cases and policies tables, uses the stack's key and
   invokes the DMN engine's `live` alias;
@@ -1594,7 +1594,7 @@ clients of the Cognito route.
   authorized against the state machine whose execution issued it, and the listener's
   identical grant resumed a live case on a deployed stack.
 
-* for triggers, `WorkflowTriggerFunction` (Python 3.12, on the base layer's x86_64,
+* for triggers, `WorkflowTriggerFunction` (a Python 3.12 container image, arm64,
   60-second timeout), with its own KMS-encrypted log group
   `/<StackName>/lambda/WorkflowTriggerFunction`, and `WorkflowIntakeRule`, the
   EventBridge rule that sends it the InputBucket's `Object Created` events under

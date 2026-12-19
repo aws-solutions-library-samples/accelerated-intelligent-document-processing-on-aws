@@ -1050,11 +1050,13 @@ idp-cli download-results \
 
 ### Local Lambda Testing
 
-```bash
-cd patterns/unified/
-sam build
-sam local invoke OCRFunction -e ../../testing/OCRFunction-event.json --env-vars ../../testing/env.json
-```
+Every function is a container image whose template `ImageUri` is a digest in the
+stack's own ECR repository (see "Container-image Lambdas" below), and its template
+`Metadata` sets `SkipBuild`, so `sam build` builds no function and `sam local invoke`
+has no image to run from the source templates. Test a handler with its unit tests
+(the suites `scripts/run_all_tests.py` registers, such as `src/lambda/<name>/tests/` and
+`patterns/unified/tests/`), and the image build with `make images-smoke`, which builds a
+handful of real images twice and compares them.
 
 ### Development Setup
 
@@ -1075,7 +1077,10 @@ The solution uses a modular architecture with the main template (`template.yaml`
 - DynamoDB Tables (Execution Tracking, Concurrency, Configuration)
 - Lambda Functions (Queue Processing, Queue Sending, Workflow Tracking, Document Status Lookup, Evaluation, UI Integration)
 - CloudWatch Alarms and Dashboard
-- Web UI Infrastructure (CloudFront, S3 for static assets, CodeBuild)
+- Web UI Infrastructure (CloudFront, S3 for static assets, and the `WebUIDeployment`
+  custom resource that copies the prebuilt UI there and writes `runtime-config.json`)
+- Container images (`ImageBootstrap`, which copies the release's images into the
+  stack's `ImageRepository`, and `UpgradeNeutraliser`, which runs last in an upgrade)
 - Authentication (Cognito User Pool, Identity Pool)
 - API Gateway REST API + dispatcher Lambda (for UI-backend communication)
 
@@ -1608,8 +1613,21 @@ The base images the build pulls are pinned by digest in
 `docs/dependency-mirroring.md`. `make images-smoke` builds a handful of real images
 twice and compares them.
 
-Docker is also needed for local Lambda testing (`sam local invoke`, below) and for the
-containerised dry run of the MR UX test.
+Every function is arm64. `LambdaArchitecture` and `LambdaWebAdapterLayerArn` remain
+root parameters for one release so that existing parameter files keep working, and are
+ignored. An upgrade from a release whose functions were zip files is one stack update:
+custom resources whose function is replaced are renamed with a `G2` suffix
+(`terraform/translator/renames.yaml`), and the root template's `UpgradeNeutraliser`
+(`src/lambda/upgrade_neutraliser`), ordered after every other resource, shims the
+previous release's functions so that the old custom resources' Deletes do nothing;
+`idp_sdk/_core/upgrade.py` holds the pre-flight `idp-cli upgrade check` runs and
+`SUPPORTED_FROM`. The `--headless` and `--govcloud` transforms read only the template
+layout `Metadata.IdpTransformFormat` declares (`SUPPORTED_TRANSFORM_FORMAT` in
+`idp_sdk/_core/template_transform.py`); raise both together when a template change
+alters what a transform removes. See `docs/migration-v0618-to-v070.md`.
+
+Docker is also needed for `make images-smoke` and for the containerised dry run of the
+MR UX test.
 
 ### GovCloud Compatibility
 
@@ -1670,6 +1688,9 @@ document to push through a stack.
 ## Validation Scripts
 
 - `scripts/sdlc/validate_buildspec.py` - Validates CodeBuild buildspec files
+  (`make validate-buildspec`). No stack builds anything, so the tree may track none;
+  the target then reports that, and a test still fails if a tracked buildspec escapes
+  its discovery glob
 - `scripts/sdlc/validate_service_role_permissions.py` - Verifies IAM service role permissions
 - `scripts/sdlc/typecheck_pr_changes.py` - Type checks only the files a branch
   changes (`make typecheck-pr`), for local latency. It is a developer command, not
@@ -1733,7 +1754,8 @@ for the current set rather than trusting this list. The stack-managed
   parameter takes a tracking-server ARN you already own). No template declares an
   `AWS::SageMaker::*` resource, so the solution deploys no SageMaker inference
   endpoint; the removed UDOP endpoint is not part of this architecture
-- AWS Lambda
+- AWS Lambda (every function an arm64 container image)
+- Amazon ECR (the stack's image repository)
 - AWS Step Functions
 - Amazon S3
 - Amazon SQS

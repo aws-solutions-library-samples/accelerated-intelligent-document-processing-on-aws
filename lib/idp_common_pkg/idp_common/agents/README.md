@@ -174,7 +174,7 @@ check against `ChatSessionOwnersTable` below.
 #### ChatSessionOwnersTable (DynamoDB)
 Records which signed-in user each chat session id belongs to. Written and read by
 `idp_common.chat_session_owner` (vendored verbatim into the chat resolvers, which
-ship without the layer).
+do not include `idp_common` in their images).
 
 **Schema**:
 - **PK**: `sessionId`

@@ -229,9 +229,14 @@ make check-build-tools
 ```
 
 The setup scripts in Step 2 install Docker and add you to the `docker` group, which
-takes effect after you log out and back in. The container-packaged Lambda functions
-themselves are built in CodeBuild during stack deployment, so publishing needs no
-ECR permissions of your own.
+takes effect after you log out and back in. The publish builds every Lambda
+function's container image on this machine, for arm64, and uploads the images to the
+artifacts bucket in S3, so it needs no ECR permissions of your own unless you publish
+with `--ecr-repository`. On an x86_64 host, two optional images whose build steps need
+native arm64 are built in an AWS CodeBuild build in your account instead, which needs
+the permissions listed in
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+(or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`).
 
 ### Troubleshooting Build Issues
 

@@ -68,7 +68,24 @@ describes, then confirm it is found:
 uv --version
 ```
 
-### 3.2 Configure AWS CLI
+### 3.2 Install Docker
+`idp-cli publish` builds every Lambda function's container image (arm64) on this
+machine, so it needs Docker with a running daemon and the buildx plugin; the setup
+script does not install them. Either install Docker Engine inside the Ubuntu
+distribution from [Docker's apt repository](https://docs.docker.com/engine/install/ubuntu/)
+(the `docker-ce` and `docker-buildx-plugin` packages), which needs no Docker Desktop,
+and add yourself to the `docker` group (`sudo usermod -aG docker $USER`, then open a
+new WSL shell), or turn on Docker Desktop's WSL 2 integration for this distribution.
+After `make setup-venv` in step 4.2, confirm the toolchain:
+```bash
+make check-build-tools
+```
+Two optional images, whose build steps need native arm64, are built in an AWS
+CodeBuild build in your account from an x86_64 machine; see
+[Deployment](./deployment.md#images-whose-build-runs-arm64-code-the-remote-arm64-builder)
+for the permissions, or leave them out with `IDP_SKIP_DOCKERFILE_IMAGES=1`.
+
+### 3.3 Configure AWS CLI
 ```bash
 aws configure
 ```

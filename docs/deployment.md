@@ -139,7 +139,7 @@ You need to have the following packages installed on your computer:
 7. **Node.js 26+** and **npm** (the publish script checks the version and builds the web UI with them)
 8. **Docker** with a running daemon and the **buildx** plugin. The publish script checks for them, creates a docker-container builder named `idp-publish` if there is none, and requires BuildKit 0.13 or later in it. Set `BUILDKIT_IMAGE` to create the builder from a mirrored BuildKit image.
 
-> Run `make check-build-tools` from the repository root to see every tool the publish script needs, with the install command for your host. `make setup` and `make setup-venv` install the buildx plugin for your user and create the builder; Docker itself you install with your system's package manager or Docker Desktop. Deploying an already-published template needs none of these tools.
+> Run `make check-build-tools` from the repository root to see the build toolchain the publish script needs (Docker, buildx and the `idp-publish` builder, Node.js, npm and uv), with the install command for your host. `make setup` and `make setup-venv` install the buildx plugin for your user and create the builder; Docker itself you install with your system's package manager or Docker Desktop. Deploying an already-published template needs none of these tools.
 
 ### Images whose build runs arm64 code (the remote arm64 builder)
 

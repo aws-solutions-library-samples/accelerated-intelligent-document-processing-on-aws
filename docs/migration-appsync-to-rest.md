@@ -438,14 +438,14 @@ idp-cli deploy \
   --wait
 ```
 
-The Lambda Web Adapter layer (for chat streaming) ARN is exposed as the
-`LambdaWebAdapterLayerArn` parameter (leave blank to use the region-default LWA
-x86_64 layer, or set it to pin a version).
+The Lambda Web Adapter that chat streaming uses is part of the chat streaming
+function's container image, copied in when the solution is published, so the stack
+needs no adapter layer. The `LambdaWebAdapterLayerArn` parameter is deprecated and
+ignored, and is kept for one release so that existing parameter files keep working.
 
-> **GovCloud / China:** LWA is published **only in the commercial partition**, and
-> AWS account IDs do not exist across partitions — so there is no other-partition
-> publisher account to override this parameter with. The `--govcloud` transform
-> removes the streaming function and this parameter outright, and the UI falls
+> **GovCloud:** Lambda Function URLs, which chat streaming is served from,
+> are not available in GovCloud. The `--govcloud` transform removes the streaming
+> function and the `LambdaWebAdapterLayerArn` parameter outright, and the UI falls
 > back to its polling chat transport. See
 > [GovCloud Deployment](./govcloud-deployment.md#keeping-the-web-ui-in-govcloud---govcloud).
 
