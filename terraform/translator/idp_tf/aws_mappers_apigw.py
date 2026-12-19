@@ -112,6 +112,32 @@ def _label(text: str) -> str:
 
 
 # ----------------------------------------------------------------- REST API
+#: The shorthand a REST API resource policy may name its own API by. API Gateway
+#: stores it expanded to ``arn:<partition>:execute-api:<region>:<account>:<api id>/``,
+#: so a policy written with it differs from what the provider reads back, and every
+#: plan after the apply wanted to update the policy again (measured on the workflows
+#: stack's IAM-authorized API after a live upgrade). The API id cannot be named in
+#: the API's own policy, so it is written as ``*``, which API Gateway stores as given
+#: (measured) and which, in a policy attached to one API, names that API.
+EXECUTE_API_SHORTHAND = "execute-api:/"
+EXECUTE_API_EXPANDED = (
+    "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:*/"
+)
+
+
+def expand_execute_api_shorthand(x: Any) -> Any:
+    """``x`` with every literal string that starts with :data:`EXECUTE_API_SHORTHAND`
+    rewritten as an ``Fn::Sub`` of the full ARN with a wildcard API id."""
+    if isinstance(x, str) and x.startswith(EXECUTE_API_SHORTHAND):
+        rest = x[len(EXECUTE_API_SHORTHAND) :]
+        return {"Fn::Sub": EXECUTE_API_EXPANDED + rest.replace("${", "${!")}
+    if isinstance(x, list):
+        return [expand_execute_api_shorthand(v) for v in x]
+    if isinstance(x, dict):
+        return {k: expand_execute_api_shorthand(v) for k, v in x.items()}
+    return x
+
+
 @dataclass
 class RestApiMapper(SpecMapper):
     """``aws_api_gateway_rest_api``. ``Policy`` is a JSON document that the
@@ -149,6 +175,7 @@ class RestApiMapper(SpecMapper):
                 )
             lines.insert(0, f"name = {tr.expr(title)}")
         if policy is not None:
+            policy = expand_execute_api_shorthand(policy)
             lines.append(f"policy = {_json_doc(tr, policy)}")
         head, tail = tr.meta_lines(plan, res)
         life = Lifecycle()
