@@ -1348,7 +1348,29 @@ it. The earlier release listed the bucket in `statefulAddresses`, so
 address the refusal names, and run the same deploy again with
 `--terraform-allow-replace-stateful`. The bucket is not created with
 `force_destroy`, so if the apply stops with `BucketNotEmpty`, empty that bucket and
-apply again. This follows from reading the two modules; it has not been run.
+apply again. Until an apply succeeds, `idp-cli deploy --terraform` keeps the earlier
+module's protected addresses in `.idp-cli-previous-manifest.json` in the deployment
+directory, so running the deploy again without the flag is refused the same way; the
+deploy installs the new module before it plans, and without that record a second run
+read the new module as the installed one and planned the bucket's deletion
+unrefused. Measured on a 0.6.17 deployment with `EnableWorkflows=true` upgraded with
+Terraform 1.17.1: the bucket was deleted without `BucketNotEmpty`, and the workflows
+stack's tables kept their data. A fresh 0.6.18 deployment with `EnableWorkflows=true`
+cannot be made any more, because the 0.6.18 DMN engine build resolves mismatched
+Jackson libraries and its tests fail, so this was measured from 0.6.17.
+
+**An upgrade from a release before 0.6.18 also has its recorded dependencies
+rewritten.** Terraform records each resource's dependencies in the state as the
+configuration had them when it was last written, and orders a plan's deletes by those
+records. On the upgrade of a 0.6.17 deployment the records tied resources the plan
+updates to resources it deletes or forgets that the replaced functions also depended
+on (the role sleeps 0.6.18 renamed, the DMN engine's build log group), and the plan
+was refused with `Error: Cycle`. Before every update, `idp-cli deploy --terraform`
+now removes each recorded dependency between a resource the module still declares and
+one it no longer declares, and pushes the state back when it changed; the
+configuration orders everything it still declares anyway. The deploy logs how many it
+removed. A root configuration of your own does not get this: if its plan reports a
+cycle on such an upgrade, deploy through `idp-cli` or upgrade through 0.6.18 first.
 
 What has been measured: a 0.6.18 deployment made with `idp-cli deploy --terraform`
 from the published 0.6.18 module, with MCP and the knowledge base on, holding seeded
@@ -1365,9 +1387,12 @@ logged none, and Lambda recorded no invocation of those functions during the upg
 The five custom resources the release removes (the web UI and image builds, the image
 repository cleanup and the stack-name check) received their Delete, which is what a
 CloudFormation update sends them too. The upgraded deployment was then destroyed with
-`idp-cli delete --terraform`, leaving nothing behind. OpenTofu, a hand-written root
-configuration, `DeployInVPC=true` and a customer-managed KMS key have not been run
-through this upgrade.
+`idp-cli delete --terraform`, leaving nothing behind. The same upgrade, with the same
+checks, passed with OpenTofu 1.10.10 and 1.13.9, and with Terraform 1.7.5 on a
+deployment made with `DeployInVPC=true` in a VPC with the endpoints
+`scripts/create_vpc_endpoints.sh` creates and a supplied customer managed key
+(`CustomerManagedKmsKeyArn`), whose tables and buckets stayed on that key. A
+hand-written root configuration has not been run through this upgrade.
 
 ### Upgrading from a module that used awscc
 
@@ -1751,6 +1776,14 @@ in `terraform/translator`, and a test fails when it is out of date.
 
 A Terraform deployment runs the same functions with the same configuration as a
 CloudFormation deployment of the same version, but these things differ:
+
+- A REST API's resource policy names the API as
+  `arn:<partition>:execute-api:<region>:<account>:*/...` where the template writes the
+  shorthand `execute-api:/...`, which API Gateway expands to the API's own id. The
+  policy cannot name its own API's id, and the shorthand never matches what API Gateway
+  stores, so every plan would update it again. In a policy attached to one API the
+  wildcard names that API. This applies to the workflows stack's IAM-authorized API and
+  to a private (`ApiGatewayVisibility=PRIVATE`) API.
 
 - The feature-platform extensions (see [Feature Platform](./feature-platform.md)) still
   install as their own CloudFormation stacks, beside the Terraform deployment. Their cost is

@@ -365,8 +365,9 @@ the v0.7.0 template, but it has no `upgrade check` and runs no pre-flight; the s
   (`aws_s3_bucket.engine_artifact_bucket`), which the earlier module listed as stateful,
   so `idp-cli deploy --terraform` refuses it and names it. Check that it is the only
   address named, and run the same deploy again with `--terraform-allow-replace-stateful`;
-  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again. This step
-  is worked out from the two modules and has not been run.
+  if the apply stops with `BucketNotEmpty`, empty that bucket and apply again. Run
+  again without the flag, the deploy is refused the same way until an apply succeeds.
+  This was run on an upgrade from 0.6.17, with Terraform 1.17.1.
 
 See [Upgrading to the release whose functions are container images](./terraform.md#upgrading-to-the-release-whose-functions-are-container-images),
 [Upgrading](./terraform.md#upgrading) and
