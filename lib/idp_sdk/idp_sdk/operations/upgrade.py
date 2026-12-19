@@ -56,7 +56,9 @@ class UpgradeOperation:
 
         name = self._client._require_stack(stack_name)
         cfn, lam, s3 = self._clients()
-        ddb = boto3.client("dynamodb", region_name=self._client._region, config=_RETRIES)
+        ddb = boto3.client(
+            "dynamodb", region_name=self._client._region, config=_RETRIES
+        )
         facts = None
         notes: List[str] = []
         text = upgrade.read_template(s3, template_path, template_url)

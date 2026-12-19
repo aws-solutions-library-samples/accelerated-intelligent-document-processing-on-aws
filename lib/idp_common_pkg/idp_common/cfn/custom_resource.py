@@ -32,7 +32,9 @@ update removed, renamed or replaced the resource)      ``update_cleanup``      `
                                                        (by default: destroy    (by default: destroy
                                                        unless renamed)         unless renamed)
 the Terraform bridge (``StackId`` ending ``/terraform``)  destroy              destroy
-anything else, or a status that cannot be read         keep                    keep
+a status read that IAM refuses (an update's rollback   keep: as any            remove what it
+has reverted the role; see below)                      ``UPDATE_ROLLBACK*``    created
+anything else, or a status that cannot be reached      keep                    keep
 =====================================================  ======================  ======================
 
 With the default ``update_cleanup=DESTROY_UNLESS_RENAMED`` the cleanup row is decided
@@ -59,7 +61,14 @@ The last row matters as much as the first. A rollback reverts a role the update
 changed in place before CloudFormation sends the rollback Delete, so a permission the
 update added (``cloudformation:DescribeStacks`` among them) can be gone when the
 Delete arrives; measured, that made a handler raise without responding and left its
-stack waiting an hour. A status that cannot be read is answered without acting.
+stack waiting an hour. A status the API cannot be reached for is answered without
+acting. A status read that IAM refuses is classified as an update rollback: every
+function this solution declares behind a custom resource may read its own stack, so
+the refusal means a rollback reverted the role, and treating it as unknown would skip
+exactly the rollback actions that exist for that case. Measured on an upgrade from
+0.6.16 rolled back after the neutraliser: the renamed test-set notification resource
+could not restore the bucket's previous trigger, which was left naming a function the
+rollback deleted.
 
 Under the Terraform bridge (``terraform/bridge/index.py``) a Delete is sent by
 ``terraform destroy``, or after an Update that reported a new physical id; both are
@@ -248,6 +257,26 @@ def client(service: str, region: str = "") -> Any:
 
 #: ``(StackId, RequestId) -> status``, for the request being handled only.
 _STATUS_CACHE: Dict[Tuple[str, str], Optional[str]] = {}
+#: The ``(StackId, RequestId)`` whose status read was refused by IAM, if any.
+_STATUS_DENIED: set = set()
+#: The error codes of a refused ``DescribeStacks``.
+DENIED_CODES = frozenset({"AccessDenied", "AccessDeniedException"})
+
+
+def status_denied(event: Mapping[str, Any]) -> bool:
+    """Whether reading this request's stack status was refused by IAM.
+
+    Every function this solution declares behind a custom resource may call
+    ``DescribeStacks`` on its own stack (``scripts/tests/test_custom_resource_contract.py``
+    fails a role that lacks it), so a refusal means the role in force is not the one
+    this release declared. That happens when an update's rollback has put a
+    role it changed in place back to the previous release's policy, which it does
+    before it sends the rollback Deletes.
+    """
+    return (
+        str(event.get("StackId", "")),
+        str(event.get("RequestId", "")),
+    ) in _STATUS_DENIED
 
 
 def is_terraform(event: Mapping[str, Any]) -> bool:
@@ -269,6 +298,7 @@ def stack_status(event: Mapping[str, Any]) -> Optional[str]:
     if key in _STATUS_CACHE:
         return _STATUS_CACHE[key]
     status: Optional[str] = None
+    _STATUS_DENIED.clear()
     if stack_id:
         try:
             stacks = (
@@ -282,6 +312,8 @@ def stack_status(event: Mapping[str, Any]) -> Optional[str]:
         except ClientError as error:
             message = str(error.response.get("Error", {}).get("Message", error))
             LOG.warning("cannot read the status of %s: %s", stack_id, message)
+            if error.response.get("Error", {}).get("Code") in DENIED_CODES:
+                _STATUS_DENIED.add(key)
         except BotoCoreError as error:
             LOG.warning("cannot reach the CloudFormation API: %s", error)
         except Exception as error:  # noqa: BLE001 - an unreadable status must not raise
@@ -308,6 +340,15 @@ def classify_delete(
         return DeleteKind.TERRAFORM
     if status is None and read:
         status = stack_status(event)
+        if status is None and status_denied(event):
+            # The rollback has reverted this function's role (see status_denied): the
+            # Delete is that rollback's. Measured on an upgrade from a zip release,
+            # where it is the only way a renamed resource's own rollback action runs.
+            LOG.info(
+                "the stack status read was refused: the role was reverted by a "
+                "rollback, so this Delete is an update rollback's"
+            )
+            return DeleteKind.UPDATE_ROLLBACK
     if status == "DELETE_IN_PROGRESS":
         return DeleteKind.STACK_DELETE
     if status == "ROLLBACK_IN_PROGRESS":

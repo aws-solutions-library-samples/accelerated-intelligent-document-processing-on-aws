@@ -136,16 +136,23 @@ def add_nested_tables(facts: TemplateFacts, reader: Any) -> List[str]:
         try:
             document = load_cfn_yaml(reader(url)) or {}
         except Exception as error:  # noqa: BLE001 - any read failure is only a note
-            notes.append(f"the nested template {logical_id} ({url}) cannot be read: {error}")
+            notes.append(
+                f"the nested template {logical_id} ({url}) cannot be read: {error}"
+            )
             continue
         facts.table_indexes.update(_table_indexes(document, logical_id))
     return notes
 
 
-def gsi_refusal(table: str, physical: str, created: List[str], deleted: List[str]) -> str:
+def gsi_refusal(
+    table: str, physical: str, created: List[str], deleted: List[str]
+) -> str:
     """Why an update that changes several GSIs of one table fails, and the way round."""
+
     def count(verb: str, names: List[str]) -> str:
-        noun = "global secondary index" if len(names) == 1 else "global secondary indexes"
+        noun = (
+            "global secondary index" if len(names) == 1 else "global secondary indexes"
+        )
         return f"{verb} {len(names)} {noun} ({', '.join(names)})"
 
     changes = [count("create", created)] if created else []
@@ -208,7 +215,9 @@ def template_facts(text: str, stack_name: str) -> TemplateFacts:
         if not isinstance(resource, dict):
             continue
         url = (resource.get("Properties") or {}).get("TemplateURL")
-        if resource.get("Type") == "AWS::CloudFormation::Stack" and isinstance(url, str):
+        if resource.get("Type") == "AWS::CloudFormation::Stack" and isinstance(
+            url, str
+        ):
             facts.nested_templates[logical_id] = url
     return facts
 

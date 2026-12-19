@@ -615,7 +615,9 @@ def _run_tables(lam, ddb, facts):
                 "StackResourceSummaries": [
                     _summary("TrackingTable", "AWS::DynamoDB::Table", "idp-Tracking"),
                     _summary("ConditionalTable", "AWS::DynamoDB::Table", "idp-Cond"),
-                    _summary("WORKFLOWSSTACK", "AWS::CloudFormation::Stack", WORKFLOWS_ID),
+                    _summary(
+                        "WORKFLOWSSTACK", "AWS::CloudFormation::Stack", WORKFLOWS_ID
+                    ),
                 ]
             },
             {"StackName": ROOT_ID},
@@ -654,7 +656,10 @@ def test_two_missing_indexes_on_one_table_are_refused_naming_the_intermediate_re
     )
     plan = _run_tables(lam, ddb, facts)
     (refusal,) = plan.refusals
-    assert "create 2 global secondary indexes (AttributeLookupIndex, TypeDateIndexV2) on" in refusal
+    assert (
+        "create 2 global secondary indexes (AttributeLookupIndex, TypeDateIndexV2) on"
+        in refusal
+    )
     assert "TrackingTable (idp-Tracking)" in refusal
     assert "release 0.6.16 first" in refusal
     assert "idp-main_0.6.16.yaml" in refusal
@@ -674,12 +679,19 @@ def test_a_nested_table_and_a_deletion_count_too(lam):
     facts, _ = _table_facts()
     ddb = FakeDynamo(
         {
-            "idp-Tracking": ["AttributeLookupIndex", "TypeDateIndex", "TypeDateIndexV2"],
+            "idp-Tracking": [
+                "AttributeLookupIndex",
+                "TypeDateIndex",
+                "TypeDateIndexV2",
+            ],
             "idp-Case": ["A", "C", "D"],
         }
     )
     (refusal,) = _run_tables(lam, ddb, facts).refusals
-    assert "create 1 global secondary index (B) and delete 2 global secondary indexes (C, D)" in refusal
+    assert (
+        "create 1 global secondary index (B) and delete 2 global secondary indexes (C, D)"
+        in refusal
+    )
     assert "WORKFLOWSSTACK/CaseTable" in refusal
     assert "at most one of them" in refusal
 

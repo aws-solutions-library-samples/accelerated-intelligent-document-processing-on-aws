@@ -51,13 +51,35 @@ def _run(tmp_path: Path, fail: str = ""):
     stub.chmod(stub.stat().st_mode | stat.S_IEXEC)
     log = tmp_path / "calls.log"
     env = dict(os.environ)
-    env.update({"PATH": f"{stub.parent}:{env['PATH']}", "STUB_LOG": str(log), "STUB_FAIL": fail})
-    proc = subprocess.run(
-        ["bash", str(SCRIPT), "--vpc-id", "vpc-0stub", "--subnet-ids", "subnet-0a,subnet-0b",
-         "--security-group-id", "sg-0stub", "--region", "us-west-2"],
-        env=env, capture_output=True, text=True, timeout=60, check=False,
+    env.update(
+        {
+            "PATH": f"{stub.parent}:{env['PATH']}",
+            "STUB_LOG": str(log),
+            "STUB_FAIL": fail,
+        }
     )
-    creates = [line for line in log.read_text().splitlines() if "create-vpc-endpoint" in line]
+    proc = subprocess.run(
+        [
+            "bash",
+            str(SCRIPT),
+            "--vpc-id",
+            "vpc-0stub",
+            "--subnet-ids",
+            "subnet-0a,subnet-0b",
+            "--security-group-id",
+            "sg-0stub",
+            "--region",
+            "us-west-2",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    creates = [
+        line for line in log.read_text().splitlines() if "create-vpc-endpoint" in line
+    ]
     return proc, creates
 
 

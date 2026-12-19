@@ -21,8 +21,10 @@ pytestmark = pytest.mark.unit
 @pytest.fixture(autouse=True)
 def _fresh_cache():
     cr._STATUS_CACHE.clear()
+    cr._STATUS_DENIED.clear()
     yield
     cr._STATUS_CACHE.clear()
+    cr._STATUS_DENIED.clear()
 
 
 class _Cfn:
@@ -72,7 +74,8 @@ def test_each_row_of_the_table_is_classified(row, cfn):
     status, stack_id, kind = row
     cfn.status = status
     if status is None and kind is cr.DeleteKind.UNKNOWN:
-        cfn.error = _denied()
+        # Unreachable, not refused: a refused read is a rollback's (tested below).
+        cfn.error = EndpointConnectionError(endpoint_url="https://cloudformation")
     event = testing.event("Delete", physical_id="p", stack_id=stack_id)
     assert cr.classify_delete(event) is kind
 
@@ -141,15 +144,64 @@ def test_the_status_is_read_from_the_owning_stack_once_per_request(cfn):
 
 @pytest.mark.parametrize(
     "error",
-    [_denied(), EndpointConnectionError(endpoint_url="https://cloudformation")],
-    ids=["denied", "unreachable"],
+    [
+        EndpointConnectionError(endpoint_url="https://cloudformation"),
+        ClientError(
+            {"Error": {"Code": "Throttling", "Message": "Rate exceeded"}},
+            "DescribeStacks",
+        ),
+    ],
+    ids=["unreachable", "throttled"],
 )
-def test_an_unreadable_status_is_none_and_a_delete_keeps(cfn, error):
-    """Measured: a rolled-back role may have lost DescribeStacks before the Delete arrives."""
+def test_an_unreachable_status_is_none_and_a_delete_keeps(cfn, error):
     cfn.error = error
     event = testing.event("Delete", physical_id="p")
     assert cr.stack_status(event) is None
+    assert not cr.status_denied(event)
     assert cr.classify_delete(event) is cr.DeleteKind.UNKNOWN
+
+
+@pytest.mark.parametrize("code", sorted(cr.DENIED_CODES))
+def test_a_refused_status_read_is_an_update_rollback(cfn, code):
+    """Measured: a rollback puts a role the update changed in place back to the previous
+    release's policy before it sends the rollback Deletes, so the new handler's own
+    DescribeStacks is refused at exactly the Delete that must run its rollback action."""
+    cfn.error = ClientError(
+        {"Error": {"Code": code, "Message": "no"}}, "DescribeStacks"
+    )
+    event = testing.event("Delete", physical_id="p")
+    assert cr.stack_status(event) is None
+    assert cr.status_denied(event)
+    assert cr.classify_delete(event) is cr.DeleteKind.UPDATE_ROLLBACK
+    # Only this request: another request reads the status afresh.
+    cfn.error = None
+    cfn.status = "DELETE_IN_PROGRESS"
+    other = dict(event, RequestId="another")
+    assert cr.classify_delete(other) is cr.DeleteKind.STACK_DELETE
+    assert not cr.status_denied(other)
+
+
+@pytest.mark.parametrize("adopted, expected", [(False, ["remove_created"]), (True, [])])
+def test_a_refused_status_read_runs_the_rollback_action_of_a_created_resource(
+    monkeypatch, cfn, adopted, expected
+):
+    sent: List[Any] = []
+    monkeypatch.setattr(
+        cr, "send", lambda event, response, context=None: sent.append(response)
+    )
+    cfn.error = _denied()
+    seen: List[str] = []
+    physical = cr.physical_id_with("thing", adopted=adopted)
+    event = testing.event("Delete", physical_id=physical)
+    cr.run(
+        event,
+        None,
+        create=lambda r: None,
+        destroy=lambda r: seen.append("destroy"),
+        remove_created=lambda r: seen.append("remove_created"),
+    )
+    assert seen == expected
+    assert len(sent) == 1 and sent[0].status == cr.SUCCESS
 
 
 def test_the_terraform_bridge_is_classified_without_calling_cloudformation(cfn):
