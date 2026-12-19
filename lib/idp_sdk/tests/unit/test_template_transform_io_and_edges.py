@@ -48,6 +48,8 @@ import pytest
 import yaml
 
 from idp_sdk._core.template_transform import (
+    SUPPORTED_TRANSFORM_FORMAT,
+    TRANSFORM_FORMAT_KEY,
     GovCloudTemplateTransformer,
     HeadlessTemplateTransformer,
 )
@@ -78,6 +80,7 @@ def _valid_headless_input() -> Dict[str, Any]:
     return {
         "AWSTemplateFormatVersion": "2010-09-09",
         "Description": "IDP",
+        "Metadata": {TRANSFORM_FORMAT_KEY: SUPPORTED_TRANSFORM_FORMAT},
         "Parameters": {
             "AdminEmail": {"Type": "String"},
             "ConfigurationPreset": {
@@ -92,7 +95,7 @@ def _valid_headless_input() -> Dict[str, Any]:
             }
         },
         "Rules": {
-            "ValidateExistingPrivateWorkforceArn": {"Assertions": []},
+            "TenantGrantFromIdpClaimNeedsGroupAttribute": {"Assertions": []},
             "KeepThisRule": {"Assertions": []},
         },
         "Resources": _core_resources(),
@@ -181,7 +184,7 @@ def test_headless_transform_writes_a_transformed_file_and_returns_true(tmp_path)
     # AdminEmail is in `parameters_to_remove`; ConfigurationPreset is not.
     assert "AdminEmail" not in written["Parameters"]
     assert "ConfigurationPreset" in written["Parameters"]
-    # The A2I rule goes, the unrelated rule stays.
+    # The identity-provider rule goes, the unrelated rule stays.
     assert set(written["Rules"]) == {"KeepThisRule"}
 
 
@@ -285,7 +288,7 @@ def test_rules_section_is_deleted_when_the_last_rule_goes():
     """
     template = {
         "Resources": _core_resources(),
-        "Rules": {"ValidateExistingPrivateWorkforceArn": {"Assertions": []}},
+        "Rules": {"TenantGrantFromIdpClaimNeedsGroupAttribute": {"Assertions": []}},
     }
 
     result = HeadlessTemplateTransformer()._remove_rules(template)
@@ -893,6 +896,7 @@ def _govcloud_input() -> Dict[str, Any]:
     return {
         "AWSTemplateFormatVersion": "2010-09-09",
         "Description": "IDP",
+        "Metadata": {TRANSFORM_FORMAT_KEY: SUPPORTED_TRANSFORM_FORMAT},
         "Parameters": {
             "WebUIHosting": {
                 "Type": "String",

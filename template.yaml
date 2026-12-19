@@ -1729,6 +1729,14 @@ Conditions:
   # is now the single source of truth and is passed through verbatim.
 
 Metadata:
+  # The layout idp-cli's --headless and --govcloud transforms are written for. The
+  # transforms refuse a template whose value is not the one they read, so an
+  # idp-cli older than the template stops with an error naming the upgrade instead
+  # of removing the wrong resources. (An idp-cli from before this key existed does
+  # not read it.) Raise it, with SUPPORTED_TRANSFORM_FORMAT in
+  # lib/idp_sdk/idp_sdk/_core/template_transform.py, whenever a change to this
+  # template changes what either transform has to remove or rewrite.
+  IdpTransformFormat: 1
   cfn-lint:
     config:
       ignore_checks:

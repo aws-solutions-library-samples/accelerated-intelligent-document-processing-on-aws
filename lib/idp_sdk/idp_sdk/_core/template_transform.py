@@ -25,6 +25,73 @@ logger = logging.getLogger(__name__)
 #: from that ordering too (:func:`prune_upgrade_neutraliser_ordering`).
 UPGRADE_NEUTRALISER = "UpgradeNeutraliser"
 
+#: The top-level ``Metadata`` key in which the main template declares the layout
+#: these transformers are written for, and the one value they read. A template's
+#: removal and rewrite rules name logical ids, so a transformer applied to a
+#: template of another layout removes the wrong set without noticing: the release
+#: that made every function a container image renamed or replaced the resources the
+#: earlier transformers name, and one of those, run over it, writes a template
+#: CloudFormation refuses. A release whose template changes what a transform has to
+#: remove raises the value in ``template.yaml`` and here together;
+#: ``test_template_transform_format.py`` holds the two equal.
+TRANSFORM_FORMAT_KEY = "IdpTransformFormat"
+SUPPORTED_TRANSFORM_FORMAT = 1
+
+
+class TemplateFormatError(ValueError):
+    """The template declares a transform format this transformer does not read."""
+
+
+def check_transform_format(template: Dict[str, Any], variant: str) -> None:
+    """Refuse a template whose declared transform format is not the supported one.
+
+    A newer format means the template comes from a later release than this
+    ``idp_sdk``, which is what an older ``idp-cli deploy --headless`` or
+    ``--govcloud`` meets when it downloads the latest published template. No
+    declaration means a release before the format was declared, whose resources
+    this transformer does not name either.
+    """
+    metadata = template.get("Metadata")
+    declared = (
+        metadata.get(TRANSFORM_FORMAT_KEY) if isinstance(metadata, dict) else None
+    )
+    description = str(template.get("Description") or "")
+    release = re.search(r"\(v([0-9][^)]*)\)\s*$", description)
+    source = (
+        f"the template of release {release.group(1)}" if release else "the template"
+    )
+    if declared is None:
+        raise TemplateFormatError(
+            f"{source} declares no {TRANSFORM_FORMAT_KEY} in its Metadata, so it "
+            "comes from a release before the one this idp-cli was made for, and the "
+            f"{variant} transform of this idp-cli would remove the wrong resources "
+            "from it. Transform it with the idp-cli of that release, or deploy that "
+            "release with --from-code from its own checkout."
+        )
+    if isinstance(declared, bool) or not isinstance(declared, int):
+        raise TemplateFormatError(
+            f"{source} declares {TRANSFORM_FORMAT_KEY}: {declared!r} in its "
+            "Metadata, which is not a whole number; it was not made by an IDP "
+            "release, and the transform does not read it."
+        )
+    if declared > SUPPORTED_TRANSFORM_FORMAT:
+        raise TemplateFormatError(
+            f"{source} declares transform format {declared}, and this idp-cli reads "
+            f"format {SUPPORTED_TRANSFORM_FORMAT} only, so its {variant} transform "
+            "would remove the wrong resources. Upgrade idp-cli to the release of "
+            "the template (check out that release and run `make setup`; see "
+            "docs/idp-cli.md#installation), or deploy with --from-code from that "
+            "release's checkout."
+        )
+    if declared < SUPPORTED_TRANSFORM_FORMAT:
+        raise TemplateFormatError(
+            f"{source} declares transform format {declared}, older than the format "
+            f"{SUPPORTED_TRANSFORM_FORMAT} this idp-cli reads, so its {variant} "
+            "transform would remove the wrong resources. Transform it with the "
+            "idp-cli of that release, or deploy that release with --from-code "
+            "from its own checkout."
+        )
+
 
 def _named_in(node: Any) -> Set[str]:
     """Every resource or condition name ``node`` refers to through ``Ref``, ``GetAtt``
@@ -314,26 +381,17 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "AlertsTopicAdminEmailSubscription",
         }
 
-        self.waf_resources: Set[str] = {
-            "WAFIPV4Set",
-            "WAFLambdaServiceIPSet",
-            "WAFWebACL",
-            "WAFWebACLAssociation",
-            "IPSetUpdaterFunction",
-            "IPSetUpdaterCustomResource",
-        }
+        # Every id in these sets is one the main template declares, which
+        # test_template_transform_format.py checks: the transform reads only
+        # templates of SUPPORTED_TRANSFORM_FORMAT, so an id the template no longer
+        # declares can never match, and only hides a renamed resource that would
+        # then survive the transform.
 
         self.agent_resources: Set[str] = {
             "AgentTable",
-            "AgentRequestHandlerFunction",
-            "AgentRequestHandlerLogGroup",
             "AgentProcessorFunction",
             "AgentProcessorLogGroup",
             "ExternalMCPAgentsSecret",
-            "ListAvailableAgentsFunction",
-            "ListAvailableAgentsLogGroup",
-            "AgentCoreAnalyticsLambdaFunction",
-            "AgentCoreAnalyticsLambdaLogGroup",
             "AgentCoreGatewayManagerFunction",
             "AgentCoreGatewayManagerLogGroup",
             "AgentCoreGatewayExecutionRole",
@@ -363,18 +421,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         }
 
         self.hitl_resources: Set[str] = {
-            "UserPoolClienta2i",
-            "PrivateWorkteam",
-            "CognitoClientUpdaterRole",
-            "CognitoClientUpdaterFunctionLogGroup",
-            "CognitoClientUpdaterFunction",
-            "CognitoClientCustomResource",
-            "A2IFlowDefinitionRole",
-            "A2IHumanTaskUILambdaRole",
-            "CreateA2IResourcesLambda",
-            "A2IResourcesCustomResource",
-            "GetWorkforceURLFunction",
-            "WorkforceURLResource",
             "UsersTable",
             "UserManagementFunctionLogGroup",
             "UserManagementFunction",
@@ -382,17 +428,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "UserSyncFunction",
             "CompleteSectionReviewFunctionLogGroup",
             "CompleteSectionReviewFunction",
-            "UserManagementDataSource",
-            "CreateUserResolver",
-            "DeleteUserResolver",
-            "ListUsersResolver",
-            "CompleteSectionReviewDataSource",
-            "CompleteSectionReviewResolver",
-            "SkipAllSectionsReviewResolver",
-            "ClaimReviewResolver",
-            "ReleaseReviewResolver",
-            "GetMyProfileResolver",
-            "UpdateUserResolver",
         }
 
         self.kb_resources: Set[str] = {
@@ -461,10 +496,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         }
 
         self.appsync_dependent_resources: Set[str] = {
-            "StepFunctionSubscriptionPublisher",
-            "StepFunctionSubscriptionPublisherLogGroup",
-            "StepFunctionSubscriptionRule",
-            "StepFunctionSubscriptionPublisherPermission",
             # Invoked async only by the UI REST API dispatcher in the (removed)
             # APIRESOLVERSTACK; with no caller, the function and its log group are
             # dead weight in headless mode and their dangling refs to removed
@@ -495,9 +526,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "KnowledgeBaseVectorStore",
             "KnowledgeBaseEmbeddingModel",
             "KnowledgeBaseModelId",
-            "ChatCompanionModelId",
-            "EnableHITL",
-            "ExistingPrivateWorkforceArn",
             # External Identity Provider (SAML/OIDC) — depends on Cognito
             "ExternalIdPType",
             "ExternalIdPName",
@@ -533,13 +561,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "DmnEngineFunctionArn",
             "HITLTableName",
             "ApplicationWebURL",
-            "WebUIBucketName",
             "WebUITestEnvFile",
             "WebUIRuntimeConfigUrl",
-            "SageMakerA2IReviewPortalURL",
-            "LabelingConsoleURL",
-            "ExternalMCPAgentsSecretName",
-            "PrivateWorkteamArn",
             "MCPServerEndpoint",
             "MCPClientId",
             "MCPClientSecretArn",
@@ -553,12 +576,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "MCPConnectorClientSecretArn",
             "S3DiscoveryBucketName",
             "S3DiscoveryBucketConsoleURL",
-            # UI-API DNS helper output (named for the former AppSync endpoint).
-            # AppSync is gone — the UI API is now an API Gateway REST API in the
-            # (stripped) APIRESOLVERSTACK — so this UI-only output has no place in a
-            # headless deployment. Kept here as a defensive strip in case the
-            # base template still emits it.
-            "AppSyncEndpointForDNS",
             # Inbox table (removed with inbox_resources).
             "NotificationsTableName",
         }
@@ -568,12 +585,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         self.conditions_to_remove: Set[str] = {
             "ShouldAllowSignUpEmailDomain",
             "ShouldEnableGeoRestriction",
-            "IsWafEnabled",
             "ShouldCreateDocumentKnowledgeBase",
             "ShouldUseDocumentKnowledgeBase",
-            "IsHITLEnabled",
-            "ShouldCreatePrivateWorkteam",
-            "ShouldUseExistingPrivateWorkteam",
             # External Identity Provider (SAML/OIDC) — depends on Cognito
             "HasExternalIdP",
             "IsExternalIdPSAML",
@@ -607,7 +620,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
         # ---- Rules to remove ----
 
         self.rules_to_remove: Set[str] = {
-            "ValidateExistingPrivateWorkforceArn",
             # Asserts ExternalIdPGroupAttributeName, removed with the IdP parameters
             "TenantGrantFromIdpClaimNeedsGroupAttribute",
         }
@@ -618,9 +630,7 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             "User Authentication",
             "Security Configuration",
             "Document Knowledge Base",
-            "Agentic Analysis",
-            "HITL (A2I) Configuration",
-            "External Identity Provider",
+            "External Identity Provider (Federation)",
         }
 
     @property
@@ -631,7 +641,6 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             | self.appsync_resources
             | self.appsync_dependent_resources
             | self.auth_resources
-            | self.waf_resources
             | self.agent_resources
             | self.hitl_resources
             | self.kb_resources
@@ -661,10 +670,15 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
 
         Returns:
             True if transformation and basic validation succeeded.
+
+        Raises:
+            TemplateFormatError: the template declares a transform format other
+                than :data:`SUPPORTED_TRANSFORM_FORMAT`, or none.
         """
         try:
             logger.info("🔧 Starting headless template transformation")
             template = self.load_template(input_path)
+            check_transform_format(template, "--headless")
             template = self.apply_transforms(
                 template, update_govcloud_config=update_govcloud_config
             )
@@ -676,6 +690,8 @@ class HeadlessTemplateTransformer(_PolicyStatementRemovalReporter):
             logger.info("🎉 Headless template transformation completed successfully!")
             return True
 
+        except TemplateFormatError:
+            raise
         except Exception as e:
             logger.error(f"❌ Failed to generate headless template: {e}")
             if self.verbose:
@@ -1644,17 +1660,22 @@ class GovCloudTemplateTransformer(_PolicyStatementRemovalReporter):
     def transform(self, input_path: str, output_path: str) -> bool:
         """Transform a template file for GovCloud and write it to output_path.
 
-        Returns True on success.
+        Returns True on success. Raises :class:`TemplateFormatError` when the
+        template declares a transform format other than
+        :data:`SUPPORTED_TRANSFORM_FORMAT`, or none.
         """
         try:
             logger.info("🔧 Starting GovCloud (CloudFront-free) transformation")
             template = self.load_template(input_path)
+            check_transform_format(template, "--govcloud")
             template = self.apply_transforms(template)
             self.save_template(template, output_path)
             if not self.validate_no_cloudfront(template):
                 return False
             logger.info("🎉 GovCloud template transformation completed successfully!")
             return True
+        except TemplateFormatError:
+            raise
         except Exception as e:
             logger.error(f"❌ Failed to generate GovCloud template: {e}")
             if self.verbose:
