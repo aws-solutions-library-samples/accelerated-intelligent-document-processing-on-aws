@@ -467,8 +467,15 @@ class FeaturePublisher:
         before the UI build, ``sam package`` (which uploads the code zips) and an
         image build that can take an hour. ``_upload_version_artifacts`` checks the
         real template again.
+
+        The check reads the template's content, not its text: ``sam package``
+        writes the template without its comments, so a token spelled in a comment
+        (the scaffold's ``@<IMAGE_DIGEST:<key>>`` explanation, for one) is never in
+        what is uploaded, and must not be refused here either.
         """
-        text = (self.project_dir / manifest.template.path).read_text(encoding="utf-8")
+        text = _template_content(
+            (self.project_dir / manifest.template.path).read_text(encoding="utf-8")
+        )
         text = self._bake_feature_tokens(text, manifest, extension_base, bucket)
         try:
             if images is not None:
@@ -907,6 +914,33 @@ class FeaturePublisher:
             self.console.log(
                 f"[yellow]![/yellow] Could not register with simulator at {simulator_url}: {exc}"
             )
+
+
+def _template_content(text: str) -> str:
+    """A template's content as JSON text: every value, and none of its comments.
+
+    What ``sam package`` uploads is the template re-written without comments, so
+    this is the text a check on the source must read to agree with a check on the
+    packaged template, and a token spelled in a comment reaches no deploy either
+    way. CloudFormation's short-form tags are read as plain values, which keeps
+    every string (and so every token in it) exactly as written.
+    """
+    document = yaml.load(text, Loader=_IntrinsicTolerantLoader)  # nosec B506 - a SafeLoader subclass
+    return json.dumps(document, default=str, ensure_ascii=False, indent=1)
+
+
+def refuse_unresolved_template_tokens(text: str, where: str) -> None:
+    """Raise ``RuntimeError`` while a template's content still holds a publish token.
+
+    ``idp-cli publish``'s check (``IDPClient().publish.refuse_unresolved_tokens``),
+    for a template this package uploads as it is written, such as a pack's wrapper.
+    """
+    try:
+        _publish_operations().refuse_unresolved_tokens(_template_content(text), where)
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - idp_sdk's IDPValidationError
+        raise RuntimeError(str(exc)) from None
 
 
 def _publish_operations() -> Any:

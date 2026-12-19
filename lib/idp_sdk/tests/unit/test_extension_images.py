@@ -46,7 +46,7 @@ TEMPLATE = "feature-platform/my-ext/template.yaml"
 BUCKET = "ext-artifacts-us-west-2"
 BASE = "extensions/my-ext"
 VERSION = "1.0.0"
-ALLOW = {extension_images.FOREIGN_OVERRIDE_VARIABLE: "1"}
+FOREIGN_TREE_ENV = {extension_images.FOREIGN_OVERRIDE_VARIABLE: "1"}
 
 _CHECKOUT_FILES = (
     "scripts/image_inventory.py",
@@ -199,7 +199,7 @@ def _images(project, environ=None, request=None, logs=None):
         project,
         project / "template.yaml",
         request,
-        environ=ALLOW if environ is None else environ,
+        environ=FOREIGN_TREE_ENV if environ is None else environ,
         log=(logs.append if logs is not None else lambda _line: None),
     )
 
@@ -248,7 +248,7 @@ def test_a_skipped_dockerfile_image_refuses_the_publish_before_anything_builds(
     tmp_path,
 ):
     project = make_checkout(tmp_path / "c", extension_template(recipe="dockerfile"))
-    environ = {**ALLOW, image_publish.SKIP_DOCKERFILE_IMAGES_VARIABLE: "1"}
+    environ = {**FOREIGN_TREE_ENV, image_publish.SKIP_DOCKERFILE_IMAGES_VARIABLE: "1"}
     with pytest.raises(extension_images.ExtensionImageError, match="my-ext/api"):
         _images(project, environ=environ).plan()
     # Without the opt-out the same template plans, with the dockerfile image in it.
@@ -270,7 +270,7 @@ def test_a_template_outside_the_checkout_is_refused(project, tmp_path):
     (elsewhere / "template.yaml").write_text(extension_template())
     with pytest.raises(extension_images.ExtensionImageError, match="not inside the"):
         extension_images.ExtensionImages(
-            project, elsewhere / "template.yaml", environ=ALLOW
+            project, elsewhere / "template.yaml", environ=FOREIGN_TREE_ENV
         )
 
 
@@ -280,7 +280,7 @@ def test_a_template_of_the_main_stack_is_refused(project):
         "AWSTemplateFormatVersion: '2010-09-09'\nResources: {}\n"
     )
     images = extension_images.ExtensionImages(
-        checkout, checkout / "template.yaml", environ=ALLOW
+        checkout, checkout / "template.yaml", environ=FOREIGN_TREE_ENV
     )
     with pytest.raises(extension_images.ExtensionImageError, match="main stack"):
         images.plan()

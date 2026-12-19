@@ -318,6 +318,75 @@ def test_a_token_only_the_packaged_template_holds_is_refused_too(
     assert f"{BASE}/template.yaml" not in _objects(feature_bucket)
 
 
+#: Every extension in this repository, the scaffold included: the pre-check must
+#: accept each of them, as the real publish of its packaged template does.
+REPOSITORY_EXTENSIONS = sorted(
+    path.parent
+    for path in (REPO / "feature-platform").glob("*/feature.yaml")
+    if (path.parent / "template.yaml").is_file()
+)
+
+
+@pytest.mark.parametrize("project", REPOSITORY_EXTENSIONS, ids=lambda p: p.name)
+def test_the_precheck_accepts_every_extension_in_the_repository(project, monkeypatch):
+    # Several carry a token-shaped comment (the scaffold explains the
+    # `@<IMAGE_DIGEST:<key>>` form), which sam package drops and the check must not
+    # read.
+    monkeypatch.delenv("IDP_SKIP_DOCKERFILE_IMAGES", raising=False)
+    monkeypatch.setenv("BUILDKIT_IMAGE", "placeholder")
+    publisher = FeaturePublisher(project)
+    manifest = publisher.validate()
+    images = publisher._prepare_images(manifest, None)
+
+    publisher._precheck_template(
+        manifest, images, f"extensions/{manifest.featureId}", "bucket-us-east-1"
+    )
+
+    assert images is not None and images.specs
+
+
+def test_a_token_in_a_comment_is_not_refused(
+    demo_feature_project, feature_bucket, monkeypatch
+):
+    template = demo_feature_project / "template.yaml"
+    source = template.read_text()
+    template.write_text(source + "# The publisher fills <SOMETHING_TOKEN> in.\n")
+    # What sam package uploads: the same template without its comments.
+    packaged = demo_feature_project / "packaged.yaml"
+    packaged.write_text(source)
+    monkeypatch.setattr(
+        FeaturePublisher, "_sam_build_and_package", lambda self, **_kw: packaged
+    )
+
+    FeaturePublisher(demo_feature_project).publish(
+        feature_bucket=feature_bucket, region="us-east-1"
+    )
+    assert f"{BASE}/template.yaml" in _objects(feature_bucket)
+
+
+def test_a_pack_wrapper_with_a_token_left_in_it_is_not_uploaded(
+    demo_feature_project, feature_bucket, no_sam
+):
+    from test_pack import _make_pack
+
+    from idp_feature_sdk.pack import PackPublisher
+
+    _make_pack(demo_feature_project)
+    wrapper = demo_feature_project / "deploy.yaml"
+    wrapper.write_text(
+        wrapper.read_text() + "Outputs:\n  X:\n    Value: '<WRAPPER_ONLY_TOKEN>'\n"
+    )
+
+    with pytest.raises(RuntimeError, match="<WRAPPER_ONLY_TOKEN>"):
+        PackPublisher(demo_feature_project).publish(
+            artifacts_bucket=feature_bucket,
+            artifacts_prefix="",
+            host_template_url="https://example.com/host.yaml",
+            region="us-east-1",
+        )
+    assert f"{BASE}/deploy.yaml" not in _objects(feature_bucket)
+
+
 def test_a_digest_token_naming_no_planned_image_is_refused_before_any_build(
     tmp_path, demo_feature_project, feature_bucket, engine, no_sam
 ):

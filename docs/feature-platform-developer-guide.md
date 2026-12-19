@@ -1200,8 +1200,8 @@ environment variable when it is not given:
 `dockerfile`-recipe images are not built. An extension that uses one cannot then
 be published at all, because its template would keep a digest token, so `publish`
 refuses it before building or uploading anything. `publish-pack` and
-`deploy --from-code` take the same flags; `deploy-pack` reads only the environment
-variables.
+`deploy --from-code` take the same flags; `deploy-pack --from-code` reads only the
+environment variables. All four need the checkout's `idp_sdk`.
 
 ### Iterate one extension against a running host (`deploy`)
 
