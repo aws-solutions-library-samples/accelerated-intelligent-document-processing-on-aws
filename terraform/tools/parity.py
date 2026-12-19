@@ -202,6 +202,9 @@ class Report:
     #: Resources whose built identifier Cloud Control refused (REFUSED_CODES).
     refused: list[str] = field(default_factory=list)
     stale: list[tuple[str, str]] = field(default_factory=list)
+    #: Main-stack resources on one side only because the translation drops or
+    #: adds them (one_sided_by_translation), each with the side that has it.
+    by_translation: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -395,6 +398,108 @@ def normalise(value: Any, subs: Substitutions | list[tuple[str, str]]) -> Any:
                 pass
         return value
     return value
+
+
+#: Minutes per Cognito token validity unit.
+TOKEN_UNIT_MINUTES = {"seconds": 1 / 60, "minutes": 1, "hours": 60, "days": 1440}
+#: Cognito's unit and value for each token validity a client leaves unset.
+TOKEN_DEFAULTS = {
+    "AccessToken": ("AccessTokenValidity", "hours", 1),
+    "IdToken": ("IdTokenValidity", "hours", 1),
+    "RefreshToken": ("RefreshTokenValidity", "days", 30),
+}
+
+
+def token_lifetimes(props: dict) -> dict:
+    """An app client's three token validities and their units, as the lifetimes
+    in minutes Cognito applies.
+
+    The Terraform module cannot write a client with no ``TokenValidityUnits``
+    under a condition (``UserPoolClientMapper`` in the translator): it writes the
+    refresh token's 30 days as 720 hours with every unit named, where
+    CloudFormation's client holds 30 and no units. The two are the same
+    lifetimes, which is what is compared; a client whose lifetime differs is still
+    a difference, at ``.TokenLifetimeMinutes.<token>``.
+    """
+    out = dict(props)
+    units = out.pop("TokenValidityUnits", None) or {}
+    lifetimes = {}
+    for token, (validity_key, default_unit, default_value) in TOKEN_DEFAULTS.items():
+        value = out.pop(validity_key, None)
+        unit = units.get(token) or default_unit
+        if value is None:
+            value, unit = default_value, default_unit
+        lifetimes[token] = value * TOKEN_UNIT_MINUTES.get(unit, float("nan"))
+    out["TokenLifetimeMinutes"] = lifetimes
+    return out
+
+
+#: Representation each side may hold for the same configuration, read as one
+#: shape per type before the comparison.
+SAME_CONFIGURATION_READERS: dict[str, Callable[[dict], dict]] = {
+    "AWS::Cognito::UserPoolClient": token_lifetimes,
+}
+
+TRANSLATOR = Path(__file__).resolve().parents[1] / "translator" / "idp_tf"
+
+
+def _translator_constant(module: str, name: str) -> tuple[str, ...]:
+    """A tuple-of-strings constant from the translator's source, read without
+    importing it (the translator needs SAM, this tool does not)."""
+    import ast
+
+    tree = ast.parse((TRANSLATOR / f"{module}.py").read_text())
+    values: dict[str, Any] = {}
+    for node in tree.body:
+        targets = (
+            [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if isinstance(node, ast.Assign)
+            else [node.target.id]
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+            else []
+        )
+        value = getattr(node, "value", None)
+        for target in targets:
+            if isinstance(value, ast.Tuple):
+                parts: list[str] = []
+                for elt in value.elts:
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                        parts.append(elt.value)
+                    elif isinstance(elt, ast.Starred) and isinstance(
+                        elt.value, ast.Name
+                    ):
+                        parts.extend(values.get(elt.value.id, ()))
+                    elif isinstance(elt, ast.Name):
+                        found = values.get(elt.id)
+                        parts.extend(found if isinstance(found, tuple) else [found])
+                values[target] = tuple(parts)
+            elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                values[target] = value.value
+    found = values.get(name)
+    if not isinstance(found, tuple) or not found:
+        raise ValueError(f"{name} is not a tuple of names in idp_tf/{module}.py")
+    return found
+
+
+def one_sided_by_translation() -> dict[str, frozenset[str]]:
+    """The main stack's logical ids the translation leaves out or adds, read from
+    the translator's own tables, so this list cannot drift from what it does:
+
+    - ``cfn``: ``expand.CLOUDFORMATION_UPDATE_RESOURCES``, the resources that
+      exist for a CloudFormation update alone (the upgrade neutraliser), which
+      the translation drops before SAM runs; SAM therefore never generates the
+      dropped function's role either, which is ``<function>Role``.
+    - ``terraform``: ``oauth_urls.POST_DEPLOY_RESOURCES``, the OAuth URL writer
+      the module runs in every hosting mode, where the CloudFormation stack has
+      it only in API Gateway hosting.
+    """
+    dropped = _translator_constant("expand", "CLOUDFORMATION_UPDATE_RESOURCES")
+    added = _translator_constant("oauth_urls", "POST_DEPLOY_RESOURCES")
+    return {
+        "cfn": frozenset(dropped)
+        | {f"{d}Role" for d in dropped if d.endswith("Function")},
+        "terraform": frozenset(added),
+    }
 
 
 def diff(a: Any, b: Any, path: str = "") -> list[tuple[str, str]]:
@@ -953,6 +1058,16 @@ def compare(
         if cfn_res[k].cfn_type not in PER_TARGET_POLICY_TYPES
     )
     report.only_tf = sorted(tf_res[k].identity for k in set(tf_res) - set(cfn_res))
+    by_translation = one_sided_by_translation()
+    for side, listed in (("cfn", report.only_cfn), ("terraform", report.only_tf)):
+        known = [i for i in listed if "/" not in i and i in by_translation[side]]
+        for identity in known:
+            listed.remove(identity)
+            report.by_translation.append(
+                f"{identity} (only in "
+                f"{'CloudFormation' if side == 'cfn' else 'Terraform'})"
+            )
+    report.by_translation.sort()
     pairs = [(cfn_res[k], tf_res[k]) for k in sorted(set(cfn_res) & set(tf_res))]
     subs = name_substitutions(cfn_side[1], tf_side[1])
     # Every resource both sides hold names a placeholder, custom resources
@@ -1125,6 +1240,9 @@ def compare(
     for a, left, right in read_pairs:
         report.compared += 1
         compared_ids.add((a.stack, a.logical_id))
+        same = SAME_CONFIGURATION_READERS.get(a.cfn_type)
+        if same is not None:
+            left, right = same(left), same(right)
         found = diff(normalise(left, names), normalise(right, names))
         unexplained = []
         for prop, text in found:
@@ -1197,6 +1315,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         ("identifier not built or refused by Cloud Control", report.refused),
         ("stale baseline entries", report.stale),
+        ("on one side by translation (not a finding)", report.by_translation),
     ):
         if items:
             print(f"{label}: {len(items)}")

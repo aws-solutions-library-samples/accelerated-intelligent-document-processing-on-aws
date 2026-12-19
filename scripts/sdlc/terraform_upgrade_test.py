@@ -433,6 +433,18 @@ def retired_bridge_buckets(
     ]
 
 
+def buckets_to_read_after(
+    buckets: Sequence[str], retired: Sequence[str], state: Dict[str, Any]
+) -> List[str]:
+    """The snapshotted buckets to read again after the upgrade: every one the
+    upgraded state still holds, less the retired bridge buckets. A bucket the
+    upgrade deleted is not read (its listing would fail with NoSuchBucket and end
+    the verify before it reported anything); it is reported by the identity check
+    and, its objects missing, by the data comparison."""
+    present = set(bucket_roles(state))
+    return [b for b in buckets if b not in set(retired) and b in present]
+
+
 def bucket_modules(state: Dict[str, Any]) -> Dict[str, str]:
     """Physical bucket name -> the module path that holds it."""
     out = {}
@@ -1538,7 +1550,7 @@ class Run(tmt.Run):
         # The data itself.
         before = json.loads((self.work / "snapshot-before.json").read_text())
         targets = self.ctx["snapshotTargets"]
-        kept = [b for b in targets["buckets"] if b not in retired]
+        kept = buckets_to_read_after(targets["buckets"], retired, self.state())
         self.ctx["snapshotTargets"] = dict(targets, buckets=kept)
         try:
             after = self.snapshot("after")

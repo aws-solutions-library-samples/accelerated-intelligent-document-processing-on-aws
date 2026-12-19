@@ -2419,10 +2419,10 @@ def refuse_incomplete_adoption(
             "The plan does not adopt the deployment's earlier awscc resources "
             "exactly, so nothing was applied:\n"
             + "\n".join(f"  - {f}" for f in findings)
-            + f"\nThe old addresses are already out of state and "
-            f"{directory / adopt.ADOPTION_FILE} still names every import, so the "
-            "resources are untouched in AWS and a later deploy retries the "
-            "adoption. Review it with `terraform plan` in that directory."
+            + "\nThe resources are untouched in AWS, the state is put back as it "
+            "was before this deploy, so a delete still destroys them, and a later "
+            f"deploy retries the adoption. Review it with `terraform plan` in "
+            f"{directory}."
         )
 
 
@@ -3606,13 +3606,7 @@ def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) ->
     if not removed:
         return 0
     state["serial"] = int(state.get("serial") or 0) + 1
-    # Outside the deployment directory: the copy holds every value in the state.
-    with tempfile.TemporaryDirectory(prefix="idp-cli-state-") as private:
-        path = Path(private) / "rewritten.tfstate"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(state, f)
-        runner.state_push(path)
+    _push_private_state(runner, state)
     logger.info(
         "Removed %d recorded dependencies between resources the module still "
         "declares and resources it no longer declares, so the plan orders those "
@@ -3620,6 +3614,92 @@ def rewrite_boundary_dependencies(runner: "TerraformRunner", directory: Path) ->
         removed,
     )
     return removed
+
+
+def _push_private_state(runner: "TerraformRunner", state: Dict[str, Any]) -> None:
+    """``terraform state push`` of ``state``, written to a private temporary
+    directory outside the deployment directory: the copy holds every value in the
+    state."""
+    with tempfile.TemporaryDirectory(prefix="idp-cli-state-") as private:
+        path = Path(private) / "pushed.tfstate"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(state, f)
+        runner.state_push(path)
+
+
+class StateBeforePlan:
+    """The state and the adoption's root files as they were before a deploy changed
+    them, put back when the deploy stops before its apply starts.
+
+    The awscc adoption (:func:`prepare_adoption`) takes the old addresses out of
+    state before the plan, so that the plan can import them at their new ones, and
+    a plan refused for a cycle has its recorded dependencies rewritten and pushed
+    (:func:`rewrite_boundary_dependencies`). When the plan then fails, or a guard
+    refuses it, nothing was applied, but those state changes were. A delete in
+    between then knew nothing of the adopted resources and left them standing: a
+    leaked Cognito domain stopped its user pool's deletion. :meth:`restore` makes
+    the deploy's state changes all-or-nothing with the apply: it pushes the state
+    captured before them back, at a serial above the current one, and puts the
+    adoption file and the leftover-provider file back as they were.
+
+    Only a failure before the apply starts is undone. Once ``apply`` runs, the
+    state is whatever Terraform wrote, and replacing it would lose the record of
+    resources the apply created.
+    """
+
+    def __init__(
+        self, state: Optional[Dict[str, Any]], files: Dict[str, Optional[str]]
+    ):
+        self.state = state
+        self.files = files
+
+    @classmethod
+    def capture(cls, runner: "TerraformRunner", directory: Path) -> "StateBeforePlan":
+        from idp_sdk._core import terraform_adopt as adopt
+
+        try:
+            state = adopt.raw_state(runner.capture("state", "pull"))
+        except IDPStackError as e:
+            if NO_STATE_MESSAGE not in str(e):
+                raise
+            state = None
+        files: Dict[str, Optional[str]] = {}
+        for name in (adopt.ADOPTION_FILE, adopt.LEFTOVER_PROVIDER_FILE):
+            path = Path(directory) / name
+            files[name] = path.read_text() if path.is_file() else None
+        return cls(state, files)
+
+    def restore(self, runner: "TerraformRunner", directory: Path) -> bool:
+        """Put the captured state and files back. Returns whether the state was
+        pushed; False when it had not changed, or there was none."""
+        for name, text in self.files.items():
+            path = Path(directory) / name
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(text)
+        if not self.state or not self.state.get("resources"):
+            return False
+        current = runner.state_pull()
+        if _without_serial(current) == _without_serial(self.state):
+            return False
+        restored = json.loads(json.dumps(self.state))
+        restored["serial"] = (
+            max(int(current.get("serial") or 0), int(self.state.get("serial") or 0)) + 1
+        )
+        _push_private_state(runner, restored)
+        logger.warning(
+            "Nothing was applied, so the state is put back as it was before this "
+            "deploy: every resource it took out of state for the adoption is in "
+            "state again, and a delete destroys it. The next deploy adopts them "
+            "again."
+        )
+        return True
+
+
+def _without_serial(state: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in (state or {}).items() if k != "serial"}
 
 
 def read_installed_manifest(directory: Path) -> Dict[str, Any]:

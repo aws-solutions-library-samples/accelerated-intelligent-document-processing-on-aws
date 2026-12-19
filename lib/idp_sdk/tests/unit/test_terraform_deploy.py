@@ -1176,6 +1176,53 @@ class _Calls:
         return subprocess.CompletedProcess(cmd, 0, self.outputs.get(key, ""), "")
 
 
+class _StatefulCalls(_Calls):
+    """``_Calls`` holding a state that ``state rm`` and ``state push`` change, as
+    Terraform's do, and failing the step named by ``fail`` (``plan``, ``show`` or
+    ``apply``)."""
+
+    def __init__(self, outputs, state):
+        super().__init__(outputs)
+        self.state = json.loads(json.dumps(state))
+        self.fail = None
+
+    def addresses(self):
+        return sorted(
+            f"{r['module']}.{r['type']}.{r['name']}" for r in self.state["resources"]
+        )
+
+    def __call__(self, cmd, **kwargs):
+        args = cmd[1:]
+        if args[:2] == ["state", "pull"]:
+            self.cmds.append(args)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.state), "")
+        if args[:2] == ["state", "rm"]:
+            self.cmds.append(args)
+            gone = set(args[2:])
+            self.state["resources"] = [
+                r
+                for r in self.state["resources"]
+                if f"{r['module']}.{r['type']}.{r['name']}" not in gone
+            ]
+            self.state["serial"] += 1
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if args[:2] == ["state", "push"]:
+            self.cmds.append(args)
+            pushed = json.loads(Path(args[2]).read_text())
+            if (
+                pushed["lineage"] != self.state["lineage"]
+                or pushed["serial"] <= self.state["serial"]
+            ):
+                return subprocess.CompletedProcess(cmd, 1, "", "serial too low")
+            self.state = pushed
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        step = {"plan": "plan", "show": "show", "apply": "apply"}.get(args[0])
+        if step and step == self.fail:
+            self.cmds.append(args)
+            return subprocess.CompletedProcess(cmd, 1, "Error: refused\n", "refused")
+        return super().__call__(cmd, **kwargs)
+
+
 class _LocalInit(_Calls):
     """``_Calls`` whose ``init`` writes the modules.json Terraform writes for
     ``source = "./.idp-module"``."""
@@ -1272,9 +1319,11 @@ class TestDeployOperation:
             in (tmp_path / "terraform.tfvars").read_text()
         )
 
-    def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes):
+    def _adopting_deploy(self, monkeypatch, tmp_path, plan_changes, stateful=False):
         """Deploy a module whose manifest adopts one awscc queue, over a state
-        that holds it, with ``plan_changes`` as the plan's resource changes."""
+        that holds it, with ``plan_changes`` as the plan's resource changes. With
+        ``stateful`` the state is a ``_StatefulCalls`` one that ``state rm`` and
+        ``state push`` change."""
         manifest = dict(
             MANIFEST,
             formatVersion=4,
@@ -1312,12 +1361,16 @@ class TestDeployOperation:
                 }
             ],
         }
-        calls = _Calls(
-            {
-                "state pull": json.dumps(state),
-                SHOW_PLAN: json.dumps({"resource_changes": plan_changes}),
-            }
-        )
+        outputs = {
+            "state pull": json.dumps(state),
+            SHOW_PLAN: json.dumps({"resource_changes": plan_changes}),
+        }
+        if stateful:
+            state.update(serial=7, lineage="l")
+            (tmp_path / tf.LOCAL_STATE_FILE).write_text(json.dumps(state))
+            calls = _StatefulCalls(outputs, state)
+        else:
+            calls = _Calls(outputs)
         monkeypatch.setattr(tf.subprocess, "run", calls)
         client = IDPClient(stack_name="tfidp", region=REGION)
 
@@ -1348,7 +1401,10 @@ class TestDeployOperation:
 
         monkeypatch.setattr(tf.TerraformRunner, "state_rm", state_rm)
         deploy()
-        assert calls.cmds[2:5] == [
+        assert calls.cmds[2:6] == [
+            # The state before this deploy changes it (tf.StateBeforePlan), then
+            # the adoption's own read.
+            ["state", "pull"],
             ["state", "pull"],
             ["state", "rm", "module.idp.awscc_sqs_queue.queue"],
             ["plan", "-input=false", f"-out={tf.PLAN_FILE}"],
@@ -1424,11 +1480,80 @@ class TestDeployOperation:
     def test_an_upgrade_whose_plan_does_not_adopt_exactly_applies_nothing(
         self, monkeypatch, tmp_path, no_cfn_stack, changes
     ):
-        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, changes)
+        calls, deploy = self._adopting_deploy(
+            monkeypatch, tmp_path, changes, stateful=True
+        )
         with pytest.raises(IDPStackError, match="does not adopt"):
             deploy()
         assert ["apply", "-input=false", tf.PLAN_FILE] not in calls.cmds
-        # Kept for the next deploy, which no longer finds the old address.
+        # Nothing was applied, so the state is put back as it was: the old address
+        # is in state again, where a delete destroys it, and the adoption file is
+        # gone, as it was before this deploy.
+        assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+
+    @pytest.mark.parametrize("failure", ["plan", "show"])
+    def test_an_adoption_whose_plan_fails_puts_the_state_back(
+        self, monkeypatch, tmp_path, no_cfn_stack, failure
+    ):
+        """A failed plan used to leave the adopted awscc resources out of state, so a
+        delete in between left them standing (a leaked Cognito domain then stopped
+        its user pool's deletion)."""
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(
+            monkeypatch, tmp_path, [imported], stateful=True
+        )
+        calls.fail = failure
+        with pytest.raises(IDPStackError):
+            deploy()
+        assert ["state", "rm", "module.idp.awscc_sqs_queue.queue"] in calls.cmds
+        assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+        # Pushed above the serial the state rm left, so Terraform accepts it.
+        assert calls.state["serial"] == 9
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+        # The next deploy adopts it again and applies.
+        calls.fail = None
+        deploy()
+        assert calls.cmds[-1][:1] == ["apply"]
+        assert not (tmp_path / adopt.ADOPTION_FILE).exists()
+
+    def test_an_earlier_deploys_adoption_file_is_put_back_as_it_was(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        calls, deploy = self._adopting_deploy(monkeypatch, tmp_path, [], stateful=True)
+        earlier = adopt.render_adoption_file(
+            [
+                adopt.Adoption(
+                    old="module.idp.awscc_sqs_queue.gone",
+                    imports=[adopt.Import(to="module.idp.aws_sqs_queue.gone", id="g")],
+                )
+            ]
+        )
+        (tmp_path / adopt.ADOPTION_FILE).write_text(earlier)
+        calls.fail = "plan"
+        with pytest.raises(IDPStackError):
+            deploy()
+        assert (tmp_path / adopt.ADOPTION_FILE).read_text() == earlier
+        assert calls.addresses() == ["module.idp.awscc_sqs_queue.queue"]
+
+    def test_a_failed_apply_keeps_the_state_terraform_wrote(
+        self, monkeypatch, tmp_path, no_cfn_stack
+    ):
+        imported = {
+            "address": "module.idp.aws_sqs_queue.queue",
+            "change": {"actions": ["no-op"], "importing": {"id": "https://q/1"}},
+        }
+        calls, deploy = self._adopting_deploy(
+            monkeypatch, tmp_path, [imported], stateful=True
+        )
+        calls.fail = "apply"
+        with pytest.raises(IDPStackError):
+            deploy()
+        assert not [c for c in calls.cmds if c[:2] == ["state", "push"]]
+        # The adoption file stays for the next deploy, as before.
         assert adopt.read_adoption_file(tmp_path)[0].id == "https://q/1"
 
     def test_a_pointer_checksum_mismatch_is_refused(

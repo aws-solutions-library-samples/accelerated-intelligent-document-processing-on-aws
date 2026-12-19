@@ -527,18 +527,22 @@ class StackOperation:
             logger.log(level, "%s", line)
         protected = tf.protected_addresses(manifest, previous_manifest, before_upgrade)
         allow = allow_replace_stateful or allow_replace_retained
-        # An upgrade from a module that created resources through awscc adopts
-        # them as hashicorp/aws ones: removed from state, imported at their new
-        # addresses by the plan below (terraform_adopt).
-        imports = tf.prepare_adoption(
-            runner,
-            directory,
-            manifest,
-            region=region,
-            assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
-        )
+        # The state as it was before this deploy changes it, put back if the deploy
+        # stops before its apply starts (tf.StateBeforePlan).
+        before_plan = tf.StateBeforePlan.capture(runner, directory)
         plan_path = directory / tf.PLAN_FILE
+        applying = False
         try:
+            # An upgrade from a module that created resources through awscc adopts
+            # them as hashicorp/aws ones: removed from state, imported at their new
+            # addresses by the plan below (terraform_adopt).
+            imports = tf.prepare_adoption(
+                runner,
+                directory,
+                manifest,
+                region=region,
+                assume_role_arn=tf.check_assume_role_arn(assume_role_arn),
+            )
             # A plan refused for a cycle that the state's recorded dependencies make
             # is planned again once they are rewritten (tf.rewrite_boundary_dependencies).
             if runner.plan_or_cycle(tf.PLAN_FILE):
@@ -569,7 +573,25 @@ class StackOperation:
                 logger.warning(
                     "Deleting protected resource %s (allow_replace_stateful)", address
                 )
+            applying = True
             runner.apply_plan(tf.PLAN_FILE)
+        except BaseException:
+            if not applying:
+                try:
+                    before_plan.restore(runner, directory)
+                except Exception as restore_error:  # noqa: BLE001 - the cause first
+                    from idp_sdk._core import terraform_adopt as adopt
+
+                    logger.error(
+                        "Could not put the state back as it was before this deploy "
+                        "(%s). Run the deploy again before any delete: until a "
+                        "deploy succeeds, resources the adoption took out of state "
+                        "(listed in %s) are not in it, and a delete leaves them "
+                        "standing.",
+                        restore_error,
+                        directory / adopt.ADOPTION_FILE,
+                    )
+            raise
         finally:
             plan_path.unlink(missing_ok=True)
         tf.clear_previous_manifest(directory)

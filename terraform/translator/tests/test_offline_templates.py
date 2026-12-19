@@ -800,10 +800,13 @@ def test_every_security_header_the_policy_can_carry_is_set(variant, variant_tree
         config = _braced(block, "security_headers_config {")
         unset = [m for m in members if not re.search(rf"^\s*{m} \{{", config, re.M)]
         assert not unset, unset
-        # The header the template documents: X-XSS-Protection: 0.
+        # The header the template documents: X-XSS-Protection: 0. ModeBlock is
+        # named because the provider always sends it, so a CloudFormation stack
+        # stores the same policy (parity compares the two).
         xss = _braced(config, "xss_protection {")
         lines = xss[1:-1].strip().splitlines()
         assert sorted(re.sub(r"\s+=", " =", ln.strip()) for ln in lines) == [
+            "mode_block = false",
             "override = true",
             "protection = false",
         ], xss

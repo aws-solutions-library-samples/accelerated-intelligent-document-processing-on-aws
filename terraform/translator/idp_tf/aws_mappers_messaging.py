@@ -60,6 +60,13 @@ def _with_props(mapper: SpecMapper, tr: Translator, plan: Plan, res: dict, props
 
 
 # --------------------------------------------------------------------- SQS
+#: SQS's own default for a queue created with no ``MaximumMessageSize``, which
+#: is what a CloudFormation queue that does not set it gets: 1 MiB, measured on
+#: queues created through CloudFormation and through the SQS API in us-west-2
+#: on 2026-12-19 (SQS raised the maximum and the default from 256 KiB in 2025).
+SQS_SERVICE_DEFAULT_MAX_MESSAGE_SIZE = 1048576
+
+
 class QueueMapper(SpecMapper):
     """A queue. ``FifoQueue`` is deliberately unmapped: a FIFO queue's name must
     end in ``.fifo``, which the generated name does not, so a template adding
@@ -68,20 +75,26 @@ class QueueMapper(SpecMapper):
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         if "MaximumMessageSize" in plan.props:
             return super().emit(tr, plan, res)
-        # The provider sends its own default (262144) for an unset
+        # The provider sends its own default (262144, measured) for an unset
         # max_message_size, where CloudFormation leaves the queue at the
-        # service's default, which an adopted queue keeps (SQS's default has
-        # changed over time). The attribute is in-place, so this only stops the
-        # module from rewriting a value the template never set.
+        # service's default (1 MiB). So a new queue is created with the service's
+        # default written out, and later changes are ignored: an adopted queue
+        # keeps the size it was created with, as a CloudFormation queue does
+        # (SQS's default has changed over time), and the attribute being
+        # in-place, this only stops the module from rewriting a value the
+        # template never set.
+        props = dict(
+            plan.props, MaximumMessageSize=SQS_SERVICE_DEFAULT_MAX_MESSAGE_SIZE
+        )
         mapper = dataclasses.replace(
             self,
             ignore_changes=("max_message_size",),
             ignore_reason=(
-                "max_message_size: unset in the template; the queue keeps the "
-                "size it was created with instead of the provider's default"
+                "max_message_size: unset in the template; a new queue gets SQS's "
+                "default, and a queue keeps the size it was created with"
             ),
         )
-        return SpecMapper.emit(mapper, tr, plan, res)
+        return _with_props(mapper, tr, plan, res, props)
 
 
 SQS_QUEUE = QueueMapper(

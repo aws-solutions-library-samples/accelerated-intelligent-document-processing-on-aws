@@ -6450,7 +6450,9 @@ def judge_terraform_parity(report):
         f"{len(report.unreadable)} resource(s) Cloud Control cannot read, "
         f"{len(report.policy_unread)} queue(s) compared without their policy, "
         f"{len(report.through_target)} per-target polic(y/ies) compared through "
-        "their targets"
+        "their targets, "
+        f"{len(getattr(report, 'by_translation', []))} resource(s) on one side "
+        "because the translation drops or adds them"
     )
     if report.ok:
         return {"status": "same", "detail": f"{tally}; {context}", "findings": []}

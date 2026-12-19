@@ -3,24 +3,13 @@
     "Explained property differences for `make terraform-parity` (terraform/tools/parity.py).",
     "One entry per (CloudFormation type, property path) with its reason; a path covers",
     "everything below it, and `[*]` in a path stands for any one element of a list the",
-    "tool pairs by key (`.Targets[Id=x]`). The CodeBuild entries were measured on the",
-    "nested/multi-doc-discovery prototype run of 2026-11-05 (terraform/prototype/RESULTS.md);",
-    "the others on the full-stack comparison of two fresh 0.6.17 deployments, where every",
-    "other difference was representation the normaliser in parity.py now handles. Add an",
-    "entry only once a difference is shown to be expected, one at a time and each with its",
-    "reason. An entry that explains nothing in a run is reported stale."
+    "tool pairs by key (`.Targets[Id=x]`). Entries were measured on full-stack",
+    "comparisons of two fresh deployments, where every other difference was",
+    "representation the normaliser in parity.py now handles. Add an entry only once a",
+    "difference is shown to be expected, one at a time and each with its reason. An",
+    "entry that explains nothing in a run is reported stale."
   ],
   "entries": [
-    {
-      "type": "AWS::CodeBuild::Project",
-      "path": ".Artifacts.OverrideArtifactName",
-      "reason": "the provider writes CodeBuild's default (false) where CloudFormation stores nothing"
-    },
-    {
-      "type": "AWS::CodeBuild::Project",
-      "path": ".LogsConfig",
-      "reason": "the provider writes CodeBuild's default logging (CloudWatch on, S3 off) where CloudFormation stores nothing"
-    },
     {
       "type": "AWS::Cognito::UserPool",
       "path": ".AdminCreateUserConfig.InviteMessageTemplate.SMSMessage",
@@ -45,6 +34,16 @@
       "type": "AWS::Cognito::UserPoolUser",
       "path": ".UserAttributes[Name=sub]",
       "reason": "Cognito assigns each user a new sub (a UUID) when it creates the user, so the admin user's sub differs between any two deployments; it is not configuration, and the template does not set it"
+    },
+    {
+      "type": "AWS::Glue::SecurityConfiguration",
+      "path": ".EncryptionConfiguration.CloudWatchEncryption",
+      "reason": "the hashicorp/aws provider requires the cloudwatch_encryption block on aws_glue_security_configuration and defaults its mode to DISABLED, so the module's configuration holds {CloudWatchEncryptionMode: DISABLED} where CloudFormation's, created without it, holds none; Glue reads an absent setting as not encrypted, the same as DISABLED, so the crawler's CloudWatch logs are encrypted by neither (measured on a probe pair created both ways, 2026-12-19). The template cannot name it instead: every property of AWS::Glue::SecurityConfiguration is replaced on change, and its name is fixed"
+    },
+    {
+      "type": "AWS::Glue::SecurityConfiguration",
+      "path": ".EncryptionConfiguration.JobBookmarksEncryption",
+      "reason": "the hashicorp/aws provider requires the job_bookmarks_encryption block on aws_glue_security_configuration and defaults its mode to DISABLED, so the module's configuration holds {JobBookmarksEncryptionMode: DISABLED} where CloudFormation's, created without it, holds none; Glue reads an absent setting as not encrypted, the same as DISABLED, so the crawler's job bookmarks are encrypted by neither (measured on a probe pair created both ways, 2026-12-19). The template cannot name it instead: every property of AWS::Glue::SecurityConfiguration is replaced on change, and its name is fixed"
     }
   ]
 }
