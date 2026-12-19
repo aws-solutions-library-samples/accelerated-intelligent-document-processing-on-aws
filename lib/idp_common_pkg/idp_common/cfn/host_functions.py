@@ -22,7 +22,9 @@ them:
 
 The fixed name is tried by invoking it: ``ResourceNotFoundException`` means the host
 predates the fixed names. :meth:`HostFunctions.shared` keeps one resolver per host and
-Lambda client, so both answers are kept for the life of the execution environment. The
+Lambda client for the life of the execution environment, and an answer taken from the
+export is dropped again when its function stops being reachable (the host's upgrade
+deletes it). The
 extension's role needs ``lambda:InvokeFunction`` on the three fixed names, and on an
 older host's generated names (``function:<MainStackName>-*``, narrowed by the
 functions' ``aws:cloudformation:logical-id`` tag and by the
@@ -55,6 +57,9 @@ FIXED_NAME_INFIX = "-fp-"
 
 
 _SHARED: Dict[Any, "HostFunctions"] = {}
+#: What invoking a cached ARN of an older host's function answers once that
+#: function is gone.
+_STALE_CODES = frozenset({"ResourceNotFoundException", "AccessDeniedException"})
 
 
 class HostFunctionMissing(RuntimeError):
@@ -167,9 +172,15 @@ class HostFunctions:
             try:
                 return self._call(cached, body)
             except ClientError as error:
-                if _code(error) != "ResourceNotFoundException":
+                # Gone, or refused: the grant on an older host's names is conditioned
+                # on tags, which a deleted function no longer has. Either way the
+                # fixed name and the export are tried again, and a real refusal
+                # surfaces from those.
+                if _code(error) not in _STALE_CODES:
                     raise
-                LOG.info("%s no longer exists; resolving %s again", cached, function)
+                LOG.info(
+                    "%s is no longer reachable; resolving %s again", cached, function
+                )
                 self._resolved.pop(function, None)
                 self._exports = None
         try:
