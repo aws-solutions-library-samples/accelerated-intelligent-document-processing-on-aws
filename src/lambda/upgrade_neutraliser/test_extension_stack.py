@@ -240,3 +240,27 @@ def test_an_unknown_discovery_is_refused(ext, monkeypatch):
     )
     assert response.status == cr.FAILED
     assert "FindFunctionsBy" in response.reason
+
+
+def test_only_target_functions_are_read(ext, monkeypatch):
+    """The role may read only its targets; reading any other tagged function (the
+    bootstrap, this neutraliser, the new deployer is a target too) is refused, as
+    IAM refused it on a real stack."""
+    lam, _ = ext
+    real = lam.get_function_configuration
+
+    def guarded(**kwargs):
+        arn = lam.functions[kwargs["FunctionName"]]["FunctionArn"]
+        if lam.tags[arn]["aws:cloudformation:logical-id"] != "UiDeployerFunction":
+            raise index.ClientError(
+                {"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
+                "GetFunctionConfiguration",
+            )
+        return real(**kwargs)
+
+    monkeypatch.setattr(lam, "get_function_configuration", guarded)
+    response = testing.Harness(monkeypatch, "UPDATE_IN_PROGRESS").invoke(
+        index.handler, _event()
+    )
+    assert response.status == cr.SUCCESS, response.reason
+    assert index.is_shimmed(lam.functions[OLD])

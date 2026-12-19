@@ -531,7 +531,9 @@ Resources:
 
   GeneratorAgentRuntimeG2:
     Type: Custom::AgentCoreRuntime
-    DependsOn: ImageBootstrap
+    DependsOn:
+      - ImageBootstrap
+      - UpgradeNeutraliser
     # The container is built at publish from agent-source/Dockerfile (the
     # dockerfile recipe, image.json beside it) and pinned by digest, so a new
     # release's image reaches the runtime as a change of ContainerUri.
@@ -1020,6 +1022,10 @@ Resources:
 
   RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
+    # After the neutraliser: a failure that rolls the update back then
+    # happens before this re-registers the extension, which a rollback
+    # does not undo.
+    DependsOn: UpgradeNeutraliser
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
       FeatureVersion: '<FEATURE_VERSION_TOKEN>'
@@ -1165,7 +1171,6 @@ Resources:
       - AgentCoreRuntimeManagerRole
       - BootstrapDLQ
       - BootstrapDLQPolicy
-      - BootstrapProcessorFunction
       - BootstrapProcessorFunctionLogGroup
       - BootstrapQueue
       - BootstrapQueuePolicy
@@ -1174,12 +1179,10 @@ Resources:
       - FeatureApi
       - FeatureApiFunction
       - FeatureApiFunctionLogGroup
-      - GeneratorAgentRuntimeG2
       - ImageBootstrap
       - ImageBootstrapFunction
       - ImageBootstrapLogGroup
       - ImageBootstrapRole
-      - RegisterFeatureResourceG2
       - UiDeployerFunction
       - UiDeployerFunctionLogGroup
       - UiDeployerRole

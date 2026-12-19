@@ -155,6 +155,65 @@ def targets_for(template: str, released: dict[str, list[str]]) -> list[str]:
     return sorted(set(released.get(directory, [])) | current)
 
 
+def waits_for(body: Any) -> bool:
+    """Whether a resource is ordered after the neutraliser (``DependsOn`` names it).
+
+    An extension's renamed custom resources (``RegisterFeatureResourceG2``, and the
+    data generator's ``GeneratorAgentRuntimeG2``) re-register the extension, or adopt
+    its runtime, on Create, and a rollback does not undo that: their rollback Delete
+    keeps what they adopted. Ordering them after the neutraliser means a failure of
+    the neutraliser (or of anything before it) rolls the update back before the
+    registration is touched, which a live rollback showed it otherwise is.
+    """
+    depends = (body or {}).get("DependsOn") or []
+    if isinstance(depends, str):
+        depends = [depends]
+    return "UpgradeNeutraliser" in depends
+
+
+def _references(value: Any, names: set[str]) -> set[str]:
+    """The resource names ``value`` refers to through Ref, GetAtt or Sub."""
+    found: set[str] = set()
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in ("!Ref", "Ref") and isinstance(item, str):
+                found.add(item)
+            elif key in ("!GetAtt", "Fn::GetAtt"):
+                target = item.split(".")[0] if isinstance(item, str) else item[0]
+                found.add(str(target))
+            elif key in ("!Sub", "Fn::Sub"):
+                text = item if isinstance(item, str) else item[0]
+                found.update(
+                    re.findall(r"\$\{([A-Za-z0-9]+)(?:\.[A-Za-z0-9.]+)?\}", text)
+                )
+                found |= _references(item if not isinstance(item, str) else {}, names)
+            else:
+                found |= _references(item, names)
+    elif isinstance(value, list):
+        for item in value:
+            found |= _references(item, names)
+    return found & names
+
+
+def after_neutraliser(resources: dict[str, Any]) -> set[str]:
+    """The resources that wait for the neutraliser, and everything that depends on one."""
+    names = set(resources)
+    edges = {}
+    for name, body in resources.items():
+        depends = (body or {}).get("DependsOn") or []
+        depends = [depends] if isinstance(depends, str) else list(depends)
+        edges[name] = (_references(body, names) | set(depends)) - {name}
+    later = {n for n, b in resources.items() if waits_for(b)}
+    changed = True
+    while changed:
+        changed = False
+        for name, uses in edges.items():
+            if name not in later and uses & later:
+                later.add(name)
+                changed = True
+    return later
+
+
 def _repository(resources: dict[str, Any]) -> str:
     (name,) = [
         n
@@ -170,6 +229,10 @@ def block(template: str, text: str, targets: list[str]) -> str:
     params = document.get("Parameters") or {}
     repository = _repository(resources)
     retention = "!Ref LogRetentionDays" if "LogRetentionDays" in params else "30"
+    # A renamed custom resource waits for the neutraliser instead (see waits_for), and
+    # so does whatever refers to one; naming those here would close a cycle.
+    later = after_neutraliser(resources)
+    resources = {n: b for n, b in resources.items() if n not in later}
     unconditional = sorted(
         n for n, b in resources.items() if not (b or {}).get("Condition")
     )

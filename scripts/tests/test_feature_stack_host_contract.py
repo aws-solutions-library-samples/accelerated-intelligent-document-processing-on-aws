@@ -571,8 +571,20 @@ def test_the_neutraliser_runs_last_and_finds_functions_by_the_stack_id_tag(templ
     for item in props.get("OrderAfter") or []:
         branches = _arg(item, "If")
         ordered.add(_arg(branches[1], "Ref"))
-    # Its own function, role and log group come first through ServiceToken.
-    others = set(resources) - set(fun.NEUTRALISER_RESOURCES)
+    # Its own function, role and log group come first through ServiceToken; the
+    # renamed custom resources come after it.
+    renamed = {e["to"] for e in _neutralise_entries() if e["template"] == template}
+    waiting = {n for n, b in resources.items() if fun.waits_for(b)}
+    assert renamed and waiting == renamed, (
+        f"{template}: the renamed custom resources {sorted(renamed)} must wait for "
+        f"the neutraliser, so a failure rolls back before they re-register; "
+        f"waiting are {sorted(waiting)}"
+    )
+    others = (
+        set(resources)
+        - set(fun.NEUTRALISER_RESOURCES)
+        - fun.after_neutraliser(resources)
+    )
     assert ordered == others, (
         f"{template}: the neutraliser must wait for every other resource; missing "
         f"{sorted(others - ordered)}, unknown {sorted(ordered - others)}"

@@ -261,7 +261,10 @@ def by_name_prefix(
 
 
 def by_stack_id_tag(
-    lam: Any, tagging: Any, tree: List[Stack]
+    lam: Any,
+    tagging: Any,
+    tree: List[Stack],
+    keep: Callable[[Dict[str, str]], bool] = lambda _tags: True,
 ) -> List[Tuple[Dict[str, Any], Dict[str, str]]]:
     """``(configuration, tags)`` of the functions tagged with a stack id of the tree.
 
@@ -269,7 +272,9 @@ def by_stack_id_tag(
     shortens in the function names it generates, so that a name prefix finds none of
     them. ``tag:GetResources`` answers with exactly the functions CloudFormation
     tagged for the stack, the previous release's among them until cleanup deletes
-    them. A function it lists that no longer exists is skipped.
+    them. Only the functions whose tags ``keep`` accepts are read, because the
+    role may read only its targets (measured: reading every tagged function was
+    refused). A function it lists that no longer exists is skipped.
     """
     arns: List[Tuple[str, Dict[str, str]]] = []
     for stack in tree:
@@ -280,7 +285,8 @@ def by_stack_id_tag(
         ):
             for item in page.get("ResourceTagMappingList") or []:
                 found = {t["Key"]: t["Value"] for t in item.get("Tags") or []}
-                arns.append((item["ResourceARN"], found))
+                if keep(found):
+                    arns.append((item["ResourceARN"], found))
 
     def configuration(
         item: Tuple[str, Dict[str, str]],
@@ -317,7 +323,18 @@ def candidates(
     exclude = set(exclude)
     paths = {stack.stack_id: stack.path for stack in tree}
     listed = (
-        by_stack_id_tag(lam, tagging, tree)
+        by_stack_id_tag(
+            lam,
+            tagging,
+            tree,
+            keep=lambda found: (
+                identity(
+                    paths.get(found.get(STACK_ID_TAG, ""), ""),
+                    found.get("aws:cloudformation:logical-id", ""),
+                )
+                in wanted
+            ),
+        )
         if tagging is not None
         else by_name_prefix(lam, tree)
     )

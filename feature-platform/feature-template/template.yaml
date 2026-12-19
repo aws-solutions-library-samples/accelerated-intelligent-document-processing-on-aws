@@ -513,6 +513,10 @@ Resources:
 
   RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
+    # After the neutraliser: a failure that rolls the update back then
+    # happens before this re-registers the extension, which a rollback
+    # does not undo.
+    DependsOn: UpgradeNeutraliser
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
       # Properties below are echoed as inputs to the Lambda; changing any
@@ -667,7 +671,6 @@ Resources:
       - ImageBootstrapLogGroup
       - ImageBootstrapRole
       - ImageRepository
-      - RegisterFeatureResourceG2
       - UiDeployerFunction
       - UiDeployerFunctionLogGroup
       - UiDeployerRole

@@ -1018,6 +1018,10 @@ Resources:
 
   RegisterFeatureResourceG2:
     Type: AWS::CloudFormation::CustomResource
+    # After the neutraliser: a failure that rolls the update back then
+    # happens before this re-registers the extension, which a rollback
+    # does not undo.
+    DependsOn: UpgradeNeutraliser
     Properties:
       ServiceToken: !GetAtt UiDeployerFunction.Arn
       FeatureVersion: '<FEATURE_VERSION_TOKEN>'
@@ -1169,7 +1173,6 @@ Resources:
       - PiiTokenizerFunctionLogGroup
       - RedactionAuditTable
       - RedactionMappingTable
-      - RegisterFeatureResourceG2
       - RestrictedBucket
       - RestrictedBucketAccessLogs
       - RestrictedBucketAccessLogsPolicy
