@@ -431,3 +431,94 @@ class TestAdoptAwsccOperation:
         assert not [c for c in cmds if c[:2] == ["state", "rm"]]
         assert (root / adopt.ADOPTION_FILE).exists()
         assert not result.applied
+
+
+def _replaced(address, paths):
+    change = _change(address, ["delete", "create"])
+    change["change"]["replace_paths"] = paths
+    return change
+
+
+URL_IMPORT = [
+    adopt.Import(to="module.idp.aws_lambda_function_url.chat_url", id="fn-old")
+]
+
+
+def test_a_function_scoped_resource_follows_its_replaced_function():
+    """The upgrade to the image release replaces every function under a new name,
+    so a function URL or asynchronous-invoke configuration adopted from awscc is
+    replaced along with its function, and only because ``function_name`` changed."""
+    plan = {
+        "resource_changes": [
+            _replaced("module.idp.aws_lambda_function_url.chat_url", [["function_name"]])
+        ]
+    }
+    assert adopt.adoption_findings(plan, URL_IMPORT) == []
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        [["function_name"], ["qualifier"]],
+        [["authorization_type"]],
+        [],
+        None,
+    ],
+    ids=["another-path-too", "another-path", "no-paths", "paths-absent"],
+)
+def test_any_other_replacement_of_an_adopted_resource_is_refused(paths):
+    change = _change("module.idp.aws_lambda_function_url.chat_url", ["delete", "create"])
+    if paths is not None:
+        change["change"]["replace_paths"] = paths
+    findings = adopt.adoption_findings({"resource_changes": [change]}, URL_IMPORT)
+    assert any("must not recreate it" in f for f in findings), findings
+
+
+def _prior(*addresses):
+    return {
+        "values": {
+            "root_module": {
+                "child_modules": [
+                    {
+                        "address": "module.idp",
+                        "resources": [{"address": a} for a in addresses],
+                    }
+                ]
+            }
+        }
+    }
+
+
+def test_an_import_an_earlier_failed_apply_made_is_not_asked_again():
+    """The adoption file outlives an apply that failed after importing, so the next
+    deploy plans those resources as already in state. That is the adoption done."""
+    plan = {
+        "prior_state": _prior("module.idp.aws_sqs_queue.a"),
+        "resource_changes": [
+            _change("module.idp.aws_sqs_queue.a", ["no-op"], importing=False)
+        ],
+    }
+    assert adopt.adoption_findings(plan, IMPORTS) == []
+
+
+def test_a_resource_in_state_is_still_refused_a_replacement():
+    plan = {
+        "prior_state": _prior("module.idp.aws_sqs_queue.a"),
+        "resource_changes": [
+            _change("module.idp.aws_sqs_queue.a", ["delete", "create"], importing=False)
+        ],
+    }
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any("must not recreate it" in f for f in findings), findings
+    assert not any("not as an import" in f for f in findings), findings
+
+
+def test_a_resource_not_in_state_and_not_imported_is_still_refused():
+    plan = {
+        "prior_state": _prior("module.idp.aws_sqs_queue.other"),
+        "resource_changes": [
+            _change("module.idp.aws_sqs_queue.a", ["create"], importing=False)
+        ],
+    }
+    findings = adopt.adoption_findings(plan, IMPORTS)
+    assert any("not as an import" in f for f in findings), findings

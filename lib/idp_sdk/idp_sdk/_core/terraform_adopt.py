@@ -296,15 +296,54 @@ def remove_adoption_file(directory: Path) -> None:
         path.unlink()
 
 
+#: The one argument whose change, alone, lets an adopted resource be replaced: the
+#: function a function-scoped resource is attached to. It changes only when that
+#: function is replaced under a new name.
+FUNCTION_SCOPED_REPLACE_PATH = ["function_name"]
+
+
+def _plan_state_resources(values: Any) -> Iterable[Dict[str, Any]]:
+    """Every resource of a ``terraform show -json`` state ``values`` object."""
+    if not isinstance(values, dict):
+        return
+    stack = [values.get("root_module") or {}]
+    while stack:
+        module = stack.pop()
+        yield from module.get("resources") or []
+        stack.extend(module.get("child_modules") or [])
+
+
+def follows_a_replaced_function(change: Dict[str, Any]) -> bool:
+    """Whether a planned replacement is forced by nothing but ``function_name``.
+
+    That is the shape of a function-scoped resource (``aws_lambda_function_url``,
+    ``aws_lambda_function_event_invoke_config``) whose function the plan replaces:
+    the module gives a replaced function a new name. ``replace_paths`` lists the
+    arguments that force the replacement; any other one, or none recorded, is not
+    this case.
+    """
+    paths = change.get("replace_paths") or []
+    return bool(paths) and all(p == FUNCTION_SCOPED_REPLACE_PATH for p in paths)
+
+
 def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
     """Why a plan does not perform the adoption exactly, or nothing.
 
     Every expected import must be planned as an import, and no adopted address
     may be deleted or replaced (an import followed by a replacement destroys the
-    resource it was meant to keep). In-place updates after an import are allowed:
-    they bring the adopted resource to the module's configuration.
+    resource it was meant to keep), except a function-scoped resource whose
+    function the same plan replaces (:func:`follows_a_replaced_function`). In-place
+    updates after an import are allowed: they bring the adopted resource to the
+    module's configuration.
     """
     expected = {i.to: i.id for i in imports}
+    # An apply that failed part-way may already have imported some of them: the
+    # adoption file is removed only after a successful apply, so the next deploy
+    # plans those as in state rather than as imports.
+    adopted = {
+        str(r.get("address") or "")
+        for r in _plan_state_resources((plan.get("prior_state") or {}).get("values"))
+    }
     seen: Dict[str, Dict[str, Any]] = {}
     for change in plan.get("resource_changes") or []:
         address = change.get("address") or ""
@@ -321,8 +360,15 @@ def adoption_findings(plan: Dict[str, Any], imports: List[Import]) -> List[str]:
         body = change.get("change") or {}
         importing = body.get("importing")
         actions = body.get("actions") or []
-        if not importing:
+        if not importing and address not in adopted:
             findings.append(f"{address}: planned as {actions}, not as an import")
+        if "delete" in actions and follows_a_replaced_function(body):
+            # A function's own configuration (its asynchronous-invoke settings,
+            # its URL) belongs to that function, and the function is replaced in
+            # the same plan: Lambda deletes the configuration with the earlier
+            # function, so there is nothing to keep, and CloudFormation, which
+            # names a replaced function anew, replaces it too.
+            continue
         if "delete" in actions:
             findings.append(
                 f"{address}: the plan imports it and then replaces it "
