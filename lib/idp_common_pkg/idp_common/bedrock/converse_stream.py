@@ -199,8 +199,10 @@ def assemble_converse_stream(events: Iterable[Dict[str, Any]]) -> Dict[str, Any]
     response.
 
     Blocks are ordered by ``contentBlockIndex``. A block with nothing in it is
-    left out, as ``converse`` never returns one; a block of a type this module does
-    not assemble (a citation, say) is passed through as its last delta. Raises :class:`StreamIncomplete` when the stream ends without a
+    left out, as ``converse`` never returns one. A key this module does not
+    assemble (a citation, say) is kept, as its last delta, only for a block that
+    carries no text, tool use or reasoning; alongside any of those it is dropped.
+    Raises :class:`StreamIncomplete` when the stream ends without a
     ``messageStop`` event.
     """
     role = "assistant"
