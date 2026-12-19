@@ -53,6 +53,43 @@ class TestTheAvailabilityProbe:
         with pytest.raises(ClientError):
             cbd.textract_insights_unavailable(client)
 
+    # The shape IAM returns when the role's own policies refuse the call, which a
+    # weekly regional run received from a pipeline stack deployed before the
+    # grant existed. The account id is a placeholder.
+    IAM_REFUSAL = (
+        "User: arn:aws:sts::123456789012:assumed-role/genaiic-sdlc-codepipeline-"
+        "CodeBuildRole-EXAMPLE/AWSCodeBuild-0000 is not authorized to perform: "
+        "textract:ListBlueprints on resource: arn:aws:textract:eu-central-1:aws:"
+        "blueprint/* because no identity-based policy allows the "
+        "textract:ListBlueprints action"
+    )
+
+    def test_an_iam_refusal_fails_and_names_the_stale_regional_stack(self, cbd):
+        """A refusal by the role's own policy still fails the step, and says
+        which stack to redeploy, rather than surfacing a bare AccessDenied."""
+        client = MagicMock()
+        client.meta.region_name = "eu-central-1"
+        client.list_blueprints.side_effect = _denied(self.IAM_REFUSAL)
+        with pytest.raises(cbd.TextractInsightsGrantMissing) as raised:
+            cbd.textract_insights_unavailable(client)
+        message = str(raised.value)
+        assert "genaiic-sdlc-codepipeline stack in eu-central-1" in message
+        assert "redeploy" in message
+        assert "codepipeline-s3.yml" in message
+        assert self.IAM_REFUSAL in message
+        assert isinstance(raised.value.__cause__, ClientError)
+
+    def test_an_iam_refusal_is_not_a_skip(self, cbd):
+        """Whether the service is available is unknown behind an IAM refusal,
+        so it must not be reported as the service's own access-list answer."""
+        client = MagicMock()
+        client.meta.region_name = "ca-central-1"
+        client.list_blueprints.side_effect = _denied(
+            self.IAM_REFUSAL.replace("eu-central-1", "ca-central-1")
+        )
+        with pytest.raises(RuntimeError):
+            cbd.textract_insights_unavailable(client)
+
     @pytest.mark.parametrize(
         "step",
         [
