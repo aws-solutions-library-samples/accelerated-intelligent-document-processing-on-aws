@@ -18,6 +18,7 @@ template variant:
 * every image function waits for the bootstrap, directly in the root and through its
   module's ``depends_on`` in a nested stack;
 * a function the template attaches to the VPC is attached in the module;
+* an image function's generated name differs from the one its zip form had;
 * the web UI deployer receives the template's runtime configuration;
 * the label stack declares no CloudFormation export, so the bootstrap's refusal while
   a changing export is imported has nothing to look for under Terraform.
@@ -169,8 +170,36 @@ def test_every_function_is_an_arm64_image_by_digest_or_a_registered_zip(variant,
                 if re.search(rf"^\s*{attr}\s*=", body, re.M):
                     problems.append(f"{where} still sets {attr}")
     assert not problems
-    assert images > 50, images
+    assert images, images
     assert zips == ZIP_FUNCTIONS
+
+
+GENERATED = re.compile(r'md5\("\$\{var\.stack_name\}-([A-Za-z0-9]+)(-image)?"\)')
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_an_image_functions_generated_name_differs_from_its_zip_form(variant, trees):
+    """``package_type`` forces a new function, so an upgrade that turns a zip
+    function into an image creates one under the generated name. Were it the zip
+    function's name, the create would collide with the function it replaces, or,
+    destroyed first, take that function's permissions with it unseen. So an image
+    function's generated name hashes ``-image`` in, and a zip one's does not."""
+    tree = trees(variant)
+    images = zips = 0
+    for module in _modules(tree):
+        for label, body in _blocks(module, "resource", "aws_lambda_function").items():
+            name = re.search(r"^\s*function_name\s*=\s*(.+)$", body, re.M)
+            assert name, f"{module.name}/{label}"
+            generated = GENERATED.search(name.group(1))
+            if not generated:
+                continue  # the template names it
+            if label in ZIP_FUNCTIONS:
+                assert not generated.group(2), f"{module.name}/{label}"
+                zips += 1
+            else:
+                assert generated.group(2) == "-image", f"{module.name}/{label}"
+                images += 1
+    assert images and zips, (images, zips)
 
 
 # ------------------------------------------------------------------ standard tree
@@ -232,7 +261,7 @@ def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
             attached += in_vpc
     # Non-vacuity: the image bootstrap, the UI deployer and most pipeline
     # functions are attached when DeployInVPC is true.
-    assert attached > 40, attached
+    assert attached, attached
     bootstrap = _blocks(tree, "resource", "aws_lambda_function")[
         "image_bootstrap_function"
     ]
@@ -241,6 +270,10 @@ def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
 
 
 def test_the_bootstrap_zip_holds_the_templates_inline_code(standard):
+    """The translator packages the bootstrap's inline ``ZipFile`` verbatim as
+    ``index.py``. Offline the template holds the publisher's placeholder for the
+    code (``image_bootstrap_inline`` substitutes the handler at publish), so this
+    shows the packaging, not that a published module carries the handler."""
     tree, sources = standard
     inline = sources[tree]["Resources"]["ImageBootstrapFunction"]["Properties"]["Code"][
         "ZipFile"

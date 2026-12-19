@@ -150,7 +150,9 @@ def _block(tr: Translator, name: str, spec: Spec, v: Any, where: str) -> str:
     return hcl.block(name, render_spec(tr, spec, v, where)).rstrip()
 
 
-def default_name(logical_id: str, limit: int, global_name: bool = False) -> str:
+def default_name(
+    logical_id: str, limit: int, global_name: bool = False, hash_suffix: str = ""
+) -> str:
     """Deterministic name for a type whose Terraform resource requires one.
 
     ``<stack>-<LogicalId>`` cut to fit, then an 8-character hash of the full
@@ -161,9 +163,14 @@ def default_name(logical_id: str, limit: int, global_name: bool = False) -> str:
     a region (IAM roles): the region joins the hash, so the same stack name in
     two regions of one account does not collide. Only the hash changes, so the
     prefix scoped deploy roles match on is the same.
+
+    ``hash_suffix`` joins the hash only, for a resource whose generated name must
+    differ from the one an earlier form of it had (see
+    ``LambdaMapper.name_hash_suffix``).
     """
     pair = f"${{var.{STACK_NAME_VAR}}}-{logical_id}"
     hashed = f"{pair}-${{local.pseudo.region}}" if global_name else pair
+    hashed += hash_suffix
     return f'"${{substr("{pair}", 0, {limit - 9})}}-${{substr(md5("{hashed}"), 0, 8)}}"'
 
 
@@ -199,6 +206,10 @@ class SpecMapper:
     def plan(self, tr: Translator, plan: Plan) -> None:
         return None
 
+    def name_hash_suffix(self, plan: Plan) -> str:
+        """What joins the hash of a generated name (``default_name``); none here."""
+        return ""
+
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         props = dict(plan.props)
         lines = render_spec(tr, self.spec, props, plan.logical_id)
@@ -206,11 +217,13 @@ class SpecMapper:
         if self.required_name:
             cfn_prop, tf_attr, limit = self.required_name
             if cfn_prop not in props:
-                lines.insert(
-                    0,
-                    f"{tf_attr} = "
-                    f"{default_name(plan.logical_id, limit, self.global_name)}",
+                name = default_name(
+                    plan.logical_id,
+                    limit,
+                    self.global_name,
+                    hash_suffix=self.name_hash_suffix(plan),
                 )
+                lines.insert(0, f"{tf_attr} = {name}")
                 generated_name_lifecycle(tr, plan, tf_attr, life)
         head, tail = tr.meta_lines(plan, res)
         if self.ignore_changes:
@@ -619,6 +632,28 @@ class LambdaMapper(SpecMapper):
     """``Code.ZipFile`` (inline source) has no provider equivalent; it becomes
     an ``archive_file`` holding the source under the file name CloudFormation
     uses (``index.py`` / ``index.js``)."""
+
+    #: Joins the hash of an image function's generated name.
+    IMAGE_NAME_HASH_SUFFIX = "-image"
+
+    def name_hash_suffix(self, plan: Plan) -> str:
+        """An image function's generated name differs from a zip function's.
+
+        ``package_type`` forces a new function, and a function name is unique, so
+        an upgrade that turns a zip function into an image one must give the new
+        function a new name, as CloudFormation does when it replaces a function it
+        named. Under the same name it either fails with ``ResourceConflictException``
+        (Terraform creates the replacement before destroying the original whenever
+        a dependant is ``create_before_destroy``) or destroys the original first,
+        which also removes every permission granted on it without Terraform knowing,
+        so its ``aws_lambda_permission`` resources are left in the state but gone.
+        Only the hash changes, so the name keeps its ``<stack>-<LogicalId>`` prefix.
+        A function that was already an image (the pattern stack's) is renamed, and
+        so replaced, once.
+        """
+        if str(plan.props.get("PackageType", "")) == "Image":
+            return self.IMAGE_NAME_HASH_SUFFIX
+        return ""
 
     def emit(self, tr: Translator, plan: Plan, res: dict[str, Any]) -> str:
         body = self._tagged_emit(tr, plan, res)

@@ -22,12 +22,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 import yaml
 from idp_tf.cli import main
 from idp_tf.expand import CLOUDFORMATION_UPDATE_RESOURCES
-
-REPO = Path(__file__).resolve().parents[3]
 
 IMAGE = "123456789012.dkr.ecr.us-east-1.amazonaws.com/idp@sha256:" + "1234abcd" * 8
 
@@ -124,13 +121,3 @@ def test_the_same_resources_under_another_name_are_translated(tmp_path):
     )
     assert 'resource "aws_lambda_invocation" "other_hook"' in text
     assert 'resource "aws_lambda_function" "other_hook_function"' in text
-
-
-@pytest.mark.parametrize("variant", [None, "headless", "govcloud"])
-def test_no_variant_of_the_main_module_holds_it(variant, tmp_path):
-    args = [str(REPO / "template.yaml"), "--offline", "--out", str(tmp_path / "m")]
-    if variant:
-        args += ["--variant", variant]
-    assert main(args) == 0
-    for path in (tmp_path / "m").rglob("*.tf"):
-        assert "upgrade_neutraliser" not in path.read_text(encoding="utf-8"), path

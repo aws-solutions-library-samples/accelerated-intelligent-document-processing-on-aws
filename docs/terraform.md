@@ -1272,8 +1272,16 @@ What the plan does, and why it is safe:
 - **Every function is replaced.** Each function becomes an `arm64` image
   (`package_type = "Image"`) whose `image_uri` names the deployment's own image
   repository and the image's digest, so each `aws_lambda_function` of the earlier
-  module is destroyed and a new one created. The two functions that are not images
-  are the custom-resource bridge and the image bootstrap. The Lambda layer versions,
+  module is destroyed and a new one created. A function whose name the module
+  generates gets a new name for it (the hash at its end changes), as CloudFormation
+  gives a replaced function a new name, so the new function never collides with the
+  one it replaces, and every permission, event source mapping and reference that
+  names the function moves to the new one in the same apply. Most functions are
+  created before the earlier one is destroyed; some are destroyed first, so for a
+  short time during the apply they are absent, and documents that arrive then can
+  fail. Upgrade while no documents are being processed. The two functions that are
+  not images are the custom-resource bridge and the image bootstrap. The Lambda
+  layer versions,
   the CodeBuild projects that built the web UI and the container images during
   deployment, their ECR repositories and the custom resources that ran those builds
   are destroyed and not replaced, because nothing is built at deployment any more.
@@ -1301,15 +1309,14 @@ What the plan does, and why it is safe:
   set bucket, one revokes every MCP credential), so do not remove these blocks. The
   plan lists them as `forget`, and `idp-cli deploy --terraform` refuses a plan that
   would delete one. This is why the module needs OpenTofu 1.10 or later.
-- **The CloudFormation template's upgrade neutraliser is not in the module.** The
-  CloudFormation template carries a custom resource that stops the same old Deletes
-  during a stack update. Terraform sends none, so the translation leaves it, its
-  function and its log group out.
+- **The upgrade neutraliser is not in the module.** The CloudFormation template's
+  upgrade neutraliser (`UpgradeNeutraliser`, with its function and log group) is the
+  custom resource that stops the same old Deletes during a stack update. Terraform
+  sends none, so the translation leaves the three resources out.
 
 With `DeployInVPC=true` the image bootstrap and the web UI deployer run in the
-VPC's private subnets, so the subnets need a route to Amazon ECR and Amazon S3 (the
-`ecr.api` and `ecr.dkr` interface endpoints and the S3 gateway endpoint, or NAT); see
-[VPC secured mode](./vpc-secured-mode.md). Under Terraform the bootstrap makes no
+VPC's private subnets, like the other functions, and need the same endpoints (or a
+NAT route); the list is in [VPC secured mode](./vpc-secured-mode.md). Under Terraform the bootstrap makes no
 CloudFormation call: the stack id the bridge sends names no stack, and the bootstrap
 recognises it, so the CloudFormation endpoint is not needed for it and a service
 control policy that denies every `cloudformation:` action does not stop it.
@@ -1751,6 +1758,11 @@ CloudFormation deployment of the same version, but these things differ:
   module with `WebUIHosting=CloudFront` also creates that custom resource's function,
   role and log group, which a CloudFormation stack creates only for API Gateway
   hosting. See [API Gateway hosting](apigateway-hosting.md#oauth--cognito-callbacks).
+- A managed IAM policy keeps the description it was created with. A description
+  forces a new policy, which CloudFormation creates under a new generated name; the
+  module keeps a policy's name for its life, so it keeps the description too (see
+  [Upgrading to the release whose functions are container images](#upgrading-to-the-release-whose-functions-are-container-images)).
+  The policy's statements are updated as usual.
 - A failed apply is not rolled back, as described under [Deploying](#deploying).
 - The template's `Rules` are checked at plan rather than at submit, and a rule whose
   inputs are not known until apply is checked during the apply; see
