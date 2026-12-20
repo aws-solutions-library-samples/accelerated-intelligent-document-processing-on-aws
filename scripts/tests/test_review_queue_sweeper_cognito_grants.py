@@ -439,6 +439,56 @@ def test_the_role_grants_match_the_cognito_calls_it_can_make(
     assert not grant_problems(function, resources, calls, inbox_calls)
 
 
+#: Every Cognito call in the sweeper's import closure, as ``(IAM action, module)``.
+#: Each of these needs a user pool id, and in these two modules that id comes only
+#: from ``USER_POOL_ID`` (``recipients``) or from a caller that holds one
+#: (``annotators``, reached only through ``create_review_queue_service``, which the
+#: sweeper does not call). That is why the "no ``USER_POOL_ID``, no grant" branch of
+#: ``grant_problems`` is sound for this function. The branch cannot see a call that
+#: gets its pool id some other way, such as a hard-coded id or another variable, so
+#: the set is pinned exactly: a new Cognito call anywhere in the closure, the
+#: handler included, fails here until someone decides whether the function needs
+#: ``USER_POOL_ID`` and a grant, and updates this set.
+EXPECTED_POOL_GATED_CALLS = frozenset(
+    {
+        (
+            "cognito-idp:AdminListGroupsForUser",
+            "lib/idp_common_pkg/idp_common/review_queues/annotators.py",
+        ),
+        (
+            "cognito-idp:ListUsers",
+            "lib/idp_common_pkg/idp_common/review_queues/annotators.py",
+        ),
+        (
+            "cognito-idp:ListUsersInGroup",
+            "lib/idp_common_pkg/idp_common/notifications/recipients.py",
+        ),
+        (
+            "cognito-idp:ListUsersInGroup",
+            "lib/idp_common_pkg/idp_common/review_queues/annotators.py",
+        ),
+    }
+)
+
+
+def test_no_cognito_call_is_added_to_the_sweeper_without_a_decision(calls) -> None:
+    """A Cognito call that does not depend on ``USER_POOL_ID`` would pass the grant
+    check above with no grant at all, and fail at runtime with an access-denied
+    error. Pinning the closure's calls makes any new one a test failure."""
+    found = {(action, path) for action, paths in calls.items() for path in paths}
+    added = sorted(found - EXPECTED_POOL_GATED_CALLS)
+    removed = sorted(EXPECTED_POOL_GATED_CALLS - found)
+    assert not added, (
+        f"new Cognito call(s) in {FUNCTION}'s import closure: {added}. Give the "
+        f"function {POOL_ENV} and a grant scoped to the user pool if it needs the "
+        "call, then add it to EXPECTED_POOL_GATED_CALLS"
+    )
+    assert not removed, (
+        f"Cognito call(s) no longer in {FUNCTION}'s import closure: {removed}; "
+        "remove them from EXPECTED_POOL_GATED_CALLS"
+    )
+
+
 _POOL_ENV = {"Environment": {"Variables": {POOL_ENV: {"Ref": "UserPool"}}}}
 
 
