@@ -15923,6 +15923,14 @@
     "message": "Confiance :",
     "sourceHash": "170d7271521ab27b"
   },
+  "testStudio.results.configExport.exportFailed.body": {
+    "message": "Le fichier n’a pas pu être créé à partir de la configuration enregistrée par cette exécution de test, aucun téléchargement n’a donc eu lieu.",
+    "sourceHash": "f980211588e1befb"
+  },
+  "testStudio.results.configExport.exportFailed.header": {
+    "message": "La configuration n’a pas pu être exportée",
+    "sourceHash": "657cd16ea5956334"
+  },
   "testStudio.results.configExport.fetchFailed.body": {
     "message": "La configuration enregistrée par cette exécution de test n’a pas pu être chargée, elle ne peut donc pas être exportée. Réessayez dans un instant.",
     "sourceHash": "6c67cd101f987dd5"
@@ -15990,6 +15998,26 @@
   "testStudio.results.omittedDetail.weightedOverallScores": {
     "message": "« Weighted Overall Score Distribution »",
     "sourceHash": "5f768436f6995664"
+  },
+  "testStudio.results.reRun.failed.header": {
+    "message": "L’exécution de test n’a pas pu être lancée",
+    "sourceHash": "249a1da1d3b28ff1"
+  },
+  "testStudio.results.reRun.invalidFileCount": {
+    "message": "Le nombre de fichiers doit être un nombre entier supérieur à zéro.",
+    "sourceHash": "1df9aeb1ab9f15f4"
+  },
+  "testStudio.results.reRun.noRun": {
+    "message": "Le service a répondu sans nouvelle exécution de test. Consultez Exécutions de test avant de réessayer.",
+    "sourceHash": "392eb06f75708cbf"
+  },
+  "testStudio.results.reRun.noTestSet": {
+    "message": "Cette exécution de test n’indique pas le jeu de tests qu’elle a exécuté, elle ne peut donc pas être relancée.",
+    "sourceHash": "572b9656e54a2140"
+  },
+  "testStudio.results.reRun.tooManyFiles": {
+    "message": "Le nombre de fichiers ne peut pas dépasser {max}, le nombre de fichiers du jeu de tests.",
+    "sourceHash": "6a2a7d4ad4ea0eba"
   },
   "testStudio.resultsList.ceilingReached": {
     "message": "Affichage des {count, number} exécutions de test les plus récentes de cette plage de dates. Réduisez la plage de dates pour voir les plus anciennes.",

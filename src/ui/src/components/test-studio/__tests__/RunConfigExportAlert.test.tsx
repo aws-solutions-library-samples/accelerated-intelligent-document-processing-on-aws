@@ -42,6 +42,14 @@ describe('RunConfigExportAlert', () => {
     expect(screen.queryByText('The configuration could not be loaded')).not.toBeInTheDocument();
   });
 
+  it('says the configuration could not be exported when writing the file failed', () => {
+    const { container } = renderWithIntl(<RunConfigExportAlert problem="exportFailed" onDismiss={() => {}} />);
+    expect(screen.getByText('The configuration could not be exported')).toBeInTheDocument();
+    expect(screen.getByText(/so nothing was downloaded/)).toBeInTheDocument();
+    expect(screen.queryByText('The configuration could not be loaded')).not.toBeInTheDocument();
+    expect(container.querySelector('[class*="type-error"]')).not.toBeNull();
+  });
+
   it('is an error when the fetch failed and a warning when there is no configuration', () => {
     const failed = renderWithIntl(<RunConfigExportAlert problem="fetchFailed" onDismiss={() => {}} />);
     expect(failed.container.querySelector('[class*="type-error"]')).not.toBeNull();
@@ -62,6 +70,7 @@ describe('RunConfigExportAlert', () => {
   it.each([
     ['fetchFailed', 'testStudio.results.configExport.fetchFailed'],
     ['noConfig', 'testStudio.results.configExport.noConfig'],
+    ['exportFailed', 'testStudio.results.configExport.exportFailed'],
   ] as const)('reads French under fr-CA (%s)', async (problem, id) => {
     expect(FR[`${id}.header`]).toBeTruthy();
     renderWithIntl(<RunConfigExportAlert problem={problem} onDismiss={() => {}} />, {
