@@ -264,9 +264,10 @@ def client(service: str, region: str) -> Any:
         if service == "ecr":
             _CLIENTS[key] = default_ecr_client(region)
         else:
-            # CloudFormation and Lambda answer quickly or not at all: a short connect
-            # timeout turns a VPC with no route to them into a prompt, named failure.
-            fast = service in ("cloudformation", "lambda")
+            # CloudFormation, Lambda and DynamoDB's DescribeTable answer quickly or not
+            # at all: a short connect timeout turns a VPC with no route to them into a
+            # prompt, named failure.
+            fast = service in ("cloudformation", "lambda", "dynamodb")
             _CLIENTS[key] = boto3.client(
                 service,
                 region_name=region,
@@ -545,7 +546,7 @@ def preflight(event: Dict[str, Any], stack: Stack) -> Result:
             missing, table = missing_indexes(props, stack)
             if len(missing) > 1:
                 raise BootstrapError(index_refusal(missing, table, stack.region))
-            checked.append(f"{len(missing)} tracking-table index to add")
+            checked.append(f"tracking-table indexes to add: {len(missing)}")
     return Result(SUCCESS, physical, "; ".join(checked) or "nothing to check")
 
 

@@ -432,19 +432,17 @@ def test_the_preflight_names_the_published_step_templates() -> None:
 
 
 def test_the_preflight_links_a_published_migration_heading() -> None:
-    import re
-
     from idp_sdk._core import image_bootstrap_handler as handler
 
     site = "https://aws-solutions-library-samples.github.io/accelerated-intelligent-document-processing-on-aws/"
     assert handler.MIGRATION_PAGE.startswith(site)
     page, _, anchor = handler.MIGRATION_PAGE[len(site) :].partition("/#")
     text = (REPO_ROOT / "docs" / f"{page}.md").read_text(encoding="utf-8")
-    slugs = {
-        re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-")
-        for h in re.findall(r"^#+ (.+)$", text, re.M)
-    }
-    assert anchor in slugs, anchor
+    # The link gate's own slugifier, which matches github-slugger.
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    import check_markdown_links
+
+    assert anchor in check_markdown_links.anchors(text), anchor
 
 
 def test_the_closure_walk_sees_a_dependency_through_a_sub(resources) -> None:

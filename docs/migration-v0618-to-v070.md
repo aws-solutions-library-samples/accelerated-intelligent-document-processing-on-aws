@@ -110,9 +110,8 @@ describes what the update does in more detail, including the neutraliser.
 The stack's `TrackingTable` gained the `TypeDateIndexV2` index in v0.6.14 and the
 `AttributeLookupIndex` index in v0.6.17. DynamoDB creates or deletes at most one global
 secondary index of a table in one update, so an update from v0.6.13 or earlier straight to
-v0.7.0 fails at `TrackingTable` ("Cannot perform more than one GSI creation or deletion in
-a single update") and rolls back, leaving the stack as it was. Update in two steps
-instead:
+v0.7.0 cannot add both. It is refused before the table changes (see below), and the stack
+rolls back as it was. Update in two steps instead:
 
 1. Update the stack to v0.6.16 with its published template,
    `https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml`
@@ -133,11 +132,14 @@ The direct update is refused before the table changes, in one of two places:
   template itself. `ImageBootstrapPreflight` reads the live `TrackingTable` with
   `DescribeTable` before CloudFormation updates the table, because `TrackingTable` waits
   for it. If the table lacks more than one of the indexes the template declares, the
-  update fails a few minutes after it starts. The stack events show this reason on
-  `ImageBootstrapPreflight`, with the stack's own table name and Region:
+  update fails a few minutes after it starts (measured from v0.6.13 in `us-west-2`: the
+  refusal 79 seconds after the update started, and the rollback complete at 127
+  seconds). The stack events show this reason on `ImageBootstrapPreflight`, after
+  CloudFormation's own `Received response status [FAILED] from custom resource. Message
+  returned:` prefix, with the stack's own table name and Region:
 
   ```text
-  This stack predates 0.6.14 (its TrackingTable, <StackName>-TrackingTable-<suffix>,
+  BootstrapError: This stack predates 0.6.14 (its TrackingTable, <StackName>-TrackingTable-<suffix>,
   lacks 2 of the indexes this release declares: TypeDateIndexV2, AttributeLookupIndex),
   and DynamoDB adds only one index per update. Upgrade to 0.6.16 using
   https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml
@@ -146,14 +148,19 @@ The direct update is refused before the table changes, in one of two places:
   Nothing was changed.
   ```
 
-  The message is one line in the stack events. In a Region where the project publishes
-  no template, it says `Upgrade to 0.6.16 (the project publishes no template in
-  <region>: publish 0.6.16 yourself with idp-cli publish) first` instead of giving a
-  URL. If the table cannot be read, the update is refused too, with a reason starting
-  `Could not read the indexes of this stack's TrackingTable`. With `DeployInVPC`, the
-  subnets need a route to DynamoDB, for example its gateway endpoint.
-  The update then rolls back. The table and its data are unchanged, because the
-  update stopped before it reached them.
+  The message is one line in the stack events, ending with the log stream of the
+  preflight's function in parentheses. In `ca-central-1` the URL's bucket is
+  `aws-bigdata-blog-replica-ca-central-1`. In a Region where the project publishes no
+  template, it says `Upgrade to 0.6.16 (the project publishes no template in <region>:
+  publish 0.6.16 yourself with idp-cli publish) first` instead of giving a URL. A stack
+  whose table has none of the indexes (v0.5.0 or earlier) is told `This stack predates
+  0.5.1` and `Upgrade to 0.5.16 and then to 0.6.16, with their templates, first`,
+  because the step to v0.6.16 would itself add two; v0.5.16 has no published template
+  in `ca-central-1`. If the table cannot be read, the update is refused too, with a
+  reason starting `BootstrapError: Could not read the indexes of this stack's
+  TrackingTable`. With `DeployInVPC`, the subnets need a route to DynamoDB, for example
+  its gateway endpoint. The update then rolls back. The table and its data are
+  unchanged, because the update stopped before it reached them.
 
 Under Terraform the check does nothing, because the provider adds the indexes one at a
 time.

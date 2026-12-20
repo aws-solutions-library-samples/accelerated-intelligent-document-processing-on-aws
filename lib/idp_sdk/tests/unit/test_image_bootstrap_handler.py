@@ -1183,7 +1183,7 @@ class TestTrackingTableIndexes:
 
         assert world.response["Status"] == "SUCCESS", world.response["Reason"]
         assert world.dynamodb.calls == [TABLE]
-        assert "0 tracking-table index to add" in world.response["Reason"]
+        assert "tracking-table indexes to add: 0" in world.response["Reason"]
 
     def test_one_missing_index_passes(self, world):
         """The ordinary upgrade from 0.6.14 to 0.6.16: one index to add."""
@@ -1192,7 +1192,7 @@ class TestTrackingTableIndexes:
         world.run(index_event())
 
         assert world.response["Status"] == "SUCCESS", world.response["Reason"]
-        assert "1 tracking-table index to add" in world.response["Reason"]
+        assert "tracking-table indexes to add: 1" in world.response["Reason"]
 
     @pytest.mark.parametrize("request_type", ["Update", "Create"])
     def test_two_missing_indexes_are_refused_naming_the_step(self, world, request_type):
