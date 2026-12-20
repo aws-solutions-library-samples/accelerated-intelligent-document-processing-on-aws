@@ -1697,6 +1697,8 @@ class Run(tmt.Run):
         if not (self.dir / "main.tf").is_file():
             return "no deployment directory"
         self.record_names()
+        # A running Glue crawler cannot be destroyed (issue #2742).
+        self.stop_crawlers(self.state(), self.s.stack_name)
         args = [
             "delete",
             "--terraform",

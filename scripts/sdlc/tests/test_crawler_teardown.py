@@ -11,12 +11,16 @@ teardown that started during a scheduled crawl failed. Pinned here:
   tolerates ``CrawlerNotRunningException`` and ``CrawlerStoppingException``; and
   gives up at its deadline with a finding instead of raising. Glue is a botocore
   ``Stubber``, so a call the helper should not make fails the test;
-* every teardown path that deletes an IDP stack stops the crawlers first:
-  ``cleanup_stack``, the Terraform teardown, the stale-stack reaper and the
-  Continuum run;
+* every teardown path that deletes an IDP deployment stops the crawlers first:
+  ``cleanup_stack``, the harness's Terraform teardown, the stale-stack reaper,
+  the Continuum run, and the destroys of the Terraform migration, upgrade and
+  no-CloudFormation drivers (which deploy ``template.yaml`` through the
+  translator, so their crawler names come from the Terraform state);
+* the harness wrapper's own body is run with Glue stubbed, not patched out;
 * the only product template declaring a crawler is ``template.yaml``, so those
   paths are the ones that need it;
-* the CI CodeBuild role may read and stop the crawlers of ``idp-`` stacks.
+* the two roles that run a teardown (the CI CodeBuild role and the GovCloud
+  runner role) may read and stop their stacks' crawlers, and no others.
 """
 
 from __future__ import annotations
@@ -469,10 +473,11 @@ def test_the_continuum_teardown_stops_the_crawler_before_the_delete(monkeypatch)
 
 
 def test_the_only_product_crawler_is_the_idp_stacks_own():
-    """`record_stack` walks nested stacks, so a crawler added to a nested IDP
-    template is covered already. One added to a template deployed as its own stack
-    (a feature extension, say) is not, unless the path that deletes that stack
-    stops its crawlers: this fails so that the author decides."""
+    """`record_stack` walks nested stacks, and the Terraform paths read every
+    crawler in the translated state, so a crawler added to a nested IDP template is
+    covered already. One added to a template deployed as its own stack (a feature
+    extension, say) is not, unless the path that deletes that stack stops its
+    crawlers: this fails so that the author decides."""
 
     class Loader(yaml.SafeLoader):
         pass
@@ -495,14 +500,24 @@ def test_the_only_product_crawler_is_the_idp_stacks_own():
     assert found == {("template.yaml", "DocumentSectionsCrawler")}
 
 
-TEMPLATE = Path(__file__).resolve().parents[1] / "cfn" / "codepipeline-s3.yml"
+CFN_DIR = Path(__file__).resolve().parents[1] / "cfn"
+
+#: Each role that runs a teardown of this harness, and the crawler scope it gets:
+#: the CI CodeBuild role, and the GovCloud runner role `govcloud_teardown` uses.
+TEARDOWN_ROLES = [
+    ("codepipeline-s3.yml", "CodeBuildRole", ":crawler/idp-*"),
+    ("govcloud-runner.yml", "RunnerRole", ":crawler/idp-????-??????-govcloud*"),
+]
 
 
 @pytest.mark.parametrize("action", ["glue:GetCrawler", "glue:StopCrawler"])
-def test_the_ci_role_may_read_and_stop_idp_crawlers(action):
-    template = load_template(TEMPLATE)
-    assert _runs_as_role(template, "CodeBuildRole")
-    statements = _statements_for_role(template, "CodeBuildRole")
+@pytest.mark.parametrize(("template_name", "role", "scope"), TEARDOWN_ROLES)
+def test_each_teardown_role_may_read_and_stop_its_crawlers(
+    template_name, role, scope, action
+):
+    template = load_template(CFN_DIR / template_name)
+    statements = _statements_for_role(template, role)
+    assert statements, f"no statements found for {role} in {template_name}"
 
     def _resources(statement):
         return [
@@ -516,7 +531,246 @@ def test_the_ci_role_may_read_and_stop_idp_crawlers(action):
         if s.get("Effect") == "Allow"
         and action.lower() in {a.lower() for a in _as_list(s.get("Action"))}
     ]
-    assert granted, f"CodeBuildRole does not grant {action}"
-    assert all(r.endswith(":crawler/idp-*") for s in granted for r in _resources(s)), (
-        f"{action} is granted beyond the crawlers of idp- stacks"
+    assert granted, f"{role} does not grant {action}"
+    assert all(r.endswith(scope) for s in granted for r in _resources(s)), (
+        f"{action} is granted beyond {scope}"
     )
+
+
+def test_the_ci_codebuild_role_runs_the_harness():
+    assert _runs_as_role(
+        load_template(CFN_DIR / "codepipeline-s3.yml"), "CodeBuildRole"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# The harness wrapper's own body, with Glue stubbed (not the wrapper patched).
+# --------------------------------------------------------------------------- #
+
+
+def _client_factory(glue, cf=None):
+    def _client(service, *_a, **_k):
+        if service == "glue":
+            return glue
+        if service == "cloudformation" and cf is not None:
+            return cf
+        raise AssertionError(f"unexpected client {service}")
+
+    return _client
+
+
+def _fast_stop(monkeypatch):
+    """Keep the real stop, with no real sleeping."""
+    real = ts.stop_crawlers
+
+    def _stop(glue, crawlers, stack_name, **kw):
+        kw.setdefault("sleep", lambda _s: None)
+        return real(glue, crawlers, stack_name, **kw)
+
+    monkeypatch.setattr(ts, "stop_crawlers", _stop)
+
+
+def test_the_wrapper_stops_the_named_crawlers(cbd, monkeypatch):
+    glue = _glue()
+    _fast_stop(monkeypatch)
+    monkeypatch.setattr(cbd.boto3, "client", _client_factory(glue))
+    with Stubber(glue) as stub:
+        _state(stub, CRAWLER, "RUNNING")
+        _stopped(stub, CRAWLER)
+        _state(stub, CRAWLER, "READY")
+        assert cbd._stop_crawlers_before_delete(STACK, crawlers=[CRAWLER]) == []
+        stub.assert_no_pending_responses()
+
+
+def test_the_wrapper_stops_the_records_crawlers(cbd, monkeypatch):
+    glue = _glue()
+    _fast_stop(monkeypatch)
+    monkeypatch.setattr(cbd.boto3, "client", _client_factory(glue))
+    record = ts.StackRecord(stack_name=STACK, crawlers=[CRAWLER])
+    with Stubber(glue) as stub:
+        _state(stub, CRAWLER, "RUNNING")
+        _stopped(stub, CRAWLER)
+        _state(stub, CRAWLER, "READY")
+        assert cbd._stop_crawlers_before_delete(STACK, record) == []
+        stub.assert_no_pending_responses()
+
+
+def test_the_wrapper_reads_the_stack_when_it_has_no_record(cbd, monkeypatch):
+    class _Cfn:
+        def describe_stacks(self, StackName):  # noqa: N803
+            return {"Stacks": [{"StackId": ROOT_ID, "StackStatus": "CREATE_COMPLETE"}]}
+
+        def list_stack_resources(self, StackName):  # noqa: N803
+            return {
+                "StackResourceSummaries": [
+                    {
+                        "LogicalResourceId": "DocumentSectionsCrawler",
+                        "ResourceType": "AWS::Glue::Crawler",
+                        "PhysicalResourceId": CRAWLER,
+                    }
+                ]
+            }
+
+    glue = _glue()
+    _fast_stop(monkeypatch)
+    monkeypatch.setattr(cbd.boto3, "client", _client_factory(glue, _Cfn()))
+    with Stubber(glue) as stub:
+        _state(stub, CRAWLER, "RUNNING")
+        _stopped(stub, CRAWLER)
+        _state(stub, CRAWLER, "READY")
+        assert cbd._stop_crawlers_before_delete(STACK) == []
+        stub.assert_no_pending_responses()
+
+
+def test_a_crawler_that_disappears_during_the_wait_is_not_a_finding():
+    glue = _glue()
+    with Stubber(glue) as stub:
+        _state(stub, CRAWLER, "RUNNING")
+        _stopped(stub, CRAWLER)
+        stub.add_client_error(
+            "get_crawler",
+            service_error_code="EntityNotFoundException",
+            expected_params={"Name": CRAWLER},
+        )
+        findings, _logs, _clock = _run(glue, [CRAWLER])
+        stub.assert_no_pending_responses()
+    assert findings == []
+
+
+# --------------------------------------------------------------------------- #
+# The Terraform test drivers' destroys (migration, upgrade, no-CloudFormation).
+# --------------------------------------------------------------------------- #
+
+
+def _tf_state(*crawlers):
+    """A `terraform state pull` document holding ``crawlers`` and one other
+    resource."""
+    resources = [
+        {
+            "mode": "managed",
+            "type": kind,
+            "name": "document_sections_crawler",
+            "instances": [{"attributes": {"name": name}}],
+        }
+        for kind, name in crawlers
+    ]
+    resources.append(
+        {
+            "mode": "managed",
+            "type": "aws_iam_role",
+            "name": "r",
+            "instances": [{"attributes": {"name": "role"}}],
+        }
+    )
+    return {"resources": resources}
+
+
+def test_the_migration_driver_reads_crawlers_from_the_state():
+    import terraform_migration_test as tmt
+
+    state = _tf_state(("awscc_glue_crawler", CRAWLER), ("aws_glue_crawler", CRAWLER2))
+    assert tmt.state_crawlers(state) == sorted([CRAWLER, CRAWLER2])
+    assert tmt.state_crawlers({}) == []
+
+
+def _tmt_run(tmp_path):
+    import terraform_migration_test as tmt
+
+    return tmt, tmt.Run(
+        tmt.Settings(
+            old_name="gitf2",
+            new_name="gitfnew2",
+            region="us-west-2",
+            work_dir=tmp_path,
+            terraform_bin="terraform",
+            module_url="https://example.com/m.zip",
+        )
+    )
+
+
+def test_the_migration_run_stops_the_states_crawlers(tmp_path, monkeypatch):
+    _tmt, run = _tmt_run(tmp_path)
+    glue = _glue()
+    run._boto_cache["glue"] = glue
+    _fast_stop(monkeypatch)
+    with Stubber(glue) as stub:
+        _state(stub, CRAWLER, "RUNNING")
+        _stopped(stub, CRAWLER)
+        _state(stub, CRAWLER, "READY")
+        state = _tf_state(("aws_glue_crawler", CRAWLER))
+        assert run.stop_crawlers(state, "gitfnew2") == []
+        stub.assert_no_pending_responses()
+    # No crawler in the state: no Glue client is made at all.
+    run._boto_cache.clear()
+    assert run.stop_crawlers({}, "gitfnew2") == [] and not run._boto_cache
+
+
+def test_the_migration_new_destroy_stops_crawlers_first(tmp_path, monkeypatch):
+    import json
+
+    _tmt, run = _tmt_run(tmp_path)
+    run.new_dir.mkdir(parents=True, exist_ok=True)
+    (run.new_dir / "main.tf").write_text("")
+    order = []
+    state = _tf_state(("awscc_glue_crawler", CRAWLER))
+    monkeypatch.setattr(run, "terraform_capture", lambda *a: json.dumps(state))
+    monkeypatch.setattr(run, "save", lambda: None)
+    monkeypatch.setattr(
+        run, "stop_crawlers", lambda s, n: order.append(("stop", n, s)) or []
+    )
+    monkeypatch.setattr(run, "idp_cli", lambda *a, **k: order.append("delete"))
+    run.phase_new_destroy()
+    assert order == [("stop", "gitfnew2", state), "delete"]
+
+
+def test_the_migration_old_destroy_stops_crawlers_first(tmp_path, monkeypatch):
+    _tmt, run = _tmt_run(tmp_path)
+    order = []
+    state = _tf_state(("aws_glue_crawler", CRAWLER))
+    monkeypatch.setattr(run, "old_state", lambda: state)
+    monkeypatch.setattr(run, "save", lambda: None)
+    monkeypatch.setattr(run, "api_gateway_role", lambda: {"arn": ""})
+    monkeypatch.setattr(run, "terraform_capture", lambda *a: "")
+    monkeypatch.setattr(
+        run, "stop_crawlers", lambda s, n: order.append(("stop", n, s)) or []
+    )
+    monkeypatch.setattr(
+        run, "terraform", lambda d, *a, **k: order.append(f"terraform {a[0]}")
+    )
+    run.phase_old_destroy()
+    assert order == [("stop", "gitf2", state), "terraform apply"]
+
+
+def test_the_no_cloudformation_driver_inherits_the_upgrade_destroy():
+    import terraform_no_cloudformation_test as tnc
+    import terraform_upgrade_test as tut
+
+    assert tnc.Run.phase_destroy is tut.Run.phase_destroy
+
+
+def test_the_upgrade_drivers_destroy_stops_crawlers_first(tmp_path, monkeypatch):
+    import terraform_upgrade_test as tut
+
+    run = tut.Run(
+        tut.Settings(
+            stack_name="tfup1",
+            admin_email="admin@example.com",
+            region="us-west-2",
+            work_dir=tmp_path,
+            terraform_bin="terraform",
+            from_module_url="https://example.com/idp-terraform-0.6.14.zip",
+            to_module_url="https://example.com/idp-terraform-0.6.15.zip",
+        )
+    )
+    run.dir.mkdir(parents=True, exist_ok=True)
+    (run.dir / "main.tf").write_text("")
+    order = []
+    state = _tf_state(("aws_glue_crawler", CRAWLER))
+    monkeypatch.setattr(run, "record_names", lambda: {})
+    monkeypatch.setattr(run, "state", lambda: state)
+    monkeypatch.setattr(
+        run, "stop_crawlers", lambda s, n: order.append(("stop", n, s)) or []
+    )
+    monkeypatch.setattr(run, "idp_cli", lambda *a, **k: order.append("delete"))
+    run.phase_destroy()
+    assert order == [("stop", "tfup1", state), "delete"]
