@@ -437,3 +437,75 @@ def test_a_probe_whose_stack_is_left_standing_fails(cbd, monkeypatch):
     assert result["success"] is False
     assert result["failure_type"] == "teardown"
     assert result["error"] == "stack x was not deleted"
+
+
+def test_the_primary_retry_stops_when_the_rolled_back_stack_did_not_delete(
+    cbd, monkeypatch
+):
+    # A redeploy under the same name cannot work while the stack stands, so the
+    # retry ends and the stack's finding is reported with the deploy failure.
+    from test_progressive_summary import _cwl_race_events, _stub_suite
+
+    _stub_suite(cbd, monkeypatch)
+    attempts = []
+    monkeypatch.setattr(cbd, "_capture_cf_events", lambda r, *n: None)
+    monkeypatch.setattr(
+        cbd,
+        "cleanup_stack",
+        lambda r: cbd.TeardownFindings(
+            ["stack idp-x was not deleted"],
+            stack_deleted=False,
+            stack_finding="stack idp-x was not deleted",
+        ),
+    )
+
+    def fake_attempt(stack_name, admin_email, template_url):
+        attempts.append(stack_name)
+        return {
+            "stack_name": stack_name,
+            "success": False,
+            "failure_type": "deploy",
+            "error": "log group does not exist",
+            "cf_events": _cwl_race_events(),
+        }
+
+    monkeypatch.setattr(cbd, "_deploy_primary_stack_attempt", fake_attempt)
+
+    result = cbd.deploy_and_test_stack("idp-x", "a@b.com", "https://t")
+
+    assert attempts == ["idp-x"]  # not redeployed
+    assert result["success"] is False
+    assert result["failure_type"] == "deploy"
+    assert result["error"] == (
+        "log group does not exist; teardown: stack idp-x was not deleted"
+    )
+    assert "retried_transient_logs_race" not in result
+
+
+def test_a_malformed_request_is_not_read_as_a_deleted_stack(ts):
+    # ValidationError is CloudFormation's catch-all 400: only the "does not
+    # exist" message says the stack is gone, so this one keeps the role.
+    cf, clock = _cfn_client(), _Clock()
+    with Stubber(cf) as stub:
+        for _ in range(3):
+            stub.add_client_error(
+                "describe_stacks",
+                service_error_code="ValidationError",
+                service_message="1 validation error detected: Value at "
+                "'stackName' failed to satisfy constraint",
+            )
+        outcome = _wait(ts, cf, clock, wait_seconds=60)
+    assert not outcome.deleted and outcome.status == "UNKNOWN"
+    assert "failed to satisfy constraint" in outcome.reason
+
+
+def test_a_client_that_cannot_be_built_is_not_a_deleted_stack(
+    cbd, monkeypatch, real_stack_delete_confirmation
+):
+    def _no_client(*_a, **_k):
+        raise RuntimeError("no credentials")
+
+    monkeypatch.setattr(cbd.boto3, "client", _no_client)
+    outcome = cbd._confirm_stack_deleted(STACK)
+    assert not outcome.deleted and outcome.status == "UNKNOWN"
+    assert "no credentials" in outcome.reason

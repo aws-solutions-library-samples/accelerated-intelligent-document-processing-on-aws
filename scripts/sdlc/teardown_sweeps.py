@@ -348,6 +348,20 @@ class StackDeleteOutcome:
         return text + (f" ({self.reason})" if self.reason else "")
 
 
+def _is_stack_not_found(exc: BaseException) -> bool:
+    """Whether a DescribeStacks failure says the stack does not exist.
+
+    Stricter than :func:`_is_stack_absent`, because reading a stack as gone here
+    lets the caller delete the role it deletes through. ValidationError is
+    CloudFormation's catch-all 400, so a malformed request carries the same code;
+    only the message says the stack is absent. A code other than ValidationError
+    is never an absence; an error with no code (the CLI adapter's) is read by its
+    message alone.
+    """
+    code = _error_code(exc)
+    return code in ("", "ValidationError") and "does not exist" in str(exc)
+
+
 def wait_for_stack_delete(
     cf: Any,
     stack_name: str,
@@ -369,7 +383,7 @@ def wait_for_stack_delete(
         try:
             stacks = cf.describe_stacks(StackName=stack_name).get("Stacks") or []
         except Exception as e:  # noqa: BLE001 - absent is gone; else unknown, retried
-            if _is_stack_absent(e):
+            if _is_stack_not_found(e):
                 return StackDeleteOutcome(stack_name, "DELETE_COMPLETE")
             status, reason = "UNKNOWN", f"status not readable: {e}"
         else:

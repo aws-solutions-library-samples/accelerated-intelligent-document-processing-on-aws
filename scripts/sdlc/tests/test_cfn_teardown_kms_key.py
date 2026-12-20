@@ -55,7 +55,17 @@ class _Cfn:
 
     def describe_stacks(self, StackName):  # noqa: N803
         if self.stack_after == "gone":
-            raise _error("ValidationError", "DescribeStacks")
+            # CloudFormation's own answer: the code AND the message, which the
+            # post-delete read requires before it treats the stack as gone.
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ValidationError",
+                        "Message": f"Stack with id {StackName} does not exist",
+                    }
+                },
+                "DescribeStacks",
+            )
         return {"Stacks": [{"StackName": StackName, "StackStatus": self.stack_after}]}
 
 
@@ -109,6 +119,9 @@ def teardown(cbd, monkeypatch, real_stack_delete_confirmation):
     monkeypatch.setattr(cbd, "cleanup_iam_resources", lambda _s: [])
     # The retained-role and ENI sweep has its own tests (test_teardown_sweeps.py).
     monkeypatch.setattr(cbd, "_record_stack_for_sweep", lambda _s: (None, []))
+    # The real post-delete read, bounded so a regression fails rather than waits.
+    monkeypatch.setattr(cbd, "STACK_DELETE_POLL_SECONDS", 0)
+    monkeypatch.setattr(cbd, "STACK_DELETE_CONFIRM_SECONDS", 0.5)
     state.deleted = deleted
     return state
 
