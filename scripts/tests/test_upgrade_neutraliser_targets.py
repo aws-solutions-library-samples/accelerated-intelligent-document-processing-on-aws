@@ -34,6 +34,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -159,7 +160,6 @@ Resources:
   Other:
     Type: AWS::Lambda::Function
     Properties:
-      Runtime: python3.13
       Layers: !If [HasLayers, !Ref LayerA, !Ref AWS::NoValue]
   Build:
     Type: AWS::CodeBuild::Project
@@ -199,6 +199,15 @@ Resources:
 """
 
 
+#: The fixture's own git calls read no global or system configuration, so a
+#: developer's ``tag.gpgSign``, hooks or templates cannot change what is built.
+_ISOLATED_GIT = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
 def _tagged_repo(tmp_path: Path, releases: list[tuple[list[str], dict[str, str]]]):
     """A throwaway repository with one commit per ``(tags, {path: text})`` release.
 
@@ -210,13 +219,20 @@ def _tagged_repo(tmp_path: Path, releases: list[tuple[list[str], dict[str, str]]
     hooks.mkdir()
 
     def git(*args: str) -> None:
-        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+        subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            env=_ISOLATED_GIT,
+        )
 
     git("init", "-q")
     git("config", "core.hooksPath", str(hooks))
     git("config", "user.email", "dev@example.invalid")
     git("config", "user.name", "dev")
     git("config", "commit.gpgsign", "false")
+    git("config", "tag.gpgSign", "false")
     for index, (tags, files) in enumerate(releases):
         for path, text in files.items():
             target = repo / path
@@ -282,7 +298,7 @@ def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
     }
     other = new["backingFunctions"]["Other"]
     assert (other["runtime"], other["layers"], other["functionName"]) == (
-        "python3.13",
+        None,  # Globals applies to Serverless functions only
         1,
         None,
     )

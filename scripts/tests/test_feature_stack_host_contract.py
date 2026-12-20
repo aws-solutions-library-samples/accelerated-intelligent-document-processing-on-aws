@@ -31,6 +31,7 @@ regenerates; with the tag present the test fails when the two differ.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -553,8 +554,19 @@ def test_the_released_backers_snapshot_matches_the_tags():
     )
 
 
+#: The fixture's own git calls read no global or system configuration, so a
+#: developer's ``tag.gpgSign``, hooks or templates cannot change what is built.
+_ISOLATED_GIT = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
 def _git_in(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, env=_ISOLATED_GIT
+    )
 
 
 def _tagged_repo(tmp_path: Path, releases: List[tuple]) -> Path:
@@ -571,6 +583,7 @@ def _tagged_repo(tmp_path: Path, releases: List[tuple]) -> Path:
     _git_in(repo, "config", "user.email", "dev@example.invalid")
     _git_in(repo, "config", "user.name", "dev")
     _git_in(repo, "config", "commit.gpgsign", "false")
+    _git_in(repo, "config", "tag.gpgSign", "false")
     for index, (tags, files) in enumerate(releases):
         for path, text in files.items():
             target = repo / path
@@ -592,18 +605,6 @@ Resources:
     Properties:
       ServiceToken: !GetAtt BackerFunction.Arn
 """
-
-_TWO_BACKERS = (
-    _ONE_BACKER
-    + """\
-  SecondFunction:
-    Type: AWS::Lambda::Function
-  Second:
-    Type: AWS::CloudFormation::CustomResource
-    Properties:
-      ServiceToken: !GetAtt [SecondFunction, Arn]
-"""
-)
 
 
 def _backed_by(logical_id: str) -> str:
@@ -627,7 +628,9 @@ def test_released_backers_walks_every_supported_release_tag(tmp_path, monkeypatc
             (
                 ["v0.6.0", "v0.10.0"],
                 {
-                    "feature-platform/ext/template.yaml": _TWO_BACKERS,
+                    # BackerFunction is gone here, and an upgrade from 0.5.16
+                    # still meets it: the walk is a union over the releases.
+                    "feature-platform/ext/template.yaml": _backed_by("SecondFunction"),
                     fun.HOST_TEMPLATE: _backed_by("HostFunction"),
                     fun.NOT_EXTENSIONS[0]: _backed_by("NotAnExtension"),
                     "feature-platform/ext/README.md": "not a template\n",
