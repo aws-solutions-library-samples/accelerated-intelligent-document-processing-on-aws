@@ -93,6 +93,15 @@ class TestTheRow:
         row = cbd.step_result_row({"success": False, "skipped": True, "error": "e"})
         assert row == {"status": "failed", "error": "e"}
 
+    def test_a_warning_is_a_warning_row(self, cbd):
+        row = cbd.step_result_row({"success": True, "warning": WARNING_TEXT})
+        assert row == {"status": "warning", "error": "", "warning": WARNING_TEXT}
+
+    def test_warned_step_is_the_shape_the_row_reads(self, cbd):
+        assert cbd.step_result_row(cbd.warned_step(WARNING_TEXT))["status"] == (
+            "warning"
+        )
+
     def test_skipped_step_is_the_shape_the_row_reads(self, cbd):
         result = cbd.skipped_step(SKIP_REASON)
         assert result == {"success": True, "skipped": True, "reason": SKIP_REASON}
@@ -152,6 +161,8 @@ def _line(summary, label):
 ROW_RAN_OK = {"status": "passed", "error": ""}
 ROW_DID_NOT_RUN = {"status": "skipped", "error": "", "skip_reason": SKIP_REASON}
 ROW_RAN_BADLY = {"status": "failed", "error": "extraction was empty"}
+WARNING_TEXT = "no GuardDuty verdict arrived in the budget"
+ROW_RAN_WARNED = {"status": "warning", "error": "", "warning": WARNING_TEXT}
 
 
 class TestTheConsolidatedSummary:
@@ -162,18 +173,22 @@ class TestTheConsolidatedSummary:
                 "Step 3: Default config": ROW_RAN_OK,
                 "Step 18: Textract Insights": ROW_DID_NOT_RUN,
                 "Step 11: test-compare": ROW_RAN_BADLY,
+                "Step 17: Malware gate": ROW_RAN_WARNED,
             },
             success=False,
         )
         passed = _line(summary, "Step 3: Default config")
         skipped = _line(summary, "Step 18: Textract Insights")
         failed = _line(summary, "Step 11: test-compare")
+        warned = _line(summary, "Step 17: Malware gate")
         assert passed.strip().startswith("✅")
         assert skipped.strip().startswith("⏭️")
         assert "✅" not in skipped
         assert SKIP_REASON in skipped
         assert failed.strip().startswith("❌")
         assert "extraction was empty" in failed
+        assert warned.strip().startswith("⚠️")
+        assert WARNING_TEXT in warned
 
     def test_pass_and_skip_is_overall_pass(self, cbd):
         summary = _summary(
@@ -181,6 +196,7 @@ class TestTheConsolidatedSummary:
             {
                 "Step 3: Default config": ROW_RAN_OK,
                 "Step 18: Textract Insights": ROW_DID_NOT_RUN,
+                "Step 17: Malware gate": ROW_RAN_WARNED,
             },
             success=True,
         )
@@ -238,6 +254,30 @@ class TestTheBedrockPassSummary:
         assert "All Tests Passed" not in text
         assert "1 passed, 1 skipped" in text
         assert SKIP_REASON in _line(text, "Step 18")
+
+    def test_the_bedrock_prompt_lists_the_skip(self, cbd, monkeypatch):
+        rows = self._rows_and_steps(cbd, monkeypatch)
+        prompts = []
+        monkeypatch.setattr(
+            cbd, "_invoke_bedrock", lambda p: prompts.append(p) or "narrative"
+        )
+        cbd.generate_deployment_summary(
+            {"success": True, "step_results": rows}, "idp-x", "https://t"
+        )
+        (prompt,) = prompts
+        assert "1 passed, 1 skipped" in prompt
+        assert SKIP_REASON in _line(prompt, "Step 18")
+        assert "✓" not in _line(prompt, "Step 18")
+
+    def test_a_warned_step_is_listed_as_warned(self, cbd, monkeypatch):
+        rows = self._rows_and_steps(cbd, monkeypatch)
+        rows["Step 3: Default config"] = ROW_RAN_WARNED
+        lines, counts = cbd.pass_summary_test_lines(rows)
+        warned = _line(lines, "Step 3")
+        assert "WARNING" in warned
+        assert WARNING_TEXT in warned
+        assert "✓" not in warned
+        assert counts == "0 passed, 1 skipped, 1 with a warning"
 
     def test_without_rows_every_step_is_listed_as_passed(self, cbd, monkeypatch):
         self._rows_and_steps(cbd, monkeypatch)
@@ -306,6 +346,66 @@ class TestEveryStepSkipIsExplicit:
         row = cbd.step_result_row(result)
         assert row["status"] == "skipped", result
         assert reason_part in row["skip_reason"]
+
+    def _step7_with_output(self, cbd, monkeypatch, test_result_stdout):
+        """Step 7 against a bucket holding one test set, with the run-inference
+        command reporting a test run and test-result printing the given text."""
+        self._step7_with_a_test_set(cbd, monkeypatch)
+
+        def run(cmd, check=True, **kwargs):
+            if "run-inference" in cmd:
+                return _Completed(stdout="Test run started: tr-1\n")
+            return _Completed(stdout=test_result_stdout)
+
+        monkeypatch.setattr(cbd, "run_command", run)
+        return cbd.step_result_row(cbd.test_step7_test_studio("idp-x"))
+
+    def test_step7_with_good_accuracy_passes(self, cbd, monkeypatch):
+        row = self._step7_with_output(cbd, monkeypatch, "Overall Accuracy: 95.00%\n")
+        assert row == {"status": "passed", "error": ""}
+
+    def test_step7_with_unreadable_accuracy_warns(self, cbd, monkeypatch):
+        row = self._step7_with_output(cbd, monkeypatch, "no figures here\n")
+        assert row["status"] == "warning"
+        assert "accuracy could not be read" in row["warning"]
+
+    def test_step7_with_low_accuracy_warns(self, cbd, monkeypatch):
+        row = self._step7_with_output(cbd, monkeypatch, "Overall Accuracy: 10.00%\n")
+        assert row["status"] == "warning"
+        assert "low accuracy" in row["warning"]
+
+    def test_a_crash_after_inference_does_not_blame_the_bucket(self, cbd, monkeypatch):
+        self._step7_with_a_test_set(cbd, monkeypatch)
+
+        def crash(cmd, check=True, **kwargs):
+            raise TypeError("unsupported operand")
+
+        monkeypatch.setattr(cbd, "run_command", crash)
+        row = cbd.step_result_row(cbd.test_step7_test_studio("idp-x"))
+        assert row["status"] == "skipped"
+        assert "unsupported operand" in row["skip_reason"]
+        assert "bucket" not in row["skip_reason"]
+
+    def _step7_with_a_test_set(self, cbd, monkeypatch):
+        class _Client:
+            def describe_stacks(self, StackName):
+                return {
+                    "Stacks": [
+                        {
+                            "Outputs": [
+                                {
+                                    "OutputKey": "S3TestSetBucketName",
+                                    "OutputValue": "bkt",
+                                }
+                            ]
+                        }
+                    ]
+                }
+
+            def list_objects_v2(self, **kwargs):
+                return {"CommonPrefixes": [{"Prefix": "fake-w2/"}]}
+
+        monkeypatch.setattr(cbd.boto3, "client", lambda *a, **k: _Client())
 
     def test_step7_without_a_test_run_id_is_a_skip(self, cbd, monkeypatch):
         class _Client:

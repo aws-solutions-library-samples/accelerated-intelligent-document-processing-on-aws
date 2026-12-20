@@ -3193,9 +3193,12 @@ SNS on failure. It has two layers:
   renders, even if the AI layer is unavailable. A step that declines to run
   (no Amazon Textract Insights in the Region, no test set in the bucket,
   malware scanning disabled) returns `skipped_step(reason)` and is listed as
-  skipped with that reason. A skip does not fail the verdict; only a failed row
+  skipped with that reason. A step that ran but could not verify all it checks
+  (an unreadable or low Test Studio accuracy, a malware verdict that did not
+  arrive in time) returns `warned_step(warning)` or a `warning` key and is listed
+  as a warning. Neither a skip nor a warning fails the verdict; only a failed row
   does. A step that returns a bare `{"success": True}` is listed as passed, so a
-  new skip path must use `skipped_step`.
+  new skip or inconclusive path must use one of those two.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 

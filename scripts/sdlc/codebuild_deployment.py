@@ -1888,14 +1888,25 @@ def skipped_step(reason: str) -> dict:
     return {"success": True, "skipped": True, "reason": reason}
 
 
+def warned_step(warning: str) -> dict:
+    """The result of a step that ran but could not verify all it checks.
+
+    Like a skip it keeps `success` True, so it does not fail the run, and its
+    `warning` makes step_result_row record a `warning` row rather than a pass.
+    """
+    print(f"  ⚠️  WARNING: {warning}")
+    return {"success": True, "warning": warning}
+
+
 def step_result_row(result: dict) -> dict:
     """The step_results row for one step's returned result.
 
-    A row is ``{"status": "passed" | "skipped" | "failed", "error": str}``, and a
-    skipped row also carries ``skip_reason``. A skip keeps ``success`` True on the
-    result, so it never fails the verdict; it is told apart here, and only here,
-    so the summary does not render a step that did not run as passed. A skip that
-    gives no reason still renders as a skip, saying so.
+    A row is ``{"status": "passed" | "skipped" | "warning" | "failed", "error":
+    str}``; a skipped row also carries ``skip_reason`` and a warning row
+    ``warning``. A skip or a warning keeps ``success`` True on the result, so it
+    never fails the verdict; it is told apart here, and only here, so the summary
+    does not render a step that did not run, or did not verify what it checks,
+    as passed. A skip that gives no reason still renders as a skip, saying so.
     """
     if result.get("success"):
         if result.get("skipped"):
@@ -1905,6 +1916,8 @@ def step_result_row(result: dict) -> dict:
                 "error": "",
                 "skip_reason": reason or "no reason given",
             }
+        if result.get("warning"):
+            return {"status": "warning", "error": "", "warning": result["warning"]}
         return {"status": "passed", "error": ""}
     return {"status": "failed", "error": result.get("error", "Unknown error")}
 
@@ -2551,22 +2564,25 @@ def test_step7_test_studio(stack_name):
                             pass
                     break
 
-            if overall_accuracy is not None:
-                if overall_accuracy > 0.30:
-                    print(
-                        f"✅ Test Studio test completed: {test_set_name} with {overall_accuracy:.2%} accuracy"
-                    )
-                else:
-                    print(
-                        f"⚠️  Low accuracy detected: {overall_accuracy:.2%} (threshold: 30%)"
-                    )
-                return {"success": True}
-            else:
-                print("⚠️  Could not parse accuracy from output, but test completed")
-                return {"success": True}
+            if overall_accuracy is None:
+                return warned_step(
+                    "the test run completed, but its accuracy could not be read "
+                    "from the test-result output"
+                )
+            if overall_accuracy <= 0.30:
+                return warned_step(
+                    f"low accuracy on {test_set_name}: {overall_accuracy:.2%} "
+                    "(threshold: 30%)"
+                )
+            print(
+                f"✅ Test Studio test completed: {test_set_name} with {overall_accuracy:.2%} accuracy"
+            )
+            return {"success": True}
 
-        except Exception as e:  # noqa: BLE001 - reported as a skip, as before
-            return skipped_step(f"could not use the test set bucket: {e}")
+        except Exception as e:  # noqa: BLE001 - kept green, as before; reported as a skip
+            # This try also wraps the inference and the result parsing, so the
+            # reason must not blame the bucket.
+            return skipped_step(f"the step raised before it finished: {e}")
 
     except Exception as e:
         print(f"❌ Test Studio test failed: {e}")
@@ -3195,8 +3211,10 @@ def test_step11_test_compare(stack_name):
                 print("✅ test-compare test completed successfully")
                 return {"success": True}
 
-        except Exception as e:  # noqa: BLE001 - reported as a skip, as before
-            return skipped_step(f"could not use the test set bucket: {e}")
+        except Exception as e:  # noqa: BLE001 - kept green, as before; reported as a skip
+            # This try also wraps the inferences and the comparison, so the
+            # reason must not blame the bucket.
+            return skipped_step(f"the step raised before it finished: {e}")
 
     except Exception as e:
         print(f"❌ test-compare test failed: {e}")
@@ -7756,6 +7774,8 @@ def deploy_and_test_stack(
                 print(f"✅ {test_name} passed")
             elif row["status"] == "skipped":
                 print(f"⏭️  {test_name} skipped: {row['skip_reason']}")
+            elif row["status"] == "warning":
+                print(f"⚠️  {test_name} passed with a warning: {row['warning']}")
             else:
                 print(f"❌ {test_name} failed: {row['error']}")
                 failures.append((test_name, row["error"]))
@@ -7791,7 +7811,7 @@ def deploy_and_test_stack(
             recorded = {name for name, _ in failures} | {
                 name
                 for name, row in step_results.items()
-                if row["status"] in ("passed", "skipped")
+                if row["status"] in ("passed", "skipped", "warning")
             }
             for future, test_name in futures.items():
                 if test_name in recorded:
@@ -7896,7 +7916,15 @@ def deploy_and_test_stack(
                 "step_results": step_results,
             }
 
-        print("✅ All tests passed")
+        not_plain = [
+            f"{name} ({row['status']})"
+            for name, row in step_results.items()
+            if row["status"] in ("skipped", "warning")
+        ]
+        if not_plain:
+            print(f"✅ No step failed; not plain passes: {', '.join(not_plain)}")
+        else:
+            print("✅ All tests passed")
         return {
             "stack_name": stack_name,
             "success": True,
@@ -8947,27 +8975,35 @@ def terraform_failure_prompt(result, stack_name):
 
 
 def pass_summary_test_lines(step_results):
-    """The per-test list of a PASS summary, and its pass/skip count.
+    """The per-test list of a PASS summary, and its pass/skip/warning count.
 
     Read from the run's step_results rows, so a step that was skipped is listed
-    as skipped with its reason rather than ticked: a skip keeps the run green,
-    and a list that ticks every step says it ran. A step with no row (a result
+    as skipped with its reason, and one that passed with a warning as such,
+    rather than ticked: neither fails the run, and a list that ticks every step
+    says each ran and verified what it checks. A step with no row (a result
     built without step_results) is listed as passed, which is all a successful
     result without rows can say. Returns ``(lines, counts)``, ``counts`` being
     e.g. ``"16 passed, 2 skipped"``.
     """
     rows = step_results or {}
-    lines, passed, skipped = [], 0, 0
+    lines = []
+    tally = {"passed": 0, "skipped": 0, "with a warning": 0}
     for i, (_, step, name, desc) in enumerate(ALL_TEST_STEPS, 1):
         row = rows.get(f"{step}: {name}") or {}
+        head = f"• Test {i} ({step}): {desc}"
         if row.get("status") == "skipped":
-            skipped += 1
+            tally["skipped"] += 1
             reason = row.get("skip_reason") or "no reason given"
-            lines.append(f"• Test {i} ({step}): {desc} ⏭️ SKIPPED — {reason}")
+            lines.append(f"{head} ⏭️ SKIPPED — {reason}")
+        elif row.get("status") == "warning":
+            tally["with a warning"] += 1
+            lines.append(f"{head} ⚠️ WARNING — {row.get('warning', '')}")
         else:
-            passed += 1
-            lines.append(f"• Test {i} ({step}): {desc} ✓")
-    counts = f"{passed} passed, {skipped} skipped" if skipped else f"{passed} passed"
+            tally["passed"] += 1
+            lines.append(f"{head} ✓")
+    counts = ", ".join(
+        f"{n} {label}" for label, n in tally.items() if n or label == "passed"
+    )
     return "\n".join(lines), counts
 
 
@@ -9004,16 +9040,19 @@ def generate_deployment_summary(result, stack_name, template_url):
 
             Stack Name: {stack_name}
             Template: {template_url}
-            Tests ({counts}; a line marked SKIPPED did not run, for the
-            reason given):
+            Tests ({counts}; a line marked SKIPPED did not run, and one marked
+            WARNING ran but did not verify everything it checks, for the reason
+            given):
             {test_lines}
 
             GROUNDING RULES — follow strictly:
             • State only what the evidence supports: the deploy succeeded, the
-              tests marked ✓ passed, and the tests marked SKIPPED did not run.
-              Never describe a skipped test as passed. Do NOT invent metrics,
-              timings, or coverage claims not present above.
-            • If any test was skipped, name it and its reason in one bullet.
+              tests marked ✓ passed, the tests marked SKIPPED did not run, and
+              the tests marked WARNING ran with the warning given. Never
+              describe a skipped or warned test as a plain pass. Do NOT invent
+              metrics, timings, or coverage claims not present above.
+            • If any test was skipped or warned, name it and its reason in one
+              bullet.
             • Remind the reader (one bullet) that these are deploy + smoke
               checks, not exhaustive functional coverage.
 
@@ -9025,7 +9064,7 @@ def generate_deployment_summary(result, stack_name, template_url):
 
             ✅ What passed:
             • One concise bullet naming the test areas covered
-            • Only if a test was skipped: one bullet naming it and its reason
+            • Only if a test was skipped or warned: one bullet naming it and why
             • One bullet noting these are deploy + smoke checks, not full coverage
 
             Keep each bullet under 75 characters.
@@ -14072,9 +14111,13 @@ def build_consolidated_summary(
         step_results = (primary_result or {}).get("step_results")
         if step_results:
             for label, info in step_results.items():
-                # A skipped row's detail is why it did not run; it never fails
+                # A skipped or warning row shows why; neither fails
                 # the verdict, which only a failed row does.
-                detail = info.get("skip_reason") or info.get("error", "")
+                detail = (
+                    info.get("skip_reason")
+                    or info.get("warning")
+                    or info.get("error", "")
+                )
                 lines.append(row(info["status"], label, detail))
                 if info["status"] == "failed":
                     overall_ok = False
@@ -15968,7 +16011,7 @@ def main():
                 if not failure_reason:
                     failure_reason = f"Probe [{probe_name}] failed: {probe_error}"
                 # The primary summary was generated before this join and may say
-                # "All Tests Passed" — analyze each probe failure too (its CF
+                # that no test failed — analyze each probe failure too (its CF
                 # events were captured before the throwaway stack teardown).
                 try:
                     probe_summary = generate_deployment_summary(
