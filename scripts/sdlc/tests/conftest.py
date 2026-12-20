@@ -67,7 +67,13 @@ def _no_inherited_run_selectors(monkeypatch):
 
 
 @pytest.fixture
-def cbd():
+def real_stack_delete_confirmation():
+    """Request this to let `cbd`'s cleanup_stack read the stack's status for real
+    (through whatever boto3 client the test installs) instead of the stub below."""
+
+
+@pytest.fixture
+def cbd(request, monkeypatch):
     """Import (and reset per-test global state on) the harness module."""
     import codebuild_deployment as module
 
@@ -76,6 +82,19 @@ def cbd():
     module.ABORT_TESTS.clear()
     if hasattr(module._thread_local, "never_abort"):
         del module._thread_local.never_abort
+    # cleanup_stack reads the stack's status back after its delete and polls a
+    # stack still deleting for up to STACK_DELETE_CONFIRM_SECONDS (#2753). A test
+    # that reaches it without installing a CloudFormation client would, with
+    # credentials in the environment, poll a real account for that long; so the
+    # stack reads as deleted unless the test asks for the real read.
+    if "real_stack_delete_confirmation" not in request.fixturenames:
+        monkeypatch.setattr(
+            module,
+            "_confirm_stack_deleted",
+            lambda stack_name: module.teardown_sweeps.StackDeleteOutcome(
+                stack_name, "DELETE_COMPLETE"
+            ),
+        )
     yield module
     module.ABORT_TESTS.clear()
     if hasattr(module._thread_local, "never_abort"):

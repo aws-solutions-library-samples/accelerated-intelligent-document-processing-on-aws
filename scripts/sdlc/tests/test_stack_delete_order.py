@@ -269,7 +269,7 @@ class _ValidationError(Exception):
 
 
 @pytest.fixture
-def account(cbd, monkeypatch):
+def account(cbd, monkeypatch, real_stack_delete_confirmation):
     def install(acct):
         monkeypatch.setattr(cbd, "run_command", acct.run_command)
         monkeypatch.setattr(cbd, "cleanup_iam_resources", acct.cleanup_iam_resources)

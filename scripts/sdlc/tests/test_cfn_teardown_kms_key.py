@@ -90,7 +90,7 @@ class _Kms:
 
 
 @pytest.fixture
-def teardown(cbd, monkeypatch):
+def teardown(cbd, monkeypatch, real_stack_delete_confirmation):
     """cleanup_stack with the CLI, the ingestion cancel and the IAM teardown
     stubbed; `teardown.cfn` and `teardown.kms` are the clients boto3 hands out."""
     state = SimpleNamespace(cfn=_Cfn(), kms=_Kms({KEY: {"KeyState": "Enabled"}}))

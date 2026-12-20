@@ -554,16 +554,3 @@ def test_the_cli_client_maps_keywords_to_cli_options():
         ),
         ("iam", "detach-role-policy", "--role-name", "r", "--policy-arn", "arn"),
     ]
-
-
-@pytest.fixture(autouse=True)
-def _stack_reads_as_deleted(cbd, monkeypatch):
-    """cleanup_stack reads the stack's status back before its IAM cleanup
-    (#2753). Here the stack has been deleted, so that cleanup runs; the read
-    itself, and what a stack that did not delete does, are pinned in
-    test_stack_delete_order.py."""
-    monkeypatch.setattr(
-        cbd,
-        "_confirm_stack_deleted",
-        lambda s: ts.StackDeleteOutcome(s, "DELETE_COMPLETE"),
-    )
