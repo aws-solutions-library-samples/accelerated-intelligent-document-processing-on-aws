@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT-0
 
 # Discovery Module
 
-The Discovery module is an intelligent document analysis system that automatically identifies document structures, field types, and organizational patterns to generate document processing configurations. Discovery works identically in both processing modes of the [unified pattern](architecture.md) — **Blueprint mode** (`use_aws_blueprints: true`) and **Pipeline mode** (`use_aws_blueprints: false`). When Blueprint mode is active, discovery also automates BDA blueprint creation and management.
+The Discovery module is an intelligent document analysis system that automatically identifies document structures, field types, and organizational patterns to generate document processing configurations. Discovery works identically in both processing modes of the [unified pattern](architecture.md) — **Blueprint mode** (`use_aws_blueprints: true`) and **Pipeline mode** (`use_aws_blueprints: false`). In Blueprint mode the classes discovery adds become BDA blueprints when the profile is next synced (see [BDA Integration](./pattern-1.md#bda-integration)).
 
 Demo video (Single Doc Discovery) (4m)
 
@@ -70,7 +70,7 @@ The Discovery module analyzes document samples to automatically identify:
 - **Document Classes**: Categorization and naming of document types
 - **Organizational Patterns**: How fields are grouped and related
 
-This analysis produces structured configuration templates that can be used to configure document processing workflows. The discovery process is the same regardless of whether you run in Blueprint mode or Pipeline mode — the only difference is that Blueprint mode adds automatic blueprint creation as a downstream step.
+This analysis produces structured configuration templates that can be used to configure document processing workflows. The discovery process is the same regardless of whether you run in Blueprint mode or Pipeline mode — the only difference is that in Blueprint mode a blueprint sync turns the discovered classes into blueprints. The sync is a separate step that you start, or that activating the profile starts; discovery does not run it.
 
 ### Key Features
 
@@ -86,7 +86,7 @@ This analysis produces structured configuration templates that can be used to co
 - **🌐 Multi-Format Support**: Handles PDF documents and various image formats
 - **⚡ Real-Time Processing**: Provides immediate feedback through the web interface
 - **📊 PDF Page Thumbnails**: Visual page preview with color-coded range highlighting in the browser
-- **🔗 BDA Blueprint Automation**: Automatic BDA blueprint creation when running in Blueprint mode
+- **🔗 BDA Blueprint Sync**: Discovered classes become BDA blueprints when a Blueprint-mode profile is synced
 - **📦 Multi-Document Collection Discovery**: Discover document classes from a collection of documents using embedding-based clustering (local or S3)
 
 ### Use Cases
@@ -1153,8 +1153,8 @@ profile's document classes first, so nothing is carried forward.
 
 In **Blueprint mode** (`use_aws_blueprints: true`), the document classes discovery
 produces become BDA blueprints. How that works is documented on the Blueprint mode
-page, under [BDA Integration](./pattern-1.md#bda-integration): automated blueprint
-creation, update detection, schema conversion, blueprint lifecycle management,
+page, under [BDA Integration](./pattern-1.md#bda-integration): what starts a blueprint
+sync, update detection, schema conversion, blueprint lifecycle management,
 blueprint optimization, the sync between blueprints and classes, and the schema
 limitations BDA imposes.
 

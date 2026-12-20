@@ -46,7 +46,7 @@ Each point below is stated in full in the section it links to.
   every other classification setting goes in
   ([Strategy comes first, then granularity](#strategy-comes-first-then-granularity),
   [Granularity Comparison](#granularity-comparison)).
-- **OCR backend**: Textract, Bedrock, BDA or none
+- **OCR backend**: Textract, Bedrock, BDA, Textract Insights or none
   ([Bedrock OCR Configuration](#bedrock-ocr-configuration),
   [When to Configure Bedrock OCR](#when-to-configure-bedrock-ocr)).
 - **Simple or Advanced extraction, and the confidence mode**
@@ -1592,8 +1592,15 @@ step **batches large lists automatically**: it slices the largest list field int
 chunk sequentially with the shared scalars/context, then reconciles the results
 so **every** list cell gets its own confidence and bounding box. A bounded
 missing-row retry re-scores any rows the model dropped, so coverage reaches 100%.
-Lower `list_batch_size` if a model still struggles to enumerate a full chunk;
-raise it to reduce the number of inference calls.
+`list_batch_size` is a ceiling, not the batch size itself. The batch actually used
+is the smallest of three numbers: `list_batch_size`, the number of rows that fit the
+confidence model's output cap (derived from the list's column count and whether the
+geometry mode adds a bounding box per cell), and, for Nova Lite and Nova Micro, a
+measured ceiling of 12 rows. Lower `list_batch_size` if a model still struggles to
+enumerate a full chunk. Raising it reduces the number of inference calls only when the
+derived size is larger than the setting, which needs a confidence model with a large
+output cap and a narrow list; where the derived size is already smaller, as it is on
+Nova Lite, raising it changes nothing.
 
 > **Granular assessment is retired.** The former "granular assessment" service
 > (parallel thread-pool fan-out with DynamoDB caching, formerly configured under
@@ -1613,9 +1620,9 @@ Confidence results automatically appear in the web interface with color-coded di
 
 ### Best Practices for Confidence Configuration
 
-1. **Enable Selectively**: Disable confidence (`enabled: false` or `mode: off`) for non-critical document types to control costs
+1. **Turn Confidence Off Where You Do Not Need It**: `mode: "off"` turns confidence off for every document processed with the configuration profile; there is no per-class switch. To score only some document types, process the others under a separate profile (see the confidence pitfall under [Common Configuration Pitfalls and Solutions](#common-configuration-pitfalls-and-solutions))
 2. **Use Advanced (agentic) for Large Lists**: For sections that can hold more than about 400 list rows, and for very large documents, use agentic extraction — it shards both extraction and confidence assessment, and in the v0.6.16 benchmark it was the only mode that returned every row with every row confidence-scored at 1,200 rows and above (at the study's control extraction model). With Textract `TABLES` or BDA OCR it was also the cheaper mode on statements of 100 rows or more. On real-world forms Simple mode was as accurate at less than half the cost, so do not switch for forms ([config-guidance §2c](./benchmarking/config-guidance.md#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark), [§3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size))
-3. **Lower `list_batch_size` for Large Lists** if a chunk under-enumerates. It is a ceiling on a derived size, so raising it does not cut the inference count
+3. **Lower `list_batch_size` for Large Lists** if a chunk under-enumerates. It is a ceiling on a derived size, so raising it cuts the inference count only when the derived size is larger (see [Large lists](#large-lists-list_batch_size))
 4. **Configure Appropriate Image Dimensions**: Use original resolution for maximum accuracy
 5. **Monitor Resource Usage**: Track processing time and costs when using confidence features
 
@@ -1648,7 +1655,7 @@ Pipeline mode supports Amazon Bedrock LLMs (Claude, Nova) as an alternative OCR 
 
 ```yaml
 ocr:
-  backend: "bedrock"  # Options: "textract", "bedrock", "bda", "none"
+  backend: "bedrock"  # Options: "textract", "bedrock", "bda", "textract-insights", "none"
   model_id: "us.anthropic.claude-sonnet-4-6"
   max_tokens: "10000"  # output cap per page call; empty = the model's maximum
   system_prompt: "You are an expert OCR system. Extract all text from the provided image accurately, preserving layout where possible."
@@ -1661,13 +1668,14 @@ ocr:
     preprocessing: true  # Enable adaptive binarization
 ```
 
-`ocr.backend` takes one of four values:
+`ocr.backend` takes one of five values:
 
 | Value | Behaviour |
 |---|---|
 | `textract` | Amazon Textract (the default) |
 | `bedrock` | LLM-based OCR through the model in `ocr.model_id`, as configured above |
 | `bda` | Amazon Bedrock Data Automation. On the table-heavy statements of the v0.6.16 benchmark it tied Textract `TABLES` and `LAYOUT` on accuracy (every row and every value right) and cost the same as `TABLES` in both extraction modes; in Advanced mode both cost well under half of `LAYOUT` ([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode), [§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)) |
+| `textract-insights` | Amazon Textract Insights standard output: Markdown with tables and layout, and every line and word with its confidence and bounding box. Available in fewer Regions; see [Amazon Textract Insights as an OCR backend](./textract-insights.md#as-an-ocr-backend-in-pipeline-mode) |
 | `none` | No text extraction; page images only |
 
 > ⚠️ **The value is not validated when the config is saved.** A misspelled
@@ -1816,15 +1824,15 @@ ocr:
 
 # Better - explicit OCR backend
 ocr:
-  backend: "textract"  # or "bedrock" based on requirements
+  backend: "textract"  # or "bedrock", "bda", "textract-insights" or "none"; see Bedrock OCR Configuration
 ```
 
 **Pitfall: Paying for confidence scoring you do not need**
 
 Confidence assessment costs a model call per section, so on a high-volume
 workload you may not want it. **There is no per-class switch.** The control is
-`extraction.confidence.mode`, and it applies to every document the stack
-processes:
+`extraction.confidence.mode`, and it applies to every document processed with the
+configuration profile:
 
 ```yaml
 extraction:
@@ -1853,8 +1861,9 @@ and in Advanced mode it cost more — about 11% more at the shipped default on a
 `"off"` is the setting that saves money, when you do not need confidence. Unlike most of the settings on this page,
 `mode` *is* validated: a value other than `off`, `separate` or `integrated` is
 rejected when the config is saved. If you only need confidence on *some*
-document types, run them through a separate stack rather than trying to express
-it in one configuration.
+document types, process them under a separate
+[configuration profile](./configuration.md#configuration-profiles), selected when
+the documents are uploaded, rather than trying to express it in one configuration.
 
 > ⚠️ **A key that does not exist is not reported.** There is no
 > `assessment.enabled_for_classes`, and writing one has no effect and produces no
