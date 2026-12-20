@@ -23,9 +23,11 @@ them a pool id, which the sweeper's code does not do, and demanding them would p
 a grant nothing uses.
 
 The sweeper is in the second case today: every notice it sends goes to one user,
-and its environment has no ``USER_POOL_ID``. ``test_without_a_pool_id_a_group_notice
-_never_reaches_cognito`` checks the refusal under the function's own environment, read
-from the template.
+and its environment has no ``USER_POOL_ID``. The behavioural test
+``test_without_a_pool_id_a_group_notice_never_reaches_cognito`` checks the refusal
+under the function's own environment, read from the template. The pool branch, which
+the template does not exercise today, is held to its contract on synthetic roles by
+``test_the_grant_rule_on_synthetic_roles``.
 
 How the calls are derived
 -------------------------
@@ -39,14 +41,21 @@ mapped to its IAM action. A new Cognito call in that import closure therefore sh
 up here without anyone listing it.
 
 What the scan does not see: a module that is handed a Cognito client without
-naming ``cognito-idp`` itself, and a module imported by a computed name. Reachability
-is not modelled; the scan over-approximates to every call in the closure, which is
-why the environment decides whether those calls need a grant.
+naming ``cognito-idp`` itself, and a module imported by a computed name. It also
+over-attributes within a module: in a module that creates a Cognito client, a call
+on any other object whose method happens to share a Cognito operation's name
+(``list_users``, ``get_user``) is counted as a Cognito call. Reachability is not
+modelled; the scan over-approximates to every call in the closure, which is why the
+environment decides whether those calls need a grant.
 
-The role is read strictly: a policy that is not an inline ``Statement`` document, an
-``Action`` that is not a plain string (``Fn::If``, for instance) or an explicit
-``Role`` fails the check instead of being skipped, so a grant cannot hide in a shape
-the reader does not understand.
+The role is read strictly. Its statements come from the function's inline
+``Policies`` and from any ``AWS::IAM::Policy`` or ``AWS::IAM::RolePolicy`` in the
+template attached to the function's generated role (``<Function>Role``), the shape
+this template uses to break a circular dependency. A policy that is not an inline
+``Statement`` document, an ``Action`` that is not a plain string (``Fn::If``, for
+instance), a ``NotAction``, an explicit ``Role``, ``ManagedPolicyArns``, or a managed
+policy attached to the generated role fails the check instead of being skipped, so a
+grant cannot hide in a shape the reader does not understand.
 """
 
 from __future__ import annotations
@@ -108,10 +117,14 @@ _CfnLoader.add_multi_constructor("!", _tag)
 
 
 @pytest.fixture(scope="module")
-def function() -> dict:
-    resources = yaml.load(TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)[
+def resources() -> dict:
+    return yaml.load(TEMPLATE.read_text(encoding="utf-8"), Loader=_CfnLoader)[
         "Resources"
     ]
+
+
+@pytest.fixture(scope="module")
+def function(resources) -> dict:
     return resources[FUNCTION]["Properties"]
 
 
@@ -119,34 +132,77 @@ def _as_list(value) -> list:
     return value if isinstance(value, list) else [value]
 
 
-def _statements(props: dict) -> list[dict]:
-    """Every inline statement of the function's role. Fails on any role shape this
-    reader cannot see into, rather than skipping it."""
-    assert "Role" not in props, (
-        f"{FUNCTION} names an explicit Role; read its grants there instead"
+def _document_statements(document, where: str) -> list[dict]:
+    assert isinstance(document, dict) and "Statement" in document, (
+        f"{where} has a policy this check cannot read: {document!r}"
     )
     out = []
-    for policy in props.get("Policies") or []:
-        assert isinstance(policy, dict) and "Statement" in policy, (
-            f"{FUNCTION} has a policy this check cannot read: {policy!r}"
+    for statement in _as_list(document["Statement"]):
+        assert isinstance(statement, dict), (
+            f"{where} has a statement this check cannot read: {statement!r}"
         )
-        for statement in _as_list(policy["Statement"]):
-            assert isinstance(statement, dict), (
-                f"{FUNCTION} has a statement this check cannot read: {statement!r}"
-            )
-            out.append(statement)
+        out.append(statement)
     return out
 
 
-def cognito_grants(props: dict) -> dict[str, list]:
+def _attached(resources: dict, role_ref: dict) -> list[tuple[str, dict]]:
+    """``(logical id, body)`` of every IAM policy resource naming ``role_ref``."""
+    out = []
+    for name, body in resources.items():
+        if not isinstance(body, dict) or not str(body.get("Type", "")).startswith(
+            "AWS::IAM::"
+        ):
+            continue
+        props = body.get("Properties") or {}
+        roles = _as_list(props.get("Roles") or []) + _as_list(
+            props.get("RoleName") or []
+        )
+        if role_ref in roles:
+            out.append((name, body))
+    return out
+
+
+def _statements(props: dict, resources: dict, function: str = FUNCTION) -> list[dict]:
+    """Every statement of the function's role: its inline ``Policies`` and any IAM
+    policy resource attached to its generated role. Fails on any role shape this
+    reader cannot see into, rather than skipping it."""
+    assert "Role" not in props, (
+        f"{function} names an explicit Role; read its grants there instead"
+    )
+    assert "ManagedPolicyArns" not in props, (
+        f"{function} attaches managed policies this check cannot read"
+    )
+    out = []
+    for policy in props.get("Policies") or []:
+        out.extend(_document_statements(policy, function))
+    for name, body in _attached(resources, {"Ref": f"{function}Role"}):
+        kind = body.get("Type")
+        assert kind in ("AWS::IAM::Policy", "AWS::IAM::RolePolicy"), (
+            f"{name} ({kind}) is attached to {function}'s role and this check "
+            "cannot read it"
+        )
+        out.extend(
+            _document_statements(
+                (body.get("Properties") or {}).get("PolicyDocument"), name
+            )
+        )
+    return out
+
+
+def cognito_grants(
+    props: dict, resources: dict, function: str = FUNCTION
+) -> dict[str, list]:
     """``{action (lowercased): [resource, ...]}`` for every Allow that covers a
     ``cognito-idp`` action, a ``*`` action included."""
     grants: dict[str, list] = {}
-    for statement in _statements(props):
+    for statement in _statements(props, resources, function):
+        assert "NotAction" not in statement, (
+            f"{function} has a NotAction statement this check cannot read"
+        )
         actions = _as_list(statement.get("Action") or [])
         for action in actions:
             assert isinstance(action, str), (
-                f"{FUNCTION} has an Action this check cannot read: {action!r}"
+                f"{function} has an Action this check cannot read: {action!r}"
             )
         if statement.get("Effect") != "Allow":
             continue
@@ -310,40 +366,184 @@ def test_the_inbox_calls_are_part_of_the_sweepers_closure(calls, inbox_calls) ->
     assert set(inbox_calls) <= set(calls), (inbox_calls, calls)
 
 
-def test_the_role_is_read(function) -> None:
+def test_the_role_is_read(function, resources) -> None:
     """Non-vacuity for the grant side: the role's statements are read at all."""
-    assert _statements(function), f"no inline statement read from {FUNCTION}"
+    assert _statements(function, resources), f"no statement read from {FUNCTION}"
 
 
-def test_the_role_grants_match_the_cognito_calls_it_can_make(
-    function, calls, inbox_calls
-) -> None:
-    env = (function.get("Environment") or {}).get("Variables") or {}
-    grants = cognito_grants(function)
-    if POOL_ENV in env:
-        missing = sorted(a for a in inbox_calls if a.lower() not in grants)
-        assert not missing, (
-            f"{FUNCTION} has {POOL_ENV}, so a group notice expands through "
+def grant_problems(
+    props: dict,
+    resources: dict,
+    calls: dict[str, set[str]],
+    inbox_calls: dict[str, set[str]],
+    function: str = FUNCTION,
+) -> list[str]:
+    """Every way ``function``'s Cognito grants disagree with the calls its code can
+    make; empty when they agree."""
+    env = (props.get("Environment") or {}).get("Variables") or {}
+    grants = cognito_grants(props, resources, function)
+    if POOL_ENV not in env:
+        if grants:
+            return [
+                f"{function} grants {sorted(grants)} but has no {POOL_ENV}, so its "
+                "code never calls Cognito; the grant is dead"
+            ]
+        return []
+    problems = []
+    missing = sorted(a for a in inbox_calls if a.lower() not in grants)
+    if missing:
+        problems.append(
+            f"{function} has {POOL_ENV}, so a group notice expands through "
             f"Cognito, but its role does not grant {missing} (called in "
             f"{sorted({p for a in missing for p in inbox_calls[a]})})"
         )
-        called = {a.lower() for a in calls}
-        extra = sorted(set(grants) - called)
-        assert not extra, f"{FUNCTION} grants {extra}, which its code never calls"
-        unscoped = {
-            action: [r for r in resources if not _is_pool_arn(r)]
-            for action, resources in grants.items()
-        }
-        unscoped = {a: r for a, r in unscoped.items() if r}
-        assert not unscoped, (
-            f"{FUNCTION}'s Cognito grants must name only the stack's user pool: "
+    extra = sorted(set(grants) - {a.lower() for a in calls})
+    if extra:
+        problems.append(f"{function} grants {extra}, which its code never calls")
+    unscoped = {
+        action: [r for r in where if not _is_pool_arn(r)]
+        for action, where in grants.items()
+    }
+    unscoped = {a: r for a, r in unscoped.items() if r}
+    if unscoped:
+        problems.append(
+            f"{function}'s Cognito grants must name only the stack's user pool: "
             f"{unscoped}"
         )
+    return problems
+
+
+def test_the_role_grants_match_the_cognito_calls_it_can_make(
+    function, resources, calls, inbox_calls
+) -> None:
+    assert not grant_problems(function, resources, calls, inbox_calls)
+
+
+_POOL_ENV = {"Environment": {"Variables": {POOL_ENV: {"Ref": "UserPool"}}}}
+
+
+def _policy(action, resource=POOL_RESOURCES[0]) -> dict:
+    return {"Statement": [{"Effect": "Allow", "Action": action, "Resource": resource}]}
+
+
+@pytest.mark.parametrize(
+    ("props", "attached", "expected"),
+    [
+        pytest.param({}, None, None, id="no-pool-no-grant"),
+        pytest.param(
+            {"Policies": [_policy("cognito-idp:ListUsersInGroup")]},
+            None,
+            "the grant is dead",
+            id="no-pool-dead-grant",
+        ),
+        pytest.param(
+            {},
+            _policy("cognito-idp:ListUsersInGroup"),
+            "the grant is dead",
+            id="no-pool-dead-grant-in-attached-policy",
+        ),
+        pytest.param(
+            {**_POOL_ENV, "Policies": [_policy("cognito-idp:ListUsersInGroup")]},
+            None,
+            None,
+            id="pool-inbox-grant-on-pool",
+        ),
+        pytest.param(
+            {
+                **_POOL_ENV,
+                "Policies": [
+                    _policy(
+                        "cognito-idp:listusersingroup",
+                        {"Fn::GetAtt": ["UserPool", "Arn"]},
+                    )
+                ],
+            },
+            None,
+            None,
+            id="pool-lowercase-action-long-form-getatt",
+        ),
+        pytest.param(_POOL_ENV, None, "does not grant", id="pool-missing-grant"),
+        pytest.param(
+            {**_POOL_ENV, "Policies": [_policy("cognito-idp:ListUsersInGroup", "*")]},
+            None,
+            "must name only the stack's user pool",
+            id="pool-wildcard-resource",
+        ),
+        pytest.param(
+            {
+                **_POOL_ENV,
+                "Policies": [
+                    _policy(["cognito-idp:ListUsersInGroup", "cognito-idp:DeleteUser"])
+                ],
+            },
+            None,
+            "which its code never calls",
+            id="pool-uncalled-action",
+        ),
+    ],
+)
+def test_the_grant_rule_on_synthetic_roles(
+    props, attached, expected, calls, inbox_calls
+) -> None:
+    """The rule itself, on roles the template does not hold today: the pool branch
+    in particular, which the sweeper's real role never reaches."""
+    resources: dict = {}
+    if attached is not None:
+        resources["Attached"] = {
+            "Type": "AWS::IAM::Policy",
+            "Properties": {
+                "Roles": [{"Ref": "SyntheticRole"}],
+                "PolicyDocument": attached,
+            },
+        }
+    problems = grant_problems(props, resources, calls, inbox_calls, "Synthetic")
+    if expected is None:
+        assert not problems
     else:
-        assert not grants, (
-            f"{FUNCTION} grants {sorted(grants)} but has no {POOL_ENV}, so its code "
-            "never calls Cognito; the grant is dead"
-        )
+        assert any(expected in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("props", "attached", "message"),
+    [
+        pytest.param({"Role": "x"}, None, "explicit Role", id="explicit-role"),
+        pytest.param(
+            {"ManagedPolicyArns": ["x"]}, None, "managed policies", id="managed-arns"
+        ),
+        pytest.param(
+            {"Policies": ["SomeManagedPolicy"]}, None, "cannot read", id="str"
+        ),
+        pytest.param(
+            {"Policies": [_policy({"Fn::If": ["C", "cognito-idp:ListUsers", "x"]})]},
+            None,
+            "Action this check cannot read",
+            id="fn-if-action",
+        ),
+        pytest.param(
+            {"Policies": [{"Statement": [{"Effect": "Allow", "NotAction": "s3:*"}]}]},
+            None,
+            "NotAction",
+            id="not-action",
+        ),
+        pytest.param(
+            {},
+            {"Type": "AWS::IAM::ManagedPolicy"},
+            "cannot read it",
+            id="attached-managed-policy",
+        ),
+    ],
+)
+def test_the_role_reader_refuses_shapes_it_cannot_read(
+    props, attached, message, calls, inbox_calls
+) -> None:
+    resources: dict = {}
+    if attached is not None:
+        resources["Attached"] = {
+            **attached,
+            "Properties": {"Roles": [{"Ref": "SyntheticRole"}]},
+        }
+    with pytest.raises(AssertionError, match=message):
+        grant_problems(props, resources, calls, inbox_calls, "Synthetic")
 
 
 def test_without_a_pool_id_a_group_notice_never_reaches_cognito(
