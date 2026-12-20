@@ -449,7 +449,7 @@ def test_the_role_grants_match_the_cognito_calls_it_can_make(
 #: the set is pinned exactly: a new Cognito call anywhere in the closure, the
 #: handler included, fails here until someone decides whether the function needs
 #: ``USER_POOL_ID`` and a grant, and updates this set.
-EXPECTED_POOL_GATED_CALLS = frozenset(
+PINNED_COGNITO_CALLS = frozenset(
     {
         (
             "cognito-idp:AdminListGroupsForUser",
@@ -476,16 +476,17 @@ def test_no_cognito_call_is_added_to_the_sweeper_without_a_decision(calls) -> No
     check above with no grant at all, and fail at runtime with an access-denied
     error. Pinning the closure's calls makes any new one a test failure."""
     found = {(action, path) for action, paths in calls.items() for path in paths}
-    added = sorted(found - EXPECTED_POOL_GATED_CALLS)
-    removed = sorted(EXPECTED_POOL_GATED_CALLS - found)
+    added = sorted(found - PINNED_COGNITO_CALLS)
+    removed = sorted(PINNED_COGNITO_CALLS - found)
     assert not added, (
-        f"new Cognito call(s) in {FUNCTION}'s import closure: {added}. Give the "
+        f"new Cognito call(s) in {FUNCTION}'s import closure, unaccounted for in "
+        f"PINNED_COGNITO_CALLS: {added}. Give the "
         f"function {POOL_ENV} and a grant scoped to the user pool if it needs the "
-        "call, then add it to EXPECTED_POOL_GATED_CALLS"
+        "call, then add it to PINNED_COGNITO_CALLS"
     )
     assert not removed, (
         f"Cognito call(s) no longer in {FUNCTION}'s import closure: {removed}; "
-        "remove them from EXPECTED_POOL_GATED_CALLS"
+        "remove them from PINNED_COGNITO_CALLS"
     )
 
 
