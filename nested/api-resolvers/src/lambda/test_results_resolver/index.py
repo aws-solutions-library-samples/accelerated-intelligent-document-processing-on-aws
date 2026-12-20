@@ -1425,7 +1425,8 @@ def compare_test_runs(test_run_ids):
     runs_methods: dict = {}
     # Each run's ``config`` as ``get_test_results`` returned it. The prediction below
     # hands it to ``_fit_test_run_reply``, which drops it as the results page's own
-    # ``getTestRun`` reply does (#2701, #2713).
+    # ``getTestRun`` reply does (#2701, #2713). It cannot change the prediction
+    # today: ``_fit_test_run_reply``'s default drops ``config`` before measuring.
     reply_configs: dict = {}
 
     # Fan out the sample-attribute-methods reads across runs in parallel.
