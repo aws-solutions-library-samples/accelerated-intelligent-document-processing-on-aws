@@ -1907,6 +1907,10 @@ def step_result_row(result: dict) -> dict:
     never fails the verdict; it is told apart here, and only here, so the summary
     does not render a step that did not run, or did not verify what it checks,
     as passed. A skip that gives no reason still renders as a skip, saying so.
+
+    The reason and the warning are passed through `redact_report`: they can hold
+    a raw SDK exception (an AccessDenied names the caller's role ARN), and they
+    reach the PASS summary's deterministic block, which nothing else redacts.
     """
     if result.get("success"):
         if result.get("skipped"):
@@ -1914,13 +1918,16 @@ def step_result_row(result: dict) -> dict:
             return {
                 "status": "skipped",
                 "error": "",
-                "skip_reason": reason or "no reason given",
+                "skip_reason": redact_report(reason) if reason else "no reason given",
             }
         if "warning" in result:
+            warning = result["warning"]
             return {
                 "status": "warning",
                 "error": "",
-                "warning": result["warning"] or "no warning text given",
+                "warning": redact_report(warning)
+                if warning
+                else "no warning text given",
             }
         return {"status": "passed", "error": ""}
     return {"status": "failed", "error": result.get("error", "Unknown error")}
@@ -2495,8 +2502,9 @@ def test_step7_test_studio(stack_name):
                     Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
                 )
             except Exception as e:  # noqa: BLE001 - kept green, as before
-                # Nothing has run yet, so this one is a skip.
-                return skipped_step(f"could not list the test set bucket: {e}")
+                # Not a skip: the stack published this bucket, so a refused
+                # listing may be a deployment defect rather than nothing to run.
+                return warned_step(f"could not list the test set bucket: {e}")
             test_sets = [
                 prefix["Prefix"].rstrip("/")
                 for prefix in response.get("CommonPrefixes", [])
@@ -3073,8 +3081,9 @@ def test_step11_test_compare(stack_name):
                     Bucket=test_set_bucket, Delimiter="/", MaxKeys=10
                 )
             except Exception as e:  # noqa: BLE001 - kept green, as before
-                # Nothing has run yet, so this one is a skip.
-                return skipped_step(f"could not list the test set bucket: {e}")
+                # Not a skip: the stack published this bucket, so a refused
+                # listing may be a deployment defect rather than nothing to run.
+                return warned_step(f"could not list the test set bucket: {e}")
             test_sets = [
                 prefix["Prefix"].rstrip("/")
                 for prefix in response.get("CommonPrefixes", [])

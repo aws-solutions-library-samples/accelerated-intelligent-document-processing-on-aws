@@ -98,6 +98,21 @@ class TestTheRow:
         row = cbd.step_result_row({"success": True, "warning": WARNING_TEXT})
         assert row == {"status": "warning", "error": "", "warning": WARNING_TEXT}
 
+    def test_an_account_id_in_a_reason_is_redacted(self, cbd):
+        """A skip or warning reason can be a raw AccessDenied, which names the
+        caller's role ARN; it reaches the unredacted PASS block."""
+        arn = "arn:aws:sts::123456789012:assumed-role/build/session"
+        for result, key in (
+            (
+                {"success": True, "skipped": True, "reason": f"denied {arn}"},
+                "skip_reason",
+            ),
+            ({"success": True, "warning": f"denied {arn}"}, "warning"),
+        ):
+            text = cbd.step_result_row(result)[key]
+            assert "123456789012" not in text
+            assert text.startswith("denied ")
+
     def test_a_warning_with_no_text_still_says_warning(self, cbd):
         row = cbd.step_result_row({"success": True, "warning": ""})
         assert row["status"] == "warning"
@@ -357,7 +372,6 @@ class TestEveryStepSkipIsExplicit:
         [
             ("_no_test_set_bucket", "S3TestSetBucketName"),
             ("_empty_test_set_bucket", "no test sets"),
-            ("_unreadable_test_set_bucket", "AccessDenied"),
         ],
     )
     def test_a_missing_test_set_is_a_skip(
@@ -368,6 +382,16 @@ class TestEveryStepSkipIsExplicit:
         row = cbd.step_result_row(result)
         assert row["status"] == "skipped", result
         assert reason_part in row["skip_reason"]
+
+    @pytest.mark.parametrize(
+        "step", ["test_step7_test_studio", "test_step11_test_compare"]
+    )
+    def test_a_refused_bucket_listing_is_a_warning(self, cbd, monkeypatch, step):
+        """The stack published the bucket, so a refusal is not "nothing to run"."""
+        self._unreadable_test_set_bucket(cbd, monkeypatch)
+        row = cbd.step_result_row(getattr(cbd, step)("idp-x"))
+        assert row["status"] == "warning"
+        assert "AccessDenied" in row["warning"]
 
     def _step7_with_output(self, cbd, monkeypatch, test_result_stdout):
         """Step 7 against a bucket holding one test set, with the run-inference
