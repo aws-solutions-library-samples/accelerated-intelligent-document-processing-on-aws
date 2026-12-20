@@ -1572,3 +1572,40 @@ def test_a_custom_profile_gaining_require_lambda_hook_must_still_keep_its_settin
     assert tut.upgrade_item_change("configuration", kept, saved)
     lost = dict(_custom_row({}), RequireLambdaHook={"BOOL": False})
     assert not tut.upgrade_item_change("configuration", kept, lost)
+
+
+def test_the_static_files_come_from_the_ui_source_and_exclude_the_entry_page():
+    public = Path(__file__).resolve().parents[3] / "src" / "ui" / "public"
+    expected = {
+        str(p.relative_to(public))
+        for p in public.rglob("*")
+        if p.is_file() and p.name != "index.html"
+    }
+    assert expected, "src/ui/public holds no static files, so the rule is vacuous"
+    assert set(tut.WEB_UI_STATIC_FILES) == expected
+
+
+def test_a_rewritten_static_file_is_expected_and_an_unknown_root_file_is_reported():
+    static = sorted(tut.WEB_UI_STATIC_FILES)[0]
+    before = {
+        static: {"etag": '"1"', "size": 10},
+        "unexpected.js": {"etag": '"3"', "size": 10},
+    }
+    after = {
+        static: {"etag": '"2"', "size": 10},
+        "unexpected.js": {"etag": '"4"', "size": 10},
+    }
+    cmp = tut.compare_bucket("web_ui_bucket", before, after)
+    assert cmp["changed"] == ["unexpected.js"]
+    assert {"key": static, "kind": "changed", "rule": "web-ui-static-file"} in cmp[
+        "expectedRewrites"
+    ]
+
+
+def test_static_file_names_are_only_expected_in_the_web_ui_bucket():
+    static = sorted(tut.WEB_UI_STATIC_FILES)[0]
+    before = {static: {"etag": '"1"', "size": 10}}
+    after = {static: {"etag": '"2"', "size": 10}}
+    assert tut.compare_bucket("configuration_bucket", before, after)["changed"] == [
+        static
+    ]
