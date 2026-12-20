@@ -31,7 +31,10 @@ There are no exceptions: no function is allowed to stay outside the VPC. A funct
 that genuinely cannot attach needs a named, registered exception list (see
 ``scripts/tests/gate_exemptions.json``) with one reason per function.
 
-Placement on the egress subnets is ``test_vpc_egress_subnets.py``'s job.
+Placement on the egress subnets is ``test_vpc_egress_subnets.py``'s job. The
+functions the Terraform translator adds, which no template declares (the
+custom-resource bridge), are covered on the generated module by
+``terraform/translator/tests/test_image_module.py``.
 """
 
 from __future__ import annotations

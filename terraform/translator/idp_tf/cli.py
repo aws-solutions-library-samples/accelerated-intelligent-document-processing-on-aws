@@ -153,6 +153,7 @@ def write_module(
             tr.permissions_boundary_variable(),
             kms_key=tr.bridge_kms_key(),
             access_log_bucket=tr.bridge_access_log_bucket(),
+            vpc=tr.bridge_vpc_config(),
         )
     out.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():

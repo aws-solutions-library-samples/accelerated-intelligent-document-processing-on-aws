@@ -605,6 +605,151 @@ def test_a_template_with_neither_gives_a_bridge_without_either(vendored):
     assert "aws_s3_bucket_logging" not in bridge
 
 
+_VPC = {
+    "Fn::If": [
+        "DeployInVPC",
+        {
+            "SecurityGroupIds": [{"Ref": "LambdaSecurityGroupId"}],
+            "SubnetIds": {"Ref": "PrivateSubnetIds"},
+        },
+        {"Ref": "AWS::NoValue"},
+    ]
+}
+
+
+def _vpc_bridge_template() -> dict:
+    """``_bridge_template`` with the template's DeployInVPC shape: its function
+    is attached to the VPC under ``!If [DeployInVPC, ..., NoValue]``."""
+    t = _bridge_template()
+    t["Parameters"] = {
+        "DeployInVPC": {"Type": "String", "Default": "false"},
+        "LambdaSecurityGroupId": {"Type": "String", "Default": ""},
+        "PrivateSubnetIds": {"Type": "CommaDelimitedList", "Default": ""},
+    }
+    t["Conditions"] = {"DeployInVPC": {"Fn::Equals": [{"Ref": "DeployInVPC"}, "true"]}}
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = _VPC
+    return t
+
+
+def test_the_bridge_is_in_the_vpc_under_the_templates_own_condition(vendored):
+    """#2737: the bridge's vpc_config is the template functions' own, block for
+    block, so it is attached exactly when DeployInVPC is true, and its role is
+    given the Lambda VPC access policy under the same guard, which the
+    function waits for."""
+    from idp_tf.static_files import bridge_tf
+
+    tr = Translator(_vpc_bridge_template(), vendored)
+    files = tr.render()
+    own = _block(files["main.tf"], 'resource "aws_lambda_function" "check_function"')
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None
+    body, guard = vpc
+    assert guard == "local.c_deploy_in_vpc"
+
+    def lines(text: str) -> str:
+        return "\n".join(line.strip() for line in text.strip().splitlines())
+
+    assert lines(body) in lines(own)
+    bridge = bridge_tf(None, vpc=vpc)
+    fn = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert 'dynamic "vpc_config"' in fn
+    assert "for_each = (local.c_deploy_in_vpc) ? [1] : []" in fn
+    assert re.search(r"subnet_ids\s+= var\.private_subnet_ids\n", fn)
+    assert re.search(r"security_group_ids\s+= \[var\.lambda_security_group_id\]", fn)
+    assert re.search(
+        r"depends_on = \[[^\]]*aws_iam_role_policy_attachment\.cfn_bridge_vpc\]", fn
+    )
+    grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
+    # Keyed by the policy's name, like the translated roles' attachments.
+    assert re.search(
+        r"for_each\s+= \(local\.c_deploy_in_vpc\) \? tomap\(\{ "
+        r'"AWSLambdaVPCAccessExecutionRole" = "[^"]+" \}\) : tomap\(\{\}\)\n',
+        grant,
+    )
+    assert re.search(r"policy_arn\s+= each\.value", grant)
+    assert re.search(r"role\s+= aws_iam_role\.cfn_bridge\.name", grant)
+    assert "policy/service-role/AWSLambdaVPCAccessExecutionRole" in grant
+    assert "${local.pseudo.partition}" in grant
+
+
+def test_the_bridge_takes_the_most_common_unconditional_vpc_config(vendored):
+    """A function with a Condition of its own is not counted, and the majority
+    shape wins over a function attached some other way."""
+    t = _vpc_bridge_template()
+    t["Conditions"]["Other"] = {"Fn::Equals": ["1", "2"]}
+    other = {"SubnetIds": ["s9"], "SecurityGroupIds": ["g9"]}
+    fn = t["Resources"]["CheckFunction"]
+    t["Resources"]["Second"] = json.loads(json.dumps(fn))
+    t["Resources"]["Odd"] = json.loads(json.dumps(fn))
+    t["Resources"]["Odd"]["Properties"]["VpcConfig"] = other
+    for i in range(3):
+        cond = json.loads(json.dumps(fn))
+        cond["Condition"] = "Other"
+        cond["Properties"]["VpcConfig"] = other
+        t["Resources"][f"Conditional{i}"] = cond
+    tr = Translator(t, vendored)
+    tr.render()
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None and vpc[1] == "local.c_deploy_in_vpc"
+    assert "s9" not in vpc[0]
+
+
+def test_an_unconditional_vpc_config_gives_an_unconditional_bridge(vendored):
+    """A function always in the VPC: the bridge's block is a plain one and its
+    grant has no condition."""
+    from idp_tf.static_files import bridge_tf
+
+    t = _vpc_bridge_template()
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = _VPC["Fn::If"][1]
+    tr = Translator(t, vendored)
+    tr.render()
+    vpc = tr.bridge_vpc_config()
+    assert vpc is not None and vpc[1] == "true"
+    assert vpc[0].startswith("vpc_config {") and "dynamic" not in vpc[0]
+    bridge = bridge_tf(None, vpc=vpc)
+    grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
+    assert "count" not in grant and "?" not in grant
+    assert re.search(r'for_each\s+= tomap\(\{ "AWSLambdaVPCAccessExecutionRole"', grant)
+    fn = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
+    assert re.search(r"^  vpc_config \{$", fn, re.M)
+
+
+def test_a_vpc_config_the_bridge_cannot_use_is_reported(vendored):
+    """A VpcConfig naming something that waits for a custom resource would be a
+    cycle: the bridge stays out of the VPC, and the report says so."""
+    t = _vpc_bridge_template()
+    t["Resources"]["Sg"] = {
+        "Type": "AWS::EC2::SecurityGroup",
+        "DependsOn": "Other",
+        "Properties": {"GroupDescription": "g", "VpcId": "vpc-1"},
+    }
+    t["Resources"]["CheckFunction"]["Properties"]["VpcConfig"] = {
+        "SubnetIds": {"Ref": "PrivateSubnetIds"},
+        "SecurityGroupIds": [{"Fn::GetAtt": ["Sg", "GroupId"]}],
+    }
+    tr = Translator(t, vendored)
+    tr.render()
+    assert tr.bridge_vpc_config() is None
+    assert tr.bridge_vpc_config() is None
+    notes = [w for w in tr.report.warnings if "bridge is not in the VPC" in w]
+    assert notes == [
+        "1 function(s) set a VpcConfig the custom-resource bridge cannot use "
+        "without waiting for a custom resource, so the bridge is not in the VPC"
+    ]
+
+
+def test_a_template_with_no_function_in_a_vpc_gives_a_bridge_outside_it(vendored):
+    from idp_tf.static_files import bridge_tf
+
+    tr = Translator(_bridge_template(), vendored)
+    tr.render()
+    assert tr.bridge_vpc_config() is None
+    bridge = bridge_tf(None, vpc=None)
+    assert "vpc_config" not in bridge
+    assert "cfn_bridge_vpc" not in bridge
+    assert "depends_on = [aws_iam_role_policy.cfn_bridge]\n" in bridge
+
+
 def test_nested_modules_inherit_the_bridge_key_and_logging_bucket(vendored):
     child = {
         "Parameters": {"KeyArn": {"Type": "String"}},
