@@ -1887,7 +1887,7 @@ single key, because the carrier shape is per-provider (probed on Bedrock in `us-
 |---|---|---|
 | Nova Lite / Pro / 2 Lite | `{"inferenceConfig": {"topK": N}}` | 1–128 (`top_k` → `extraneous key [top_k] is not permitted`) |
 | Claude ≤ 4.6 | `{"top_k": N}` | −1 – 100,000,000 (`inferenceConfig` → `Extra inputs are not permitted`) |
-| Claude 4.7+ | none | `` `top_k` is deprecated for this model `` — already covered by `strips_sampling_params` |
+| Claude 4.7+ (probed: Opus 4.7, Opus 5, Sonnet 5) | none | `` `top_k` is deprecated for this model `` — already covered by `strips_sampling_params` |
 | OpenAI GPT-6 Astra | none | `Unknown parameter: 'top_k'` — already covered by `strips_sampling_params` |
 | xAI Grok 4.6 | unverifiable | accepts any unknown key with 200, including the control |
 
