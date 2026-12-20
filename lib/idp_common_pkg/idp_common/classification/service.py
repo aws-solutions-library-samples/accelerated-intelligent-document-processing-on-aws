@@ -5899,7 +5899,9 @@ class ClassificationService:
 
         return parsed
 
-    def _packet_text_verdict(self, document: Document) -> tuple[str, Optional[str]]:
+    def _packet_text_verdict(
+        self, document: Document
+    ) -> tuple[str, Optional[str], Dict[str, str]]:
         """Decide whether a packet call has text to send, before it is sent.
 
         Packet classification sends text. When no page has any, every page is
@@ -5929,22 +5931,32 @@ class ClassificationService:
         refused earlier, at configuration load
         (``IDPConfig.refuse_classification_with_no_content``); this is the
         residual where ``images`` is inferred from the prompt.
+
+        Returns:
+            ``(verdict, message, pages_content)``. ``pages_content`` is the page
+            text the verdict was decided from, as
+            :meth:`_read_page_text_coverage` returns it. A caller that goes on to
+            send the packet passes it to :meth:`_packet_segments`, so each page's
+            text is read once and the request carries the same text the verdict
+            saw.
         """
         if not document.pages:
-            return self.PACKET_TEXT_SEND, None
-        _, pages_with_text, pages_unread = self._read_page_text_coverage(document)
+            return self.PACKET_TEXT_SEND, None, {}
+        pages_content, pages_with_text, pages_unread = self._read_page_text_coverage(
+            document
+        )
         if pages_with_text > 0:
-            return self.PACKET_TEXT_SEND, None
+            return self.PACKET_TEXT_SEND, None, pages_content
 
         _, send_images = self._resolve_modality()
         if send_images:
             # Images carry the content; a packet call with images and no OCR
             # text is a legitimate image-only configuration.
-            return self.PACKET_TEXT_SEND, None
+            return self.PACKET_TEXT_SEND, None, pages_content
 
         backend = str(self.config.ocr.backend or "").strip().lower()
         if backend == "none":
-            return self.PACKET_TEXT_REFUSE, (
+            message = (
                 f"Packet classification has no text to classify: none of the "
                 f"{len(document.pages)} pages has OCR text, and the classification "
                 f"prompt is text-only. This is what an OCR backend of 'none' "
@@ -5952,8 +5964,9 @@ class ClassificationService:
                 f"(Textract/Bedrock), or enable Classification > Modality > images "
                 f"so the page images are sent instead."
             )
+            return self.PACKET_TEXT_REFUSE, message, pages_content
         if pages_unread:
-            return self.PACKET_TEXT_REFUSE, (
+            message = (
                 f"Packet classification has no text to classify: none of the "
                 f"{len(document.pages)} pages has OCR text, and the text of "
                 f"{pages_unread} of them could not be read (no OCR text output, or "
@@ -5962,7 +5975,8 @@ class ClassificationService:
                 f"for this document, or enable Classification > Modality > images "
                 f"so the page images are sent instead."
             )
-        return self.PACKET_TEXT_BLANK, None
+            return self.PACKET_TEXT_REFUSE, message, pages_content
+        return self.PACKET_TEXT_BLANK, None, pages_content
 
     def _blank_packet_document(
         self, document: Document, forced_class: Optional[str] = None
@@ -6454,6 +6468,7 @@ class ClassificationService:
         document: Document,
         stage: str = STAGE_CLASSIFICATION,
         forced_class: Optional[str] = None,
+        pages_content: Optional[Dict[str, str]] = None,
     ) -> tuple[List[Segment], Dict[str, Any], List[str]]:
         """Run every packet window and merge the result into one segment list.
 
@@ -6461,6 +6476,9 @@ class ClassificationService:
         packet granularity: the two differ only in which prompt and model the
         stage resolves and whether a class comes back, both of which are
         properties of ``stage``.
+
+        ``pages_content`` is the page text :meth:`_packet_text_verdict` already
+        read; when it is not given, the text is read here.
 
         Returns:
             ``(segments, metering, errors)``. ``segments`` is empty only when
@@ -6478,7 +6496,8 @@ class ClassificationService:
             is_input_token_overflow,
         )
 
-        pages_content, _ = self._format_pages_with_coverage(document)
+        if pages_content is None:
+            pages_content, _ = self._format_pages_with_coverage(document)
         config = self._get_classification_config(stage)
         _, send_images = self._resolve_modality()
 
@@ -7007,7 +7026,7 @@ class ClassificationService:
         )
 
         try:
-            verdict, no_text_error = self._packet_text_verdict(document)
+            verdict, no_text_error, pages_content = self._packet_text_verdict(document)
             if verdict == self.PACKET_TEXT_REFUSE:
                 logger.error(no_text_error)
                 return self._update_document_status(
@@ -7020,6 +7039,7 @@ class ClassificationService:
                 document,
                 stage=self.STAGE_CLASSIFICATION,
                 forced_class=forced_class,
+                pages_content=pages_content,
             )
 
             document.metering = utils.merge_metering_data(document.metering, metering)
@@ -7529,6 +7549,10 @@ class ClassificationService:
         # failure in section classification raises it with its own (#2122).
         splitting_metering: Dict[str, Any] = {}
         try:
+            # The page text, once something has read it: the packet verdict
+            # reads every page, and the splitting call and section
+            # classification are handed what it read instead of reading again.
+            pages_content: Optional[Dict[str, str]] = None
             known = self._segments_from_document_shape(document)
             if known is not None:
                 # The document's shape is asserted, so the splitting call has
@@ -7543,10 +7567,10 @@ class ClassificationService:
                 )
                 segments, metering, errors = known, {}, []
             else:
-                verdict, no_text_error = (
+                verdict, no_text_error, pages_content = (
                     self._packet_text_verdict(document)
                     if self.granularity == self.GRANULARITY_PACKET
-                    else (self.PACKET_TEXT_SEND, None)
+                    else (self.PACKET_TEXT_SEND, None, None)
                 )
                 if verdict == self.PACKET_TEXT_BLANK:
                     _, section_images = self._resolve_modality(
@@ -7576,7 +7600,9 @@ class ClassificationService:
                 if verdict == self.PACKET_TEXT_REFUSE:
                     segments, metering, errors = [], {}, [str(no_text_error)]
                 else:
-                    segments, metering, errors = self._detect_boundaries(document)
+                    segments, metering, errors = self._detect_boundaries(
+                        document, pages_content
+                    )
             splitting_metering = metering
             document.metering = utils.merge_metering_data(document.metering, metering)
             document.errors.extend(errors)
@@ -7615,6 +7641,7 @@ class ClassificationService:
                         document,
                         segments,
                         content_filter_fails_document=content_filter_fails_document,
+                        pages_content=pages_content,
                     )
                 )
                 document.metering = utils.merge_metering_data(
@@ -7714,7 +7741,7 @@ class ClassificationService:
         return [Segment(page_ids=[page_id]) for page_id in page_ids]
 
     def _detect_boundaries(
-        self, document: Document
+        self, document: Document, pages_content: Optional[Dict[str, str]] = None
     ) -> tuple[List[Segment], Dict[str, Any], List[str]]:
         """The splitting call: find where each document starts, with no class
         vocabulary.
@@ -7725,11 +7752,16 @@ class ClassificationService:
         form still makes N calls, but each one drops the class list, the
         descriptions and the few-shot examples, which is the dominant per-call
         cost at that granularity.
+
+        ``pages_content`` is the page text the packet verdict read, passed on so
+        the splitting call does not read it again; the page form ignores it.
         """
         if self.granularity == self.GRANULARITY_PACKET:
             # The caller has already asked _packet_text_verdict whether there is
             # text to send, and does not get here when there is none.
-            return self._packet_segments(document, stage=self.STAGE_SPLITTING)
+            return self._packet_segments(
+                document, stage=self.STAGE_SPLITTING, pages_content=pages_content
+            )
         return self._detect_page_boundaries(document)
 
     def _detect_page_boundaries(
@@ -7893,6 +7925,7 @@ class ClassificationService:
         document: Document,
         segments: List[Segment],
         content_filter_fails_document: bool = False,
+        pages_content: Optional[Dict[str, str]] = None,
     ) -> tuple[List[Segment], Dict[str, Any], List[str], Dict[int, Dict[str, str]]]:
         """Section classification: one call per segment to decide its class.
 
@@ -7921,10 +7954,14 @@ class ClassificationService:
         the decision-model method only a failure its client reports as
         ``retry_later`` is transient; ``DecisionModelSectionLabeler`` raises those
         as ``TransientError``.
+
+        ``pages_content`` is page text the caller already read (the packet
+        verdict's); when it is not given, the text is read here.
         """
         config = self._get_classification_config(self.STAGE_SECTION_CLASSIFICATION)
         _, send_images = self._resolve_modality(stage=self.STAGE_SECTION_CLASSIFICATION)
-        pages_content, _ = self._format_pages_with_coverage(document)
+        if pages_content is None:
+            pages_content, _ = self._format_pages_with_coverage(document)
         section_cfg = (
             self.config.classification.split_then_classify.section_classification
         )

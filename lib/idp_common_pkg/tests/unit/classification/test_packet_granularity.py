@@ -1566,12 +1566,20 @@ class TestPacketTextUnavailable:
 
     def test_one_page_with_text_is_enough_to_proceed(self):
         """A packet with a few image-only pages is ordinary; the guard is about
-        a packet with no text at all."""
+        a packet with no text at all.
+
+        The text is supplied by URI rather than as a list of reads in order, and
+        the request is checked for it: with a positional list, any read beyond
+        the third raised, the prompt held ``[Error loading page N content]`` for
+        every page, and the test passed on the call count alone.
+        """
         service = _service(modality={"images": False})
         document = _document(3)
-        texts = ["", "real text", ""]
+        page_two = "Invoice 0042, total due 118.00"
+        texts = {page.parsed_text_uri: "" for page in document.pages.values()}
+        texts[document.pages["2"].parsed_text_uri] = page_two
         with (
-            patch("idp_common.s3.get_text_content", side_effect=texts),
+            patch("idp_common.s3.get_text_content", side_effect=texts.__getitem__),
             patch.object(service, "_invoke_bedrock_model") as invoke,
         ):
             invoke.return_value = _bedrock_reply(
@@ -1579,7 +1587,68 @@ class TestPacketTextUnavailable:
             )
             result = service.packet_classify_document(document)
         assert invoke.call_count == 1
+        sent = "".join(
+            block["text"]
+            for block in invoke.call_args.kwargs["content"]
+            if "text" in block
+        )
+        assert page_two in sent
+        assert "[Error loading page" not in sent
         assert result.sections[0].page_ids == ["1", "2", "3"]
+
+
+@pytest.mark.unit
+class TestPacketPageTextIsReadOnce:
+    """At packet granularity each page's text is read from S3 once.
+
+    The no-text guard (``_packet_text_verdict``) reads every page to decide
+    whether there is anything to send, and the packet call, the splitting call
+    and section classification each used to read every page again. They are
+    now handed the text the guard read, so the request carries exactly what the
+    guard decided on.
+    """
+
+    @pytest.mark.parametrize("strategy", ["combined", "split_then_classify"])
+    def test_each_page_is_read_once_and_its_text_reaches_the_model(self, strategy):
+        service = _service(strategy=strategy, modality={"images": False})
+        document = _document(3)
+        texts = {
+            page.parsed_text_uri: f"page {page_id} says invoice number 00{page_id}"
+            for page_id, page in document.pages.items()
+        }
+        # One reply serves every call: the packet and splitting calls read
+        # "segments", section classification reads "class".
+        reply = _bedrock_reply(
+            [{"ordinal_start_page": 1, "ordinal_end_page": 3, "type": "invoice"}]
+        )
+        reply["response"]["output"]["message"]["content"][0]["text"] = json.dumps(
+            {
+                "segments": [
+                    {"ordinal_start_page": 1, "ordinal_end_page": 3, "type": "invoice"}
+                ],
+                "class": "invoice",
+            }
+        )
+        with (
+            patch(
+                "idp_common.s3.get_text_content", side_effect=texts.__getitem__
+            ) as read,
+            patch.object(
+                service, "_invoke_bedrock_model", return_value=reply
+            ) as invoke,
+        ):
+            result = service.classify_document(document)
+
+        assert result.status != Status.FAILED, result.errors
+        assert invoke.call_count == (2 if strategy == "split_then_classify" else 1)
+        reads = [call.args[0] for call in read.call_args_list]
+        assert sorted(reads) == sorted(texts)
+        first = "".join(
+            block["text"]
+            for block in invoke.call_args_list[0].kwargs["content"]
+            if "text" in block
+        )
+        assert all(text in first for text in texts.values())
 
 
 # --------------------------------------------------------------------------
