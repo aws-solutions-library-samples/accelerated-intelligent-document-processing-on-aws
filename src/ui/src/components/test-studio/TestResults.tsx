@@ -1,6 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { defineMessages, useIntl, type NoMessageValues } from 'react-intl';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import {
@@ -41,6 +41,7 @@ import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/Metri
 import { accuracyIntervalForField, formatBounds, formatMargin, isLowEvidence } from './accuracyInterval';
 import ClassificationErrorsPanel from './ClassificationErrorsPanel';
 import OmittedDetailNotice from './OmittedDetailNotice';
+import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
@@ -1084,6 +1085,21 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [showConfigExportModal, setShowConfigExportModal] = useState(false);
   const [configExportFormat, setConfigExportFormat] = useState('json');
   const [configExportFileName, setConfigExportFileName] = useState('');
+  // The run's captured configuration, fetched when the export is opened rather
+  // than with the results: getTestRun leaves it out unless asked (#2701),
+  // because on a large profile it is most of the reply. Keyed by run so a
+  // fetched configuration is never exported under another run's id.
+  const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
+  const [configLoading, setConfigLoading] = useState(false);
+  // The component is not remounted when the selected run changes, so a fetch
+  // still in flight compares against this before opening the export.
+  const shownRunId = useRef(testRunId);
+  shownRunId.current = testRunId;
+  useEffect(() => {
+    setRunConfig(null);
+    setConfigLoading(false);
+    setShowConfigExportModal(false);
+  }, [testRunId]);
 
   const checkTestSetStatus = async () => {
     if (!results?.testSetId) return;
@@ -1247,7 +1263,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const _confusionMatrix: any = results.confusionMatrix ? parseConfusionMatrix(results.confusionMatrix as string) : null;
 
-  // Helper function to get merged config from results.config
+  // Helper function to get the merged config from the fetched run configuration
   // The config may be stored as a JSON string (possibly double-stringified) with {Default: {...}, Custom: {...}} or already merged
   const getMergedConfig = (config: unknown): Record<string, unknown> | null => {
     if (!config) return null;
@@ -1297,13 +1313,21 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   };
 
   // Open config export modal
-  const openConfigExportModal = () => {
-    if (!results?.config) {
+  const openConfigExportModal = async () => {
+    if (!results?.testRunId) return;
+    const runId = results.testRunId as string;
+    setConfigLoading(true);
+    const loaded = await loadRunConfig(runConfig, runId, fetchRunConfig);
+    // The page shows another run now: this one's configuration is not its to export.
+    if (shownRunId.current !== runId) return;
+    setConfigLoading(false);
+    setRunConfig(loaded);
+    if (!loaded) {
       console.error('No config data available');
       return;
     }
     // Set default filename based on testRunId
-    setConfigExportFileName(`test-run-${results.testRunId}-config`);
+    setConfigExportFileName(`test-run-${runId}-config`);
     setConfigExportFormat('json');
     setShowConfigExportModal(true);
   };
@@ -1311,7 +1335,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // Handle config export
   const handleConfigExport = () => {
     try {
-      const mergedConfig = getMergedConfig(results.config);
+      const mergedConfig = getMergedConfig(configForRun(runConfig, results?.testRunId));
       if (!mergedConfig) {
         console.error('No config data available');
         return;
@@ -1440,7 +1464,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   ) : null;
 
   const configButton = (
-    <Button onClick={openConfigExportModal} iconName="download">
+    <Button onClick={() => void openConfigExportModal()} iconName="download" loading={configLoading}>
       Config
     </Button>
   );

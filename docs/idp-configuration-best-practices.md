@@ -7,6 +7,59 @@ SPDX-License-Identifier: MIT-0
 
 # IDP Configuration Best Practices Guide
 
+## What to expect
+
+Each point below is stated in full in the section it links to.
+
+- **Many configuration mistakes are silent.** A key that does not exist, such as
+  `assessment.enabled_for_classes`, has no effect and produces no warning, and
+  `idp-cli config-validate` reports the config as valid
+  ([Common Configuration Pitfalls and Solutions](#common-configuration-pitfalls-and-solutions)).
+  A misspelled `ocr.backend` is accepted when the config is saved and fails each
+  document instead ([Bedrock OCR Configuration](#bedrock-ocr-configuration)). In a
+  classification call's `image` block, `dpi` and `preprocessing` validate and do
+  nothing ([Image dimensions default to the original resolution](#image-dimensions-default-to-the-original-resolution)).
+- **Only the active classification strategy's block is read.** Under
+  `split_then_classify`, `combined.granularity` is not read at all
+  ([Strategy comes first, then granularity](#strategy-comes-first-then-granularity)).
+- **Confidence `integrated` does not save money; `"off"` does.** In Simple mode
+  `integrated` cost the same as `separate`, and in Advanced mode it cost more. There
+  is no per-class switch for confidence
+  ([Common Configuration Pitfalls and Solutions](#common-configuration-pitfalls-and-solutions)).
+- **Bedrock OCR is the one backend measured to get values wrong.** On the v0.6.16
+  benchmark it returned every row but perturbed fixed-width identifiers such as
+  account numbers, so do not use it where identifiers or amounts matter
+  ([When to Configure Bedrock OCR](#when-to-configure-bedrock-ocr)).
+- **Images are sent at the resolution OCR produced unless you set dimensions,** and
+  above 20 image blocks in a single Bedrock request every image in it is downscaled
+  to 2,000 px ([Image Processing Configuration](#image-processing-configuration),
+  [Multi-Page Document Handling](#multi-page-document-handling)).
+- **Large lists need Advanced (agentic) extraction; forms do not.** In the v0.6.16
+  benchmark it was the only mode that returned every row with every row
+  confidence-scored at 1,200 rows and above, while on real-world forms Simple mode was
+  as accurate at less than half the cost
+  ([Best Practices for Confidence Configuration](#best-practices-for-confidence-configuration)).
+
+### Decisions to make
+
+- **Classification strategy, then granularity**: the strategy decides which block
+  every other classification setting goes in
+  ([Strategy comes first, then granularity](#strategy-comes-first-then-granularity),
+  [Granularity Comparison](#granularity-comparison)).
+- **OCR backend**: Textract, Bedrock, BDA, Textract Insights or none
+  ([Bedrock OCR Configuration](#bedrock-ocr-configuration),
+  [When to Configure Bedrock OCR](#when-to-configure-bedrock-ocr)).
+- **Simple or Advanced extraction, and the confidence mode**
+  ([Confidence modes](#confidence-modes),
+  [Best Practices for Confidence Configuration](#best-practices-for-confidence-configuration)).
+- **Image dimensions**: original resolution or a fixed size
+  ([Best Practices for Image Processing](#best-practices-for-image-processing)).
+- **Whether to add few-shot examples**
+  ([Few-Shot Prompting Mastery](#few-shot-prompting-mastery)).
+- **How each field is evaluated**: see
+  [Evaluation and Analytics](#evaluation-and-analytics), which links to the
+  [Evaluation Framework](./evaluation.md) page where evaluation is documented.
+
 ## Table of Contents
 
 ### Part I: IDP Prompting Best Practices
@@ -195,13 +248,12 @@ properties:
 
 #### Evaluation Methods Integration
 
-Choose appropriate evaluation methods based on data type:
-
-- **EXACT**: Precise string matching (names, IDs, codes)
-- **NUMERIC_EXACT**: Numeric comparison with format normalization (amounts, quantities)
-- **FUZZY**: Similarity matching with configurable thresholds (addresses, descriptions)
-- **SEMANTIC**: Meaning-based comparison using embeddings
-- **LLM**: AI-powered evaluation for complex comparisons
+Choose appropriate evaluation methods based on data type. The accepted values of
+`x-aws-idp-evaluation-method`, what each one compares and its default threshold are
+listed once, in
+[Supported Methods and Their Characteristics](./evaluation.md#supported-methods-and-their-characteristics),
+and how to set a method and threshold per field is in
+[Attribute-Specific Evaluation Methods](./evaluation.md#attribute-specific-evaluation-methods).
 
 ### Negative Prompting Techniques
 
@@ -764,6 +816,10 @@ evaluation:
 
       Respond ONLY with the JSON and nothing else.
 ```
+
+The model and sampling settings these prompts are sent with, and what an omitted
+or empty prompt does, are in
+[Runtime Configuration](./evaluation.md#runtime-configuration).
 
 ## Summarization Prompts
 
@@ -1536,8 +1592,15 @@ step **batches large lists automatically**: it slices the largest list field int
 chunk sequentially with the shared scalars/context, then reconciles the results
 so **every** list cell gets its own confidence and bounding box. A bounded
 missing-row retry re-scores any rows the model dropped, so coverage reaches 100%.
-Lower `list_batch_size` if a model still struggles to enumerate a full chunk;
-raise it to reduce the number of inference calls.
+`list_batch_size` is a ceiling, not the batch size itself. The batch actually used
+is the smallest of three numbers: `list_batch_size`, the number of rows that fit the
+confidence model's output cap (derived from the list's column count and whether the
+geometry mode adds a bounding box per cell), and, for Nova Lite and Nova Micro, a
+measured ceiling of 12 rows. Lower `list_batch_size` if a model still struggles to
+enumerate a full chunk. Raising it reduces the number of inference calls only when the
+derived size is larger than the setting, which needs a confidence model with a large
+output cap and a narrow list; where the derived size is already smaller, as it is on
+Nova Lite, raising it changes nothing.
 
 > **Granular assessment is retired.** The former "granular assessment" service
 > (parallel thread-pool fan-out with DynamoDB caching, formerly configured under
@@ -1557,116 +1620,32 @@ Confidence results automatically appear in the web interface with color-coded di
 
 ### Best Practices for Confidence Configuration
 
-1. **Enable Selectively**: Disable confidence (`enabled: false` or `mode: off`) for non-critical document types to control costs
+1. **Turn Confidence Off Where You Do Not Need It**: `mode: "off"` turns confidence off for every document processed with the configuration profile; there is no per-class switch. To score only some document types, process the others under a separate profile (see the confidence pitfall under [Common Configuration Pitfalls and Solutions](#common-configuration-pitfalls-and-solutions))
 2. **Use Advanced (agentic) for Large Lists**: For sections that can hold more than about 400 list rows, and for very large documents, use agentic extraction — it shards both extraction and confidence assessment, and in the v0.6.16 benchmark it was the only mode that returned every row with every row confidence-scored at 1,200 rows and above (at the study's control extraction model). With Textract `TABLES` or BDA OCR it was also the cheaper mode on statements of 100 rows or more. On real-world forms Simple mode was as accurate at less than half the cost, so do not switch for forms ([config-guidance §2c](./benchmarking/config-guidance.md#2c-real-corpus-accuracy-realkie-fcc-verified-omniai-ocr-benchmark), [§3](./benchmarking/config-guidance.md#3-scaling-limits-by-document-size))
-3. **Lower `list_batch_size` for Large Lists** if a chunk under-enumerates. It is a ceiling on a derived size, so raising it does not cut the inference count
+3. **Lower `list_batch_size` for Large Lists** if a chunk under-enumerates. It is a ceiling on a derived size, so raising it cuts the inference count only when the derived size is larger (see [Large lists](#large-lists-list_batch_size))
 4. **Configure Appropriate Image Dimensions**: Use original resolution for maximum accuracy
 5. **Monitor Resource Usage**: Track processing time and costs when using confidence features
 
 ## Evaluation and Analytics
 
-### Overview
+Evaluation is documented in one place, the [Evaluation Framework](./evaluation.md)
+page. Its configuration is covered there as follows:
 
-The GenAIIDP solution includes a comprehensive evaluation framework configuration to assess the accuracy of document processing outputs by comparing them against baseline (ground truth) data.
-
-### Evaluation Configuration Parameters
-
-Set the following parameters during stack deployment:
-
-```yaml
-EvaluationBaselineBucketName:
-  Description: Existing bucket with baseline data, or leave empty to create new bucket
-```
-
-**Note:** Evaluation is now controlled via configuration file (`evaluation.enabled: true/false`) rather than stack parameters. See the [evaluation.md](./evaluation.md) documentation for details.
-
-### Evaluation Methods Configuration
-
-Configure evaluation methods for specific document classes and attributes using JSON Schema format:
-
-```yaml
-classes:
-  - $schema: "https://json-schema.org/draft/2020-12/schema"
-    $id: Invoice
-    x-aws-idp-document-type: Invoice
-    type: object
-    description: A commercial invoice
-    properties:
-      InvoiceNumber:
-        type: string
-        description: The unique identifier for the invoice
-        x-aws-idp-evaluation-method: EXACT  # Use exact string matching
-      AmountDue:
-        type: string
-        description: The total amount to be paid
-        x-aws-idp-evaluation-method: NUMERIC_EXACT  # Use numeric comparison
-      VendorName:
-        type: string
-        description: Name of the vendor
-        x-aws-idp-evaluation-method: FUZZY  # Use fuzzy matching
-        x-aws-idp-evaluation-threshold: 0.8  # Minimum similarity threshold
-```
-
-### Supported Evaluation Methods
-
-The framework supports multiple comparison methods:
-
-- **Exact Match (EXACT)**: Compares values character-by-character after normalizing whitespace and punctuation
-- **Numeric Exact Match (NUMERIC_EXACT)**: Compares numeric values after normalizing formats
-- **Fuzzy Match (FUZZY)**: Allows for minor variations in formatting with configurable similarity thresholds
-- **Semantic Match (SEMANTIC)**: Evaluates meaning equivalence using embedding-based similarity
-- **List Matching (HUNGARIAN)**: Uses the Hungarian algorithm for optimal bipartite matching of lists
-- **LLM-Powered Analysis (LLM)**: Uses AI to determine functional equivalence with detailed explanations
-
-### Baseline Data Configuration
-
-#### Baseline Bucket Structure Configuration
-
-Each document's baseline is a directory named after the document's key, holding
-one `result.json` per section, in the same layout the solution writes to the
-output bucket (see [evaluation.md](./evaluation.md#method-2-create-baseline-data-manually)):
-
-```
-baseline-bucket/
-├── document1.pdf/
-│   └── sections/
-│       └── 1/
-│           └── result.json    # Baseline for section 1 of document1.pdf
-└── subfolder/
-    └── document3.pdf/
-        └── sections/
-            └── 1/
-                └── result.json  # Baseline for subfolder/document3.pdf
-```
-
-### Aggregate Evaluation Analytics Configuration
-
-The solution includes comprehensive analytics through a structured database:
-
-#### ReportingDatabase Configuration
-
-The evaluation framework automatically saves detailed metrics to an AWS Glue database:
-
-1. **document_evaluations**: Document-level metrics configuration
-2. **section_evaluations**: Section-level metrics configuration
-3. **attribute_evaluations**: Detailed attribute-level metrics configuration
-
-#### Data Retention Configuration
-
-```yaml
-DataRetentionInDays:
-  Type: Number
-  Default: 90
-  Description: Number of days to retain evaluation data
-```
-
-### Best Practices for Evaluation Configuration
-
-1. **Enable auto-evaluation during testing/tuning phases**
-2. **Disable auto-evaluation in production for cost efficiency**
-3. **Configure appropriate evaluation methods for each attribute type**
-4. **Set up baseline bucket structure properly**
-5. **Configure data retention policies based on compliance requirements**
+- **The baseline bucket and the `evaluation.enabled` switch**:
+  [Stack Deployment Parameters](./evaluation.md#stack-deployment-parameters) and
+  [Runtime Configuration](./evaluation.md#runtime-configuration).
+- **Evaluation methods and thresholds per field**:
+  [Attribute-Specific Evaluation Methods](./evaluation.md#attribute-specific-evaluation-methods),
+  [Supported Methods and Their Characteristics](./evaluation.md#supported-methods-and-their-characteristics)
+  and [Understanding Threshold vs Match-Threshold](./evaluation.md#understanding-threshold-vs-match-threshold).
+- **The baseline bucket's layout**:
+  [Understanding the Baseline Structure](./evaluation.md#understanding-the-baseline-structure).
+- **The ReportingDatabase tables and data retention**:
+  [Aggregate Evaluation Analytics and Reporting](./evaluation.md#aggregate-evaluation-analytics-and-reporting)
+  and [Data Retention and Partitioning](./evaluation.md#data-retention-and-partitioning).
+- **Best practices**: [Baseline Management](./evaluation.md#baseline-management),
+  [Evaluation Strategy](./evaluation.md#evaluation-strategy) and
+  [Configuration Best Practices](./evaluation.md#configuration-best-practices).
 
 ## Advanced Configuration Management
 
@@ -1676,7 +1655,7 @@ Pipeline mode supports Amazon Bedrock LLMs (Claude, Nova) as an alternative OCR 
 
 ```yaml
 ocr:
-  backend: "bedrock"  # Options: "textract", "bedrock", "bda", "none"
+  backend: "bedrock"  # Options: "textract", "bedrock", "bda", "textract-insights", "none"
   model_id: "us.anthropic.claude-sonnet-4-6"
   max_tokens: "10000"  # output cap per page call; empty = the model's maximum
   system_prompt: "You are an expert OCR system. Extract all text from the provided image accurately, preserving layout where possible."
@@ -1689,13 +1668,14 @@ ocr:
     preprocessing: true  # Enable adaptive binarization
 ```
 
-`ocr.backend` takes one of four values:
+`ocr.backend` takes one of five values:
 
 | Value | Behaviour |
 |---|---|
 | `textract` | Amazon Textract (the default) |
 | `bedrock` | LLM-based OCR through the model in `ocr.model_id`, as configured above |
 | `bda` | Amazon Bedrock Data Automation. On the table-heavy statements of the v0.6.16 benchmark it tied Textract `TABLES` and `LAYOUT` on accuracy (every row and every value right) and cost the same as `TABLES` in both extraction modes; in Advanced mode both cost well under half of `LAYOUT` ([config-guidance §2a](./benchmarking/config-guidance.md#2a-ocr-backend-extraction-mode-and-confidence-mode), [§4](./benchmarking/config-guidance.md#4-cost-and-its-run-to-run-variation-5-repeats-of-one-400-row-document)) |
+| `textract-insights` | Amazon Textract Insights standard output: Markdown with tables and layout, and every line and word with its confidence and bounding box. Available in fewer Regions; see [Amazon Textract Insights as an OCR backend](./textract-insights.md#as-an-ocr-backend-in-pipeline-mode) |
 | `none` | No text extraction; page images only |
 
 > ⚠️ **The value is not validated when the config is saved.** A misspelled
@@ -1844,15 +1824,15 @@ ocr:
 
 # Better - explicit OCR backend
 ocr:
-  backend: "textract"  # or "bedrock" based on requirements
+  backend: "textract"  # or "bedrock", "bda", "textract-insights" or "none"; see Bedrock OCR Configuration
 ```
 
 **Pitfall: Paying for confidence scoring you do not need**
 
 Confidence assessment costs a model call per section, so on a high-volume
 workload you may not want it. **There is no per-class switch.** The control is
-`extraction.confidence.mode`, and it applies to every document the stack
-processes:
+`extraction.confidence.mode`, and it applies to every document processed with the
+configuration profile:
 
 ```yaml
 extraction:
@@ -1881,8 +1861,9 @@ and in Advanced mode it cost more — about 11% more at the shipped default on a
 `"off"` is the setting that saves money, when you do not need confidence. Unlike most of the settings on this page,
 `mode` *is* validated: a value other than `off`, `separate` or `integrated` is
 rejected when the config is saved. If you only need confidence on *some*
-document types, run them through a separate stack rather than trying to express
-it in one configuration.
+document types, process them under a separate
+[configuration profile](./configuration.md#configuration-profiles), selected when
+the documents are uploaded, rather than trying to express it in one configuration.
 
 > ⚠️ **A key that does not exist is not reported.** There is no
 > `assessment.enabled_for_classes`, and writing one has no effect and produces no
