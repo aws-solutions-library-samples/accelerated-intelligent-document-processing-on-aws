@@ -460,10 +460,17 @@ jobs:
 
   # The Terraform offline gate: translate template.yaml with terraform/translator,
   # then `init -backend=false` and `validate` the generated module with every pinned
-  # Terraform and OpenTofu release. It deploys nothing and needs no AWS credentials;
-  # it does need network access, for the binaries (verified against the published
-  # SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
-  # the providers. See scripts/terraform_check.py for what it does and does not prove.
+  # Terraform and OpenTofu release, then plan it offline with each Terraform release
+  # (`terraform test` against mock providers). It deploys nothing and needs no AWS
+  # credentials; it does need network access, for the binaries (verified against the
+  # published SHA256SUMS and the hashes committed in
+  # scripts/terraform_binaries.lock.json) and the providers. See
+  # scripts/terraform_check.py for what it does and does not prove. The job name
+  # predates the plan step and is kept, because it is the check's context name.
+  #
+  # The timeout leaves room for the offline plan: before it the job took 14 to 26
+  # minutes here, and the plan step adds about three minutes of wall time on four
+  # CPUs (six module plans, four at a time).
   #
   # This is also the only job with those binaries, so `make terraform-check` runs the
   # tests that need a real Terraform here (`make terraform-binary-tests`), with a
@@ -475,7 +482,7 @@ jobs:
   terraform_checks:
     name: Terraform Checks (offline translate + validate)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     permissions:
       contents: read

@@ -343,6 +343,13 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
    binary. Provider versions are pinned exactly through an override file: `aws` and
    `time` from the lock file, and `awscc` to the vendored schema's version. Errors
    fail the gate. Warnings are counted and printed but do not fail it.
+   With each pinned **Terraform** release it then plans every variant's module
+   offline. It runs `terraform test` over generated runs that use `command = plan`,
+   with `mock_provider` blocks for `aws` and `time`, under three parameter sets: the
+   defaults, every `"true"`/`"false"` parameter inverted at once (with the companion
+   values the template's rules then need), and, on the standard variant, a probe
+   that sets `DeployInVPC=true` without a VPC and expects the template rule
+   `DeployInVPCRequiresParams` to refuse it. A run that errors fails the gate.
 4. It runs `make terraform-binary-tests`: the translator and SDK tests that run a real
    Terraform binary offline, over the cache the previous steps filled. Elsewhere those
    tests skip when there is no cache; here `IDP_REQUIRE_TERRAFORM_CACHE=1` makes a
@@ -364,9 +371,30 @@ needs network access and about two gigabytes of cache. Each CI runs it as its ow
 
 The gate proves that the generated HCL parses, that its references resolve, and that
 every resource and attribute type-checks against the pinned provider schemas, on the
-oldest and newest releases the module claims to support. Nothing it runs reaches
-AWS: the generated module is never planned or applied, and its binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with local state that hold only `terraform_data` resources and the module's own variables and rules, so nothing reaches AWS, so a value AWS would reject at apply time, an IAM policy grammar
-error, or an ordering problem between resources is outside what it can see. The
+oldest and newest releases the module claims to support. The mock plan adds what
+`validate` cannot see, because `validate` treats every input variable as unknown: a
+`count` or `for_each` that does not resolve, a mapping lookup whose key a parameter
+selects and the mapping lacks, a failing variable validation, and a template rule.
+It covers two corners of the parameter space rather than every combination, and the
+other enumerated parameters keep their defaults.
+
+A real `terraform plan` is not possible offline. The module reads
+`aws_caller_identity` and `aws_secretsmanager_random_password`, which the provider
+answers by calling AWS even with `-refresh=false`, fake credentials and every
+`skip_*` provider setting. The mocks answer every data source and leave computed
+attributes unknown, as a first plan against empty state does, but they skip the real
+provider's own plan logic. The plan runs with no AWS credentials and its proxy
+pointed at a closed local port. OpenTofu is validated but not planned: its test
+framework fills mocked computed attributes with random strings at plan time, and the
+AWS provider's validators and the module's expressions reject them where an ARN, an
+identifier or a custom resource's JSON result is expected.
+
+Nothing the gate runs reaches AWS: the generated module is never applied, and its
+binary tests run `terraform plan` and `terraform apply -auto-approve` offline, on
+fixtures with local state that hold only `terraform_data` resources and the
+module's own variables and rules. So a value AWS would reject at apply time, an IAM
+policy grammar error, or an ordering problem between resources is outside what it
+can see. The
 release replay shows that the current translator still translates the templates of
 older releases; it does not show that a deployment of one of them upgrades to the
 current module, which is the weekly Terraform-upgrade run's question. The

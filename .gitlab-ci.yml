@@ -570,10 +570,12 @@ ui_tests:
 
 # The Terraform offline gate: translate template.yaml with terraform/translator,
 # then `init -backend=false` and `validate` the generated module with every pinned
-# Terraform and OpenTofu release. It deploys nothing and needs no AWS credentials;
-# it does need network access, for the binaries (verified against the published
-# SHA256SUMS and the hashes committed in scripts/terraform_binaries.lock.json) and
-# the providers. See scripts/terraform_check.py for what it does and does not prove.
+# Terraform and OpenTofu release, then plan it offline with each Terraform release
+# (`terraform test` against mock providers). It deploys nothing and needs no AWS
+# credentials; it does need network access, for the binaries (verified against the
+# published SHA256SUMS and the hashes committed in
+# scripts/terraform_binaries.lock.json) and the providers. See
+# scripts/terraform_check.py for what it does and does not prove.
 #
 # This is also the only job with those binaries, so `make terraform-check` runs the
 # tests that need a real Terraform here (`make terraform-binary-tests`), with a
