@@ -122,6 +122,20 @@ Insights job, because the service has no synchronous operation; a single page
 took about 10 seconds when measured, and pages run in parallel. Pages are metered
 as `OCR/textract-insights/documents-extraction`, priced at the Extraction rate.
 
+Textract Insights limits how many jobs an account can have open at once (20 with
+the standard output configuration this backend uses), and a page that would go over
+it is refused with `LimitExceededException`. Because every page is a job, up to
+`ocr.max_workers` pages of each document run at once, and many documents run in
+parallel, a batch reaches that limit routinely. A refused page waits and tries
+again, with backoff growing from about 2 seconds to at most 30 seconds, for up to 4
+minutes in total, since the limit clears as other jobs finish. If it has not cleared
+by then, or the OCR function has too little time left to wait, the page fails as a
+transient error: the workflow retries the OCR step with its own backoff, and pages
+that had already finished are not processed again. A page whose job is still running
+when the function is about to time out is handled the same way. To make the limit
+less likely to be reached, lower `ocr.max_workers` for profiles that use this
+backend, or ask for a higher limit for the account.
+
 The stack creates the project when it deploys. Where Textract Insights is not
 available to the account in the stack's Region, the stack still deploys, and a
 profile that selects this backend fails its pages with a message saying so. Once the
