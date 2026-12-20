@@ -230,23 +230,42 @@ The system only updates blueprints when actual changes are detected:
 
 **Update Process:**
 ```python
-# Example of intelligent update detection
-if blueprint_exists:
-    if self._check_for_updates(custom_class, existing_blueprint):
-        # Update existing blueprint
+# Abridged from BlueprintService._process_single_class
+# (lib/idp_common_pkg/idp_common/blueprints/service.py)
+if blueprint_arn:
+    if self._check_for_updates(
+        custom_class=custom_class, blueprint=blueprint_exists
+    ):
+        # Property names are sanitized before the class is transformed,
+        # as on the create path
+        sanitized_class, name_mapping = self._sanitize_property_names(
+            deepcopy(custom_class)
+        )
+        ...
+        blueprint_schema = self._transform_json_schema_to_bedrock_blueprint(
+            custom_class
+        )
         self.blueprint_creator.update_blueprint(
             blueprint_arn=blueprint_arn,
             stage="LIVE",
-            schema=json.dumps(blueprint_schema)
+            schema=json.dumps(blueprint_schema),
         )
-        # Create new version
-        self.blueprint_creator.create_blueprint_version(
-            blueprint_arn=blueprint_arn,
-            project_arn=self.dataAutomationProjectArn
+        # Create a version but don't associate it with the project yet
+        version_result = (
+            self.blueprint_creator.create_blueprint_version_without_project_update(
+                blueprint_arn=blueprint_arn
+            )
         )
-    else:
-        logger.info("No updates needed - blueprint unchanged")
+    # An unchanged blueprint is left as it is, with no new version
 ```
+
+Each class is processed in parallel, so no class updates the project itself. When
+every class has finished, `_process_classes_parallel` associates every class's blueprint
+with the BDA project in one call, carrying the new version where one was created and
+none for an unchanged blueprint. A class skipped because its blueprint would have no
+properties (reported with an `empty_blueprint` warning) has no blueprint to associate
+(`bulk_update_data_automation_project`), which avoids a race between threads updating
+the same project.
 
 ### BDA Schema Conversion
 

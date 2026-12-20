@@ -41,7 +41,8 @@ import MetricInfo, { ACCURACY_METRIC_MAP, SPLIT_METRIC_MAP } from './utils/Metri
 import { accuracyIntervalForField, formatBounds, formatMargin, isLowEvidence } from './accuracyInterval';
 import ClassificationErrorsPanel from './ClassificationErrorsPanel';
 import OmittedDetailNotice from './OmittedDetailNotice';
-import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig } from './runConfigExport';
+import RunConfigExportAlert from './RunConfigExportAlert';
+import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig, type RunConfigProblem } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
@@ -1091,6 +1092,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // fetched configuration is never exported under another run's id.
   const [runConfig, setRunConfig] = useState<RunConfig | null>(null);
   const [configLoading, setConfigLoading] = useState(false);
+  // Why the last attempt to open the export found nothing to export, shown on the page.
+  const [configProblem, setConfigProblem] = useState<RunConfigProblem | null>(null);
   // The component is not remounted when the selected run changes, so a fetch
   // still in flight compares against this before opening the export.
   const shownRunId = useRef(testRunId);
@@ -1098,6 +1101,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   useEffect(() => {
     setRunConfig(null);
     setConfigLoading(false);
+    setConfigProblem(null);
     setShowConfigExportModal(false);
   }, [testRunId]);
 
@@ -1317,15 +1321,17 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
     if (!results?.testRunId) return;
     const runId = results.testRunId as string;
     setConfigLoading(true);
+    setConfigProblem(null);
     const loaded = await loadRunConfig(runConfig, runId, fetchRunConfig);
     // The page shows another run now: this one's configuration is not its to export.
     if (shownRunId.current !== runId) return;
     setConfigLoading(false);
-    setRunConfig(loaded);
-    if (!loaded) {
-      console.error('No config data available');
+    if (loaded.problem) {
+      setRunConfig(null);
+      setConfigProblem(loaded.problem);
       return;
     }
+    setRunConfig(loaded.runConfig);
     // Set default filename based on testRunId
     setConfigExportFileName(`test-run-${runId}-config`);
     setConfigExportFormat('json');
@@ -1496,6 +1502,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       }
     >
       <SpaceBetween direction="vertical" size="l">
+        <RunConfigExportAlert problem={configProblem} onDismiss={() => setConfigProblem(null)} />
+
         {/* Overall Status */}
         <Box>
           <Badge color={getStatusColor(results.status as string) as 'blue' | 'green' | 'grey' | 'red'}>{String(results.status)}</Badge>

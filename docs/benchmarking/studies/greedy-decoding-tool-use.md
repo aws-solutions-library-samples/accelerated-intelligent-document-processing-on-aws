@@ -123,7 +123,7 @@ field (proving the value is parsed, not swallowed).
 |---|---|---|---|
 | Nova Lite, Nova Pro, Nova 2 Lite | `additionalModelRequestFields.inferenceConfig.topK` | `1`–`128` | `top_k` → `extraneous key [top_k] is not permitted` |
 | Claude ≤ 4.6 (Haiku 4.5, Sonnet 4.5, Sonnet 4.6, Opus 4.5) | `additionalModelRequestFields.top_k` | `-1`–`100,000,000` | `inferenceConfig` → `Extra inputs are not permitted` |
-| Claude 4.7+ (Opus 4.7, Opus 5, Sonnet 5) | none | — | `` `top_k` is deprecated for this model `` |
+| Claude 4.7+ (measured: Opus 4.7, Opus 5, Sonnet 5) | none | — | `` `top_k` is deprecated for this model `` |
 | OpenAI GPT-6 Astra | none | — | `unknown_parameter: Unknown parameter: 'top_k'` |
 | xAI Grok 4.6 | **unverifiable** | — | returns 200 for *any* unknown key, including the control |
 
@@ -139,8 +139,9 @@ correct.
 passed, a 200 on the real key carries no information — the value may have been read
 or silently discarded, and this probe cannot distinguish those.
 
-**`strips_sampling_params()` is confirmed correct for all five families it covers.**
-Claude 4.7+, Grok and Astra all reject the sampling group, and each rejection was
+**`strips_sampling_params()` is confirmed correct for every model probed in the five families it covers.**
+The three Claude 4.7+ models probed (Opus 4.7, Opus 5, Sonnet 5), Grok and Astra all
+reject the sampling group, and each rejection was
 verified in isolation with `temperature` removed from the request — the first probe
 round masked the `topK` answer for those models, because they rejected the request on
 `temperature` before reaching `topK`.
