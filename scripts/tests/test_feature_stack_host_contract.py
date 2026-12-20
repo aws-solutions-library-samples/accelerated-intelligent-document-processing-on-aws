@@ -31,6 +31,7 @@ regenerates; with the tag present the test fails when the two differ.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -551,6 +552,125 @@ def test_the_released_backers_snapshot_matches_the_tags():
     assert live == fun.snapshot(), (
         "run python3 scripts/feature_upgrade_neutraliser.py --write-snapshot"
     )
+
+
+#: The fixture's own git calls read no global or system configuration, so a
+#: developer's ``tag.gpgSign``, hooks or templates cannot change what is built.
+_ISOLATED_GIT = {
+    **os.environ,
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+}
+
+
+def _git_in(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, env=_ISOLATED_GIT
+    )
+
+
+def _tagged_repo(tmp_path: Path, releases: List[tuple]) -> Path:
+    """A throwaway repository with one commit per ``(tags, {path: text})`` release.
+
+    ``core.hooksPath`` points at an empty directory so a machine-wide hook runner
+    cannot act on these commits."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    hooks = tmp_path / "empty-hooks"
+    hooks.mkdir()
+    _git_in(repo, "init", "-q")
+    _git_in(repo, "config", "core.hooksPath", str(hooks))
+    _git_in(repo, "config", "user.email", "dev@example.invalid")
+    _git_in(repo, "config", "user.name", "dev")
+    _git_in(repo, "config", "commit.gpgsign", "false")
+    _git_in(repo, "config", "tag.gpgSign", "false")
+    for index, (tags, files) in enumerate(releases):
+        for path, text in files.items():
+            target = repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        _git_in(repo, "add", "-A")
+        _git_in(repo, "commit", "-q", "--allow-empty", "-m", f"release {index}")
+        for tag in tags:
+            _git_in(repo, "tag", tag)
+    return repo
+
+
+_ONE_BACKER = """\
+Resources:
+  BackerFunction:
+    Type: AWS::Serverless::Function
+  Registration:
+    Type: Custom::RegisterFeature
+    Properties:
+      ServiceToken: !GetAtt BackerFunction.Arn
+"""
+
+
+def _backed_by(logical_id: str) -> str:
+    return _ONE_BACKER.replace("BackerFunction", logical_id)
+
+
+_SECOND_BACKER = """\
+Resources:
+  SecondFunction:
+    Type: AWS::Lambda::Function
+  Second:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt [SecondFunction, Arn]
+"""
+
+
+def test_released_backers_walks_every_supported_release_tag(tmp_path, monkeypatch):
+    """The tag walk behind the snapshot, over a repository built here.
+
+    ``test_the_released_backers_snapshot_matches_the_tags`` runs the same walk over
+    this clone's own tags and skips without them, which a CI clone that fetches no
+    tags does every time. This one owns its tags, so the walk is exercised, and
+    checked, in every clone: which tags count as releases, in what order, and which
+    templates under ``feature-platform/`` are read as extensions."""
+    repo = _tagged_repo(
+        tmp_path,
+        [
+            # Older than SUPPORTED_FROM: its backer is not one an upgrade can meet.
+            (["v0.5.15"], {"feature-platform/ext/template.yaml": _backed_by("TooOld")}),
+            (["v0.5.16"], {"feature-platform/ext/template.yaml": _ONE_BACKER}),
+            (
+                ["v0.6.0", "v0.10.0"],
+                {
+                    # BackerFunction is gone here, and an upgrade from 0.5.16
+                    # still meets it: the walk is a union over the releases. The
+                    # ServiceToken here is the list form of GetAtt.
+                    "feature-platform/ext/template.yaml": _SECOND_BACKER,
+                    fun.HOST_TEMPLATE: _backed_by("HostFunction"),
+                    fun.NOT_EXTENSIONS[0]: _backed_by("NotAnExtension"),
+                    "feature-platform/ext/README.md": "not a template\n",
+                },
+            ),
+            # Not a release tag: a pre-release is never what a stack runs.
+            (
+                ["v0.7.0-rc1"],
+                {"feature-platform/ext/template.yaml": _backed_by("Unreleased")},
+            ),
+        ],
+    )
+    monkeypatch.setattr(fun, "REPO_ROOT", repo)
+
+    # Numeric order, so v0.10.0 sorts after v0.6.0 rather than between 0.1 and 0.2.
+    assert fun.released_tags() == ["v0.5.16", "v0.6.0", "v0.10.0"]
+    assert fun.released_backers() == {
+        "feature-platform/ext": ["BackerFunction", "SecondFunction"]
+    }
+
+
+def test_released_backers_is_none_without_release_tags(tmp_path, monkeypatch):
+    repo = _tagged_repo(
+        tmp_path, [([], {"feature-platform/ext/template.yaml": _ONE_BACKER})]
+    )
+    monkeypatch.setattr(fun, "REPO_ROOT", repo)
+    assert fun.released_tags() == []
+    assert fun.released_backers() is None
 
 
 def test_every_feature_neutralise_entry_is_a_target_of_its_templates_neutraliser():
