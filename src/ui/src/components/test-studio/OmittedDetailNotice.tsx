@@ -123,7 +123,7 @@ const OmittedDetailNotice = ({ omittedDetail }: OmittedDetailNoticeProps): React
 
 // The comparison returns every run in one Lambda response and, when they do not fit
 // together, leaves out the largest per-field and per-document parts run by run
-// (#2702). The resolver names in ``comparisonOmittedDetail`` the ones the run's own
+// (#2663, #2687). The resolver names in ``comparisonOmittedDetail`` the ones the run's own
 // ``getTestRun`` reply still carries, so its results page shows them. A run's
 // ``omittedDetail`` names those too, together with the parts its record never
 // stored and the parts too large for its results page's reply as well, which that

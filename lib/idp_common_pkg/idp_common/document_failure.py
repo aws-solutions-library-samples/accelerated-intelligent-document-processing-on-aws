@@ -64,10 +64,11 @@ neither returns ``Sections`` to derive from, and the UI prefers any non-null sto
 value over deriving one.
 
 That is deliberate rather than an oversight, and the reason is that the correct
-count is not knowable from that writer. ``update_document_section`` does not read the
-item, so it cannot compute a document-wide total; the per-section handler has
-narrowed ``document.sections`` to the single section it owns before it persists, so a
-locally derived count would be 1 and would **clobber a larger correct count** a
+count is not knowable from that writer. ``update_document_section`` reads only the
+stored ``Sections`` (to hold a section's alert lists to their document-wide
+budgets), not the issue counts, so it cannot compute a document-wide total; the
+per-section handler has narrowed ``document.sections`` to the single section it
+owns before it persists, so a locally derived count would be 1 and would **clobber a larger correct count** a
 sibling wrote; and it runs inside a ``Map`` at ``MaxConcurrency: 10``, so any total
 derived from its input snapshot is racy by construction. This is the same reason that
 writer already declines to write document-wide confidence-alert totals. Fixing the

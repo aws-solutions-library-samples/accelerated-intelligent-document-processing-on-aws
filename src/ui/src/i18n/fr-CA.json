@@ -15923,6 +15923,22 @@
     "message": "Confiance :",
     "sourceHash": "170d7271521ab27b"
   },
+  "testStudio.results.configExport.fetchFailed.body": {
+    "message": "La configuration enregistrée par cette exécution de test n’a pas pu être chargée, elle ne peut donc pas être exportée. Réessayez dans un instant.",
+    "sourceHash": "6c67cd101f987dd5"
+  },
+  "testStudio.results.configExport.fetchFailed.header": {
+    "message": "La configuration n’a pas pu être chargée",
+    "sourceHash": "fb414d781ff1b6e6"
+  },
+  "testStudio.results.configExport.noConfig.body": {
+    "message": "Cette exécution de test n’a enregistré aucune configuration, il n’y a donc rien à exporter.",
+    "sourceHash": "1860537a467d2891"
+  },
+  "testStudio.results.configExport.noConfig.header": {
+    "message": "Aucune configuration à exporter",
+    "sourceHash": "134601641b735e53"
+  },
   "testStudio.results.emptyPredictions": {
     "message": "Prédictions vides",
     "sourceHash": "b0be36f8ac88379e"

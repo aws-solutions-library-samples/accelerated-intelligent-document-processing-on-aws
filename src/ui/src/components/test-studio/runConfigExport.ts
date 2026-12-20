@@ -10,6 +10,7 @@
  */
 
 import { generateClient } from '../../api/client-shim';
+import { parseTestRunConfig } from '../../graphql/awsjson-parsers';
 import { getTestRunConfig } from '../../graphql/generated';
 
 const client = generateClient();
@@ -19,27 +20,47 @@ export interface RunConfig {
   config: unknown;
 }
 
+/** Why the export has nothing to open: the fetch failed, or the run has no configuration. */
+export type RunConfigProblem = 'fetchFailed' | 'noConfig';
+
+/** What opening the export found: the run's configuration, or why there is none. */
+export type RunConfigLoad =
+  | { readonly runConfig: RunConfig; readonly problem?: never }
+  | { readonly problem: RunConfigProblem; readonly runConfig?: never };
+
 /** The held configuration when it belongs to `testRunId`, else null. */
 export const configForRun = (held: RunConfig | null, testRunId: unknown): unknown =>
   held && held.testRunId === testRunId ? held.config : null;
 
 /**
+ * Whether `config` holds a captured configuration. The resolver answers `{}` for a
+ * run that captured none, and the body may sit under `Config`.
+ */
+export const isCapturedConfig = (config: unknown): boolean => {
+  const parsed = parseTestRunConfig(config) as Record<string, unknown> | null;
+  if (!parsed) return false;
+  const { Config: body = parsed } = parsed;
+  return typeof body === 'object' && body !== null && Object.keys(body).length > 0;
+};
+
+/**
  * The configuration of `testRunId`: the held one when it is that run's,
- * otherwise what `fetchConfig` returns. Null when the run has none to give or
- * the fetch fails, which the caller reports; a failure is logged, never thrown.
+ * otherwise what `fetchConfig` returns. When there is none it says why, so the
+ * page can tell a failed fetch from a run with no configuration; a failure is
+ * logged and reported, never thrown.
  */
 export const loadRunConfig = async (
   held: RunConfig | null,
   testRunId: string,
   fetchConfig: (testRunId: string) => Promise<unknown>,
-): Promise<RunConfig | null> => {
-  if (configForRun(held, testRunId)) return held;
+): Promise<RunConfigLoad> => {
+  if (held && configForRun(held, testRunId)) return { runConfig: held };
   try {
     const config = await fetchConfig(testRunId);
-    return config ? { testRunId, config } : null;
+    return isCapturedConfig(config) ? { runConfig: { testRunId, config } } : { problem: 'noConfig' };
   } catch (err) {
     console.error('Failed to load the test run configuration:', err);
-    return null;
+    return { problem: 'fetchFailed' };
   }
 };
 

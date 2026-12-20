@@ -285,8 +285,12 @@ TRANSIENT_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (
 _MAX_CHAIN = 16
 
 #: The attribute through which an exception states its own retry verdict (rule 5).
-#: ``idp_common.decision_model.DecisionModelError`` and
-#: ``idp_common.bedrock.converse_stream.StreamIncomplete`` define it.
+#: Any exception may define it; among others
+#: ``idp_common.decision_model.DecisionModelError``,
+#: ``idp_common.bedrock.converse_stream.StreamIncomplete``,
+#: ``idp_common.ocr.textract_insights_ocr.TextractInsightsRetryLater`` and
+#: ``idp_common.extraction.agent_deadline.AgentDeadlineExceeded`` do. Grep for
+#: ``retry_later`` for the current set rather than trusting this list.
 RETRY_VERDICT_ATTRIBUTE = "retry_later"
 
 
