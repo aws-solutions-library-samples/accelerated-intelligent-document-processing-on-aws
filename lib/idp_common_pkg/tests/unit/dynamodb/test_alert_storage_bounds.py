@@ -227,7 +227,11 @@ class TestThroughTheRealWriters:
     """The helpers being right is not the same as the writers using them."""
 
     def _service(self):
-        return DocumentDynamoDBService(dynamodb_client=Mock())
+        client = Mock()
+        # The section writer reads the stored Sections to hold a section to the
+        # document-wide budgets; here the item does not exist yet.
+        client.get_item.return_value = None
+        return DocumentDynamoDBService(dynamodb_client=client)
 
     def _document(self, sections: int, alerts_each: int) -> Document:
         document = Document(id="doc.pdf", input_key="doc.pdf", status=Status.COMPLETED)
@@ -272,8 +276,8 @@ class TestThroughTheRealWriters:
         )
 
     def test_the_atomic_section_writer_bounds_its_one_section(self):
-        """This path cannot see the document, so the per-section cap is the only
-        thing standing between it and an oversized item."""
+        """With no other section stored, the per-section cap is what bounds the
+        one section this path writes."""
         service = self._service()
         section = _section("1", [_alert(f"row[{i}]") for i in range(4096)])
 
