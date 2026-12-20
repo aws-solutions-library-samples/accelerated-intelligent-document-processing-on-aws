@@ -7,6 +7,9 @@ SPDX-License-Identifier: MIT-0
 
 # Release Validation Records
 
+This page answers which tests that need a real deployed stack were run against each
+release, and what they found.
+
 One record per release, capturing **every test that needs a real deployed stack** — the tiers
 that cannot run in the CI pipeline and therefore do not appear in any build log. Each record
 is written once and never overwritten.
