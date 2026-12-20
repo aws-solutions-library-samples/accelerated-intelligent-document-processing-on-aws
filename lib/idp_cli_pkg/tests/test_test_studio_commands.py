@@ -459,7 +459,11 @@ class TestTestResultWaitAndExport:
         assert result.exit_code == 0, result.output
         assert "Waiting for test run to complete (up to 900s)" in result.output
         client.testing.get_test_result.assert_called_once_with(
-            test_run_id="r1", wait=True, timeout=900, poll_interval=10
+            test_run_id="r1",
+            wait=True,
+            timeout=900,
+            poll_interval=10,
+            include_config=False,
         )
 
     def test_without_wait_nothing_is_announced_and_the_defaults_are_forwarded(
@@ -477,7 +481,11 @@ class TestTestResultWaitAndExport:
         assert result.exit_code == 0, result.output
         assert "Waiting for test run" not in result.output
         client.testing.get_test_result.assert_called_once_with(
-            test_run_id="r1", wait=False, timeout=600, poll_interval=10
+            test_run_id="r1",
+            wait=False,
+            timeout=600,
+            poll_interval=10,
+            include_config=False,
         )
 
     def test_output_dir_writes_the_raw_payload_and_creates_the_directory(
@@ -512,6 +520,9 @@ class TestTestResultWaitAndExport:
         written = out / "r1-result.json"
         assert written.is_file()
         assert json.loads(written.read_text(encoding="utf-8")) == raw
+        # The saved file is the complete export, so it asks for the configuration
+        # `getTestRun` otherwise leaves out (#2701).
+        assert client.testing.get_test_result.call_args.kwargs["include_config"] is True
         assert f"Results saved to: {written}" in result.output
 
     def test_an_error_from_the_sdk_exits_one_with_the_message(self, runner):

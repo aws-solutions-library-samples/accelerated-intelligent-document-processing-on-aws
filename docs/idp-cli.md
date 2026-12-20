@@ -3560,7 +3560,9 @@ idp-cli test-result [OPTIONS]
 - `--test-run-id` (required): Test run ID to retrieve results for
 - `--wait`: Wait for evaluation to complete (polls until metrics are calculated)
 - `--timeout`: Timeout in seconds when using `--wait` (default: 600)
-- `--output-dir`: Directory to save results as JSON file
+- `--output-dir`: Directory to save results as JSON file. The file is the complete
+  response and includes the configuration the run captured, under `config`; without
+  `--output-dir` the command does not fetch the configuration
 - `--region`: AWS region (optional)
 
 **Examples:**

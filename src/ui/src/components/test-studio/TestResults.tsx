@@ -30,7 +30,7 @@ import { useCollection } from '@cloudscape-design/collection-hooks';
 
 import yaml from 'js-yaml';
 import { generateClient } from '../../api/client-shim';
-import { getTestRun, startTestRun, getTestSets } from '../../graphql/generated';
+import { getTestRun, getTestRunConfig, startTestRun, getTestSets } from '../../graphql/generated';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
 import useConfigurationVersions from '../../hooks/use-configuration-versions';
@@ -1084,6 +1084,12 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [showConfigExportModal, setShowConfigExportModal] = useState(false);
   const [configExportFormat, setConfigExportFormat] = useState('json');
   const [configExportFileName, setConfigExportFileName] = useState('');
+  // The run's captured configuration, fetched when the export is opened rather
+  // than with the results: getTestRun leaves it out unless asked (#2701),
+  // because on a large profile it is most of the reply. Keyed by run so a
+  // fetched configuration is never exported under another run's id.
+  const [runConfig, setRunConfig] = useState<{ testRunId: string; config: unknown } | null>(null);
+  const [configLoading, setConfigLoading] = useState(false);
 
   const checkTestSetStatus = async () => {
     if (!results?.testSetId) return;
@@ -1247,7 +1253,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const _confusionMatrix: any = results.confusionMatrix ? parseConfusionMatrix(results.confusionMatrix as string) : null;
 
-  // Helper function to get merged config from results.config
+  // Helper function to get the merged config from the fetched run configuration
   // The config may be stored as a JSON string (possibly double-stringified) with {Default: {...}, Custom: {...}} or already merged
   const getMergedConfig = (config: unknown): Record<string, unknown> | null => {
     if (!config) return null;
@@ -1297,13 +1303,31 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   };
 
   // Open config export modal
-  const openConfigExportModal = () => {
-    if (!results?.config) {
+  const openConfigExportModal = async () => {
+    if (!results?.testRunId) return;
+    const runId = results.testRunId as string;
+    let config = runConfig?.testRunId === runId ? runConfig.config : null;
+    if (!config) {
+      setConfigLoading(true);
+      try {
+        const result = await client.graphql({
+          query: getTestRunConfig,
+          variables: { testRunId: runId, includeConfig: true },
+        });
+        config = result.data.getTestRun?.config ?? null;
+        if (config) setRunConfig({ testRunId: runId, config });
+      } catch (err) {
+        console.error('Failed to load the test run configuration:', err);
+      } finally {
+        setConfigLoading(false);
+      }
+    }
+    if (!config) {
       console.error('No config data available');
       return;
     }
     // Set default filename based on testRunId
-    setConfigExportFileName(`test-run-${results.testRunId}-config`);
+    setConfigExportFileName(`test-run-${runId}-config`);
     setConfigExportFormat('json');
     setShowConfigExportModal(true);
   };
@@ -1311,7 +1335,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   // Handle config export
   const handleConfigExport = () => {
     try {
-      const mergedConfig = getMergedConfig(results.config);
+      const mergedConfig = getMergedConfig(runConfig?.testRunId === results?.testRunId ? runConfig?.config : null);
       if (!mergedConfig) {
         console.error('No config data available');
         return;
@@ -1440,7 +1464,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   ) : null;
 
   const configButton = (
-    <Button onClick={openConfigExportModal} iconName="download">
+    <Button onClick={() => void openConfigExportModal()} iconName="download" loading={configLoading}>
       Config
     </Button>
   );

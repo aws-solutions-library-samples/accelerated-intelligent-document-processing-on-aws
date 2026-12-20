@@ -4554,19 +4554,32 @@ def _full_extractbench_pro_run(run_id):
     return run
 
 
-def _get_test_run(run):
-    event = {"info": {"fieldName": "getTestRun"}, "arguments": {"testRunId": "r1"}}
+def _get_test_run(run, **extra_arguments):
+    """``getTestRun`` through the handler, with ``get_test_results`` standing in
+    for the run's record: it honours ``include_config`` as the real one does, by
+    leaving ``config`` out, so a test of the default reply cannot pass on a
+    ``config`` the handler forgot to ask not to read."""
+    arguments = {"testRunId": "r1", **extra_arguments}
+    event = {"info": {"fieldName": "getTestRun"}, "arguments": arguments}
+
+    def results(_test_run_id, *, include_config=True, **_):
+        return (
+            run if include_config else {k: v for k, v in run.items() if k != "config"}
+        )
+
     with (
-        patch.object(index, "get_test_results", return_value=run),
+        patch.object(index, "get_test_results", side_effect=results) as fetch,
         patch.object(index, "_caller_scope", return_value=None),
         patch.object(index, "_assert_runs_in_scope"),
     ):
-        return index.handler(event, None)
+        reply = index.handler(event, None)
+    _get_test_run.include_config = fetch.call_args.kwargs.get("include_config", True)
+    return reply
 
 
 @pytest.mark.unit
 def test_a_full_extractbench_pro_run_is_returned_whole_with_its_configuration():
-    result = _get_test_run(_full_extractbench_pro_run("r1"))
+    result = _get_test_run(_full_extractbench_pro_run("r1"), includeConfig=True)
 
     assert len(result["fieldMetrics"]) == 16_500
     assert "omittedDetail" not in result
@@ -4575,14 +4588,71 @@ def test_a_full_extractbench_pro_run_is_returned_whole_with_its_configuration():
 
 
 @pytest.mark.unit
-def test_get_test_run_keeps_the_configuration_and_bounds_the_detail():
-    """The results page exports and re-runs from ``config``, so ``getTestRun``
-    keeps it and drops per-field detail instead when the reply would be over the
-    response limit."""
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"includeConfig": False}, {"includeConfig": None}, {"includeConfig": "true"}],
+)
+def test_get_test_run_returns_no_configuration_unless_asked_for(extra):
+    """#2701: the captured configuration is most of a large profile's reply, so
+    ``getTestRun`` neither returns nor reads it unless ``includeConfig`` is a
+    literal ``true``."""
+    result = _get_test_run(_full_extractbench_pro_run("r1"), **extra)
+
+    assert "config" not in result
+    assert _get_test_run.include_config is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("include_config", [True, False])
+def test_get_test_results_reads_the_configuration_only_when_asked(include_config):
+    """The record-level half of #2701: ``include_config=False`` leaves ``config``
+    out and does not decompress it, while the default, which a comparison relies
+    on, still carries it."""
+    table, _, _ = _cache_then_read(_large_aggregation(5), 400_000)
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(
+            index, "_get_test_run_config", return_value={"Config": {"a": 1}}
+        ) as read_config,
+        patch.object(index, "_queue_cache_update"),
+    ):
+        result = index.get_test_results("run-ebp", include_config=include_config)
+
+    assert len(result["fieldMetrics"]) == 5
+    if include_config:
+        assert result["config"] == {"Config": {"a": 1}}
+        read_config.assert_called_once_with("run-ebp")
+    else:
+        assert "config" not in result
+        read_config.assert_not_called()
+
+
+@pytest.mark.unit
+def test_without_the_configuration_a_large_profile_keeps_its_detail():
+    """The case #2701 is about: detail and configuration together are over the
+    response limit, so with the configuration the reply sheds field metrics, and
+    without it the same run is returned whole."""
     run = _full_extractbench_pro_run("r1")
     run["config"] = _captured_config(4_000_000)
 
     result = _get_test_run(run)
+
+    assert len(result["fieldMetrics"]) == 16_500
+    assert "omittedDetail" not in result
+    assert "config" not in result
+    assert index._wire_size([result]) <= index._TEST_RUN_RESPONSE_BUDGET_BYTES
+
+
+@pytest.mark.unit
+def test_get_test_run_keeps_the_configuration_and_bounds_the_detail():
+    """When asked for ``config`` (the results page's configuration export),
+    ``getTestRun`` keeps it and drops per-field detail instead when the reply
+    would be over the response limit."""
+    run = _full_extractbench_pro_run("r1")
+    run["config"] = _captured_config(4_000_000)
+
+    result = _get_test_run(run, includeConfig=True)
 
     assert len(result["config"]["classes"]) == len(run["config"]["classes"])
     assert result["fieldMetrics"] == {}

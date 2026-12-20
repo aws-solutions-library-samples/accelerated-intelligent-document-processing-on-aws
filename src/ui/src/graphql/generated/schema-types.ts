@@ -2738,6 +2738,7 @@ export type QueryGetTaskArgs = {
 
 
 export type QueryGetTestRunArgs = {
+  includeConfig?: InputMaybe<Scalars['Boolean']['input']>;
   testRunId: Scalars['String']['input'];
 };
 

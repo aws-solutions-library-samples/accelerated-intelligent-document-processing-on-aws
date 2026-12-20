@@ -86,9 +86,9 @@ def _config_value_at(value, path: str):
 def configuration_differences(configs: List[Dict]) -> Optional[List[Dict]]:
     """Compare the configurations two or more test runs captured.
 
-    Each run records the configuration it ran under, and `getTestRun` returns it,
-    so the comparison needs no extra call: it is the most useful thing to know when
-    two runs score differently and it was already on the wire.
+    Each run records the configuration it ran under, and `getTestRun` returns it
+    when asked with `includeConfig`, so the comparison needs no extra call: it is
+    the most useful thing to know when two runs score differently.
 
     Args:
         configs: One `{"testRunId": str, "config": dict}` per run that captured a
@@ -248,6 +248,7 @@ class TestStudioProcessor:
         wait: bool = False,
         timeout: int = 300,
         poll_interval: int = 5,
+        include_config: bool = True,
     ) -> Dict:
         """Get test result for a test run.
 
@@ -256,6 +257,10 @@ class TestStudioProcessor:
             wait: Wait for test run to complete if still in progress
             timeout: Maximum wait time in seconds (default: 300)
             poll_interval: Polling interval in seconds (default: 5)
+            include_config: Ask for the configuration the run captured, returned
+                under `config` (default: True). `getTestRun` leaves it out unless
+                asked, because on a profile with one class per document it is
+                most of the reply and leaves less room for per-field detail.
 
         Returns:
             Dictionary with test result data
@@ -295,9 +300,12 @@ class TestStudioProcessor:
 
         # Get full test results
         try:
+            arguments: Dict = {"testRunId": test_run_id}
+            if include_config:
+                arguments["includeConfig"] = True
             payload = {
                 "info": {"fieldName": "getTestRun"},
-                "arguments": {"testRunId": test_run_id},
+                "arguments": arguments,
             }
 
             response = self.lambda_client.invoke(
@@ -345,7 +353,9 @@ class TestStudioProcessor:
             # Fetch all test runs
             metrics = {}
             # Each run records the configuration it ran under and `getTestRun`
-            # returns it, so comparing them needs no second call. Only the runs
+            # returns it when `includeConfig` asks for it, so comparing them needs
+            # no second call. A stack older than that argument ignores it and
+            # returns the configuration anyway. Only the runs
             # that actually captured one go in: a run whose evaluation aggregate
             # has not been written yet returns no `config` key at all, and
             # treating that as an empty configuration would report every setting
@@ -354,7 +364,7 @@ class TestStudioProcessor:
             for test_run_id in test_run_ids:
                 payload = {
                     "info": {"fieldName": "getTestRun"},
-                    "arguments": {"testRunId": test_run_id},
+                    "arguments": {"testRunId": test_run_id, "includeConfig": True},
                 }
 
                 response = self.lambda_client.invoke(
