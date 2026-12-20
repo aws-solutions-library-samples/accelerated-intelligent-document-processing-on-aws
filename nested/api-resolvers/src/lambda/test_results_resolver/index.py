@@ -1277,6 +1277,11 @@ _COMPARE_METRICS_BUDGET_BYTES = 5_200_000
 #: the two maps with one entry per field, then the per-document scores.
 _COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics", "weightedOverallScores")
 
+#: On each run of a comparison's ``metrics``: the parts of ``omittedDetail`` that
+#: the comparison itself left out, which stay in the run's record and on its results
+#: page. Absent when the comparison left nothing out of that run.
+_COMPARISON_OMITTED_KEY = "comparisonOmittedDetail"
+
 
 class _WireEncoder(json.JSONEncoder):
     """The encoding the dispatcher applies (``api_adapter._DecimalEncoder``): an
@@ -1496,7 +1501,18 @@ def compare_test_runs(test_run_ids):
         logger.warning(f"Insufficient results for comparison: {len(results)}")
         return {"metrics": [], "configs": []}
 
+    # A run's ``omittedDetail`` names, together, the parts its record never stored
+    # and the parts this comparison leaves out to fit the reply. Only the second
+    # are still in the record and on the run's results page, so the comparison
+    # view needs them told apart to say so (#2713).
+    stored_omitted = [list(r.get(_CACHE_OMITTED_KEY) or []) for r in results]
     metrics_size = _fit_comparison_to_budget(results, _COMPARE_METRICS_BUDGET_BYTES)
+    for result, before in zip(results, stored_omitted):
+        left_out = [
+            key for key in result.get(_CACHE_OMITTED_KEY) or [] if key not in before
+        ]
+        if left_out:
+            result[_COMPARISON_OMITTED_KEY] = left_out
     metrics_comparison = {result["testRunId"]: result for result in results}
     # Plant the comparator diff inside the metrics AWSJSON payload under a
     # ``_``-prefixed key so it rides on the response without a new GraphQL

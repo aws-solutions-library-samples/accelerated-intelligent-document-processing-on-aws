@@ -1,9 +1,17 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Alert } from '@cloudscape-design/components';
+import { Alert, Box, Link, SpaceBetween } from '@cloudscape-design/components';
 import React from 'react';
-import { defineMessages, FormattedMessage, useIntl, type MessageDescriptor, type NoMessageValues } from 'react-intl';
+import {
+  defineMessages,
+  FormattedMessage,
+  useIntl,
+  type IntlShape,
+  type MessageDescriptor,
+  type MessageTag,
+  type NoMessageValues,
+} from 'react-intl';
 
 // When a run's metrics are too large for its tracking record even compressed, the
 // results resolver drops its per-field and per-document metrics and returns their
@@ -88,20 +96,113 @@ const PART_LABELS: Readonly<Record<string, MessageDescriptor>> = {
   costBreakdown: messages.costBreakdown,
 };
 
+/** The labels of the names in ``omittedDetail`` this notice knows, in the order given. */
+const partLabels = (intl: IntlShape, omittedDetail: unknown): string[] =>
+  Array.isArray(omittedDetail)
+    ? omittedDetail
+        .filter((name): name is string => typeof name === 'string' && Object.prototype.hasOwnProperty.call(PART_LABELS, name))
+        .map((name) => intl.formatMessage(PART_LABELS[name]))
+    : [];
+
 interface OmittedDetailNoticeProps {
   omittedDetail: unknown;
 }
 
 const OmittedDetailNotice = ({ omittedDetail }: OmittedDetailNoticeProps): React.JSX.Element | null => {
   const intl = useIntl();
-  if (!Array.isArray(omittedDetail)) return null;
-  const labels = omittedDetail
-    .filter((name): name is string => typeof name === 'string' && Object.prototype.hasOwnProperty.call(PART_LABELS, name))
-    .map((name) => intl.formatMessage(PART_LABELS[name]));
+  const labels = partLabels(intl, omittedDetail);
   if (labels.length === 0) return null;
   return (
     <Alert type="info" header={intl.formatMessage(messages.header)}>
       <FormattedMessage {...messages.body} values={{ parts: intl.formatList(labels, { type: 'conjunction' }), count: labels.length }} />
+    </Alert>
+  );
+};
+
+// The comparison returns every run in one Lambda response and, when they do not fit
+// together, leaves out the largest per-field and per-document parts run by run
+// (#2702). The resolver names those in ``comparisonOmittedDetail``; they are still
+// in the run's record, so its results page shows them. A run's ``omittedDetail``
+// names those too, together with the parts its record never stored, which its
+// results page does not show either. Without this notice a part left out reads as
+// N/A in the comparison, the same as a run that produced none (#2713).
+const comparisonMessages = defineMessages<{
+  header: NoMessageValues;
+  leftOut: { readonly run: string; readonly link: MessageTag; readonly parts: string; readonly count: number };
+  notStored: { readonly run: string; readonly link: MessageTag; readonly parts: string; readonly count: number };
+  headlineComplete: NoMessageValues;
+}>({
+  header: {
+    id: 'testStudio.comparison.omittedDetail.header',
+    defaultMessage: 'Some detailed metrics are not in this comparison',
+    description:
+      'Header of a notice on the page comparing test runs, shown when parts of one or more runs’ metrics are not in the comparison because of their size.',
+  },
+  leftOut: {
+    id: 'testStudio.comparison.omittedDetail.leftOut',
+    defaultMessage:
+      '<link>{run}</link>: {count, plural, one {{parts} is left out of this comparison because of its size. The run’s results page shows it.} other {{parts} are left out of this comparison because of their size. The run’s results page shows them.}}',
+    description:
+      'One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with "and"; {count} is how many there are. These parts did not fit the comparison with the other runs, and are still shown on the run’s own results page.',
+  },
+  notStored: {
+    id: 'testStudio.comparison.omittedDetail.notStored',
+    defaultMessage:
+      '<link>{run}</link>: {count, plural, one {{parts} is not stored with the run because of its size, so its results page does not show it either.} other {{parts} are not stored with the run because of their size, so its results page does not show them either.}}',
+    description:
+      'One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with "and"; {count} is how many there are. These parts were too large to be stored with the run at all.',
+  },
+  headlineComplete: {
+    id: 'testStudio.comparison.omittedDetail.headlineComplete',
+    defaultMessage: 'Accuracy, average confidence, average weighted score and total cost are complete for every run.',
+    description:
+      'Closing sentence of the notice on the page comparing test runs about metrics that are not in the comparison because of their size.',
+  },
+});
+
+interface ComparedRunDetail {
+  readonly testRunId: string;
+  readonly omittedDetail?: unknown;
+  readonly comparisonOmittedDetail?: unknown;
+}
+
+interface ComparisonOmittedDetailNoticeProps {
+  runs: readonly ComparedRunDetail[];
+}
+
+export const ComparisonOmittedDetailNotice = ({ runs }: ComparisonOmittedDetailNoticeProps): React.JSX.Element | null => {
+  const intl = useIntl();
+  const lines: React.JSX.Element[] = [];
+  for (const { testRunId, omittedDetail, comparisonOmittedDetail } of runs) {
+    const leftOutNames = Array.isArray(comparisonOmittedDetail) ? comparisonOmittedDetail : [];
+    const notStoredNames = Array.isArray(omittedDetail) ? omittedDetail.filter((name) => !leftOutNames.includes(name)) : [];
+    const href = `#/test-studio?tab=results&testRunId=${encodeURIComponent(testRunId)}`;
+    const link = (chunks: React.ReactNode[]): React.JSX.Element => <Link href={href}>{chunks}</Link>;
+    for (const [kind, names] of [
+      ['leftOut', leftOutNames],
+      ['notStored', notStoredNames],
+    ] as const) {
+      const labels = partLabels(intl, names);
+      if (labels.length === 0) continue;
+      lines.push(
+        <Box key={`${testRunId}-${kind}`} variant="p">
+          <FormattedMessage
+            {...comparisonMessages[kind]}
+            values={{ run: testRunId, link, parts: intl.formatList(labels, { type: 'conjunction' }), count: labels.length }}
+          />
+        </Box>,
+      );
+    }
+  }
+  if (lines.length === 0) return null;
+  return (
+    <Alert type="info" header={intl.formatMessage(comparisonMessages.header)}>
+      <SpaceBetween direction="vertical" size="xxs">
+        {lines}
+        <Box variant="p">
+          <FormattedMessage {...comparisonMessages.headlineComplete} />
+        </Box>
+      </SpaceBetween>
     </Alert>
   );
 };
