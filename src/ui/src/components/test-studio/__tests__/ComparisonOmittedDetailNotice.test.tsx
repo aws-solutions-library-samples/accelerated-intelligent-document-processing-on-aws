@@ -51,10 +51,10 @@ describe('ComparisonOmittedDetailNotice', () => {
     );
     expect(screen.getByRole('link', { name: 'run-a' })).toHaveAttribute('href', '#/test-studio?tab=results&testRunId=run-a');
     expect(screen.queryByText(/run-b/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/not stored with the run/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/too large to store with the run/)).not.toBeInTheDocument();
   });
 
-  it('tells a part the run never stored apart from one the comparison left out', () => {
+  it('tells a part its results page also lacks apart from one the comparison left out', () => {
     renderWithIntl(
       <ComparisonOmittedDetailNotice
         runs={[
@@ -69,7 +69,7 @@ describe('ComparisonOmittedDetailNotice', () => {
     expect(
       screen.getByText(/confidence calibration metrics and Field Level Metrics are left out of this comparison because of their size/),
     ).toHaveTextContent('The run’s results page shows them.');
-    expect(screen.getByText(/Estimated Cost is not stored with the run because of its size/)).toHaveTextContent(
+    expect(screen.getByText(/Estimated Cost is too large to store with the run or to return with its results/)).toHaveTextContent(
       'so its results page does not show it either.',
     );
   });

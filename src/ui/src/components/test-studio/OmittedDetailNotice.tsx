@@ -13,6 +13,8 @@ import {
   type NoMessageValues,
 } from 'react-intl';
 
+import { testRunResultsHref } from '../../routes/constants';
+
 // When a run's metrics are too large for its tracking record even compressed, the
 // results resolver drops its per-field and per-document metrics and returns their
 // names in ``omittedDetail``; the panels built from them then read as empty. Without
@@ -121,15 +123,16 @@ const OmittedDetailNotice = ({ omittedDetail }: OmittedDetailNoticeProps): React
 
 // The comparison returns every run in one Lambda response and, when they do not fit
 // together, leaves out the largest per-field and per-document parts run by run
-// (#2702). The resolver names those in ``comparisonOmittedDetail``; they are still
-// in the run's record, so its results page shows them. A run's ``omittedDetail``
-// names those too, together with the parts its record never stored, which its
-// results page does not show either. Without this notice a part left out reads as
-// N/A in the comparison, the same as a run that produced none (#2713).
+// (#2702). The resolver names in ``comparisonOmittedDetail`` the ones the run's own
+// ``getTestRun`` reply still carries, so its results page shows them. A run's
+// ``omittedDetail`` names those too, together with the parts its record never
+// stored and the parts too large for its results page's reply as well, which that
+// page does not show either. Without this notice a part left out reads as N/A in
+// the comparison, the same as a run that produced none (#2713).
 const comparisonMessages = defineMessages<{
   header: NoMessageValues;
   leftOut: { readonly run: string; readonly link: MessageTag; readonly parts: string; readonly count: number };
-  notStored: { readonly run: string; readonly link: MessageTag; readonly parts: string; readonly count: number };
+  notOnResultsPage: { readonly run: string; readonly link: MessageTag; readonly parts: string; readonly count: number };
   headlineComplete: NoMessageValues;
 }>({
   header: {
@@ -145,12 +148,12 @@ const comparisonMessages = defineMessages<{
     description:
       'One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with "and"; {count} is how many there are. These parts did not fit the comparison with the other runs, and are still shown on the run’s own results page.',
   },
-  notStored: {
-    id: 'testStudio.comparison.omittedDetail.notStored',
+  notOnResultsPage: {
+    id: 'testStudio.comparison.omittedDetail.notOnResultsPage',
     defaultMessage:
-      '<link>{run}</link>: {count, plural, one {{parts} is not stored with the run because of its size, so its results page does not show it either.} other {{parts} are not stored with the run because of their size, so its results page does not show them either.}}',
+      '<link>{run}</link>: {count, plural, one {{parts} is too large to store with the run or to return with its results, so its results page does not show it either.} other {{parts} are too large to store with the run or to return with its results, so its results page does not show them either.}}',
     description:
-      'One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with "and"; {count} is how many there are. These parts were too large to be stored with the run at all.',
+      'One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with "and"; {count} is how many there are. These parts were too large either to be stored with the run or to be returned with the rest of its results, so the run’s own results page does not show them.',
   },
   headlineComplete: {
     id: 'testStudio.comparison.omittedDetail.headlineComplete',
@@ -175,12 +178,11 @@ export const ComparisonOmittedDetailNotice = ({ runs }: ComparisonOmittedDetailN
   const lines: React.JSX.Element[] = [];
   for (const { testRunId, omittedDetail, comparisonOmittedDetail } of runs) {
     const leftOutNames = Array.isArray(comparisonOmittedDetail) ? comparisonOmittedDetail : [];
-    const notStoredNames = Array.isArray(omittedDetail) ? omittedDetail.filter((name) => !leftOutNames.includes(name)) : [];
-    const href = `#/test-studio?tab=results&testRunId=${encodeURIComponent(testRunId)}`;
-    const link = (chunks: React.ReactNode[]): React.JSX.Element => <Link href={href}>{chunks}</Link>;
+    const notOnResultsPageNames = Array.isArray(omittedDetail) ? omittedDetail.filter((name) => !leftOutNames.includes(name)) : [];
+    const link = (chunks: React.ReactNode[]): React.JSX.Element => <Link href={testRunResultsHref(testRunId)}>{chunks}</Link>;
     for (const [kind, names] of [
       ['leftOut', leftOutNames],
-      ['notStored', notStoredNames],
+      ['notOnResultsPage', notOnResultsPageNames],
     ] as const) {
       const labels = partLabels(intl, names);
       if (labels.length === 0) continue;
