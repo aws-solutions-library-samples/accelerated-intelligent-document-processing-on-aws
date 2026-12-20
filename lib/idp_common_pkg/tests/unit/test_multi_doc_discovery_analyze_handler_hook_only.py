@@ -64,6 +64,18 @@ def test_a_hook_only_profile_is_refused_before_the_agent_is_built(
     agent.assert_not_called()
 
 
+def test_a_failed_profile_read_proceeds_on_defaults_without_refusing(
+    analyze_handler,
+):
+    """The documented policy for every hook-only refusal: a read that fails runs
+    as if the setting were absent. Pinned so a change to it is a decision."""
+    reader = MagicMock()
+    reader.return_value.get_merged_configuration.side_effect = RuntimeError("throttled")
+    with patch.object(analyze_handler, "ConfigurationReader", reader):
+        config = analyze_handler._get_multi_doc_config("unreadable")
+    assert config == {}
+
+
 def test_a_profile_that_is_not_hook_only_is_analysed_as_before(analyze_handler):
     reader = MagicMock()
     reader.return_value.get_merged_configuration.return_value = _profile(False)
