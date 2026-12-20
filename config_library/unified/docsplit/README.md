@@ -70,7 +70,7 @@ This configuration should be used with the DocSplit-Poly-Seq test set, which con
 
 ## Overview
 
-This configuration is designed to handle 13 diverse business and administrative document types, including:
+This configuration is designed to handle 15 diverse business and administrative document types, including:
 
 - **letter**: Business and personal correspondence
 - **form**: Administrative forms and applications
@@ -78,9 +78,11 @@ This configuration is designed to handle 13 diverse business and administrative 
 - **resume**: Professional resumes and CVs
 - **scientific_publication**: Academic and research papers
 - **memo**: Internal business memos
+- **advertisement**: Promotional and marketing material
 - **email**: Email communications
 - **questionnaire**: Surveys and questionnaires
 - **specification**: Technical specifications
+- **generic**: Unstructured documents without distinctive formatting
 - **budget**: Financial budgets and reports
 - **news_article**: Newspaper and news articles
 - **handwritten**: Handwritten notes and documents
@@ -92,7 +94,7 @@ It includes settings for document classification, information extraction, and do
 
 ### Document Classes
 
-The configuration defines 13 document classes, each with specific attributes to extract:
+The configuration defines 15 document classes, each with specific attributes to extract:
 
 - **letter**: Extracts sender name and address
 - **form**: Extracts form type and ID
@@ -100,9 +102,11 @@ The configuration defines 13 document classes, each with specific attributes to 
 - **resume**: Extracts full name and contact information
 - **scientific_publication**: Extracts title and authors
 - **memo**: Extracts memo date and sender
+- **advertisement**: Extracts product name and brand
 - **email**: Extracts from and to addresses
 - **questionnaire**: Extracts form title and respondent information
 - **specification**: Extracts product name and version
+- **generic**: Extracts title and author
 - **budget**: Extracts budget period and total amount
 - **news_article**: Extracts article headline and publication date
 - **handwritten**: Extracts document type and key content summary
