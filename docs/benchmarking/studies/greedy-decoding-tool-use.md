@@ -62,12 +62,20 @@ travel in `additionalModelRequestFields`, in a shape that differs per provider:
 |---|---|---|
 | Nova Lite / Pro / 2 Lite | `additionalModelRequestFields.inferenceConfig.topK` | 1–128 |
 | Claude ≤ 4.6 (Haiku 4.5, Sonnet 4.5, Sonnet 4.6, Opus 4.5) | `additionalModelRequestFields.top_k` | −1 – 100,000,000 |
-| Claude 4.7+ (Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5, Haiku 5.5) | none — `` `top_k` is deprecated for this model `` | — |
+| Claude 4.7+ (measured: Opus 4.7, Opus 5, Sonnet 5) | none — `` `top_k` is deprecated for this model `` | — |
 | OpenAI GPT-6 Astra | none — `Unknown parameter: 'top_k'` | — |
 | xAI Grok 4.6 | unverifiable — returns 200 for any unknown key, including a deliberately bogus control | — |
 
 Each family rejects the other's spelling, so there is no single request shape that
 would set it across the models offered here.
+
+The Claude 4.7+ row names the three models this study probed. The accelerator strips
+`top_k`, `temperature` and `top_p` for every model in `_CLAUDE_4_7_BASE_NAMES` in
+`lib/idp_common_pkg/idp_common/bedrock/client.py`, which also holds Opus 4.8, Opus 5.5,
+Sonnet 5.5 and Haiku 5.5. Comments there record a separate live check in which Sonnet 5.5
+and Haiku 5.5 answered `top_k` with the same "is deprecated" error. For Opus 5.5 that
+check records `temperature` and `top_p` only, and for Opus 4.8 none is recorded, so
+whether those two reject `top_k` has not been measured.
 
 **What does trigger it is the request *shape*, not its size.** Walking the request
 from trivial to real on Nova Lite: a two-property scalar schema succeeds; a schema
