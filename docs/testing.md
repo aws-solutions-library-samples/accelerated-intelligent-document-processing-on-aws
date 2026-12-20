@@ -407,7 +407,8 @@ unless:
 
 It needs network access for the base images and the package index, and no AWS. Each CI
 runs it as its own job, `images_smoke`: on GitHub on the runner's Docker, on GitLab
-with a docker-in-docker service. Without a Docker daemon it prints `SKIPPED` and exits
+with a docker-in-docker service on the `sandbox:amd64` runner, because the service
+must run privileged and the default runners do not allow that. Without a Docker daemon it prints `SKIPPED` and exits
 0, except where `IMAGES_SMOKE_REQUIRE_DOCKER=1` is set, as both CIs do, so a job that
 cannot reach Docker fails rather than passing having checked nothing. The engine's
 logic beyond these properties (build options, digests by content, cache keys,

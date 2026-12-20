@@ -655,18 +655,25 @@ dmn_engine_checks:
 
 # Docker for the jobs that build container images: a docker-in-docker service the
 # job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
-# each job. The service runs privileged, which the runner must allow. The daemon
-# listens on the loopback interface only: on the Kubernetes executor the job and
-# its services share the pod's network namespace, so the job reaches it there,
-# while the pod's own address (which other pods can route to) has no listener. TLS
-# is off for that reason, set on the service itself because a job's script cannot
-# reach a service's environment. The bind mounts the image build's Maven stage
-# makes are resolved by the service's daemon, so they need the job's build
-# directory to be visible to the service as well.
+# each job. The service runs privileged, which the runner must allow: the
+# `arch:amd64` and `gov:amd64` runners start it without CAP_SYS_ADMIN, and dockerd
+# then exits at once on `mount: permission denied`, so a job using it needs a
+# runner that runs privileged pods (`sandbox:amd64`). The daemon listens on the loopback interface only: on the
+# Kubernetes executor the job and its services share the pod's network namespace,
+# so the job reaches it there, while the pod's own address (which other pods can
+# route to) has no listener. TLS is off for that reason, set on the service itself
+# because a job's script cannot reach a service's environment. The command names
+# `dockerd` explicitly: given only flags, the image's entrypoint adds its own
+# `--host=tcp://0.0.0.0:2375`, which takes port 2375 first, and dockerd then exits
+# on `bind: address already in use` for the loopback listener. Nothing waits for
+# the service to accept connections, so a job polls `docker info` before using it. The
+# bind mounts the image build's Maven stage makes are resolved by the service's
+# daemon, so they need the job's build directory to be visible to the service as
+# well.
 .docker_in_docker_service: &docker_in_docker_service
   - name: public.ecr.aws/docker/library/docker:27.5-dind
     alias: docker
-    command: ["--host=tcp://127.0.0.1:2375", "--tls=false"]
+    command: ["dockerd", "--host=tcp://127.0.0.1:2375", "--tls=false"]
     variables:
       DOCKER_TLS_CERTDIR: ""
 
@@ -684,17 +691,21 @@ dmn_engine_checks:
 # (PREFIX=REPLACEMENT, comma-separated) reach this job and govcloud_deploy as
 # environment variables and point every publish-time pull at a mirror, which keeps
 # the runners clear of Docker Hub's anonymous pull limits. Mirrors GitHub's
-# `images_smoke`.
+# `images_smoke`. It runs on the `sandbox:amd64` runner, which runs privileged pods
+# (see the service above).
 images_smoke:
   <<: *fast_check_job
   image: public.ecr.aws/docker/library/docker:27.5-cli
   services: *docker_in_docker_service
   tags:
-    - arch:amd64
+    - sandbox:amd64
   variables:
     DOCKER_HOST: tcp://127.0.0.1:2375
     IMAGES_SMOKE_REQUIRE_DOCKER: "1"
   before_script:
+    - for i in $(seq 1 30); do docker info >/dev/null 2>docker-info.err && break; echo "waiting for dockerd ($i)"; sleep 2; done
+    - cat docker-info.err
+    - docker version
     - apk add --no-cache python3 py3-pip make git bash
     - python3 -m pip install --break-system-packages 'uv==0.13.9'
     - python3 --version && uv --version && docker buildx version
