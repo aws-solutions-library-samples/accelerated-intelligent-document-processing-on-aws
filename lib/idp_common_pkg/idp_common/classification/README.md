@@ -233,9 +233,17 @@ given `fallback_class`.
 
 A packet call's reply that is not JSON — combined, or the splitting call at packet
 granularity — is re-prompted once on the same loop: the request is re-sent with a
-line asking for the JSON only, whatever the validation settings. A second reply that
-is not JSON fails the window with an error naming the document and saying the reply
-could not be parsed, so a one-window document fails with it. A reply cut off at
+line asking for the JSON only, whatever the validation settings. A reply that is JSON
+but whose every segment `_parse_model_segments` rejected (not an object, a required
+key missing, unreadable or reversed ordinals, or no page of the document covered)
+raises `UnusableSegments` and is re-prompted on the same budget, with a line naming
+the required keys (no `type` for the splitting call) and the number of pages shown
+(#2695). The budget is one re-prompt per window for either slip, so a second reply
+that is not JSON, or whose segments are all unusable, fails the window with an error
+naming the document, and a one-window document fails with it. The warning for a
+segment missing a key names the missing keys and the key names the segment carried,
+cut to 40 characters and at most 20 of them; values are never logged, because a
+reply can quote document text. A reply cut off at
 `max_tokens` is not re-prompted, because the re-prompt would be cut off too: the
 window fails with an error saying so. A reply to a class re-prompt that cannot be
 used (not JSON, no segments, or no usable segment) keeps the answer already

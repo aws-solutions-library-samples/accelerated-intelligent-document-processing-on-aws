@@ -4604,6 +4604,72 @@ def test_a_comparison_of_two_full_extractbench_pro_runs_drops_one_runs_field_met
     assert len(kept) == 1 and len(shed) == 1
     assert shed[0]["omittedDetail"] == ["fieldMetrics"]
     assert "omittedDetail" not in kept[0]
+    assert shed[0]["comparisonOmittedDetail"] == ["fieldMetrics"]
+    assert "comparisonOmittedDetail" not in kept[0]
+
+
+@pytest.mark.unit
+def test_a_comparison_names_apart_what_it_left_out_and_what_was_never_stored():
+    """The comparison view says a part it left out is on the run's results page,
+    which is true only of parts still in the run's record, so the reply names those
+    separately from the parts the record never stored (#2713)."""
+    never_stored = dict(
+        _full_extractbench_pro_run("r1"),
+        costBreakdown={},
+        omittedDetail=["costBreakdown"],
+    )
+    out = _compare([never_stored, _full_extractbench_pro_run("r2")])
+
+    runs = {k: v for k, v in out["metrics"].items() if not k.startswith("_")}
+    shed = [m for m in runs.values() if "comparisonOmittedDetail" in m]
+    assert len(shed) == 1
+    assert shed[0]["comparisonOmittedDetail"] == ["fieldMetrics"]
+    assert "costBreakdown" in runs["r1"]["omittedDetail"]
+    assert "costBreakdown" not in runs["r1"].get("comparisonOmittedDetail", [])
+
+
+@pytest.mark.unit
+def test_a_comparison_does_not_promise_detail_the_results_page_also_leaves_out():
+    """A run whose detail and captured configuration together are over the
+    ``getTestRun`` budget loses its field metrics on its results page too, so the
+    comparison must not name them as shown there (#2713). Both runs carry such a
+    configuration, so whichever the comparison sheds is that case."""
+    runs = [_full_extractbench_pro_run("r1"), _full_extractbench_pro_run("r2")]
+    for run in runs:
+        run["config"] = _captured_config(4_000_000)
+        page = _get_test_run(dict(run))
+        assert page["omittedDetail"] == ["fieldMetrics"]
+
+    out = _compare(runs)
+
+    metrics = [v for k, v in out["metrics"].items() if not k.startswith("_")]
+    shed = [m for m in metrics if not m["fieldMetrics"]]
+    assert len(shed) == 1
+    assert shed[0]["omittedDetail"] == ["fieldMetrics"]
+    assert all("comparisonOmittedDetail" not in m for m in metrics)
+
+
+@pytest.mark.unit
+def test_get_test_run_and_the_comparison_fit_a_run_through_one_function():
+    """The comparison predicts the results page by calling the function the
+    ``getTestRun`` branch calls; a second spelling of that fit could drift."""
+    run = _compared_run("r1", 5)
+    with patch.object(index, "_fit_test_run_reply") as fit:
+        _get_test_run(run)
+    fit.assert_called_once()
+
+
+@pytest.mark.unit
+def test_a_comparison_that_fits_names_nothing_as_left_out():
+    stored_without = dict(
+        _compared_run("r1", 5), fieldMetrics={}, omittedDetail=["fieldMetrics"]
+    )
+    out = _compare([stored_without, _compared_run("r2", 5)])
+
+    assert out["metrics"]["r1"]["omittedDetail"] == ["fieldMetrics"]
+    assert all(
+        "comparisonOmittedDetail" not in out["metrics"][rid] for rid in ("r1", "r2")
+    )
 
 
 @pytest.mark.unit
