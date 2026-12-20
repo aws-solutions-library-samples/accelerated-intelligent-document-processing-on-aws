@@ -658,8 +658,8 @@ dmn_engine_checks:
 # each job. The service runs privileged, which the runner must allow: the
 # `arch:amd64` and `gov:amd64` runners start it without CAP_SYS_ADMIN, and dockerd
 # then exits at once on `mount: permission denied`, so a job using it needs a
-# runner that runs privileged pods (`sandbox:amd64`). The daemon listens on the loopback interface only: on the
-# Kubernetes executor the job and its services share the pod's network namespace,
+# runner that runs privileged pods (`sandbox:amd64`). The daemon listens on the
+# loopback interface only: on the Kubernetes executor the job and its services share the pod's network namespace,
 # so the job reaches it there, while the pod's own address (which other pods can
 # route to) has no listener. TLS is off for that reason, set on the service itself
 # because a job's script cannot reach a service's environment. The command names

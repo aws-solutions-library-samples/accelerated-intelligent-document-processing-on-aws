@@ -713,7 +713,10 @@ def test_a_builder_that_never_reports_a_version_fails_showing_what_it_said(
 
     monkeypatch.setattr(engine.time, "sleep", lambda _s: None)
     attempts = engine.BUILDER_VERSION_ATTEMPTS
-    runner = _InspectRunner(["Name: idp-publish\nStatus: inactive\n"] * attempts)
+    runner = _InspectRunner(
+        ["Name: idp-publish\nStatus: starting\n"] * (attempts - 1)
+        + ["Name: idp-publish\nStatus: inactive\n"]
+    )
     with pytest.raises(BuildError, match="Status: inactive"):
         engine.ensure_builder(runner, "idp-publish", _buildkit())
     assert runner.bootstraps == attempts

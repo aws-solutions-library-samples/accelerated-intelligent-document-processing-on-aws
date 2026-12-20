@@ -847,7 +847,10 @@ def _toolchain_env(
         if cmd[:3] == ["docker", "buildx", "inspect"]:
             if not state["exists"]:
                 return reply(cmd, 1)
-            return reply(cmd, 0, inspect)
+            if "--bootstrap" in cmd and isinstance(inspect, list):
+                # A builder still starting: each bootstrap reads the next reply.
+                return reply(cmd, 0, inspect.pop(0) if len(inspect) > 1 else inspect[0])
+            return reply(cmd, 0, inspect if isinstance(inspect, str) else inspect[-1])
         if cmd == ["node", "--version"]:
             return reply(cmd, 0, f"{node}\n")
         raise AssertionError(f"unexpected command {cmd}")
@@ -870,7 +873,18 @@ def _toolchain_env(
         ),
     )
     monkeypatch.delenv("BUILDKIT_IMAGE", raising=False)
+    monkeypatch.setattr(publish_mod.time, "sleep", lambda _s: None)
     return calls
+
+
+def test_a_builder_still_starting_is_asked_again_for_its_version(monkeypatch):
+    starting = "Driver: docker-container\nStatus: running\n"
+    calls = _toolchain_env(monkeypatch, inspect=[starting, starting, _INSPECT_NEW])
+    pub, buf = make_publisher()
+    pub._check_build_toolchain()
+    assert "BuildKit 0.35.2" in buf.getvalue()
+    bootstrap = ["docker", "buildx", "inspect", "--bootstrap", "idp-publish"]
+    assert calls.count(bootstrap) == 3
 
 
 def test_a_complete_toolchain_passes_and_reports_the_buildkit_version(monkeypatch):

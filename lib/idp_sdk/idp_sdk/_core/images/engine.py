@@ -129,6 +129,14 @@ def default_jobs() -> int:
 # --------------------------------------------------------------------------- #
 
 
+#: How many times, and how far apart, the builder is asked for its version, and
+#: how long a repeated ``inspect`` may take. The first one may pull the BuildKit
+#: image, so it keeps the long timeout; by a repeat the container exists.
+BUILDER_VERSION_ATTEMPTS = 10
+BUILDER_VERSION_RETRY_SECONDS = 3.0
+BUILDER_VERSION_RETRY_TIMEOUT = 60
+
+
 def ensure_builder(runner: Runner, builder: str, buildkit: ImageRef) -> str:
     """Create the docker-container builder if missing, start it; its BuildKit version.
 
@@ -177,7 +185,7 @@ def ensure_builder(runner: Runner, builder: str, buildkit: ImageRef) -> str:
         output = runner.run(
             ["docker", "buildx", "inspect", "--bootstrap", builder],
             f"starting the builder {builder}",
-            timeout=600,
+            timeout=BUILDER_VERSION_RETRY_TIMEOUT if attempt else 600,
         ).stdout
         version = buildkit_version_of(output)
         if version:
@@ -186,11 +194,6 @@ def ensure_builder(runner: Runner, builder: str, buildkit: ImageRef) -> str:
         f"the builder {builder} did not report a BuildKit version after "
         f"{BUILDER_VERSION_ATTEMPTS} attempts: {output.strip()[-1000:]}"
     )
-
-
-#: How many times, and how far apart, ``ensure_builder`` asks for the version.
-BUILDER_VERSION_ATTEMPTS = 10
-BUILDER_VERSION_RETRY_SECONDS = 3.0
 
 
 def buildkit_version_of(inspect_output: str) -> str | None:
