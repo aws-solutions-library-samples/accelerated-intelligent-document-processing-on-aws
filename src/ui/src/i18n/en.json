@@ -15923,6 +15923,14 @@
     "defaultMessage": "Confidence:",
     "description": "Prefix before a confidence calibration metric name in the test run breakdown table."
   },
+  "testStudio.results.configExport.exportFailed.body": {
+    "defaultMessage": "The file could not be created from the configuration this test run captured, so nothing was downloaded.",
+    "description": "Body of the error shown in the Export Configuration dialog when creating the JSON or YAML file from a test run’s captured configuration failed."
+  },
+  "testStudio.results.configExport.exportFailed.header": {
+    "defaultMessage": "The configuration could not be exported",
+    "description": "Header of an error in the Export Configuration dialog on a test run results page, shown when the user chose Export and the file could not be created."
+  },
   "testStudio.results.configExport.fetchFailed.body": {
     "defaultMessage": "The configuration this test run captured could not be loaded, so it cannot be exported. Try again in a moment.",
     "description": "Body of the error shown when loading a test run’s captured configuration for export failed."
@@ -15990,6 +15998,26 @@
   "testStudio.results.omittedDetail.weightedOverallScores": {
     "defaultMessage": "Weighted Overall Score Distribution",
     "description": "Heading of the results panel charting each document’s weighted overall score, as listed in the notice about metrics that were not stored. The page shows the heading in English in every locale, so quote it exactly as it appears."
+  },
+  "testStudio.results.reRun.failed.header": {
+    "defaultMessage": "The test run could not be started",
+    "description": "Header of an error in the Re-Run Test dialog on a test run results page, shown when the user chose Re-Run Test and no new run was started. The body under it says why, and may be a message from the service in English."
+  },
+  "testStudio.results.reRun.invalidFileCount": {
+    "defaultMessage": "Number of files must be a whole number greater than zero.",
+    "description": "Body of the Re-Run Test dialog error when the Number of files field does not hold a positive whole number."
+  },
+  "testStudio.results.reRun.noRun": {
+    "defaultMessage": "The service answered without a new test run. Check Test Executions before you try again.",
+    "description": "Body of the Re-Run Test dialog error when the request to start a test run returned no run. Test Executions is the Test Studio tab that lists test runs."
+  },
+  "testStudio.results.reRun.noTestSet": {
+    "defaultMessage": "This test run does not name the test set it ran, so it cannot be run again.",
+    "description": "Body of the Re-Run Test dialog error when the test run being re-run has no test set recorded."
+  },
+  "testStudio.results.reRun.tooManyFiles": {
+    "defaultMessage": "Number of files cannot be more than {max}, the number of files in the test set.",
+    "description": "Body of the Re-Run Test dialog error when the Number of files field is larger than the test set. {max} is the number of files in the test set."
   },
   "testStudio.resultsList.ceilingReached": {
     "defaultMessage": "Showing the newest {count, number} runs in this range. Narrow the range to see older ones.",
