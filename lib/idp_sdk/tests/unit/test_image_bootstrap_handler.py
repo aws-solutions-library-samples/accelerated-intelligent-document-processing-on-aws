@@ -346,18 +346,25 @@ class FakeDynamoDB:
 
     def __init__(self):
         self.tables = {}
+        #: ``name -> index names`` the table has; a table named only here has no key.
+        self.indexes = {}
         self.calls = []
 
     def describe_table(self, TableName):
         self.calls.append(TableName)
-        if TableName not in self.tables:
+        if TableName not in self.tables and TableName not in self.indexes:
             raise client_error(
                 "DescribeTable", "ResourceNotFoundException", f"{TableName} not found"
             )
-        key = self.tables[TableName]
+        key = self.tables.get(TableName, "")
         if isinstance(key, Exception):
             raise key
         table = {"TableName": TableName}
+        if TableName in self.indexes:
+            table["GlobalSecondaryIndexes"] = [
+                {"IndexName": name, "IndexStatus": "ACTIVE"}
+                for name in self.indexes[TableName]
+            ]
         if key:
             table["SSEDescription"] = {
                 "Status": "ENABLED",
@@ -1140,6 +1147,228 @@ class TestPreflight:
 
         assert world.response["Status"] == "FAILED"
         assert f"com.amazonaws.{REGION}.cloudformation" in world.response["Reason"]
+
+
+# --- the tracking table's indexes ------------------------------------------------------
+
+INDEXES = ["TypeDateIndex", "TypeDateIndexV2", "AttributeLookupIndex"]
+TABLE = "IDP1-TrackingTable-1ABCDEFGHIJ"
+
+
+def index_props(**extra):
+    return preflight_props(
+        TrackingTableLogicalId="TrackingTable",
+        TrackingTableIndexes=list(INDEXES),
+        **extra,
+    )
+
+
+def index_event(request="Update", stack_id=STACK_ID):
+    old = index_props() if request == "Update" else None
+    body = event(
+        request,
+        index_props(),
+        old=old,
+        physical="p" if old else None,
+        logical="ImageBootstrapPreflight",
+    )
+    body["StackId"] = stack_id
+    return body
+
+
+def with_table(world, live, status="UPDATE_IN_PROGRESS"):
+    """A stack whose TrackingTable has the indexes ``live``."""
+    world.cfn.status = status
+    world.cfn.resources = [[("TrackingTable", "UPDATE_COMPLETE", TABLE)]]
+    world.dynamodb.indexes[TABLE] = list(live)
+
+
+def published(version, region=REGION):
+    bucket = h.PUBLISHED_BUCKETS[region]
+    return (
+        f"https://s3.{region}.amazonaws.com/{bucket}/artifacts/genai-idp/"
+        f"idp-main_{version}.yaml"
+    )
+
+
+class TestTrackingTableIndexes:
+    """DynamoDB adds one global secondary index per update, so a stack whose
+    TrackingTable lacks two of the template's indexes (0.6.13 or earlier) would fail
+    at the table. The preflight reads the live table and refuses at the start."""
+
+    @pytest.mark.parametrize("request_type", ["Update", "Create"])
+    def test_a_table_with_every_index_passes(self, world, request_type):
+        with_table(world, INDEXES)
+
+        world.run(index_event(request_type))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.dynamodb.calls == [TABLE]
+        assert "tracking-table indexes to add: 0" in world.response["Reason"]
+
+    def test_one_missing_index_passes(self, world):
+        """The ordinary upgrade from 0.6.14 to 0.6.16: one index to add."""
+        with_table(world, INDEXES[:2])
+
+        world.run(index_event())
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert "tracking-table indexes to add: 1" in world.response["Reason"]
+
+    @pytest.mark.parametrize("request_type", ["Update", "Create"])
+    def test_two_missing_indexes_are_refused_naming_the_step(self, world, request_type):
+        """Create is the upgrade from a release without this resource."""
+        with_table(world, INDEXES[:1])
+
+        world.run(index_event(request_type))
+
+        assert world.response["Status"] == "FAILED"
+        reason = world.response["Reason"]
+        assert "This stack predates 0.6.14" in reason
+        assert f"its TrackingTable, {TABLE}, lacks 2 of the indexes" in reason
+        assert "TypeDateIndexV2, AttributeLookupIndex" in reason
+        assert "DynamoDB adds only one index per update" in reason
+        assert f"Upgrade to 0.6.16 using {published('0.6.16')} first" in reason
+        assert "0.5.16" not in reason
+        assert h.MIGRATION_PAGE in reason
+        assert reason.endswith(
+            "Nothing was changed. (log stream 2026/12/17/[$LATEST]abc)"
+        )
+
+    def test_three_missing_indexes_name_both_steps(self, world):
+        with_table(world, [])
+
+        world.run(index_event())
+
+        reason = world.response["Reason"]
+        assert world.response["Status"] == "FAILED"
+        assert "This stack predates 0.5.1" in reason
+        # 0.5.16 was never published in ca-central-1, so no URL is given for it.
+        assert (
+            "Upgrade to 0.5.16 and then to 0.6.16, with their templates, first, "
+            "then to this release" in reason
+        )
+        assert h.MIGRATION_PAGE in reason
+
+    @pytest.mark.parametrize("region", sorted(h.PUBLISHED_BUCKETS))
+    def test_every_published_region_gets_its_own_template(self, world, region):
+        with_table(world, INDEXES[:1])
+
+        world.run(index_event(stack_id=STACK_ID.replace(REGION, region)))
+
+        assert f"using {published('0.6.16', region)} first" in world.response["Reason"]
+
+    def test_a_region_with_no_published_template_is_told_to_publish(self, world):
+        with_table(world, INDEXES[:1])
+
+        world.run(index_event(stack_id=STACK_ID.replace(REGION, "ap-south-1")))
+
+        reason = world.response["Reason"]
+        assert world.response["Status"] == "FAILED"
+        assert "https://s3." not in reason
+        assert (
+            "Upgrade to 0.6.16 (the project publishes no template in ap-south-1: "
+            "publish 0.6.16 yourself with idp-cli publish) first" in reason
+        )
+        assert h.MIGRATION_PAGE in reason
+
+    def test_the_worst_case_reason_is_sent_whole(self, world):
+        """CloudFormation refuses a response over 4096 bytes and the handler cuts the
+        reason at MAX_REASON; the refusal must fit with its URLs intact."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        long_table = "x" * 255
+        world.cfn.resources = [[("TrackingTable", "UPDATE_COMPLETE", long_table)]]
+        world.dynamodb.indexes[long_table] = INDEXES[:1]
+
+        world.run(index_event(stack_id=STACK_ID.replace(REGION, "ca-central-1")))
+
+        reason = world.response["Reason"]
+        assert not reason.endswith("..."), len(reason)
+        assert len(reason) < h.MAX_REASON
+        assert reason.count("https://") == 2
+
+    def test_a_stack_without_the_table_has_nothing_to_check(self, world):
+        """This update creates the table, with every index."""
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = [[("SomethingElse", "UPDATE_COMPLETE")]]
+
+        world.run(index_event())
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.dynamodb.calls == []
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            client_error("DescribeTable", "AccessDeniedException", "not authorized"),
+            client_error("DescribeTable", "ResourceNotFoundException", "not found"),
+            EndpointConnectionError(endpoint_url="https://dynamodb"),
+        ],
+    )
+    def test_an_unreadable_table_fails_closed(self, world, error):
+        with_table(world, INDEXES)
+        world.dynamodb.tables[TABLE] = error
+
+        world.run(index_event())
+
+        assert world.response["Status"] == "FAILED"
+        reason = world.response["Reason"]
+        assert (
+            f"Could not read the indexes of this stack's TrackingTable ({TABLE}) with "
+            "DescribeTable" in reason
+        )
+        assert "Nothing was changed" in reason
+
+    def test_unlisted_resources_fail_closed(self, world):
+        world.cfn.status = "UPDATE_IN_PROGRESS"
+        world.cfn.resources = client_error("ListStackResources", "AccessDenied", "no")
+
+        world.run(index_event())
+
+        assert world.response["Status"] == "FAILED"
+        assert (
+            "Could not list this stack's resources to check the tracking table's "
+            "indexes" in world.response["Reason"]
+        )
+
+    def test_a_new_stack_reads_no_table(self, world):
+        with_table(world, [], status="CREATE_IN_PROGRESS")
+
+        world.run(index_event("Create"))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.dynamodb.calls == []
+        assert not [c for c in world.cfn.calls if c[0] == "ListStackResources"]
+
+    def test_a_rollback_reads_no_table(self, world):
+        with_table(world, [], status="UPDATE_ROLLBACK_IN_PROGRESS")
+
+        world.run(index_event())
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.dynamodb.calls == []
+
+    def test_under_terraform_no_table_is_read(self, world):
+        """The provider adds indexes one at a time, so the check has no job there."""
+        with_table(world, [])
+        world.cfn.status = TestUnderTheTerraformBridge.DENIED
+
+        world.run(index_event(stack_id=BRIDGE_STACK_ID))
+
+        assert world.response["Status"] == "SUCCESS", world.response["Reason"]
+        assert world.dynamodb.calls == [] and world.cfn.calls == []
+
+    def test_the_steps_and_buckets_are_the_upgrade_checks(self):
+        """idp-cli upgrade check names the same releases and templates."""
+        from idp_sdk._core import upgrade
+
+        steps = upgrade.INTERMEDIATE_RELEASES["TrackingTable"]
+        assert h.INDEX_STEP_RELEASES == tuple(release for release, _ in steps)
+        assert h.PUBLISHED_BUCKETS == upgrade.PUBLISHED_BUCKETS
+        for region in h.PUBLISHED_BUCKETS:
+            assert published("0.6.16", region) == upgrade.published_template_url(
+                "0.6.16", region
+            )
 
 
 # --- verify ------------------------------------------------------------------------------

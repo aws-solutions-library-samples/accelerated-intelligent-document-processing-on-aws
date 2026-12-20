@@ -2166,8 +2166,9 @@ Resources:
   #
   # It serves three custom resources:
   # - ImageBootstrapPreflight runs first, before the stack's KMS key: it refuses
-  #   a stack name over 25 characters on a new stack, and an update while any
-  #   stack imports an export this release changes. So the function, its role
+  #   a stack name over 25 characters on a new stack, an update while any
+  #   stack imports an export this release changes, and an update that would add
+  #   more than one TrackingTable index. So the function, its role
   #   and its log group exist before the key, and the log group is not
   #   encrypted with it (it logs image digests, counts, stack names and the
   #   supplied key's ARN only).
@@ -2224,7 +2225,7 @@ Resources:
                   - !GetAtt ImageBootstrapLogGroup.Arn
               # The stack's own status: rollback, delete and Terraform are told
               # apart by it. Its resource list: the key check reads whether the
-              # stack holds its own key.
+              # stack holds its own key, and the preflight finds the tracking table.
               - Effect: Allow
                 Action:
                   - cloudformation:DescribeStacks
@@ -2258,16 +2259,14 @@ Resources:
                   Action: kms:DescribeKey
                   Resource: !Ref CustomerManagedKmsKeyArn
                 - !Ref AWS::NoValue
-              # On an upgrade it reads which key the stack's tracking table (the
-              # check's KeyWitnessLogicalId) is encrypted with. The table's name is
-              # generated, <stack>-TrackingTable-<suffix>, and it cannot be named by
-              # reference: it waits for the check.
-              - !If
-                - UseSuppliedKmsKey
-                - Effect: Allow
-                  Action: dynamodb:DescribeTable
-                  Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TrackingTable-*"
-                - !Ref AWS::NoValue
+              # On an upgrade the preflight reads the stack's tracking table's
+              # indexes, and the key check which key it is encrypted with (its
+              # KeyWitnessLogicalId). The table's name is generated,
+              # <stack>-TrackingTable-<suffix>, and it cannot be named by reference:
+              # it waits for both.
+              - Effect: Allow
+                Action: dynamodb:DescribeTable
+                Resource: !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}-TrackingTable-*"
               - !If
                 - DeployInVPC
                 - Effect: Allow
@@ -2402,6 +2401,17 @@ Resources:
       # An upgrade's cleanup deletes the previous pattern stack's ECRRepository, so
       # the preflight refuses a customer repository that is that one.
       ExternalImageRepositoryUri: !Ref ExternalImageRepositoryUri
+      # DynamoDB adds one global secondary index per update, so an update from a
+      # stack whose TrackingTable lacks more than one of these (0.6.13 or earlier)
+      # would fail at the table and roll back. The preflight reads the live table
+      # and refuses at the start, naming the release to update through first.
+      # TrackingTable waits for it. Keep this list equal to the table's
+      # GlobalSecondaryIndexes (test_image_bootstrap_template.py checks).
+      TrackingTableLogicalId: TrackingTable
+      TrackingTableIndexes:
+        - TypeDateIndex
+        - TypeDateIndexV2
+        - AttributeLookupIndex
       ExportsChangingThisRelease:
         - !Sub "${AWS::StackName}-RegisterFeatureFunctionArn"
         - !Sub "${AWS::StackName}-RegisterFeatureHooksFunctionArn"
@@ -8925,6 +8935,9 @@ Resources:
 
   TrackingTable:
     Type: AWS::DynamoDB::Table
+    # The preflight refuses an update that would add more than one of these indexes
+    # (its TrackingTableIndexes) before the table is touched.
+    DependsOn: ImageBootstrapPreflight
     Properties:
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true

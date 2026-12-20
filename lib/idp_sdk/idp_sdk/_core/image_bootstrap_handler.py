@@ -22,7 +22,12 @@ One function serves every ``Custom::IdpImageBootstrap`` resource of its stack. T
     imports one, naming the importers, because CloudFormation would otherwise find
     the export lock only at the end of the update. It also refuses an
     ``ExternalImageRepositoryUri`` naming the previous release's pattern-stack
-    repository, which the upgrade's cleanup deletes with its images.
+    repository, which the upgrade's cleanup deletes with its images. On an update
+    (an Update, or the Create of this resource that an upgrade makes) it reads the
+    live ``TrackingTableLogicalId`` table with ``DescribeTable`` and refuses when it
+    lacks more than one of ``TrackingTableIndexes``, because DynamoDB adds one index
+    per update and the table would otherwise fail part-way through; the reason names
+    the published release to update through first. ``TrackingTable`` waits for it.
 ``copy``
     Copies the images the image list names (``SourceBucket``, ``ManifestKey``,
     ``ManifestSha256``; see :func:`source_for`) from the published OCI layout into the stack's repository
@@ -171,6 +176,22 @@ PATTERN_REPOSITORY_REFUSED = (
     "the images to a repository of your own (idp-cli publish --ecr-repository), or "
     "leave ExternalImageRepositoryUri empty. Nothing was changed."
 )
+#: The releases an older stack updates through so that each update adds one tracking-
+#: table index (``upgrade.INTERMEDIATE_RELEASES``), and the bucket each Region's
+#: published templates are in (CHANGELOG.md's ``## Templates`` list of each).
+INDEX_STEP_RELEASES = ("0.5.16", "0.6.16")
+PUBLISHED_BUCKETS = {
+    "us-west-2": "aws-ml-blog-us-west-2",
+    "us-east-1": "aws-ml-blog-us-east-1",
+    "eu-central-1": "aws-ml-blog-eu-central-1",
+    "ca-central-1": "aws-bigdata-blog-replica-ca-central-1",
+}
+#: docs/migration-v0618-to-v070.md on the documentation site.
+MIGRATION_PAGE = (
+    "https://aws-solutions-library-samples.github.io/accelerated-intelligent-"
+    "document-processing-on-aws/migration-v0618-to-v070/"
+    "#from-v0613-or-earlier-two-updates"
+)
 CONTINUATION_KEY = "IdpImageBootstrapContinuation"
 #: The resource's ServiceTimeout when its properties do not say (CloudFormation's
 #: maximum, and what the template sets).
@@ -243,9 +264,10 @@ def client(service: str, region: str) -> Any:
         if service == "ecr":
             _CLIENTS[key] = default_ecr_client(region)
         else:
-            # CloudFormation and Lambda answer quickly or not at all: a short connect
-            # timeout turns a VPC with no route to them into a prompt, named failure.
-            fast = service in ("cloudformation", "lambda")
+            # CloudFormation, Lambda and DynamoDB's DescribeTable answer quickly or not
+            # at all: a short connect timeout turns a VPC with no route to them into a
+            # prompt, named failure.
+            fast = service in ("cloudformation", "lambda", "dynamodb")
             _CLIENTS[key] = boto3.client(
                 service,
                 region_name=region,
@@ -520,7 +542,68 @@ def preflight(event: Dict[str, Any], stack: Stack) -> Result:
             "-ecrrepository-" in repo.lower()
         ):
             raise BootstrapError(PATTERN_REPOSITORY_REFUSED.format(repo=repo))
+        if status.startswith("UPDATE"):
+            missing, table = missing_indexes(props, stack)
+            if len(missing) > 1:
+                raise BootstrapError(index_refusal(missing, table, stack.region))
+            checked.append(f"tracking-table indexes to add: {len(missing)}")
     return Result(SUCCESS, physical, "; ".join(checked) or "nothing to check")
+
+
+def missing_indexes(props: Dict[str, Any], stack: Stack) -> Any:
+    """``(indexes, table)``: the ``TrackingTableIndexes`` the stack's live table lacks.
+
+    None are missing when the stack has no such table yet: this update creates it
+    with every index. Any failure to read the table refuses the update.
+    """
+    declared = props.get("TrackingTableIndexes") or []
+    if isinstance(declared, str):
+        declared = [i for i in declared.split(",") if i]
+    logical = str(props.get("TrackingTableLogicalId") or "")
+    if not declared or not logical:
+        return [], ""
+    row = stack_resources(stack, "the tracking table's indexes").get(logical) or {}
+    table = str(row.get("PhysicalResourceId") or "")
+    if not table or row.get("ResourceStatus") in ("CREATE_FAILED", "DELETE_COMPLETE"):
+        return [], table
+    try:
+        described = client("dynamodb", stack.region).describe_table(TableName=table)
+        live = {
+            str(i.get("IndexName"))
+            for i in (described.get("Table") or {}).get("GlobalSecondaryIndexes") or []
+        }
+    except (ClientError, BotoCoreError) as error:
+        raise BootstrapError(
+            f"Could not read the indexes of this stack's {logical} ({table}) with "
+            f"DescribeTable, to check that this update adds at most one ({error}; in "
+            "a VPC, DynamoDB needs a gateway endpoint). Nothing was changed."
+        ) from None
+    return [i for i in declared if i not in live], table
+
+
+def index_refusal(missing: List[str], table: str, region: str) -> str:
+    """Why an update that would add several tracking-table indexes is refused."""
+    step = INDEX_STEP_RELEASES[-1]
+    bucket = PUBLISHED_BUCKETS.get(region)
+    if len(missing) > 2:
+        where = f"{INDEX_STEP_RELEASES[0]} and then to {step}, with their templates,"
+    elif bucket:
+        where = (
+            f"{step} using https://s3.{region}.amazonaws.com/{bucket}/artifacts/"
+            f"genai-idp/idp-main_{step}.yaml"
+        )
+    else:
+        where = (
+            f"{step} (the project publishes no template in {region}: publish "
+            f"{step} yourself with idp-cli publish)"
+        )
+    return (
+        f"This stack predates {'0.6.14' if len(missing) == 2 else '0.5.1'} (its "
+        f"TrackingTable, {table}, lacks {len(missing)} of the indexes this release "
+        f"declares: {', '.join(missing)}), and DynamoDB adds only one index per "
+        f"update. Upgrade to {where} first, then to this release. See "
+        f"{MIGRATION_PAGE}. Nothing was changed."
+    )
 
 
 def importing_stacks(exports: Any, stack: Stack) -> Dict[str, Set[str]]:
@@ -587,7 +670,9 @@ def key_problem(
     return None
 
 
-def stack_resources(stack: Stack) -> Dict[str, Dict[str, Any]]:
+def stack_resources(
+    stack: Stack, purpose: str = "CustomerManagedKmsKeyArn"
+) -> Dict[str, Dict[str, Any]]:
     """``logical id -> resource summary`` for every resource ``ListStackResources`` lists."""
     cfn = client("cloudformation", stack.region)
     params = {"StackName": stack.stack_id}
@@ -597,8 +682,7 @@ def stack_resources(stack: Stack) -> Dict[str, Dict[str, Any]]:
             page = cfn.list_stack_resources(**params)
         except (ClientError, BotoCoreError) as error:
             raise BootstrapError(
-                f"Could not list this stack's resources to check "
-                f"CustomerManagedKmsKeyArn: {error}"
+                f"Could not list this stack's resources to check {purpose}: {error}"
             ) from None
         for resource in page.get("StackResourceSummaries") or []:
             found[str(resource.get("LogicalResourceId"))] = resource

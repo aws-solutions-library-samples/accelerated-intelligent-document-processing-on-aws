@@ -299,6 +299,70 @@ def test_the_web_ui_deployer_receives_the_runtime_configuration(standard):
     assert '"ResourceType"      = "Custom::IdpWebUIDeployment"' in body
 
 
+def test_the_tracking_table_index_check_is_a_no_op_under_terraform(
+    standard, monkeypatch
+):
+    """Under CloudFormation the preflight refuses an update that would add more than
+    one TrackingTable index, because DynamoDB adds one per update. The Terraform
+    provider adds them one at a time, so the check has no job there: the module
+    passes the properties through the bridge, whose ``StackId`` names no stack, and
+    the handler then reads no table and calls nothing, even for a table that lacks
+    every index."""
+    import importlib
+    import sys
+
+    tree, sources = standard
+    body = _blocks(tree, "resource", "aws_lambda_invocation")[
+        "image_bootstrap_preflight"
+    ]
+    assert "function_name   = aws_lambda_function.cfn_bridge.function_name" in body
+    props = sources[tree]["Resources"]["ImageBootstrapPreflight"]["Properties"]
+    indexes = json.dumps(props["TrackingTableIndexes"], separators=(", ", ":"))
+    assert f'"TrackingTableIndexes"       = {indexes}' in body, body
+    assert '"TrackingTableLogicalId"     = "TrackingTable"' in body, body
+    bridge = (REPO / "terraform" / "bridge" / "index.py").read_text()
+    assert 'f"{stack}/terraform"' in bridge, (
+        "the bridge's StackId is not where this looks"
+    )
+
+    # The inline handler itself, which is what runs under the bridge.
+    sys.path.insert(0, str(REPO / "lib" / "idp_sdk"))
+    h = importlib.import_module("idp_sdk._core.image_bootstrap_handler")
+
+    calls: list[str] = []
+
+    class Refuses:
+        def __getattr__(self, name):
+            def call(**_kw):
+                calls.append(name)
+                raise AssertionError(f"{name} called under Terraform")
+
+            return call
+
+    monkeypatch.setattr(h, "client", lambda service, region: Refuses())
+    stack = "arn:aws:cloudformation:us-west-2:123456789012:stack/IDP1/terraform"
+    assert stack.endswith(h.TERRAFORM_STACK_ID_SUFFIX)
+    wired = {
+        "Mode": "preflight",
+        "StackName": "IDP1",
+        "StackNameMaxLength": "25",
+        "TrackingTableLogicalId": props["TrackingTableLogicalId"],
+        "TrackingTableIndexes": props["TrackingTableIndexes"],
+    }
+    for request in ("Create", "Update"):
+        event = {
+            "RequestType": request,
+            "StackId": stack,
+            "LogicalResourceId": "ImageBootstrapPreflight",
+            "ResourceProperties": wired,
+            "OldResourceProperties": wired,
+            "PhysicalResourceId": "p",
+        }
+        result = h.handle(event, None)
+        assert result is not None and result.status == "SUCCESS", result
+    assert calls == []
+
+
 def test_the_label_stack_declares_no_export(standard):
     """The bootstrap's preflight refuses an update while another stack imports an
     export this release changes. A Terraform deployment's only CloudFormation stack
