@@ -612,10 +612,12 @@ class UnusablePacketReply(ValueError):
 
 
 class UnusableSegments(UnusablePacketReply):
-    """A packet reply that parsed as JSON and listed segments, none of them usable.
+    """A packet reply that parsed as JSON and is not usable as segments.
 
-    Every segment was rejected by ``_parse_model_segments``: not an object, a
-    required key missing, unreadable or reversed page ordinals, or no page of the
+    Either the JSON was not an object holding a ``segments`` array (a bare array,
+    a string, a number), or every segment was rejected by
+    ``_parse_model_segments``: not an object, a required key missing, unreadable
+    or reversed page ordinals, a ``type`` that is not a string, or no page of the
     document covered. Unlike an empty or cut-off reply this is a slip in the
     reply's format, so the window loop re-prompts for it once, on the same budget
     as a reply that is not JSON (#2695).
@@ -642,13 +644,27 @@ def _required_segment_keys(require_class: bool) -> Tuple[str, ...]:
     )
 
 
-def _logged_key_names(segment: Dict[str, Any]) -> List[str]:
-    """The key names of a rejected segment, cut and capped for a log line."""
-    names = [str(k)[:_LOGGED_KEY_NAME_CHARS] for k in segment]
+def _capped(names: List[str]) -> List[str]:
+    """Cut each name and cap how many a log line shows."""
+    names = [n[:_LOGGED_KEY_NAME_CHARS] for n in names]
     if len(names) > _LOGGED_KEY_NAMES:
         hidden = len(names) - _LOGGED_KEY_NAMES
         names = names[:_LOGGED_KEY_NAMES] + [f"... {hidden} more"]
     return names
+
+
+def _logged_key_names(segment: Dict[str, Any]) -> List[str]:
+    """The key names of a rejected segment, cut and capped for a log line."""
+    return _capped([str(k) for k in segment])
+
+
+def _logged_class_names(classes: Iterable[Any]) -> List[str]:
+    """Class names a reply reported, cut and capped for a log line.
+
+    A class outside the vocabulary is text the model wrote, which can quote the
+    document, so it is bounded like a key name.
+    """
+    return _capped(sorted({str(c) if c else "(empty)" for c in classes}))
 
 
 class ClassificationService:
@@ -5768,9 +5784,11 @@ class ClassificationService:
         With no window given, an ordinal is read as a page ID directly, which is
         what the unwindowed packet path has always assumed.
 
-        A segment missing any required field is skipped with a warning rather
-        than failing the document, and a segment whose range covers no page of
-        this document is dropped the same way: a model that invents page 40 of a
+        A segment missing any required field, or whose ``type`` is not a string,
+        is skipped with a warning rather than failing the document (the splitting
+        call, which asks for no class, drops such a ``type`` and keeps the range),
+        and a segment whose range covers no page of this document is dropped the
+        same way: a model that invents page 40 of a
         12-page packet should not take the other eleven segments down with it.
 
         Args:
@@ -5817,11 +5835,13 @@ class ClassificationService:
             try:
                 start_ordinal = int(segment["ordinal_start_page"])
                 end_ordinal = int(segment["ordinal_end_page"])
-            except (TypeError, ValueError):
+            # OverflowError: JSON's Infinity, or 1e400, is a float int() refuses.
+            except (TypeError, ValueError, OverflowError):
+                # By type only: the values are the model's text.
                 logger.warning(
                     f"Segment {i} has unreadable page ordinals "
-                    f"({segment.get('ordinal_start_page')!r}, "
-                    f"{segment.get('ordinal_end_page')!r}); skipping"
+                    f"({type(segment['ordinal_start_page']).__name__}, "
+                    f"{type(segment['ordinal_end_page']).__name__}); skipping"
                 )
                 continue
 
@@ -5833,8 +5853,22 @@ class ClassificationService:
                 continue
 
             doc_type = segment.get("type")
+            if doc_type is not None and not isinstance(doc_type, str):
+                # A list or object here used to raise from the vocabulary lookup
+                # below and fail the window without a re-prompt.
+                if require_class:
+                    logger.warning(
+                        f"Segment {i} has a type that is not a string "
+                        f"({type(doc_type).__name__}); skipping"
+                    )
+                    continue
+                # The splitting call never asked for a class, so drop it.
+                doc_type = None
             if doc_type is not None and doc_type not in self.valid_doc_types:
-                logger.warning(f"Unknown document type '{doc_type}', using anyway")
+                logger.warning(
+                    f"Unknown document type {_logged_class_names([doc_type])}, "
+                    f"using anyway"
+                )
 
             # Resolved exactly as on the page-level path, and through the same
             # function, because the two must not disagree about what counts as a
@@ -7195,7 +7229,8 @@ class ClassificationService:
                         f"the reply to the validation re-prompt was unusable ({e})"
                     )
                     break
-                # Only a reply whose segments were all rejected is re-prompted.
+                # Only a reply of the wrong shape, or whose segments were all
+                # rejected, is re-prompted.
                 # An empty reply, one with no segments, and one cut off at
                 # max_tokens are not: nothing in them says what to ask for, or
                 # the re-prompt would be cut off the same way.
@@ -7203,9 +7238,8 @@ class ClassificationService:
                     raise utils.attach_failure_metering(e, window_metering)
                 parse_retries -= 1
                 logger.warning(
-                    "Packet window %s: every segment in the model's reply for "
-                    "document %s was unusable; re-prompting with the required "
-                    "keys.",
+                    "Packet window %s: the model's reply for document %s held "
+                    "no usable segment; re-prompting with the required keys.",
                     window_label,
                     document.id,
                 )
@@ -7261,7 +7295,7 @@ class ClassificationService:
                     "Packet window %s returned invalid class(es) %s (attempt %d/%d); "
                     "re-prompting with valid classes.",
                     window_label,
-                    bad,
+                    _logged_class_names(bad),
                     attempt + 1,
                     max_retries + 1,
                 )
@@ -7368,7 +7402,38 @@ class ClassificationService:
                     f"complete"
                 ) from e
             raise utils.attach_failure_metering(e, window_metering)
-        raw_segments = classification_data.get("segments", [])
+
+        # The splitting call is asked for ranges only — requiring a type here
+        # would reject every segment it correctly returns.
+        require_class = config.get("stage") != self.STAGE_SPLITTING
+
+        # JSON that is not an object holding a `segments` array (a bare array
+        # in a code fence, a string, a number) used to raise AttributeError or
+        # TypeError here and fail the window. It is the same slip as a reply
+        # whose every segment is rejected, so it gets the same re-prompt. So is
+        # an object with other keys and no `segments`: an unfenced bare array
+        # arrives here as its first element, because extract_json_from_text
+        # returns the first balanced `{...}` in the text.
+        if isinstance(classification_data, dict):
+            raw_segments = classification_data.get("segments")
+            # A falsy value (null, [], {}, "", 0) or an empty object is "no
+            # segments", below.
+            wrong_shape = (
+                bool(raw_segments) and not isinstance(raw_segments, list)
+            ) or ("segments" not in classification_data and bool(classification_data))
+        else:
+            raw_segments, wrong_shape = None, True
+        if wrong_shape:
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    f"The model's reply was JSON but not an object holding a "
+                    f"segments array (top level: "
+                    f"{type(classification_data).__name__}, segments: "
+                    f"{type(raw_segments).__name__})",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
+            )
 
         if not raw_segments:
             raise unusable("No segments found in the classification result")
@@ -7383,9 +7448,6 @@ class ClassificationService:
                 if isinstance(segment, dict):
                     segment["type"] = forced_class
 
-        # The splitting call is asked for ranges only — requiring a type here
-        # would reject every segment it correctly returns.
-        require_class = config.get("stage") != self.STAGE_SPLITTING
         segments = self._parse_model_segments(
             raw_segments,
             document,
