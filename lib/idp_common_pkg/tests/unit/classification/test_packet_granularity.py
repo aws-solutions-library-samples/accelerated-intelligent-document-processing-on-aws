@@ -34,6 +34,7 @@ import io
 import json
 import logging
 import pickle
+import sys
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -2685,6 +2686,23 @@ _WRONG_SHAPE = {
     "an overflowing page number": (
         '{"segments": [{"ordinal_start_page": 1e400, "ordinal_end_page": 4,'
         ' "type": "invoice"}]}'
+    ),
+    # Valid JSON the decoder refuses with ValueError (more digits than
+    # sys.get_int_max_str_digits()) or RecursionError (nesting); both used to
+    # fail the window unmetered, with no re-prompt.
+    "an integer too long to read": (
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": '
+        + "1" * (sys.get_int_max_str_digits() + 1)
+        + ', "type": "invoice"}]}'
+    ),
+    "an integer too long to read, fenced": (
+        "```json\n"
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": '
+        + "1" * (sys.get_int_max_str_digits() + 1)
+        + ', "type": "invoice"}]}\n```'
+    ),
+    "nesting deeper than the recursion limit": (
+        '{"segments": ' + "[" * 100_000 + "]" * 100_000 + "}"
     ),
 }
 

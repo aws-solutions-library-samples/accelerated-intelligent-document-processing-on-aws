@@ -245,10 +245,25 @@ that is not JSON, or whose segments are all unusable, fails the window with an e
 naming the document, and a one-window document fails with it. The warning for a
 segment missing a key names the missing keys and the key names the segment carried,
 cut to 40 characters and at most 20 of them; values are never logged, because a
-reply can quote document text. The same bound applies to a class name outside the
-vocabulary in this module's two warnings (the parse warning and the validation
-re-prompt's warning), and a
-segment with unreadable ordinals is logged with their types rather than their values.
+reply can quote document text. The same bound (`utils.LOGGED_REPLY_TEXT_CHARS` and
+`utils.LOGGED_REPLY_VALUES`, applied by `utils.logged_reply_value` and
+`utils.logged_reply_values`) applies to every value a classification log line takes
+from a reply: a class name in the packet path's parse and validation warnings and in
+the page path's parse, unknown-class, invalid-class, fallback and result lines; a
+segment's page ordinals; and a confidence, a candidate class name and a candidate
+list in `parse_confidence`, `parse_blueprint_confidence`, `parse_candidates` and
+`confidence_from_candidates`. A list or object there is logged by its type only. The
+page path's parse line names the reply's keys and its class, never the other values,
+so a `classification_reason` is not logged; the class itself, and a stored
+`validation_error`, are kept whole. A segment with unreadable ordinals is logged with
+their types rather than their values.
+`_parse_model_segments` walks a segment's range only over the ordinals that can
+resolve (1 to the number of pages the window showed), so its cost follows the
+document's size rather than the numbers in the reply; a range reaching past the
+window still covers the pages inside it. A reply holding JSON the decoder refuses
+although it is well formed (an integer longer than `sys.get_int_max_str_digits()`,
+4,300 digits by default, or nesting deeper than the recursion limit) raises
+`UnusableSegments` and gets the same re-prompt, metered.
 The splitting call drops a `type` that is not a string and keeps the range. An unfenced
 bare array reaches this check as an object without `segments` (the JSON extractor
 returns its first element), and is re-prompted the same way. A reply whose `segments`

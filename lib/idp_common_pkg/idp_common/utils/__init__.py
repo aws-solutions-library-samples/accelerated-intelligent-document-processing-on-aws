@@ -5,7 +5,7 @@ import math
 import random
 import time
 import logging
-from typing import Tuple, Dict, Any, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from idp_common.config.models import IDPConfig
 
@@ -520,6 +520,42 @@ def finite_float(value: Any) -> Optional[float]:
     return number
 
 
+#: How much of one value from a model's reply a log line may show, and how many
+#: such values one line may list. A reply can quote the document, so text taken
+#: from it is cut before it is logged.
+LOGGED_REPLY_TEXT_CHARS = 40
+LOGGED_REPLY_VALUES = 20
+
+
+def logged_reply_value(value: Any) -> str:
+    """One value from a model's reply, bounded for a log line.
+
+    A string is cut to :data:`LOGGED_REPLY_TEXT_CHARS` before it is quoted, so a
+    long one is never copied in full. A number is shown as written, cut the same
+    way. Anything else (a list, an object) is shown by its type only, because its
+    ``repr`` could hold any amount of the reply.
+    """
+    if isinstance(value, str):
+        return repr(value[:LOGGED_REPLY_TEXT_CHARS])
+    if value is None or isinstance(value, (bool, int, float)):
+        try:
+            return repr(value)[:LOGGED_REPLY_TEXT_CHARS]
+        except ValueError:
+            # An int beyond sys.get_int_max_str_digits() refuses to print.
+            return f"<{type(value).__name__}>"
+    return f"<{type(value).__name__}>"
+
+
+def logged_reply_values(values: Iterable[Any]) -> List[str]:
+    """Strings from a model's reply, each cut, and at most
+    :data:`LOGGED_REPLY_VALUES` of them, for a log line."""
+    names = [str(v)[:LOGGED_REPLY_TEXT_CHARS] for v in values]
+    if len(names) > LOGGED_REPLY_VALUES:
+        hidden = len(names) - LOGGED_REPLY_VALUES
+        names = names[:LOGGED_REPLY_VALUES] + [f"... {hidden} more"]
+    return names
+
+
 def parse_confidence(value: Any, *, context: str = "") -> Optional[float]:
     """Parse an OPTIONAL model-reported classification confidence.
 
@@ -567,8 +603,8 @@ def parse_confidence(value: Any, *, context: str = "") -> Optional[float]:
     number = finite_float(value)
     if number is None:
         logger.warning(
-            "Ignoring unparseable or non-finite classification confidence %r%s",
-            value,
+            "Ignoring unparseable or non-finite classification confidence %s%s",
+            logged_reply_value(value),
             f" ({context})" if context else "",
         )
         return None
@@ -576,8 +612,8 @@ def parse_confidence(value: Any, *, context: str = "") -> Optional[float]:
         number /= 100.0
     if not 0.0 <= number <= 1.0:
         logger.warning(
-            "Ignoring out-of-range classification confidence %r%s",
-            value,
+            "Ignoring out-of-range classification confidence %s%s",
+            logged_reply_value(value),
             f" ({context})" if context else "",
         )
         return None
@@ -605,8 +641,8 @@ def parse_blueprint_confidence(value: Any, *, context: str = "") -> Optional[flo
     """
     if isinstance(value, str) and finite_float(value) is None:
         logger.warning(
-            "Treating non-numeric blueprint confidence %r as unscored%s",
-            value,
+            "Treating non-numeric blueprint confidence %s as unscored%s",
+            logged_reply_value(value),
             f" ({context})" if context else "",
         )
         return None

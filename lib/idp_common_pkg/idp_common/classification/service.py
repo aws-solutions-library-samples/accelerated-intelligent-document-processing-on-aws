@@ -632,9 +632,11 @@ class UnusableSegments(UnusablePacketReply):
 
 #: How much of a rejected segment's key names a warning may show. The names come
 #: from the model's reply, which can quote document text, so they are cut and
-#: capped, and the values are never logged.
-_LOGGED_KEY_NAME_CHARS = 40
-_LOGGED_KEY_NAMES = 20
+#: capped, and the values are never logged. The bound is the one
+#: ``idp_common.utils`` applies to every value a classification log line takes
+#: from a reply.
+_LOGGED_KEY_NAME_CHARS = utils.LOGGED_REPLY_TEXT_CHARS
+_LOGGED_KEY_NAMES = utils.LOGGED_REPLY_VALUES
 
 
 def _required_segment_keys(require_class: bool) -> Tuple[str, ...]:
@@ -646,11 +648,7 @@ def _required_segment_keys(require_class: bool) -> Tuple[str, ...]:
 
 def _capped(names: List[str]) -> List[str]:
     """Cut each name and cap how many a log line shows."""
-    names = [n[:_LOGGED_KEY_NAME_CHARS] for n in names]
-    if len(names) > _LOGGED_KEY_NAMES:
-        hidden = len(names) - _LOGGED_KEY_NAMES
-        names = names[:_LOGGED_KEY_NAMES] + [f"... {hidden} more"]
-    return names
+    return utils.logged_reply_values(names)
 
 
 def _logged_key_names(segment: Dict[str, Any]) -> List[str]:
@@ -3252,8 +3250,12 @@ class ClassificationService:
                         reason = classification_data.get("classification_reason")
                         if isinstance(reason, str) and reason.strip():
                             classification_reason = reason.strip()
+                        # The keys and the class only: the values are the
+                        # model's text (a reason can quote the page).
                         logger.info(
-                            f"Parsed classification response as {detected_format}: {classification_data}"
+                            f"Parsed classification response as {detected_format}: "
+                            f"class {utils.logged_reply_value(doc_type)}, keys "
+                            f"{_logged_key_names(classification_data)}"
                         )
                     else:
                         # If parsing failed, try to extract classification directly from text
@@ -3280,8 +3282,10 @@ class ClassificationService:
                         )
                     else:
                         logger.warning(
-                            f"Unknown document type '{doc_type}' for page {page_id}, "
-                            f"valid types are: {', '.join(self.valid_doc_types)}"
+                            f"Unknown document type "
+                            f"{utils.logged_reply_value(doc_type)} for page "
+                            f"{page_id}, valid types are: "
+                            f"{', '.join(self.valid_doc_types)}"
                         )
                         # Still use the classification, it might be a new valid type
                     break
@@ -3290,9 +3294,9 @@ class ClassificationService:
                 invalid_value = doc_type or "(empty)"
                 if attempt < max_retries:
                     logger.warning(
-                        f"Invalid class '{invalid_value}' for page {page_id} "
-                        f"(attempt {attempt + 1}/{max_retries + 1}); re-prompting "
-                        f"with valid classes."
+                        f"Invalid class {utils.logged_reply_value(invalid_value)} for "
+                        f"page {page_id} (attempt {attempt + 1}/"
+                        f"{max_retries + 1}); re-prompting with valid classes."
                     )
                     attempt_content = self._build_validation_retry_content(
                         content, invalid_value
@@ -3305,7 +3309,13 @@ class ClassificationService:
                         f"{max_retries + 1} attempt(s); assigned fallback "
                         f"'{fallback}'."
                     )
-                    logger.error(f"Page {page_id}: {validation_error}")
+                    # Logged with the class cut; the stored error keeps it whole.
+                    logger.error(
+                        f"Page {page_id}: model returned invalid class "
+                        f"{utils.logged_reply_value(invalid_value)} after "
+                        f"{max_retries + 1} attempt(s); assigned fallback "
+                        f"'{fallback}'."
+                    )
                     doc_type = fallback
                     # The class is now ours, not the model's, so neither its
                     # confidence, its reasoning nor its ranked alternatives
@@ -3319,7 +3329,9 @@ class ClassificationService:
                 f"Time taken for classification of page {page_id}: {t1 - t0:.2f} seconds"
             )
 
-            logger.info(f"Page {page_id} classified as {doc_type}")
+            logger.info(
+                f"Page {page_id} classified as {utils.logged_reply_value(doc_type)}"
+            )
 
             # Create and return classification result
             metadata: Dict[str, Any] = {
@@ -5820,6 +5832,15 @@ class ClassificationService:
                 return window_page_ids[ordinal - 1]
             return None
 
+        # The ordinals resolve() can map to a page: 1..N for a window, and the
+        # span of the document's integer page IDs without one.
+        resolvable: Tuple[int, int]
+        if window_page_ids is not None:
+            resolvable = (1, len(window_page_ids))
+        else:
+            numbered = [int(p) for p in document.pages if p.isdigit() and p.isascii()]
+            resolvable = (min(numbered), max(numbered)) if numbered else (1, 0)
+
         for i, segment in enumerate(raw_segments):
             if not isinstance(segment, dict):
                 logger.warning(f"Segment {i} is not an object; skipping")
@@ -5848,7 +5869,8 @@ class ClassificationService:
             if end_ordinal < start_ordinal:
                 logger.warning(
                     f"Segment {i} ends before it starts "
-                    f"({start_ordinal}-{end_ordinal}); skipping"
+                    f"({utils.logged_reply_value(start_ordinal)}-"
+                    f"{utils.logged_reply_value(end_ordinal)}); skipping"
                 )
                 continue
 
@@ -5896,18 +5918,27 @@ class ClassificationService:
                     valid_classes=self.valid_doc_types,
                 )
 
+            # The walk is clamped to the ordinals that can resolve, so its cost
+            # is the document's size and not the reply's numbers: an end page
+            # of 3e7 used to cost seconds, and a larger one could outlast the
+            # function. Ordinals outside that span resolve to nothing anyway.
+            lowest, highest = resolvable
             page_ids = [
                 page_id
                 for page_id in (
                     resolve(ordinal)
-                    for ordinal in range(start_ordinal, end_ordinal + 1)
+                    for ordinal in range(
+                        max(start_ordinal, lowest), min(end_ordinal, highest) + 1
+                    )
                 )
                 if page_id is not None and page_id in document.pages
             ]
             if not page_ids:
                 logger.warning(
-                    f"Segment {i} (ordinals {start_ordinal}-{end_ordinal}) covers "
-                    f"no page of this document; skipping"
+                    f"Segment {i} (ordinals "
+                    f"{utils.logged_reply_value(start_ordinal)}-"
+                    f"{utils.logged_reply_value(end_ordinal)}) covers no page of "
+                    f"this document; skipping"
                 )
                 continue
 
@@ -7408,8 +7439,12 @@ class ClassificationService:
             if isinstance(item, dict) and isinstance(item.get("text"), str)
         )
 
-        classification_json = extract_json_from_text(classification_text)
+        # The splitting call is asked for ranges only — requiring a type here
+        # would reject every segment it correctly returns.
+        require_class = config.get("stage") != self.STAGE_SPLITTING
+
         try:
+            classification_json = extract_json_from_text(classification_text)
             classification_data = json.loads(classification_json)
         except json.JSONDecodeError as e:
             from idp_common.utils.bedrock_utils import is_output_token_truncation
@@ -7422,10 +7457,22 @@ class ClassificationService:
                     f"complete"
                 ) from e
             raise utils.attach_failure_metering(e, window_metering)
-
-        # The splitting call is asked for ranges only — requiring a type here
-        # would reject every segment it correctly returns.
-        require_class = config.get("stage") != self.STAGE_SPLITTING
+        except (ValueError, RecursionError) as e:
+            # Well-formed JSON the decoder still refuses: an integer longer than
+            # sys.get_int_max_str_digits() (4300 by default) raises a plain
+            # ValueError, and nesting deeper than the recursion limit raises
+            # RecursionError, from the extractor or from json.loads. Either used
+            # to fail the window unmetered and with no re-prompt. It is a slip in
+            # the reply's format, so it gets the format re-prompt. The message
+            # names the limit, never the reply's text.
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    f"The model's reply held JSON that could not be read "
+                    f"({type(e).__name__}: {str(e)[:120]})",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
+            ) from e
 
         # JSON that is not an object holding a `segments` array (a bare array
         # in a code fence, a string, a number) used to raise AttributeError or
