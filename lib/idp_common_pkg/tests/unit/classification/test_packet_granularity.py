@@ -1643,12 +1643,19 @@ class TestPacketPageTextIsReadOnce:
         assert invoke.call_count == (2 if strategy == "split_then_classify" else 1)
         reads = [call.args[0] for call in read.call_args_list]
         assert sorted(reads) == sorted(texts)
-        first = "".join(
-            block["text"]
-            for block in invoke.call_args_list[0].kwargs["content"]
-            if "text" in block
-        )
-        assert all(text in first for text in texts.values())
+        # Every request carries the text that was read: the packet or splitting
+        # call sees every page, and section classification sees the pages it
+        # labels (the opening two, by default).
+        sent = [
+            "".join(
+                block["text"] for block in call.kwargs["content"] if "text" in block
+            )
+            for call in invoke.call_args_list
+        ]
+        assert all(text in sent[0] for text in texts.values())
+        if strategy == "split_then_classify":
+            labelled = [texts[document.pages[p].parsed_text_uri] for p in ("1", "2")]
+            assert all(text in sent[1] for text in labelled)
 
 
 # --------------------------------------------------------------------------
