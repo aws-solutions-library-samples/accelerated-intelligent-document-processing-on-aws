@@ -59,7 +59,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -69,6 +68,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import git_revisions  # noqa: E402
 import image_inventory  # noqa: E402
 
 #: The oldest release an upgrade into this one is supported from.
@@ -463,14 +463,18 @@ def working_tree_reader(root: Path = REPO_ROOT) -> Callable[[str], str | None]:
 
 
 def tag_reader(tag: str, root: Path = REPO_ROOT) -> Callable[[str], str | None]:
+    """Read a path at ``tag``: None if the release did not have it.
+
+    Absence is answered from the tag's tree listing, and ``read_tree`` refuses it
+    with a ``TargetError`` naming the template. Every other git failure raises
+    ``GitError`` instead, a tag whose commit this clone lacks included: ``git show``
+    reports that one as a path missing from the tag, so it used to reach
+    ``read_tree`` as an absent template and fail with a message blaming the
+    template rather than the clone (#2758).
+    """
+
     def read(path: str) -> str | None:
-        result = subprocess.run(
-            ["git", "show", f"{tag}:{path}"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-        )
-        return result.stdout if result.returncode == 0 else None
+        return git_revisions.show_at(root, tag, path)
 
     return read
 
@@ -486,15 +490,8 @@ def version_key(version: str) -> tuple[int, ...]:
 
 def release_tags(root: Path = REPO_ROOT) -> list[str]:
     """Every ``vX.Y.Z`` tag at or after ``SUPPORTED_FROM``, oldest first."""
-    result = subprocess.run(
-        ["git", "tag", "--list", "v*"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
     versions = []
-    for tag in result.stdout.split():
+    for tag in git_revisions.git(root, "tag", "--list", "v*").split():
         if _RELEASE_TAG.match(tag) and version_key(tag[1:]) >= version_key(
             SUPPORTED_FROM
         ):

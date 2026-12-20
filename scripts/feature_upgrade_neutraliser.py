@@ -42,7 +42,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -50,6 +49,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import git_revisions  # noqa: E402
 import image_inventory  # noqa: E402
 
 SUPPORTED_FROM = (0, 5, 16)
@@ -69,10 +69,14 @@ _RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _TEMPLATE = re.compile(r"^(feature-platform/[^/]+)/template\.ya?ml$")
 
 
-def _git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True
-    )
+def _git(*args: str) -> str:
+    """The output of ``git <args>`` in ``REPO_ROOT``; any failure raises GitError.
+
+    No call here expects a non-zero exit: ``tag -l`` and ``ls-tree`` answer an empty
+    result with exit zero, and ``show`` reads only paths ``ls-tree`` listed at the
+    same tag. A tag whose objects this clone lacks therefore stops the walk instead
+    of reading as a release with no extension templates (#2758)."""
+    return git_revisions.git(REPO_ROOT, *args)
 
 
 def extension_templates() -> list[str]:
@@ -114,7 +118,7 @@ def custom_resource_backers(document: dict[str, Any]) -> set[str]:
 
 def released_tags() -> list[str]:
     tags = []
-    for tag in _git("tag", "-l", "v*").stdout.split():
+    for tag in _git("tag", "-l", "v*").split():
         match = _RELEASE_TAG.match(tag)
         if match and tuple(int(g) for g in match.groups()) >= SUPPORTED_FROM:
             tags.append(tag)
@@ -129,12 +133,12 @@ def released_backers() -> dict[str, list[str]] | None:
     found: dict[str, set[str]] = {}
     for tag in tags:
         for path in _git(
-            "ls-tree", "-r", "--name-only", tag, "feature-platform"
-        ).stdout.split():
+            "ls-tree", "-r", "-z", "--name-only", tag, "feature-platform"
+        ).split("\0"):
             match = _TEMPLATE.match(path)
             if not match or path == HOST_TEMPLATE or path in NOT_EXTENSIONS:
                 continue
-            text = _git("show", f"{tag}:{path}").stdout
+            text = _git("show", f"{tag}:{path}")
             backers = custom_resource_backers(image_inventory.load_text(text))
             found.setdefault(match.group(1), set()).update(backers)
     return {k: sorted(v) for k, v in sorted(found.items())}
