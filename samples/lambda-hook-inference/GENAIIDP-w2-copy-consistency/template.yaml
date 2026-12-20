@@ -26,6 +26,15 @@ Resources:
     # checkov:skip=CKV_AWS_117: "Function does not require VPC access - pure in-memory logic, no AWS service calls"
     # checkov:skip=CKV_AWS_115: "Function does not require reserved concurrency - lightweight deterministic function"
     Properties:
+      Policies:
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${W2CopyConsistencyFunctionLogGroup}"
+                - !GetAtt W2CopyConsistencyFunctionLogGroup.Arn
       FunctionName: GENAIIDP-w2-copy-consistency
       Runtime: python3.12
       Handler: index.lambda_handler

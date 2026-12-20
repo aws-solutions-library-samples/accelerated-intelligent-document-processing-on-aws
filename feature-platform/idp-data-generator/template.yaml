@@ -775,6 +775,14 @@ Resources:
               Condition:
                 StringEquals:
                   cloudwatch:namespace: GENAIDP
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BootstrapProcessorFunctionLogGroup}"
+                - !GetAtt BootstrapProcessorFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref BootstrapProcessorFunctionLogGroup
 
@@ -874,6 +882,14 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next log delivery,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FeatureApiFunctionLogGroup}"
+                - !GetAtt FeatureApiFunctionLogGroup.Arn
       Events:
         # Explicit methods (NOT ANY) so API Gateway answers OPTIONS preflight
         # itself before the JWT authorizer - same rationale as the sample.
