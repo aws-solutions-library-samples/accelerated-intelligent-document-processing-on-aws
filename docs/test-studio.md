@@ -9,6 +9,66 @@ SPDX-License-Identifier: MIT-0
 
 The Test Studio provides a comprehensive interface for managing test sets, running tests, and analyzing results directly from the web UI.
 
+## What to expect
+
+Each point below is stated in full in the section it links to.
+
+- **A field's accuracy is only as firm as its number of observations.** At a
+  measured 90%, the 95% margin is about ±13.7 points on 20 observations and ±3.4 on
+  300, and a field that no document in the set contains reads 100% because every
+  observation of it is a correct absence. Read the **Observations** and **95%
+  margin** columns before acting on a field's accuracy
+  ([Why the margin matters](#why-the-margin-matters)).
+- **No interval covers errors in the ground truth.** Label quality is upstream of
+  every number a run reports, which is why draft labels carry provenance and the
+  review-effort estimate says how much to trust it
+  ([How much review is enough?](#how-much-review-is-enough),
+  [Every estimate states how much to trust it](#every-estimate-states-how-much-to-trust-it)).
+- **Worst-first review misses confidently wrong labels.** When confidence does not
+  rank errors on a set, the review-effort estimate reports **Unreliable** and
+  recommends reviewing everything; the audit sample is the only way to find
+  confident errors ([When confidence can't be trusted](#when-confidence-cant-be-trusted)).
+  A misclassified document is often confidently wrong too, so it ranks low in the
+  annotation queue's worst-first order
+  ([Finding classification errors](#finding-classification-errors)).
+- **A run scores against the set's current labels unless you pin a version.** The
+  runner defaults to the set's current labels, including annotation in progress, not
+  to the active reference ([Run pinning](#run-pinning)). A version published before 0.6.10
+  has no snapshot of its labels ([Publishing a version](#publishing-a-version)).
+- **Some profiles make a metric trivially perfect.** The stack-managed
+  `realkie-fcc-verified` and `extractbenchpro` profiles disable section splitting, so
+  a run on them measures extraction alone
+  ([RealKIE-FCC-Verified](#realkie-fcc-verified), [ExtractBench Pro](#extractbench-pro)),
+  and on single-section documents every graded packet metric is `1.0`
+  ([Graded Packet Metrics](#graded-packet-metrics-run-level)).
+- **A run started from the CLI shows `EVALUATING` until someone opens Test Studio,**
+  because the Test Studio page's status poll is what completes the run and queues its
+  aggregation ([Lifecycle flows](#2-test-run-management)).
+- **Test-run documents are not in the Document List's default Production view**
+  ([Where a run's documents appear](#where-a-runs-documents-appear)).
+
+### Decisions to make
+
+- **Which dataset to run**: a pre-deployed benchmark, the ConfBench extension, or your
+  own documents ([Choosing a dataset](#choosing-a-dataset)).
+- **Which pre-deployed test sets the stack deploys**
+  ([Choosing which test sets a stack deploys](#choosing-which-test-sets-a-stack-deploys)).
+- **Where your ground truth comes from**: uploaded with the documents, drafted by the
+  pipeline and reviewed, or generated
+  ([Creating Test Sets](#creating-test-sets),
+  [Draft labeling](#draft-labeling-unlabeled-documents--ground-truth),
+  [Generating synthetic test sets](#generating-synthetic-test-sets)).
+- **How many draft labels to review**
+  ([How much review is enough?](#how-much-review-is-enough)).
+- **Which labels and which configuration a run measures**: current labels or a
+  published version, and a profile's current revision or a pinned one
+  ([Run pinning](#run-pinning),
+  [Configuration Profiles and Revisions](#configuration-profiles-and-revisions)).
+- **How to read the results**: per-field accuracy with its margin, and whether
+  confidence is calibrated
+  ([Field-Level Metrics](#field-level-metrics),
+  [Confidence Calibration Metrics](#confidence-calibration-metrics)).
+
 ## Overview
 
 The Test Studio consists of two main tabs:
@@ -70,6 +130,18 @@ The accelerator deploys benchmark datasets from HuggingFace as ready-to-use test
 
 The deployed datasets need no manual steps. Each test set has a corresponding **managed configuration profile** (e.g., `fake-w2`, `docsplit`) that is auto-selected in Test Studio when the test set is chosen. See [Configuration — Managed Configuration Profiles](configuration.md#managed-configuration-profiles) for details.
 
+### Choosing a dataset
+
+| Dataset | Use it for |
+|---|---|
+| [RealKIE-FCC-Verified](#realkie-fcc-verified) | Extraction accuracy on invoices; comparing model configurations; testing prompt changes. Its managed profile scores classification and splitting at 1.0 by construction, so a run measures extraction |
+| [OmniAI-OCR-Benchmark](#omniai-ocr-benchmark) | Classification across diverse document types; extraction on complex nested schemas; benchmarking multi-format pipelines |
+| [DocSplit-Poly-Seq](#docsplit-poly-seq) | Section splitting and classification accuracy; packet processing; page-level classification across diverse document types; section boundary detection in complex packets |
+| [Fake-W2-Tax-Forms](#fake-w2-tax-forms) | W-2 extraction accuracy at scale; numeric precision on monetary fields (wages, taxes); structured form data with nested and repeating sections; the effect of image quality on OCR and extraction; comparing models over 2,000 documents for statistical significance |
+| [ExtractBench Pro](#extractbench-pro) (opt-in) | Extraction from charts, diagrams, long tables and document-specific rules. `ExtractBenchPro-Stratified` is the 26-document sample for runs that need to finish quickly |
+| [ConfBench](#deploying-the-confbench-benchmark-on-demand) (extension) | Confidence calibration and OCR robustness, on the RealKIE-FCC-Verified invoices under up to 21 noise pipelines |
+| Your own documents | Measuring the documents you process: [create a test set](#creating-test-sets) from them, then [draft their labels](#draft-labeling-unlabeled-documents--ground-truth) if they have no ground truth |
+
 ### Choosing which test sets a stack deploys
 
 Each pre-deployed test set has a `true`/`false` stack parameter in the **Test Sets (Test Studio)** parameter group. The first four default to `true`, and `EnableTestSetExtractBenchPro` defaults to `false` (see [ExtractBench Pro](#extractbench-pro)). Set one to `false` to deploy a stack without that dataset, for example where the stack cannot reach HuggingFace or the data is not wanted. A Terraform deployment takes the same settings as module variables, named in the table.
@@ -108,8 +180,6 @@ During stack deployment, the system automatically:
 6. **Registers Test Set** in DynamoDB with metadata
 
 #### Key Features
-
-### Key Features
 
 - **Fully Automatic**: Complete deployment during stack creation with zero user effort
 - **Direct PDF Downloads**: PDFs are downloaded directly from HuggingFace's repository (no image conversion needed)
@@ -175,13 +245,13 @@ Use with: `config_library/unified/ocr-benchmark/config.yaml`
 The pre-deployed datasets share these deployment characteristics:
 
 - **Fully Automatic**: Complete deployment during stack creation with zero user effort
-- **Version Control**: Dataset version pinned in CloudFormation, updateable via parameter
+- **Version Control**: Each dataset's version is pinned by the `DatasetVersion` property of its deployer custom resource in `template.yaml`
 - **Smart Updates**: Skips re-download on stack updates unless version changes
 - **Single Public Source**: Everything from HuggingFace - fully reproducible anywhere
 
 ### Deployment Time
 
-- **First Deployment**: Adds ~15-20 minutes to stack deployment (downloads all three datasets)
+- **First Deployment**: Adds ~15-20 minutes to stack deployment (downloads every enabled dataset)
 - **Stack Updates**: Near-instant (skips if versions unchanged)
 - **Version Updates**: Re-downloads and re-processes when DatasetVersion changes
 
@@ -200,26 +270,7 @@ All test sets are immediately available after stack deployment:
 4. Click **Run Test** to start processing
 5. Monitor progress and view results when complete
 
-**RealKIE-FCC-Verified** is ideal for:
-- Evaluating extraction accuracy on invoice documents
-- Comparing different model configurations
-- Testing prompt engineering improvements
-
-**OmniAI-OCR-Benchmark** is ideal for:
-- Testing classification across diverse document types
-- Evaluating extraction on complex nested schemas
-- Benchmarking multi-format document processing pipelines
-
-**DocSplit-Poly-Seq** is ideal for:
-- Evaluating section splitting and classification accuracy
-- Testing packet processing capabilities
-- Benchmarking page-level classification across diverse document types
-- Assessing section boundary detection in complex packets
-
-**OmniAI-OCR-Benchmark** is ideal for:
-- Testing classification across diverse document types
-- Evaluating extraction on complex nested schemas
-- Benchmarking multi-format document processing pipelines
+[Choosing a dataset](#choosing-a-dataset) says what each test set is suited to.
 
 ---
 
@@ -285,12 +336,6 @@ This test set enables evaluation of:
 - **Section Splitting**: Accuracy of identifying section boundaries within packets
 - **Split Order**: Accuracy of maintaining correct page order within each split section
 
-**DocSplit-Poly-Seq** is ideal for:
-- Evaluating section splitting and classification accuracy
-- Testing packet processing capabilities
-- Benchmarking page-level classification across diverse document types
-- Assessing section boundary detection in complex packets
-
 ---
 
 ### Fake-W2-Tax-Forms
@@ -348,13 +393,6 @@ During stack deployment, the system automatically:
 
 Use with: `config_library/unified/fake-w2/config.yaml`
 
-**Fake-W2-Tax-Forms** is ideal for:
-- Benchmarking W-2 tax form extraction accuracy at scale
-- Evaluating numeric precision on monetary fields (wages, taxes)
-- Testing structured form data extraction with nested/repeating sections
-- Assessing image quality impact on OCR and extraction accuracy
-- Comparing model performance across 2,000 documents for statistical significance
-
 ---
 
 ### ExtractBench Pro
@@ -404,271 +442,6 @@ Use with: the stack-managed `extractbenchpro` profile (`config_library/managed_c
 - A run over the full set keeps all its per-field metrics, and its results page shows them. A comparison of several full-set runs is one response, so it can leave out some runs' field metrics; those runs read there as N/A, without a notice, and a comparison in which every run's were left out has no field comparison. See [TestResultsResolver Lambda](#testresultsresolver-lambda).
 
 ---
-
-### Choosing a dataset
-
-**OmniAI-OCR-Benchmark** is ideal for:
-- Testing classification across diverse document types
-- Evaluating extraction on complex nested schemas
-- Benchmarking multi-format document processing pipelines
-
-**DocSplit-Poly-Seq** is ideal for:
-- Evaluating section splitting and classification accuracy
-- Testing packet processing capabilities
-- Benchmarking page-level classification across diverse document types
-- Assessing section boundary detection in complex packets
-
----
-
-### Backend Components
-
-The UI reaches every backend operation below through the REST API, as
-`POST /op/<operation>` on the API Gateway dispatcher, not through GraphQL.
-
-#### TestSetResolver Lambda
-- **Location**: `nested/api-resolvers/src/lambda/test_set_resolver/index.py`
-- **Purpose**: Handles the test set management operations
-- **Features**: Creates test sets, scans TestSetBucket for direct uploads, validates file matching, manages test set status
-
-#### TestSetFileCopier Lambda
-- **Location**: `src/lambda/test_set_file_copier/index.py`
-- **Purpose**: Copies files from source buckets to the test set bucket
-- **Features**: Pattern-based file matching, baseline validation, Input Bucket documents without a baseline added unlabeled, documents already in the set skipped, time-based file filtering, file count recount, supports both create and append modes
-
-#### TestSetZipExtractor Lambda
-- **Location**: `src/lambda/test_set_zip_extractor/index.py`
-- **Purpose**: Extracts and validates uploaded zip files
-- **Features**: S3 event triggered extraction, file validation, status updates, file count recount for accurate totals
-
-#### TestRunner Lambda
-- **Location**: `nested/api-resolvers/src/lambda/test_runner/index.py`
-- **Purpose**: Initiates test runs and queues file processing jobs
-- **Features**: Test validation, SQS message queuing, fast response optimization
-
-#### TestFileCopier Lambda
-- **Location**: `src/lambda/test_file_copier/index.py`
-- **Purpose**: Handles asynchronous file copying and processing initiation
-- **Features**: SQS message processing, file copying, status management
-
-#### TestResultsResolver Lambda
-- **Location**: `nested/api-resolvers/src/lambda/test_results_resolver/index.py`
-- **Purpose**: Handles the test results and comparison operations, plus asynchronous cache updates
-- **Features**: 
-  - Result retrieval with cached metrics
-  - Comparison logic and metrics aggregation
-  - Dual event handling (API operations from the dispatcher, and SQS messages)
-  - Asynchronous cache update processing
-  - Progress-aware status updates
-- **Cached metrics and the DynamoDB item limit**: a run's aggregated metrics are cached on its `testrun#` record, which DynamoDB limits to 400 KB together with the run's captured configuration. When they do not fit, the per-field and per-document parts (`fieldMetrics`, `confidenceMetrics`, `weightedOverallScores`, the split and packet metrics, classification errors and the cost breakdown) are stored gzip-compressed in a separate attribute and merged back on read, with their numbers carried as JSON floats. If even that does not fit, those parts are dropped in order, `fieldMetrics` first, until the record fits and the uncompressed detail is at most 3 MB, half of the 6 MB Lambda response limit, which holds the detail of a full ExtractBench Pro run. The cache lists what was dropped under `omittedDetail`, which `getTestRun` returns and the results page names in a notice. The headline figures (accuracy, weighted overall score, confidence and total cost) are always kept, so the run list and the comparison show them. Only parts that held data are listed as dropped. A results response is bounded as a whole as well, measured as the API sends it, under the 6 MB Lambda response limit. `getTestRun` does not return the run's captured configuration unless its `includeConfig` argument is `true`, because on a profile with one class per document it is most of the reply (about 1.85 MB on a full ExtractBench Pro run); the results page fetches it only when you export the configuration with the **Config** button, and the SDK and CLI ask for it where they use it. When a run's detail, together with the configuration when it was asked for, would not fit, its field metrics, then its confidence calibration, then its per-document scores are left out of the response and added to `omittedDetail`, and stay in the run's record. A full ExtractBench Pro run fits whole, with or without its configuration. A comparison returns all its runs in one response, so it leaves out each run's captured configuration (it shows the differences between them separately) and applies the same bound to the runs together, taking the largest field metrics first; a comparison of two full ExtractBench Pro runs leaves out one run's field metrics. Each run's `omittedDetail` in a comparison names every part missing from it, and `comparisonOmittedDetail` names only the parts the comparison left out that the run's own `getTestRun` reply still carries; the resolver works that out by fitting the run as `getTestRun` returns it to the results page, without its captured configuration. The comparison page shows a notice listing, run by run with a link to the run's results page, the parts the comparison left out that that page shows, and separately the parts that page does not show either, because the record never stored them or they do not fit its reply. A run's field metrics that were left out read as N/A in the comparison, and when every compared run's were left out, which takes about four full ExtractBench Pro runs, the field comparison is not shown. A run over the full ExtractBench Pro set is the case this exists for.
-
-#### TestResultCacheUpdateQueue
-- **Type**: AWS SQS Queue
-- **Purpose**: Decouples heavy metric calculations from synchronous API calls
-- **Features**: 
-  - Encrypted message storage
-  - 15-minute visibility timeout for long-running calculations
-  - Automatic retry handling
-
-### API Operations
-- **Contract**: `nested/api-resolvers/src/api/schema.graphql`. No GraphQL service evaluates it; it is the typed contract the UI's types and the dispatcher's argument validation are generated from (see [architecture.md](./architecture.md))
-- **Operations**: `getTestSets`, `addTestSet`, `addTestSetFromUpload`, `createEmptyTestSet`, `addDocumentsToTestSet`, `addDocumentsToTestSetByKey`, `addDocumentsToTestSetFromUpload`, `removeDocumentsFromTestSet`, `deleteTestSets`, `getTestRuns`, `startTestRun`, `abortTestRuns`, `compareTestRuns`
-
-### Frontend Components
-
-#### TestStudioLayout
-- **Location**: `src/ui/src/components/test-studio/TestStudioLayout.tsx`
-- **Purpose**: Main container with two-tab navigation and global state management
-
-#### TestSets
-- **Location**: `src/ui/src/components/test-studio/TestSets.tsx`
-- **Purpose**: Manage test set collections
-- **Features**: Pattern-based creation, zip upload, direct upload detection, incremental document addition, time-based file filtering, dual polling (3s active, 60s discovery)
-
-#### TestExecutions
-- **Location**: `src/ui/src/components/test-studio/TestExecutions.tsx`
-- **Purpose**: Unified interface combining TestRunner and TestResultsList
-- **Features**: Test execution, results viewing, comparison, export, abort, delete operations
-
-## Component Structure
-
-```
-components/
-└── test-studio/
-    ├── TestStudioLayout.tsx
-    ├── TestSets.tsx
-    ├── TestExecutions.tsx
-    ├── TestRunner.tsx
-    ├── TestResultsList.tsx
-    ├── TestResults.tsx
-    ├── TestComparison.tsx
-    ├── TestRunnerStatus.tsx
-    ├── DeleteTestModal.tsx
-    └── index.ts
-```
-
-## Lifecycle flows: online vs offline paths
-
-Test Studio has two subsystems: **test-set management** (creating, updating,
-and validating the folder of documents you run against) and **test-run
-management** (starting a run, tracking it, and aggregating its metrics).
-Each has an **online** path (the user is in the UI and the UI drives every
-transition through the REST API) and an **offline** path (something happens
-outside the UI — a direct S3 edit, or a CLI command — and the workflow has
-to catch up later).
-
-The two paths are not equivalent. What advances *without* a user watching
-is worth knowing.
-
-### 1. Test-set management
-
-**1a. Online — created and managed from the UI**
-
-```mermaid
-flowchart LR
-    User([User in Test Studio]) --> UI[UI TestSets page]
-    UI -->|"Create test set → Upload zip"| Zip["S3 ObjectCreated<br/>(.zip filter)"]
-    UI -->|"Add documents → From bucket"| SQS[SQS TestSetFileCopyQueue]
-    UI -->|"3s fast poll<br/>60s discovery poll<br/>Refresh button"| Resolver{{"getTestSets<br/>resolver"}}
-
-    Zip --> ZipLambda[TestSetZipExtractor]
-    SQS --> Copier[TestSetFileCopier]
-    ZipLambda -->|"write files + <br/>put_item"| Both[(TestSetBucket +<br/>TrackingTable)]
-    Copier -->|"copy files + <br/>update_item"| Both
-    Resolver -->|"reconcile row"| Both
-```
-
-Every write into DDB happens through a Lambda that the UI triggered directly
-(zip upload, add-documents), or through the `getTestSets` resolver the UI
-polls. There is no gap: the row is authoritative and current the moment the
-UI shows it, because the UI's own actions caused the writes.
-
-**1b. Offline — someone edited S3 directly**
-
-```mermaid
-flowchart LR
-    Actor([User or CLI]) -->|"aws s3 cp<br/>into <prefix>/input/<br/>or <prefix>/baseline/"| Bucket[(TestSetBucket)]
-    Bucket -. no S3 event<br/>no schedule .-> Nothing((nothing fires))
-    Bucket -. row is stale<br/>until next getTestSets .-> DDB[(TrackingTable)]
-
-    NextCall{{Next getTestSets call<br/>UI poll / Refresh / CLI auto-detect}} --> Resolver[Reconcile<br/>_reconcile_test_set_tracking_entry]
-    Resolver -->|"if signature changed:<br/>update fileCount / status /<br/>error / updatedAt"| DDB
-    Resolver -->|"if new folder:<br/>put_item"| DDB
-    Resolver -->|"if S3 prefix gone:<br/>delete_item"| DDB
-```
-
-Nothing fires when the S3 object appears — the bucket's only event notification
-is `.zip` → `TestSetZipExtractor`, and a raw `input/` or `baseline/` write
-matches nothing. The DDB row **is stale** until the next `getTestSets` call,
-whoever makes it: a UI page load, the fast/discovery polls, the Refresh
-button, or `idp-cli run-inference` (which invokes the resolver before every
-run for auto-detect).
-
-That resolver call is what runs the reconcile — new folder gets registered,
-existing folder gets `fileCount`/`status`/`error` refreshed, and a folder
-that has been deleted from S3 gets its row removed. A `contentSignature`
-short-circuit means unchanged folders cost no DDB write.
-
-A registered set whose `input/` is empty is not treated as broken: it
-reconciles to COMPLETED with `fileCount` 0, which is the state a set created
-empty or emptied by **Remove** is in. Its label state becomes `unlabeled`,
-except that a set whose inputs were deleted by hand while its machine-draft
-baselines survived keeps `draft`, so restoring the inputs cannot promote
-unreviewed drafts to ground truth. Such a set keeps a
-zero-byte `<prefix>/.keep` marker so the prefix stays listable and the
-"folder gone" rule above does not delete its row. Deleting the whole prefix
-by hand, marker included, still removes the set.
-
-**Latency caveat.** Each Lambda container memoizes a per-prefix TTL (30 s
-by default) so the UI's 3 s fast poll doesn't repeat two paginated
-`list_objects_v2` calls per registered set every tick. **The TTL is
-server-side and Refresh does not bypass it** — after a direct-S3 add, the
-UI can show a stale `fileCount` for up to 30 s. In practice the discovery
-poll and any second-tab reload land inside the window, so the delay is
-usually invisible; if you're staring at the row after a manual S3 write
-and want the new count immediately, wait one TTL and try again.
-
-### 2. Test-run management
-
-**2a. Online — started from Test Studio**
-
-```mermaid
-flowchart LR
-    User([User in Test Studio]) -->|"Start Test Run"| Runner[TestRunnerFunction]
-    Runner -->|"put_item testrun#<br/>Status=QUEUED"| RunDDB[(TrackingTable)]
-    Runner --> WF[Document processing workflow]
-    WF -->|"docs finish"| RunDDB
-
-    Poll["UI Executions row<br/>getTestRunStatus poll<br/>every 5 s"] -->|"all docs terminal ⇒<br/>update Status=COMPLETE<br/>+ enqueue aggregation"| RunDDB
-    Poll --> AggQ[SQS aggregation queue]
-    AggQ --> Agg[Metrics aggregation Lambda]
-    Agg -->|"write testRunResult"| RunDDB
-    RunDDB -->|"next poll ⇒<br/>badge clears"| UI[UI]
-```
-
-The tab that started the run stays on Test Studio, so the 5-second
-`getTestRunStatus` poll runs against the row. When the workflow finishes and
-every document has terminated, that poll — **not** the workflow — transitions
-`Status → COMPLETE` and enqueues aggregation. The metrics land, the next
-poll reads the fresh row, the `EVALUATING` badge clears. All Test-Studio
-transitions happen in real time while the user watches.
-
-**2b. Offline — started from the CLI (`idp-cli run-inference`)**
-
-```mermaid
-flowchart LR
-    CLI([idp-cli run-inference]) -->|"direct Lambda invoke"| Runner[TestRunnerFunction]
-    Runner -->|"put_item testrun#<br/>Status=QUEUED"| RunDDB[(TrackingTable)]
-    Runner --> WF[Document processing workflow]
-    WF -->|"docs finish"| RunDDB
-    CLI -. exits .-> Nothing((no poller))
-
-    WF -. no event / no rule .-> Gap[/"Status stays QUEUED<br/>testRunResult never written"/]
-
-    Later([User logs into Test Studio<br/>hours later]) --> UI[UI Executions page]
-    UI -->|"per-row getTestRunStatus poll"| RunDDB
-    RunDDB -->|"deferred:<br/>Status→COMPLETE + enqueue"| AggQ[SQS aggregation queue]
-    AggQ --> Agg[Aggregation]
-    Agg -->|"write testRunResult"| RunDDB
-    RunDDB -.->|"badge clears"| UI
-```
-
-The CLI creates the run and walks away. The workflow processes every
-document, but **nothing writes to the aggregate `testrun#` row** — Test
-Studio has no event listener, no scheduled Lambda, and no completion hook
-that transitions the run. `Status` stays at `QUEUED` and `testRunResult`
-never appears, so the row's UI display sits at `EVALUATING` until a person
-opens Test Studio.
-
-When that finally happens, the Executions page mounts, the per-row
-`getTestRunStatus` poll fires against every non-terminal row, and each one
-does the deferred transition + aggregation enqueue in turn. That is why a
-hands-off CLI loop that produces test runs while no one is watching shows a
-wall of `EVALUATING` badges the next time an operator logs in — they clear
-over the next few minutes as aggregation catches up. It is a design choice
-(the alternative was to fan out multi-minute Lambda invocations on every
-Executions page load), not a defect.
-
-If truly no-UI-needed catch-up is required, a Test-Studio-side completion
-listener could enqueue into the aggregation queue directly. That is not
-shipped today.
-
-### Where a run's documents appear
-
-A run copies its inputs into the input bucket under a `{test_run_id}/` prefix, so
-each one becomes a first-class document with its own status, confidence alerts and
-cost — that is the point, since it makes a test run's numbers comparable to real
-traffic. It also means the tracking table fills with documents nobody uploaded, so
-the copier tags them (`submission-source` / `test-set-id` S3 object metadata) and
-they are recorded under `ItemType = test-document` instead of `document` — a
-separate `TypeDateIndex` partition, not a filter.
-
-The consequence for day-to-day use: **test-run documents do not appear in the
-Document List's default Production view.** Switch the **Production / Test Studio**
-control beside the search box to see them, with a **Test Run** column linking back
-to the run's results (see [web-ui.md](web-ui.md#production-vs-test-studio-documents)).
-Their mutating actions are held there deliberately — reprocessing or deleting a
-document a run was scored against invalidates that run's metrics and the confidence
-calibration derived from them, so rerun or delete from **Test Executions** instead.
 
 ## Test Sets
 
@@ -1262,6 +1035,35 @@ carries an **estimate-confidence** state:
 
 Prior-driven estimates are reported as a **range** rather than a point value, and
 the range tightens as observations accumulate.
+
+The Test Sets table shows the same estimate as a tier in its **Est. label
+accuracy** column.
+
+**A set can move *into* "Not rated" as you review it, and that is the estimator
+working.** With no measurements the tier is inferred from a cross-set prior, which
+reads Bronze at most. Reviewing documents produces the evidence needed to test
+whether confidence actually *ranks* correctness on this set — and if it does not,
+the estimator withdraws the number rather than keep quoting an inferred one. So
+"91.7% Bronze, 0 measurements" becoming "Not rated, 136 measurements" is a gain in
+honesty, not a loss in quality; **Not rated** is deliberately not coloured as an error,
+and clicking it shows the reason. Nothing about your labels got worse.
+
+**A low figure on a set of hand-authored ground truth is a statement about the
+confidence data, not about the labels.** A tier is always returned — `quality_tier`
+yields at least Bronze even at `prior` estimate confidence, where no observation from
+this set contributed anything — so a set of uploaded ground truth can read "76.1%
+est. Bronze" purely from the cross-set prior. Those labels are the reference other
+runs are scored against; the number beside them describes how little evidence the
+estimator has, which is exactly what Bronze means.
+
+Where no estimate is returned at all, the column distinguishes the two reasons rather
+than showing a bare dash: `Ground truth` for a set whose labels are authored, and
+`Not assessed yet` for one whose drafts simply have no curve yet. While the
+per-set estimate requests are still in flight it reads `Estimating`, because a pending
+request is not a verdict.
+
+The `Est. label accuracy` column header opens a legend covering all four tiers and
+their thresholds, so a `Bronze` badge can be read without already knowing the scale.
 
 ### When confidence can't be trusted
 
@@ -2084,32 +1886,6 @@ tooltip shows the bounds.)
 Fields whose margin exceeds 10 points are rendered in a subdued colour — a statement
 about how much evidence there is, not a defect in the field.
 
-**A set can move *into* "Not rated" as you review it, and that is the estimator
-working.** With no measurements the tier is inferred from a cross-set prior, which
-can read as high as Gold. Reviewing documents produces the evidence needed to test
-whether confidence actually *ranks* correctness on this set — and if it does not,
-the estimator withdraws the number rather than keep quoting an inferred one. So
-"91.7% Bronze, 0 measurements" becoming "Not rated, 136 measurements" is a gain in
-honesty, not a loss in quality; the badge is deliberately not coloured as an error,
-and it states the reason inline. Nothing about your labels got worse.
-
-**A low figure on a set of hand-authored ground truth is a statement about the
-confidence data, not about the labels.** A tier is always returned — `quality_tier`
-yields at least Bronze even at `prior` estimate confidence, where no observation from
-this set contributed anything — so a set of uploaded ground truth can read "76.1%
-est. Bronze" purely from the cross-set prior. Those labels are the reference other
-runs are scored against; the number beside them describes how little evidence the
-estimator has, which is exactly what Bronze means.
-
-Where no estimate is returned at all, the column distinguishes the two reasons rather
-than showing a bare dash: `Ground truth` for a set whose labels are authored, and
-`Not assessed yet` for one whose drafts simply have no curve yet. While the
-per-set estimate requests are still in flight it reads `Estimating`, because a pending
-request is not a verdict.
-
-The `Est. label accuracy` column header opens a legend covering all four tiers and
-their thresholds, so a `Bronze` badge can be read without already knowing the scale.
-
 The interval is a [Wilson score
 interval](https://en.wikipedia.org/wiki/Binomial_proportion_confidence_interval#Wilson_score_interval),
 not the textbook normal approximation. Per-field results routinely sit at 0% or 100% on
@@ -2260,3 +2036,255 @@ The figures are stored under `confidenceMetrics.empty_values` in the test run's 
   - Computes and aggregates calibration metrics across test run via `aggregate_from_comparisons` + `BulkStructuredModelEvaluator`
 - **UI Display**: `src/ui/src/components/test-studio/TestResults.tsx`
   - Renders confidence columns in field metrics table
+
+## Architecture
+
+### Backend Components
+
+The UI reaches every backend operation below through the REST API, as
+`POST /op/<operation>` on the API Gateway dispatcher, not through GraphQL.
+
+#### TestSetResolver Lambda
+- **Location**: `nested/api-resolvers/src/lambda/test_set_resolver/index.py`
+- **Purpose**: Handles the test set management operations
+- **Features**: Creates test sets, scans TestSetBucket for direct uploads, validates file matching, manages test set status
+
+#### TestSetFileCopier Lambda
+- **Location**: `src/lambda/test_set_file_copier/index.py`
+- **Purpose**: Copies files from source buckets to the test set bucket
+- **Features**: Pattern-based file matching, baseline validation, Input Bucket documents without a baseline added unlabeled, documents already in the set skipped, time-based file filtering, file count recount, supports both create and append modes
+
+#### TestSetZipExtractor Lambda
+- **Location**: `src/lambda/test_set_zip_extractor/index.py`
+- **Purpose**: Extracts and validates uploaded zip files
+- **Features**: S3 event triggered extraction, file validation, status updates, file count recount for accurate totals
+
+#### TestRunner Lambda
+- **Location**: `nested/api-resolvers/src/lambda/test_runner/index.py`
+- **Purpose**: Initiates test runs and queues file processing jobs
+- **Features**: Test validation, SQS message queuing, fast response optimization
+
+#### TestFileCopier Lambda
+- **Location**: `src/lambda/test_file_copier/index.py`
+- **Purpose**: Handles asynchronous file copying and processing initiation
+- **Features**: SQS message processing, file copying, status management
+
+#### TestResultsResolver Lambda
+- **Location**: `nested/api-resolvers/src/lambda/test_results_resolver/index.py`
+- **Purpose**: Handles the test results and comparison operations, plus asynchronous cache updates
+- **Features**: 
+  - Result retrieval with cached metrics
+  - Comparison logic and metrics aggregation
+  - Dual event handling (API operations from the dispatcher, and SQS messages)
+  - Asynchronous cache update processing
+  - Progress-aware status updates
+- **Cached metrics and the DynamoDB item limit**: a run's aggregated metrics are cached on its `testrun#` record, which DynamoDB limits to 400 KB together with the run's captured configuration. When they do not fit, the per-field and per-document parts (`fieldMetrics`, `confidenceMetrics`, `weightedOverallScores`, the split and packet metrics, classification errors and the cost breakdown) are stored gzip-compressed in a separate attribute and merged back on read, with their numbers carried as JSON floats. If even that does not fit, those parts are dropped in order, `fieldMetrics` first, until the record fits and the uncompressed detail is at most 3 MB, half of the 6 MB Lambda response limit, which holds the detail of a full ExtractBench Pro run. The cache lists what was dropped under `omittedDetail`, which `getTestRun` returns and the results page names in a notice. The headline figures (accuracy, weighted overall score, confidence and total cost) are always kept, so the run list and the comparison show them. Only parts that held data are listed as dropped. A results response is bounded as a whole as well, measured as the API sends it, under the 6 MB Lambda response limit. `getTestRun` does not return the run's captured configuration unless its `includeConfig` argument is `true`, because on a profile with one class per document it is most of the reply (about 1.85 MB on a full ExtractBench Pro run); the results page fetches it only when you export the configuration with the **Config** button, and the SDK and CLI ask for it where they use it. When a run's detail, together with the configuration when it was asked for, would not fit, its field metrics, then its confidence calibration, then its per-document scores are left out of the response and added to `omittedDetail`, and stay in the run's record. A full ExtractBench Pro run fits whole, with or without its configuration. A comparison returns all its runs in one response, so it leaves out each run's captured configuration (it shows the differences between them separately) and applies the same bound to the runs together, taking the largest field metrics first; a comparison of two full ExtractBench Pro runs leaves out one run's field metrics. Each run's `omittedDetail` in a comparison names every part missing from it, and `comparisonOmittedDetail` names only the parts the comparison left out that the run's own `getTestRun` reply still carries; the resolver works that out by fitting the run as `getTestRun` returns it to the results page, without its captured configuration. The comparison page shows a notice listing, run by run with a link to the run's results page, the parts the comparison left out that that page shows, and separately the parts that page does not show either, because the record never stored them or they do not fit its reply. A run's field metrics that were left out read as N/A in the comparison, and when every compared run's were left out, which takes about four full ExtractBench Pro runs, the field comparison is not shown. A run over the full ExtractBench Pro set is the case this exists for.
+
+#### TestResultCacheUpdateQueue
+- **Type**: AWS SQS Queue
+- **Purpose**: Decouples heavy metric calculations from synchronous API calls
+- **Features**: 
+  - Encrypted message storage
+  - 15-minute visibility timeout for long-running calculations
+  - Automatic retry handling
+
+### API Operations
+- **Contract**: `nested/api-resolvers/src/api/schema.graphql`. No GraphQL service evaluates it; it is the typed contract the UI's types and the dispatcher's argument validation are generated from (see [architecture.md](./architecture.md))
+- **Operations**: `getTestSets`, `addTestSet`, `addTestSetFromUpload`, `createEmptyTestSet`, `addDocumentsToTestSet`, `addDocumentsToTestSetByKey`, `addDocumentsToTestSetFromUpload`, `removeDocumentsFromTestSet`, `deleteTestSets`, `getTestRuns`, `startTestRun`, `abortTestRuns`, `compareTestRuns`
+
+### Frontend Components
+
+#### TestStudioLayout
+- **Location**: `src/ui/src/components/test-studio/TestStudioLayout.tsx`
+- **Purpose**: Main container with two-tab navigation and global state management
+
+#### TestSets
+- **Location**: `src/ui/src/components/test-studio/TestSets.tsx`
+- **Purpose**: Manage test set collections
+- **Features**: Pattern-based creation, zip upload, direct upload detection, incremental document addition, time-based file filtering, dual polling (3s active, 60s discovery)
+
+#### TestExecutions
+- **Location**: `src/ui/src/components/test-studio/TestExecutions.tsx`
+- **Purpose**: Unified interface combining TestRunner and TestResultsList
+- **Features**: Test execution, results viewing, comparison, export, abort, delete operations
+
+## Component Structure
+
+```
+components/
+└── test-studio/
+    ├── TestStudioLayout.tsx
+    ├── TestSets.tsx
+    ├── TestExecutions.tsx
+    ├── TestRunner.tsx
+    ├── TestResultsList.tsx
+    ├── TestResults.tsx
+    ├── TestComparison.tsx
+    ├── TestRunnerStatus.tsx
+    ├── DeleteTestModal.tsx
+    └── index.ts
+```
+
+## Lifecycle flows: online vs offline paths
+
+Test Studio has two subsystems: **test-set management** (creating, updating,
+and validating the folder of documents you run against) and **test-run
+management** (starting a run, tracking it, and aggregating its metrics).
+Each has an **online** path (the user is in the UI and the UI drives every
+transition through the REST API) and an **offline** path (something happens
+outside the UI — a direct S3 edit, or a CLI command — and the workflow has
+to catch up later).
+
+The two paths are not equivalent. What advances *without* a user watching
+is worth knowing.
+
+### 1. Test-set management
+
+**1a. Online — created and managed from the UI**
+
+```mermaid
+flowchart LR
+    User([User in Test Studio]) --> UI[UI TestSets page]
+    UI -->|"Create test set → Upload zip"| Zip["S3 ObjectCreated<br/>(.zip filter)"]
+    UI -->|"Add documents → From bucket"| SQS[SQS TestSetFileCopyQueue]
+    UI -->|"3s fast poll<br/>60s discovery poll<br/>Refresh button"| Resolver{{"getTestSets<br/>resolver"}}
+
+    Zip --> ZipLambda[TestSetZipExtractor]
+    SQS --> Copier[TestSetFileCopier]
+    ZipLambda -->|"write files + <br/>put_item"| Both[(TestSetBucket +<br/>TrackingTable)]
+    Copier -->|"copy files + <br/>update_item"| Both
+    Resolver -->|"reconcile row"| Both
+```
+
+Every write into DDB happens through a Lambda that the UI triggered directly
+(zip upload, add-documents), or through the `getTestSets` resolver the UI
+polls. There is no gap: the row is authoritative and current the moment the
+UI shows it, because the UI's own actions caused the writes.
+
+**1b. Offline — someone edited S3 directly**
+
+```mermaid
+flowchart LR
+    Actor([User or CLI]) -->|"aws s3 cp<br/>into <prefix>/input/<br/>or <prefix>/baseline/"| Bucket[(TestSetBucket)]
+    Bucket -. no S3 event<br/>no schedule .-> Nothing((nothing fires))
+    Bucket -. row is stale<br/>until next getTestSets .-> DDB[(TrackingTable)]
+
+    NextCall{{Next getTestSets call<br/>UI poll / Refresh / CLI auto-detect}} --> Resolver[Reconcile<br/>_reconcile_test_set_tracking_entry]
+    Resolver -->|"if signature changed:<br/>update fileCount / status /<br/>error / updatedAt"| DDB
+    Resolver -->|"if new folder:<br/>put_item"| DDB
+    Resolver -->|"if S3 prefix gone:<br/>delete_item"| DDB
+```
+
+Nothing fires when the S3 object appears — the bucket's only event notification
+is `.zip` → `TestSetZipExtractor`, and a raw `input/` or `baseline/` write
+matches nothing. The DDB row **is stale** until the next `getTestSets` call,
+whoever makes it: a UI page load, the fast/discovery polls, the Refresh
+button, or `idp-cli run-inference` (which invokes the resolver before every
+run for auto-detect).
+
+That resolver call is what runs the reconcile — new folder gets registered,
+existing folder gets `fileCount`/`status`/`error` refreshed, and a folder
+that has been deleted from S3 gets its row removed. A `contentSignature`
+short-circuit means unchanged folders cost no DDB write.
+
+A registered set whose `input/` is empty is not treated as broken: it
+reconciles to COMPLETED with `fileCount` 0, which is the state a set created
+empty or emptied by **Remove** is in. Its label state becomes `unlabeled`,
+except that a set whose inputs were deleted by hand while its machine-draft
+baselines survived keeps `draft`, so restoring the inputs cannot promote
+unreviewed drafts to ground truth. Such a set keeps a
+zero-byte `<prefix>/.keep` marker so the prefix stays listable and the
+"folder gone" rule above does not delete its row. Deleting the whole prefix
+by hand, marker included, still removes the set.
+
+**Latency caveat.** Each Lambda container memoizes a per-prefix TTL (30 s
+by default) so the UI's 3 s fast poll doesn't repeat two paginated
+`list_objects_v2` calls per registered set every tick. **The TTL is
+server-side and Refresh does not bypass it** — after a direct-S3 add, the
+UI can show a stale `fileCount` for up to 30 s. In practice the discovery
+poll and any second-tab reload land inside the window, so the delay is
+usually invisible; if you're staring at the row after a manual S3 write
+and want the new count immediately, wait one TTL and try again.
+
+### 2. Test-run management
+
+**2a. Online — started from Test Studio**
+
+```mermaid
+flowchart LR
+    User([User in Test Studio]) -->|"Start Test Run"| Runner[TestRunnerFunction]
+    Runner -->|"put_item testrun#<br/>Status=QUEUED"| RunDDB[(TrackingTable)]
+    Runner --> WF[Document processing workflow]
+    WF -->|"docs finish"| RunDDB
+
+    Poll["UI Executions row<br/>getTestRunStatus poll<br/>every 5 s"] -->|"all docs terminal ⇒<br/>update Status=COMPLETE<br/>+ enqueue aggregation"| RunDDB
+    Poll --> AggQ[SQS aggregation queue]
+    AggQ --> Agg[Metrics aggregation Lambda]
+    Agg -->|"write testRunResult"| RunDDB
+    RunDDB -->|"next poll ⇒<br/>badge clears"| UI[UI]
+```
+
+The tab that started the run stays on Test Studio, so the 5-second
+`getTestRunStatus` poll runs against the row. When the workflow finishes and
+every document has terminated, that poll — **not** the workflow — transitions
+`Status → COMPLETE` and enqueues aggregation. The metrics land, the next
+poll reads the fresh row, the `EVALUATING` badge clears. All Test-Studio
+transitions happen in real time while the user watches.
+
+**2b. Offline — started from the CLI (`idp-cli run-inference`)**
+
+```mermaid
+flowchart LR
+    CLI([idp-cli run-inference]) -->|"direct Lambda invoke"| Runner[TestRunnerFunction]
+    Runner -->|"put_item testrun#<br/>Status=QUEUED"| RunDDB[(TrackingTable)]
+    Runner --> WF[Document processing workflow]
+    WF -->|"docs finish"| RunDDB
+    CLI -. exits .-> Nothing((no poller))
+
+    WF -. no event / no rule .-> Gap[/"Status stays QUEUED<br/>testRunResult never written"/]
+
+    Later([User logs into Test Studio<br/>hours later]) --> UI[UI Executions page]
+    UI -->|"per-row getTestRunStatus poll"| RunDDB
+    RunDDB -->|"deferred:<br/>Status→COMPLETE + enqueue"| AggQ[SQS aggregation queue]
+    AggQ --> Agg[Aggregation]
+    Agg -->|"write testRunResult"| RunDDB
+    RunDDB -.->|"badge clears"| UI
+```
+
+The CLI creates the run and walks away. The workflow processes every
+document, but **nothing writes to the aggregate `testrun#` row** — Test
+Studio has no event listener, no scheduled Lambda, and no completion hook
+that transitions the run. `Status` stays at `QUEUED` and `testRunResult`
+never appears, so the row's UI display sits at `EVALUATING` until a person
+opens Test Studio.
+
+When that finally happens, the Executions page mounts, the per-row
+`getTestRunStatus` poll fires against every non-terminal row, and each one
+does the deferred transition + aggregation enqueue in turn. That is why a
+hands-off CLI loop that produces test runs while no one is watching shows a
+wall of `EVALUATING` badges the next time an operator logs in — they clear
+over the next few minutes as aggregation catches up. It is a design choice
+(the alternative was to fan out multi-minute Lambda invocations on every
+Executions page load), not a defect.
+
+If truly no-UI-needed catch-up is required, a Test-Studio-side completion
+listener could enqueue into the aggregation queue directly. That is not
+shipped today.
+
+### Where a run's documents appear
+
+A run copies its inputs into the input bucket under a `{test_run_id}/` prefix, so
+each one becomes a first-class document with its own status, confidence alerts and
+cost — that is the point, since it makes a test run's numbers comparable to real
+traffic. It also means the tracking table fills with documents nobody uploaded, so
+the copier tags them (`submission-source` / `test-set-id` S3 object metadata) and
+they are recorded under `ItemType = test-document` instead of `document` — a
+separate `TypeDateIndex` partition, not a filter.
+
+The consequence for day-to-day use: **test-run documents do not appear in the
+Document List's default Production view.** Switch the **Production / Test Studio**
+control beside the search box to see them, with a **Test Run** column linking back
+to the run's results (see [web-ui.md](web-ui.md#production-vs-test-studio-documents)).
+Their mutating actions are held there deliberately — reprocessing or deleting a
+document a run was scored against invalidates that run's metrics and the confidence
+calibration derived from them, so rerun or delete from **Test Executions** instead.
