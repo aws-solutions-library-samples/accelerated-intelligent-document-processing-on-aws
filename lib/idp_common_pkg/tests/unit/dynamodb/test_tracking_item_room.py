@@ -726,6 +726,27 @@ class TestASectionWriteIsHeldToTheDocumentBudgets:
         assert "ConfidenceThresholdAlertsTotal" not in stored
         assert len(stored["MissingRequiredFields"]) == PER_SECTION
 
+    def test_a_section_with_only_missing_fields_is_held(self, service, table):
+        # Extraction's shape: missing required fields and no alerts yet. The
+        # missing-field budget is spent, so none is stored, only the count.
+        document, extracted = _classified(service)
+        _seed(
+            table,
+            document,
+            extracted,
+            [0] * 6,
+            [PER_SECTION] * 6,
+            free_bytes=50_000,
+        )
+        last = _last_section(document, extracted, n_alerts=0)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        stored = _raw(table)["Sections"][-1]
+        assert stored["MissingRequiredFields"] == []
+        assert stored["MissingRequiredFieldsTotal"] == PER_SECTION
+        assert "ConfidenceThresholdAlerts" not in stored
+
     def test_a_section_without_lists_is_written_without_a_read(
         self, service, table, monkeypatch
     ):

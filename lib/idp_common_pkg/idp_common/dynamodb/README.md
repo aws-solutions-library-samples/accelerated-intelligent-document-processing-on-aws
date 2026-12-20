@@ -421,7 +421,9 @@ shows up as a missing field in the UI, not as a schema error.
   long document's sections held many times the budgets between them and filled
   the item. A section carrying confidence alerts or missing required fields costs
   one consistent read of the stored **Sections** before its write (the read the
-  placement by `Id` makes already serves), and is written with the
+  placement by `Id` makes already serves). The read is projected to **Sections**
+  but billed, like any `GetItem`, by the size of the whole item, so on an item
+  near the limit it costs about 100 read units. The section is written with the
   lowest-confidence alerts and the first missing required fields the budgets
   leave after the entries every other stored section holds (none when they are
   spent), with its true counts in `ConfidenceThresholdAlertsTotal` and
@@ -429,7 +431,8 @@ shows up as a missing field in the UI, not as a schema error.
   carrying neither is written without a read. The sections written first are
   served first; the other sections are not rewritten, because a sibling Map
   iteration may be writing them, and the next whole-document write fair-shares
-  the budgets across every section again. Concurrent section writes can read the
+  the budgets across every section again. Until then a section held to none
+  shows no stored entries, only its `...Total`. Concurrent section writes can read the
   same remaining budget, so the stored total can exceed it by what they write
   between them; when DynamoDB refuses a section for the item's size, the section
   is held again from the consistent read made there before any room is made in
