@@ -122,11 +122,13 @@ def _stack_resources(cf: Any, stack: str) -> List[Dict[str, Any]]:
 
 
 def record_stack(cf: Any, stack_name: str) -> StackRecord:
-    """Read the stack tree's ids, retained roles and functions BEFORE the delete.
+    """Read the stack tree's ids, retained roles, functions and Glue crawlers
+    BEFORE the delete.
 
-    Afterwards the stack's resource list is the only record of which roles and
-    functions were its own, and a deleted stack can be read only by its id, which
-    is therefore recorded too. Raises on anything but a stack that does not exist,
+    The crawlers are needed before the delete itself, to stop them
+    (:func:`stop_crawlers`). Afterwards the stack's resource list is the only
+    record of which roles and functions were its own, and a deleted stack can be
+    read only by its id, which is therefore recorded too. Raises on anything but a stack that does not exist,
     which returns ``absent=True``: the caller decides what an unreadable record
     means, and must not read it as "nothing to sweep".
     """
