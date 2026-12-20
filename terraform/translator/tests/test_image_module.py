@@ -246,22 +246,28 @@ def test_every_image_function_waits_for_the_bootstrap(standard):
     assert not late
 
 
-VPC_GUARD = re.compile(r'dynamic "vpc_config" \{\s*for_each = (.*)$', re.M)
+#: A function's ``dynamic "vpc_config"`` blocks, each whole (guard, subnets and
+#: security groups), as the translator lays them out at two spaces in.
+VPC_BLOCK = re.compile(r'^  dynamic "vpc_config" \{\n.*?^  \}$', re.M | re.S)
+VPC_GUARD = re.compile(r"for_each = \((.*)\) \? \[1\] : \[\]")
 
 
 def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
     """Every function of every module, including the ones the translator adds
     (the custom-resource bridge, #2737), which no template resource names: a
-    generated function is in the VPC wherever the module's own functions are,
-    under one of the guards they use."""
+    generated function carries exactly the ``vpc_config`` blocks one of the
+    module's own functions carries (same guards, subnets and security groups)
+    wherever they are in the VPC, and its role's VPC access grant is counted on
+    the same guards."""
     tree, sources = standard
     attached = 0
     generated_attached = []
     for module, template in sources.items():
         report = _report(module)
         blocks = _blocks(module, "resource", "aws_lambda_function")
+        grants = _blocks(module, "resource", "aws_iam_role_policy_attachment")
         own: set[str] = set()
-        guards: set[str] = set()
+        shapes: set[tuple[str, ...]] = set()
         for lid, res in template["Resources"].items():
             if res.get("Type") not in FUNCTION_TYPES:
                 continue
@@ -271,14 +277,31 @@ def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
             in_vpc = "VpcConfig" in res["Properties"]
             assert ("vpc_config" in body) == in_vpc, f"{module.name}/{lid}"
             attached += in_vpc
-            guards |= set(VPC_GUARD.findall(body))
+            if in_vpc:
+                shapes.add(tuple(VPC_BLOCK.findall(body)))
         for label in sorted(set(blocks) - own):
             body = blocks[label]
             where = f"{module.name}/{label} (generated)"
-            assert ("vpc_config" in body) == bool(guards), where
-            assert set(VPC_GUARD.findall(body)) <= guards, where
-            if guards:
-                generated_attached.append(where)
+            assert ("vpc_config" in body) == bool(shapes), where
+            if not shapes:
+                assert f"{label}_vpc" not in grants, where
+                continue
+            shape = tuple(VPC_BLOCK.findall(body))
+            assert shape in shapes, (where, shape)
+            guard = [VPC_GUARD.search(b) for b in shape]
+            assert all(guard), (where, shape)
+            want = " || ".join(f"({g.group(1)})" for g in guard if g)
+            if len(guard) == 1:
+                want = want[1:-1]
+            grant = grants.get(f"{label}_vpc", "")
+            assert re.search(
+                rf"^\s*count\s+= \({re.escape(want)}\) \? 1 : 0$", grant, re.M
+            ), (
+                where,
+                grant,
+            )
+            assert "AWSLambdaVPCAccessExecutionRole" in grant, where
+            generated_attached.append(where)
     # Non-vacuity: the image bootstrap, the UI deployer and most pipeline
     # functions are attached when DeployInVPC is true, and so is the bridge of
     # every module that has one (root, pattern, knowledge base).

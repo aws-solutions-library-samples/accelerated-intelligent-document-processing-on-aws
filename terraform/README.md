@@ -236,8 +236,12 @@ With `DeployInVPC=true` the bridge is in the VPC like every other function. Its
 `vpc_config` is the one the module's own functions most often carry, rendered the same
 way, so it attaches under the same condition to the same subnets and security group,
 and its role is given AWS's managed `AWSLambdaVPCAccessExecutionRole` policy under
-that condition, as SAM gives the template's functions. With `DeployInVPC=false` it has
-neither. A module whose own functions have no `VpcConfig` gives its bridge none.
+that condition, as SAM gives the template's functions. In the pattern stack that
+shape also carries the functions' second branch, `LambdaSubnetIds` when
+`ApiGatewayVisibility=PRIVATE` without `DeployInVPC`, which the template's rules
+refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is
+true. With `DeployInVPC=false` it has neither the attachment nor the policy. A module
+whose own functions have no `VpcConfig` gives its bridge none.
 
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
