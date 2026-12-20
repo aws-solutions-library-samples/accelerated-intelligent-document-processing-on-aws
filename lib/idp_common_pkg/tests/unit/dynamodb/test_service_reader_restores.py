@@ -31,7 +31,7 @@ from idp_common.dynamodb.service import (
 )
 from idp_common.models import Document, Section
 from idp_common.review_queues.routing import is_test_studio_document
-from idp_common.run_plan.clearing import clear_for_start
+from idp_common.run_plan.clearing import clear_for_start, recount
 
 
 def _item(**attributes: Any) -> dict:
@@ -350,6 +350,85 @@ class TestTheMissingRequiredTotal:
         assert (
             "missing_required_total"
             not in Section(section_id="2", classification="Cover").to_dict()
+        )
+
+
+@pytest.mark.unit
+class TestARebuiltListDiscardsTheLoadedTotal:
+    """A step that runs again on a reloaded document (extraction, assessment, the
+    BDA result processor, a class edit) assigns a complete new list. The total
+    loaded with the capped list described that list, and the writers and the
+    recount take the larger of the two, so a total left in place would win."""
+
+    def setup_method(self):
+        self.service = DocumentDynamoDBService(dynamodb_client=Mock())
+
+    def _reloaded(self):
+        total = _MAX_STORED_MISSING_REQUIRED_PER_SECTION + 70
+        row = _capped_missing_section_row(total)
+        row.update(
+            {
+                key: value
+                for key, value in _capped_section_row(412).items()
+                if key.startswith("ConfidenceThresholdAlerts")
+            }
+        )
+        doc = self.service._dynamodb_item_to_document(_item(Sections=[row]))
+        (section,) = doc.sections
+        assert section.missing_required_total == total
+        assert section.confidence_alert_total == 412
+        return doc, section
+
+    def test_a_rebuilt_missing_list_is_written_without_the_old_total(self):
+        doc, section = self._reloaded()
+
+        section.missing_required_fields = [
+            {"attribute_name": "Date"},
+            {"attribute_name": "Currency"},
+        ]
+        _, _, values = self.service._document_to_update_expressions(doc)
+
+        (written,) = values[":Sections"]
+        assert len(written["MissingRequiredFields"]) == 2
+        assert "MissingRequiredFieldsTotal" not in written
+        recount(doc)
+        assert doc.missing_required_field_count == 2
+
+    def test_a_rebuilt_alert_list_is_written_without_the_old_total(self):
+        doc, section = self._reloaded()
+
+        section.confidence_threshold_alerts = [
+            {"attribute_name": "Total", "confidence": 0.2}
+        ]
+        _, _, values = self.service._document_to_update_expressions(doc)
+
+        (written,) = values[":Sections"]
+        assert len(written["ConfidenceThresholdAlerts"]) == 1
+        assert "ConfidenceThresholdAlertsTotal" not in written
+        recount(doc)
+        assert doc.confidence_alert_count == 1
+
+    def test_replacing_one_list_keeps_the_other_lists_total(self):
+        _, section = self._reloaded()
+
+        section.missing_required_fields = []
+
+        assert section.missing_required_total is None
+        assert section.confidence_alert_total == 412
+
+    def test_a_section_built_with_both_keeps_both(self):
+        section = Section(
+            section_id="1",
+            classification="Statement",
+            confidence_threshold_alerts=[{"attribute_name": "a"}],
+            confidence_alert_total=9,
+            missing_required_fields=[{"attribute_name": "b"}],
+            missing_required_total=7,
+        )
+
+        assert (section.confidence_alert_total, section.missing_required_total) == (
+            9,
+            7,
         )
 
 

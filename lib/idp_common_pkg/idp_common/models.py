@@ -664,6 +664,14 @@ def deserialize_issue_list(
     return issues
 
 
+#: Each ``Section`` list the tracking row caps, and the attribute holding its true
+#: length when it was capped. See ``Section.__setattr__``.
+_TOTAL_OF_STORED_LIST: Dict[str, str] = {
+    "confidence_threshold_alerts": "confidence_alert_total",
+    "missing_required_fields": "missing_required_total",
+}
+
+
 @dataclass
 class Section:
     """Represents a section of pages with the same classification."""
@@ -762,6 +770,23 @@ class Section:
     tracking record, so other payloads are unchanged and a reprocess that
     reloads the document is held again.
     """
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Replacing a stored list discards the true total that described it.
+
+        ``confidence_alert_total`` and ``missing_required_total`` are the true
+        lengths of the lists the tracking row capped, so they describe the list
+        the section was loaded with. A step that rebuilds a list (extraction,
+        assessment, the BDA result processor, a class edit) assigns a complete
+        one, and a total left in place would outlive it: the writers and the
+        recount take the larger of the two, so the stale figure would win. The
+        dataclass ``__init__`` assigns each list before its total, so a section
+        built with both keeps both.
+        """
+        super().__setattr__(name, value)
+        total = _TOTAL_OF_STORED_LIST.get(name)
+        if total is not None:
+            super().__setattr__(total, None)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Section":
