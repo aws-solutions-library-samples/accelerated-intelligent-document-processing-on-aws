@@ -17,6 +17,7 @@ import {
 import { generateClient } from '../../api/client-shim';
 import { compareTestRuns } from '../../graphql/generated';
 import TestStudioHeader from './TestStudioHeader';
+import { ComparisonOmittedDetailNotice } from './OmittedDetailNotice';
 import useLocalStorage from '../common/local-storage';
 import useUserRole from '../../hooks/use-user-role';
 import { CONFIGURATION_ROLES, opensPage } from '../../routes/page-roles';
@@ -1075,6 +1076,7 @@ const TestComparison = ({ preSelectedTestRunIds = [] }: TestComparisonProps): Re
       }
     >
       <SpaceBetween direction="vertical" size="l">
+        <ComparisonOmittedDetailNotice runs={Object.entries(completeTestRuns).map(([testRunId, testRun]) => ({ ...testRun, testRunId }))} />
         {/* Performance Metrics */}
         <Box>
           <Header variant="h3">Performance Metrics</Header>

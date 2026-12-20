@@ -371,10 +371,7 @@ def handler(event, context):
         )
         _assert_runs_in_scope(scope, [test_run_id])
         result = get_test_results(test_run_id, include_config=include_config)
-        # One response, bounded like a comparison; see _fit_comparison_to_budget.
-        _fit_comparison_to_budget(
-            [result], _TEST_RUN_RESPONSE_BUDGET_BYTES, keep_config=include_config
-        )
+        _fit_test_run_reply(result, include_config=include_config)
         return result
     elif field_name == "getTestRunStatus":
         test_run_id = event["arguments"]["testRunId"]
@@ -1287,6 +1284,11 @@ _COMPARE_METRICS_BUDGET_BYTES = 5_200_000
 #: the two maps with one entry per field, then the per-document scores.
 _COMPARE_SHEDDABLE_KEYS = ("fieldMetrics", "confidenceMetrics", "weightedOverallScores")
 
+#: On each run of a comparison's ``metrics``: the parts of ``omittedDetail`` that
+#: the comparison itself left out and that the run's ``getTestRun`` reply, and so its
+#: results page, still carries. Absent when there are none.
+_COMPARISON_OMITTED_KEY = "comparisonOmittedDetail"
+
 
 class _WireEncoder(json.JSONEncoder):
     """The encoding the dispatcher applies (``api_adapter._DecimalEncoder``): an
@@ -1387,6 +1389,26 @@ def _fit_comparison_to_budget(results, budget, *, keep_config=False):
     return size
 
 
+def _fit_test_run_reply(result, *, include_config=False):
+    """Fit ``result`` to the ``getTestRun`` reply, which is what a run's results
+    page reads. One response, bounded like a comparison; see
+    ``_fit_comparison_to_budget``. Mutates ``result``.
+
+    The reply carries the run's captured ``config`` only for ``includeConfig:
+    true`` (#2701), and the results page loads without it, fetching it only for
+    its export. So the default here, ``include_config=False``, removes ``config``
+    before measuring, which is the reply the results page reads.
+
+    ``compare_test_runs`` relies on this being exactly how ``getTestRun`` fits its
+    reply: it calls it on a copy of each run whose detail it left out, and tells
+    the comparison view the results page shows only the parts that survive. Any
+    change to how ``getTestRun`` shapes or bounds its reply belongs in here, or the
+    comparison's notice states something false about the results page (#2713)."""
+    _fit_comparison_to_budget(
+        [result], _TEST_RUN_RESPONSE_BUDGET_BYTES, keep_config=include_config
+    )
+
+
 def compare_test_runs(test_run_ids):
     """Compare multiple test runs"""
     logger.info(f"Comparing test runs: {test_run_ids}")
@@ -1401,6 +1423,10 @@ def compare_test_runs(test_run_ids):
     results = []
     configs = []
     runs_methods: dict = {}
+    # Each run's ``config`` as ``get_test_results`` returned it. The prediction below
+    # hands it to ``_fit_test_run_reply``, which drops it as the results page's own
+    # ``getTestRun`` reply does (#2701, #2713).
+    reply_configs: dict = {}
 
     # Fan out the sample-attribute-methods reads across runs in parallel.
     # Each call scans the tracking table and reads S3 — serial fanout would
@@ -1450,6 +1476,7 @@ def compare_test_runs(test_run_ids):
                 # ``get_test_results`` already read and migrated it; the
                 # comparison's metrics do not carry it (_fit_comparison_to_budget).
                 config = test_result.pop("config", None)
+                reply_configs[test_run_id] = config
                 if config is None:
                     config = _get_test_run_config(test_run_id)
                 configs.append({"testRunId": test_run_id, "config": config})
@@ -1507,7 +1534,29 @@ def compare_test_runs(test_run_ids):
         logger.warning(f"Insufficient results for comparison: {len(results)}")
         return {"metrics": [], "configs": []}
 
+    # A run's ``omittedDetail`` names, together, the parts its record never stored,
+    # the parts this comparison leaves out to fit its reply, and among those any its
+    # own ``getTestRun`` reply leaves out as well. Only the parts that reply carries
+    # are on the run's results page, so the comparison view is told which those are
+    # (#2713). The fit replaces each map it drops rather than emptying it, so a
+    # shallow copy taken before it still holds the run's detail.
+    before_fit = [dict(r) for r in results]
     metrics_size = _fit_comparison_to_budget(results, _COMPARE_METRICS_BUDGET_BYTES)
+    for result, original in zip(results, before_fit):
+        stored_omitted = original.get(_CACHE_OMITTED_KEY) or []
+        left_out = [
+            key
+            for key in result.get(_CACHE_OMITTED_KEY) or []
+            if key not in stored_omitted
+        ]
+        if not left_out:
+            continue
+        reply = dict(original, config=reply_configs.get(result["testRunId"]))
+        _fit_test_run_reply(reply)
+        not_on_page = reply.get(_CACHE_OMITTED_KEY) or []
+        on_page = [key for key in left_out if key not in not_on_page]
+        if on_page:
+            result[_COMPARISON_OMITTED_KEY] = on_page
     metrics_comparison = {result["testRunId"]: result for result in results}
     # Plant the comparator diff inside the metrics AWSJSON payload under a
     # ``_``-prefixed key so it rides on the response without a new GraphQL

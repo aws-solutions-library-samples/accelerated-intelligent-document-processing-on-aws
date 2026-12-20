@@ -7,6 +7,11 @@ SPDX-License-Identifier: MIT-0
 
 # Release Benchmark Audit Trail
 
+This page answers whether a release changed accuracy or cost compared with the release
+before it. It is a maintainer record of release-against-release regression checks on a
+fixed benchmark grid, not guidance for choosing a configuration; for that, see
+[Benchmarks by Problem Set](../../benchmark-guidance/index.md).
+
 One entry per release, comparing each `develop` prerelease against the **previous
 publicly published release** on the `corefast` grid (10 config cells × 3 ≤100-row docs,
 extraction model held at a shared control both versions can run). Each entry is written

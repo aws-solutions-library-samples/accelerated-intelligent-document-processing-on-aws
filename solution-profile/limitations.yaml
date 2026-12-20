@@ -198,7 +198,7 @@ limitations:
       and flat objects are accepted. A class schema that needs deeper structure
       has to be flattened for Blueprint mode or processed in pipeline mode.
     evidence:
-      - docs/discovery.md#bda-schema-limitations
+      - docs/pattern-1.md#bda-schema-limitations
     impact: low
     modes: [bda]
     detect_with:
