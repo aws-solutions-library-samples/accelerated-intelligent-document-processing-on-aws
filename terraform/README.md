@@ -236,7 +236,8 @@ With `DeployInVPC=true` the bridge is in the VPC like every other function. Its
 `vpc_config` is the one the module's own functions most often carry, rendered the same
 way, so it attaches under the same condition to the same subnets and security group,
 and its role is given AWS's managed `AWSLambdaVPCAccessExecutionRole` policy under
-that condition, as SAM gives the template's functions. In the pattern stack that
+that condition, as the template's roles get it (under `DeployInVPC`, or from SAM for a
+function with no explicit `Role`). In the pattern stack that
 shape also carries the functions' second branch, `LambdaSubnetIds` when
 `ApiGatewayVisibility=PRIVATE` without `DeployInVPC`, which the template's rules
 refuse at plan, so in practice the bridge is in the VPC exactly when `DeployInVPC` is

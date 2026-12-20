@@ -82,9 +82,10 @@ def bridge_tf(
     template's own functions carry, and the guard it renders under. With it the
     bridge is attached to the same subnets and security groups under the same
     condition, and its role is given AWS's managed Lambda VPC access policy
-    under that guard, as SAM gives the template's functions, so Lambda can
-    create and delete the function's network interfaces. The function waits for
-    the attachment: Lambda refuses a VPC function whose role cannot.
+    under that guard, as the template's roles get it (under ``DeployInVPC``, or
+    from SAM for a function with no ``Role``), so Lambda can create and delete
+    the function's network interfaces. The function waits for the attachment:
+    Lambda refuses a VPC function whose role cannot manage them.
     """
     role_lines = [f"name = {default_name('CfnBridge', 64, global_name=True)}"]
     if boundary_var:
