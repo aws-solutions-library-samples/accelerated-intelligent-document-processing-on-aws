@@ -1064,7 +1064,7 @@ test-packages-cicd: ## CI-safe: run the package/Lambda suites that neither idp_c
 	@# still listed below: their runs are seconds each, and several are scoped
 	@# differently from the fan-out's invocation. `make test` runs every root locally.
 	@echo "Running Terraform translator and bridge tests..."
-	cd terraform/translator && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
+	cd terraform/translator && $(PYTEST_HERMETIC) $(PYTEST_XDIST) -q -p no:cacheprovider tests
 	cd terraform/bridge && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
 	@echo "Running the solution profile's build-starter tests..."
 	cd solution-profile/skills/idp-build/starter && $(PYTEST_HERMETIC) -q -p no:cacheprovider tests
