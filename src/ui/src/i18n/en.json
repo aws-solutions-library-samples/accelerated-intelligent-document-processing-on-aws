@@ -15615,6 +15615,22 @@
     "defaultMessage": "Loading test sets",
     "description": "Shown in the test set field while the list of test sets loads."
   },
+  "testStudio.comparison.omittedDetail.header": {
+    "defaultMessage": "Some detailed metrics are not in this comparison",
+    "description": "Header of a notice on the page comparing test runs, shown when parts of one or more runs’ metrics are not in the comparison because of their size."
+  },
+  "testStudio.comparison.omittedDetail.headlineComplete": {
+    "defaultMessage": "Accuracy, average confidence, average weighted score and total cost are complete for every run.",
+    "description": "Closing sentence of the notice on the page comparing test runs about metrics that are not in the comparison because of their size."
+  },
+  "testStudio.comparison.omittedDetail.leftOut": {
+    "defaultMessage": "<link>{run}</link>: {count, plural, one {{parts} is left out of this comparison because of its size. The run’s results page shows it.} other {{parts} are left out of this comparison because of their size. The run’s results page shows them.}}",
+    "description": "One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with \"and\"; {count} is how many there are. These parts did not fit the comparison with the other runs, and are still shown on the run’s own results page."
+  },
+  "testStudio.comparison.omittedDetail.notOnResultsPage": {
+    "defaultMessage": "<link>{run}</link>: {count, plural, one {{parts} is too large to store with the run or to return with its results, so its results page does not show it either.} other {{parts} are too large to store with the run or to return with its results, so its results page does not show them either.}}",
+    "description": "One line of the notice on the page comparing test runs. {run} is the test run identifier, and <link> makes it a link to that run’s results page; {parts} is a list of the names of results panels and metrics joined with \"and\"; {count} is how many there are. These parts were too large either to be stored with the run or to be returned with the rest of its results, so the run’s own results page does not show them."
+  },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "defaultMessage": "Generating synthetic documents is available to Admins and Authors.",
     "description": "Note under the source choices of the create-test-set wizard, shown when the Test Set Generator is installed but the user is not an Admin or Author, so the generate choice is not offered."
