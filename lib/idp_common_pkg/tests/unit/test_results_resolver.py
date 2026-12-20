@@ -4554,19 +4554,32 @@ def _full_extractbench_pro_run(run_id):
     return run
 
 
-def _get_test_run(run):
-    event = {"info": {"fieldName": "getTestRun"}, "arguments": {"testRunId": "r1"}}
+def _get_test_run(run, **extra_arguments):
+    """``getTestRun`` through the handler, with ``get_test_results`` standing in
+    for the run's record: it honours ``include_config`` as the real one does, by
+    leaving ``config`` out, so a test of the default reply cannot pass on a
+    ``config`` the handler forgot to ask not to read."""
+    arguments = {"testRunId": "r1", **extra_arguments}
+    event = {"info": {"fieldName": "getTestRun"}, "arguments": arguments}
+
+    def results(_test_run_id, *, include_config=True, **_):
+        return (
+            run if include_config else {k: v for k, v in run.items() if k != "config"}
+        )
+
     with (
-        patch.object(index, "get_test_results", return_value=run),
+        patch.object(index, "get_test_results", side_effect=results) as fetch,
         patch.object(index, "_caller_scope", return_value=None),
         patch.object(index, "_assert_runs_in_scope"),
     ):
-        return index.handler(event, None)
+        reply = index.handler(event, None)
+    _get_test_run.include_config = fetch.call_args.kwargs.get("include_config", True)
+    return reply
 
 
 @pytest.mark.unit
 def test_a_full_extractbench_pro_run_is_returned_whole_with_its_configuration():
-    result = _get_test_run(_full_extractbench_pro_run("r1"))
+    result = _get_test_run(_full_extractbench_pro_run("r1"), includeConfig=True)
 
     assert len(result["fieldMetrics"]) == 16_500
     assert "omittedDetail" not in result
@@ -4575,14 +4588,71 @@ def test_a_full_extractbench_pro_run_is_returned_whole_with_its_configuration():
 
 
 @pytest.mark.unit
-def test_get_test_run_keeps_the_configuration_and_bounds_the_detail():
-    """The results page exports and re-runs from ``config``, so ``getTestRun``
-    keeps it and drops per-field detail instead when the reply would be over the
-    response limit."""
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"includeConfig": False}, {"includeConfig": None}, {"includeConfig": "true"}],
+)
+def test_get_test_run_returns_no_configuration_unless_asked_for(extra):
+    """#2701: the captured configuration is most of a large profile's reply, so
+    ``getTestRun`` neither returns nor reads it unless ``includeConfig`` is a
+    literal ``true``."""
+    result = _get_test_run(_full_extractbench_pro_run("r1"), **extra)
+
+    assert "config" not in result
+    assert _get_test_run.include_config is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("include_config", [True, False])
+def test_get_test_results_reads_the_configuration_only_when_asked(include_config):
+    """The record-level half of #2701: ``include_config=False`` leaves ``config``
+    out and does not decompress it, while the default, which a comparison relies
+    on, still carries it."""
+    table, _, _ = _cache_then_read(_large_aggregation(5), 400_000)
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(
+            index, "_get_test_run_config", return_value={"Config": {"a": 1}}
+        ) as read_config,
+        patch.object(index, "_queue_cache_update"),
+    ):
+        result = index.get_test_results("run-ebp", include_config=include_config)
+
+    assert len(result["fieldMetrics"]) == 5
+    if include_config:
+        assert result["config"] == {"Config": {"a": 1}}
+        read_config.assert_called_once_with("run-ebp")
+    else:
+        assert "config" not in result
+        read_config.assert_not_called()
+
+
+@pytest.mark.unit
+def test_without_the_configuration_a_large_profile_keeps_its_detail():
+    """The case #2701 is about: detail and configuration together are over the
+    response limit, so with the configuration the reply sheds field metrics, and
+    without it the same run is returned whole."""
     run = _full_extractbench_pro_run("r1")
     run["config"] = _captured_config(4_000_000)
 
     result = _get_test_run(run)
+
+    assert len(result["fieldMetrics"]) == 16_500
+    assert "omittedDetail" not in result
+    assert "config" not in result
+    assert index._wire_size([result]) <= index._TEST_RUN_RESPONSE_BUDGET_BYTES
+
+
+@pytest.mark.unit
+def test_get_test_run_keeps_the_configuration_and_bounds_the_detail():
+    """When asked for ``config`` (the results page's configuration export),
+    ``getTestRun`` keeps it and drops per-field detail instead when the reply
+    would be over the response limit."""
+    run = _full_extractbench_pro_run("r1")
+    run["config"] = _captured_config(4_000_000)
+
+    result = _get_test_run(run, includeConfig=True)
 
     assert len(result["config"]["classes"]) == len(run["config"]["classes"])
     assert result["fieldMetrics"] == {}
@@ -4604,6 +4674,94 @@ def test_a_comparison_of_two_full_extractbench_pro_runs_drops_one_runs_field_met
     assert len(kept) == 1 and len(shed) == 1
     assert shed[0]["omittedDetail"] == ["fieldMetrics"]
     assert "omittedDetail" not in kept[0]
+    assert shed[0]["comparisonOmittedDetail"] == ["fieldMetrics"]
+    assert "comparisonOmittedDetail" not in kept[0]
+
+
+@pytest.mark.unit
+def test_a_comparison_names_apart_what_it_left_out_and_what_was_never_stored():
+    """The comparison view says a part it left out is on the run's results page,
+    which is true only of parts still in the run's record, so the reply names those
+    separately from the parts the record never stored (#2713)."""
+    never_stored = dict(
+        _full_extractbench_pro_run("r1"),
+        costBreakdown={},
+        omittedDetail=["costBreakdown"],
+    )
+    out = _compare([never_stored, _full_extractbench_pro_run("r2")])
+
+    runs = {k: v for k, v in out["metrics"].items() if not k.startswith("_")}
+    shed = [m for m in runs.values() if "comparisonOmittedDetail" in m]
+    assert len(shed) == 1
+    assert shed[0]["comparisonOmittedDetail"] == ["fieldMetrics"]
+    assert "costBreakdown" in runs["r1"]["omittedDetail"]
+    assert "costBreakdown" not in runs["r1"].get("comparisonOmittedDetail", [])
+
+
+@pytest.mark.unit
+def test_a_comparison_does_not_promise_detail_the_results_page_also_leaves_out():
+    """A run whose detail alone is over the ``getTestRun`` budget loses its field
+    metrics on its results page too, so the comparison must not name them as
+    shown there (#2713). The page budget is lowered below a full ExtractBench Pro
+    run's detail so both runs are that case, whichever the comparison sheds."""
+    runs = [_full_extractbench_pro_run("r1"), _full_extractbench_pro_run("r2")]
+    with patch.object(index, "_TEST_RUN_RESPONSE_BUDGET_BYTES", 2_000_000):
+        for run in runs:
+            page = _get_test_run(dict(run))
+            assert page["omittedDetail"] == ["fieldMetrics"]
+
+        out = _compare(runs)
+
+    metrics = [v for k, v in out["metrics"].items() if not k.startswith("_")]
+    shed = [m for m in metrics if not m["fieldMetrics"]]
+    assert len(shed) == 1
+    assert shed[0]["omittedDetail"] == ["fieldMetrics"]
+    assert all("comparisonOmittedDetail" not in m for m in metrics)
+
+
+@pytest.mark.unit
+def test_a_comparison_predicts_the_results_page_without_the_configuration():
+    """The results page loads ``getTestRun`` without the captured configuration
+    (#2701), so a configuration that would crowd the detail out of a reply that
+    carried it does not: the comparison names the field metrics it left out as
+    shown on the run's results page."""
+    runs = [_full_extractbench_pro_run("r1"), _full_extractbench_pro_run("r2")]
+    for run in runs:
+        run["config"] = _captured_config(4_000_000)
+        page = _get_test_run(dict(run))
+        assert "omittedDetail" not in page
+        with_config = _get_test_run(dict(run), includeConfig=True)
+        assert with_config["omittedDetail"] == ["fieldMetrics"]
+
+    out = _compare(runs)
+
+    metrics = [v for k, v in out["metrics"].items() if not k.startswith("_")]
+    shed = [m for m in metrics if not m["fieldMetrics"]]
+    assert len(shed) == 1
+    assert shed[0]["comparisonOmittedDetail"] == ["fieldMetrics"]
+
+
+@pytest.mark.unit
+def test_get_test_run_and_the_comparison_fit_a_run_through_one_function():
+    """The comparison predicts the results page by calling the function the
+    ``getTestRun`` branch calls; a second spelling of that fit could drift."""
+    run = _compared_run("r1", 5)
+    with patch.object(index, "_fit_test_run_reply") as fit:
+        _get_test_run(run)
+    fit.assert_called_once()
+
+
+@pytest.mark.unit
+def test_a_comparison_that_fits_names_nothing_as_left_out():
+    stored_without = dict(
+        _compared_run("r1", 5), fieldMetrics={}, omittedDetail=["fieldMetrics"]
+    )
+    out = _compare([stored_without, _compared_run("r2", 5)])
+
+    assert out["metrics"]["r1"]["omittedDetail"] == ["fieldMetrics"]
+    assert all(
+        "comparisonOmittedDetail" not in out["metrics"][rid] for rid in ("r1", "r2")
+    )
 
 
 @pytest.mark.unit

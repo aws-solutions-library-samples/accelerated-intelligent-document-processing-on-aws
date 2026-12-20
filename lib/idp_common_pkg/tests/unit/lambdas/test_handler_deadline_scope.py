@@ -3,9 +3,10 @@
 
 """A handler's invocation deadline ends with the invocation that published it.
 
-Four deployed entry points publish the time their invocation must finish, so the
-Bedrock retry ladders they reach stop before the function is killed: both extraction
-handlers, the assessment handler and the evaluation handler. ``set_lambda_deadline_epoch`` writes process-wide
+Five deployed entry points publish the time their invocation must finish, so the
+retry ladders they reach stop before the function is killed: both extraction
+handlers, the assessment handler, the evaluation handler and the OCR handler (whose
+Textract Insights backend waits for job slots, #2662). ``set_lambda_deadline_epoch`` writes process-wide
 state as well as a ContextVar, and each of them used to leave both set when it
 returned, so whatever ran next in the same process read a deadline belonging to an
 invocation that had already ended. In a test run that is every later test on the same
@@ -74,6 +75,7 @@ assessment_index = _load(
 evaluation_index = _load(
     "deadline_scope_evaluation_index", "evaluation_function/index.py"
 )
+ocr_index = _load("deadline_scope_ocr_index", "ocr_function/index.py")
 
 
 class _Context:
@@ -199,6 +201,26 @@ def _drive_evaluation(monkeypatch, seen, fail):
     return evaluation_index.handler({"document": _document().to_dict()}, _Context())
 
 
+def _drive_ocr(monkeypatch, seen, fail):
+    monkeypatch.setenv("WORKING_BUCKET", "")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setattr(ocr_index, "get_config", lambda **kw: IDPConfig())
+    monkeypatch.setattr(
+        ocr_index, "create_document_service", lambda *a, **kw: MagicMock()
+    )
+    monkeypatch.setattr(ocr_index, "metrics", MagicMock())
+    monkeypatch.setattr(ocr_index, "discover_existing_ocr_pages", lambda *a, **kw: {})
+    service = MagicMock()
+    service.failure_causes = []
+    service.process_document.side_effect = _service_call(
+        seen, fail, lambda document: document
+    )
+    monkeypatch.setattr(
+        ocr_index, "ocr", SimpleNamespace(OcrService=lambda **kw: service)
+    )
+    return ocr_index.handler({"document": _document().to_dict()}, _Context())
+
+
 DRIVEN_PUBLISHERS: dict[str, Callable[..., Any]] = {
     "patterns/unified/src/extraction_function/index.py": _drive_extraction,
     "patterns/unified/src/extraction_function/sfn_runtime_handler.py": (
@@ -206,6 +228,7 @@ DRIVEN_PUBLISHERS: dict[str, Callable[..., Any]] = {
     ),
     "patterns/unified/src/assessment_function/index.py": _drive_assessment,
     "patterns/unified/src/evaluation_function/index.py": _drive_evaluation,
+    "patterns/unified/src/ocr_function/index.py": _drive_ocr,
 }
 
 

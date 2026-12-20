@@ -38,6 +38,8 @@ from idp_common.models import (
 )
 from idp_common.review_queues.statuses import LEGACY_PENDING
 from idp_common.stored_pages import (
+    PAGES_ATTRIBUTE,
+    PAGES_COMPRESSED_ATTRIBUTE,
     PAGES_STORED_ATTRIBUTES,
     REVIEW_HISTORY_ATTRIBUTE,
     REVIEW_HISTORY_COMPRESSED_ATTRIBUTE,
@@ -45,6 +47,7 @@ from idp_common.stored_pages import (
     append_review_history_entries,
     expand_stored_pages,
     expand_stored_review_history,
+    is_item_size_error,
     pack_pages,
     pack_review_history,
     page_list_budget,
@@ -837,13 +840,16 @@ class DocumentDynamoDBService:
         return item
 
     def _document_to_update_expressions(
-        self, document: Document
+        self, document: Document, *, page_reserve: int = UNWRITTEN_ATTRIBUTES_RESERVE
     ) -> tuple[str, Dict[str, str], Dict[str, Any]]:
         """
         Convert a Document object to DynamoDB update expressions.
 
         Args:
             document: The Document object to convert
+            page_reserve: Room the page list's budget leaves for the attributes
+                this update does not write. ``update_document`` passes a measured
+                figure when DynamoDB has refused the write sized by the default.
 
         Returns:
             Tuple of (update_expression, expression_attribute_names, expression_attribute_values)
@@ -1284,7 +1290,7 @@ class DocumentDynamoDBService:
                 shorten_reasons=shorten_class_reasons,
                 budget=page_list_budget(
                     updated_attributes_size(expression_values),
-                    reserve=UNWRITTEN_ATTRIBUTES_RESERVE,
+                    reserve=page_reserve,
                 ),
                 document_key=document.input_key,
             )
@@ -1741,42 +1747,57 @@ class DocumentDynamoDBService:
 
         Raises:
             DynamoDBError: If the DynamoDB operation fails, including when
-                ``expected_status`` does not hold.
+                ``expected_status`` does not hold. When DynamoDB refuses the
+                write because the item would exceed its size limit, the write is
+                made once more after making room (``_room_for_document_write``),
+                and a second refusal raises.
         """
         key = {
             "PK": f"doc#{document.input_key}",
             "SK": "none",
         }
 
-        update_expression, expression_names, expression_values = (
-            self._document_to_update_expressions(document)
-        )
-
         if expected_status is not None and unless_status is not None:
             raise ValueError("expected_status and unless_status are exclusive")
-        condition_expression = None
-        if unless_status is not None:
-            # A missing attribute is allowed explicitly rather than left to how
-            # ``<>`` compares against one, so a document with no status (or no
-            # record) is written exactly as an unconditional update writes it.
-            condition_expression = (
-                "attribute_not_exists(#ObjectStatus) "
-                "OR #ObjectStatus <> :UnlessObjectStatus"
-            )
-            expression_values[":UnlessObjectStatus"] = unless_status.value
-        if expected_status is not None:
-            # ``#ObjectStatus`` is always registered by the SET clause above.
-            condition_expression = "#ObjectStatus = :ExpectedObjectStatus"
-            expression_values[":ExpectedObjectStatus"] = expected_status.value
 
-        response = self.client.update_item(
-            key=key,
-            update_expression=update_expression,
-            expression_attribute_names=expression_names,
-            expression_attribute_values=expression_values,
-            return_values="ALL_NEW",
-            condition_expression=condition_expression,
-        )
+        def build(page_reserve: int) -> Dict[str, Any]:
+            update_expression, expression_names, expression_values = (
+                self._document_to_update_expressions(
+                    document, page_reserve=page_reserve
+                )
+            )
+            condition_expression = None
+            if unless_status is not None:
+                # A missing attribute is allowed explicitly rather than left to how
+                # ``<>`` compares against one, so a document with no status (or no
+                # record) is written exactly as an unconditional update writes it.
+                condition_expression = (
+                    "attribute_not_exists(#ObjectStatus) "
+                    "OR #ObjectStatus <> :UnlessObjectStatus"
+                )
+                expression_values[":UnlessObjectStatus"] = unless_status.value
+            if expected_status is not None:
+                # ``#ObjectStatus`` is always registered by the SET clause above.
+                condition_expression = "#ObjectStatus = :ExpectedObjectStatus"
+                expression_values[":ExpectedObjectStatus"] = expected_status.value
+            return {
+                "update_expression": update_expression,
+                "expression_attribute_names": expression_names,
+                "expression_attribute_values": expression_values,
+                "return_values": "ALL_NEW",
+                "condition_expression": condition_expression,
+            }
+
+        write = build(UNWRITTEN_ATTRIBUTES_RESERVE)
+        try:
+            response = self.client.update_item(key=key, **write)
+        except DynamoDBError as e:
+            if not is_item_size_error(e):
+                raise
+            retry = self._room_for_document_write(key, write, build)
+            if retry is None:
+                raise
+            response = self.client.update_item(key=key, **retry)
 
         # Convert the response back to a Document object
         updated_item = response.get("Attributes", {})
@@ -1784,6 +1805,190 @@ class DocumentDynamoDBService:
 
         logger.info(f"Successfully updated document: {document.input_key}")
         return updated_document
+
+    def _room_for_document_write(
+        self,
+        key: Dict[str, Any],
+        write: Mapping[str, Any],
+        build: Callable[[int], Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        """The write to make again after DynamoDB refused ``write`` for its size.
+
+        The page list is the one attribute of a tracking item this service can
+        store smaller without losing a page, so room is made there (#2499). Its
+        budget at a whole-document write is what that write leaves less
+        ``UNWRITTEN_ATTRIBUTES_RESERVE``, a figure for the attributes the write
+        does not set. Those include ``Sections`` as the per-section writes grow
+        it after the page list was sized, which is how an item reaches the
+        ceiling with no write of its own being too large.
+
+        - When ``write`` stores the page list, it is built again with the page
+          list sized against what the item actually holds beside it, measured
+          from a consistent read, and the reserve on top of that.
+        - When it does not (the workflow tracker's write for a failed run carries
+          only the status and the completion time), the stored list is re-stored
+          smaller first (``_refit_stored_pages``) and ``write`` is made again as it
+          was.
+
+        Returns ``None`` when neither makes the page list smaller, and the caller
+        raises the refusal.
+        """
+        item = self.client.get_item(key, consistent_read=True)
+        if not item:
+            return None
+        values = write["expression_attribute_values"]
+        page_values = [f":{name}" for name in PAGES_STORED_ATTRIBUTES]
+        if any(name in values for name in page_values):
+            written = set(write["expression_attribute_names"].values())
+            kept = {
+                name: value
+                for name, value in item.items()
+                if name not in written and name not in PAGES_STORED_ATTRIBUTES
+            }
+            retry = build(updated_attributes_size(kept) + UNWRITTEN_ATTRIBUTES_RESERVE)
+            retry_values = retry["expression_attribute_values"]
+
+            def page_bytes(candidate: Mapping[str, Any]) -> int:
+                return updated_attributes_size(
+                    {k: v for k, v in candidate.items() if k in page_values}
+                )
+
+            if page_bytes(retry_values) >= page_bytes(values):
+                return None
+            logger.warning(
+                "The tracking item of %s had no room for its update; writing it "
+                "again with the page list sized against the %d bytes the item "
+                "keeps beside it",
+                item.get("ObjectKey"),
+                updated_attributes_size(kept),
+            )
+            return retry
+        if not self._refit_stored_pages(
+            key, item, pending_bytes=updated_attributes_size(values)
+        ):
+            return None
+        return dict(write)
+
+    def _refit_stored_pages(
+        self, key: Dict[str, Any], item: Mapping[str, Any], *, pending_bytes: int
+    ) -> bool:
+        """Store ``item``'s page list smaller, leaving room for ``pending_bytes``.
+
+        For a write DynamoDB refused because the item would exceed its limit.
+        The list is re-packed (``pack_pages``) to what the rest of the item and
+        the refused write leave, less ``UNWRITTEN_ATTRIBUTES_RESERVE`` so the
+        writes after it have room too, and never to more than half its present
+        size when this module's measure says it already fits: DynamoDB's
+        refusal is the authority. Every page is kept; only classification
+        reasons are shortened, as at any write of a long list.
+
+        The write is conditional on the stored list being the one read, so a
+        list another writer replaced in between is never overwritten with this
+        older one. Losing that race returns True, because the item changed and
+        the refused write is worth making once more.
+
+        Returns False when the item holds no page list or no smaller form exists,
+        so there is no room to make here.
+        """
+        pages = stored_pages(item)
+        if not pages:
+            return False
+        present = {n: item[n] for n in PAGES_STORED_ATTRIBUTES if n in item}
+        present_bytes = updated_attributes_size(present)
+        rest = {k: v for k, v in item.items() if k not in PAGES_STORED_ATTRIBUTES}
+        budget = page_list_budget(
+            updated_attributes_size(rest) + pending_bytes,
+            reserve=UNWRITTEN_ATTRIBUTES_RESERVE,
+        )
+        if budget >= present_bytes:
+            budget = present_bytes // 2
+        stored = pack_pages(
+            pages,
+            shorten_reasons=shorten_class_reasons,
+            budget=budget,
+            document_key=item.get("ObjectKey"),
+        )
+        if updated_attributes_size(stored) >= present_bytes:
+            return False
+
+        names: Dict[str, str] = {}
+        values: Dict[str, Any] = {}
+        sets: List[str] = []
+        removes: List[str] = []
+        for name in PAGES_STORED_ATTRIBUTES:
+            names[f"#{name}"] = name
+            if name in stored:
+                sets.append(f"#{name} = :{name}")
+                values[f":{name}"] = stored[name]
+            else:
+                removes.append(f"#{name}")
+        conditions = []
+        compressed = item.get(PAGES_COMPRESSED_ATTRIBUTE)
+        if compressed is not None:
+            conditions.append(f"#{PAGES_COMPRESSED_ATTRIBUTE} = :OldPagesCompressed")
+            values[":OldPagesCompressed"] = compressed
+        else:
+            conditions.append(f"attribute_not_exists(#{PAGES_COMPRESSED_ATTRIBUTE})")
+        inline = item.get(PAGES_ATTRIBUTE)
+        if inline is not None:
+            # The count, not the list: a list compared whole would put the whole
+            # inline list in the request a second time. A writer that replaced
+            # the list with one of the same length in between is not detected.
+            conditions.append(f"size(#{PAGES_ATTRIBUTE}) = :OldPageCount")
+            values[":OldPageCount"] = len(inline)
+        else:
+            conditions.append(f"attribute_not_exists(#{PAGES_ATTRIBUTE})")
+        expression = "SET " + ", ".join(sets)
+        if removes:
+            expression += " REMOVE " + ", ".join(removes)
+        try:
+            self.client.update_item(
+                key=key,
+                update_expression=expression,
+                expression_attribute_names=names,
+                expression_attribute_values=values,
+                return_values="NONE",
+                condition_expression=" AND ".join(conditions),
+            )
+        except DynamoDBError as e:
+            if e.error_code != CONDITIONAL_CHECK_FAILED:
+                raise
+            logger.info(
+                "The page list of %s changed before it could be stored smaller",
+                item.get("ObjectKey"),
+            )
+            return True
+        logger.warning(
+            "Stored the page list of %s in %d bytes instead of %d so a write "
+            "the item had no room for can be made",
+            item.get("ObjectKey"),
+            updated_attributes_size(stored),
+            present_bytes,
+        )
+        return True
+
+    def _update_making_room(
+        self, key: Dict[str, Any], write: Mapping[str, Any], *, pending_bytes: int
+    ) -> Dict[str, Any]:
+        """``update_item(key, **write)``, made again once after making room.
+
+        For a write that does not store the page list (a single section, a
+        status). When
+        DynamoDB refuses it for the item's size, the stored page list is stored
+        smaller (``_refit_stored_pages``) to leave ``pending_bytes`` and the write
+        is made once more. Any other error, and a second refusal, propagate.
+        """
+        try:
+            return self.client.update_item(key=key, **write)
+        except DynamoDBError as e:
+            if not is_item_size_error(e):
+                raise
+            item = self.client.get_item(key, consistent_read=True)
+            if not item or not self._refit_stored_pages(
+                key, item, pending_bytes=pending_bytes
+            ):
+                raise
+            return self.client.update_item(key=key, **write)
 
     def mark_aborted(
         self,
@@ -2504,13 +2709,19 @@ class DocumentDynamoDBService:
                     f"registered here: {sorted(expression_names)}"
                 )
 
-        response = self.client.update_item(
-            key=key,
-            update_expression=update_expression,
-            expression_attribute_names=expression_names,
-            expression_attribute_values=expression_values,
-            return_values="ALL_NEW",
-            condition_expression=condition_expression,
+        # A status write the item has no room for is made after storing the page
+        # list smaller (#2499): the workflow tracker's last-resort write of a
+        # finished document's status comes here.
+        response = self._update_making_room(
+            key,
+            {
+                "update_expression": update_expression,
+                "expression_attribute_names": expression_names,
+                "expression_attribute_values": expression_values,
+                "return_values": "ALL_NEW",
+                "condition_expression": condition_expression,
+            },
+            pending_bytes=updated_attributes_size(expression_values),
         )
 
         logger.info(f"Updated document status: {document_id} -> {status.value}")
@@ -2639,12 +2850,17 @@ class DocumentDynamoDBService:
         expression_names = {"#Sections": "Sections"}
         expression_values = {":section": section_data}
 
-        response = self.client.update_item(
-            key=key,
-            update_expression=update_expression,
-            expression_attribute_names=expression_names,
-            expression_attribute_values=expression_values,
-            return_values="ALL_NEW",
+        # The item may have grown since its page list was sized: room is made
+        # there if DynamoDB refuses this section for the item's size (#2499).
+        response = self._update_making_room(
+            key,
+            {
+                "update_expression": update_expression,
+                "expression_attribute_names": expression_names,
+                "expression_attribute_values": expression_values,
+                "return_values": "ALL_NEW",
+            },
+            pending_bytes=updated_attributes_size(expression_values),
         )
 
         logger.info(
@@ -2676,16 +2892,24 @@ class DocumentDynamoDBService:
                 )
                 return {}
             try:
-                response = self.client.update_item(
-                    key=key,
-                    update_expression=f"SET #Sections[{slot}] = :section",
-                    expression_attribute_names={"#Sections": "Sections", "#Id": "Id"},
-                    expression_attribute_values={
-                        ":section": section_data,
-                        ":section_id": section_id,
+                response = self._update_making_room(
+                    key,
+                    {
+                        "update_expression": f"SET #Sections[{slot}] = :section",
+                        "expression_attribute_names": {
+                            "#Sections": "Sections",
+                            "#Id": "Id",
+                        },
+                        "expression_attribute_values": {
+                            ":section": section_data,
+                            ":section_id": section_id,
+                        },
+                        "return_values": "ALL_NEW",
+                        "condition_expression": (
+                            f"#Sections[{slot}].#Id = :section_id"
+                        ),
                     },
-                    return_values="ALL_NEW",
-                    condition_expression=f"#Sections[{slot}].#Id = :section_id",
+                    pending_bytes=updated_attributes_size({":section": section_data}),
                 )
             except DynamoDBError as e:
                 if e.error_code != CONDITIONAL_CHECK_FAILED:

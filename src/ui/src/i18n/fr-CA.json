@@ -15655,6 +15655,22 @@
     "message": "Chargement des jeux de tests",
     "sourceHash": "a153a960c648b6d3"
   },
+  "testStudio.comparison.omittedDetail.header": {
+    "message": "Certaines mesures détaillées ne figurent pas dans cette comparaison",
+    "sourceHash": "7c2d5f9b7158c6fd"
+  },
+  "testStudio.comparison.omittedDetail.headlineComplete": {
+    "message": "La précision, la confiance moyenne, le score pondéré moyen et le coût total sont complets pour chaque exécution de test.",
+    "sourceHash": "2e3e4338ba73603c"
+  },
+  "testStudio.comparison.omittedDetail.leftOut": {
+    "message": "<link>{run}</link> : {count, plural, one {l’élément suivant est exclu de cette comparaison en raison de sa taille, mais la page de résultats de l’exécution l’affiche : {parts}.} other {les éléments suivants sont exclus de cette comparaison en raison de leur taille, mais la page de résultats de l’exécution les affiche : {parts}.}}",
+    "sourceHash": "a2dc7ca60b34e174"
+  },
+  "testStudio.comparison.omittedDetail.notOnResultsPage": {
+    "message": "<link>{run}</link> : {count, plural, one {l’élément suivant est trop volumineux pour être enregistré avec l’exécution ou renvoyé avec ses résultats, donc sa page de résultats ne l’affiche pas non plus : {parts}.} other {les éléments suivants sont trop volumineux pour être enregistrés avec l’exécution ou renvoyés avec ses résultats, donc sa page de résultats ne les affiche pas non plus : {parts}.}}",
+    "sourceHash": "f47e95d8dba786c2"
+  },
   "testStudio.createTestSetWizard.generateWritersOnly": {
     "message": "La génération de documents synthétiques est réservée aux administrateurs et aux auteurs.",
     "sourceHash": "31b38ac72157df0c"

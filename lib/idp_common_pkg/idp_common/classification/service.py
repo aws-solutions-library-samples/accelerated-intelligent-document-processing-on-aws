@@ -29,7 +29,18 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 import boto3
 from botocore.exceptions import ClientError
@@ -598,6 +609,46 @@ class UnusablePacketReply(ValueError):
     count it and, when an earlier answer is in hand, keep that answer (#2035). A
     ``ValueError`` because the plain ``ValueError`` it replaces was one.
     """
+
+
+class UnusableSegments(UnusablePacketReply):
+    """A packet reply that parsed as JSON and listed segments, none of them usable.
+
+    Every segment was rejected by ``_parse_model_segments``: not an object, a
+    required key missing, unreadable or reversed page ordinals, or no page of the
+    document covered. Unlike an empty or cut-off reply this is a slip in the
+    reply's format, so the window loop re-prompts for it once, on the same budget
+    as a reply that is not JSON (#2695).
+    """
+
+    # Defaulted so the exception survives pickling and copying, which rebuild
+    # it from ``args`` (the message) alone.
+    def __init__(self, message: str, required_keys: Sequence[str] = ()):
+        super().__init__(message)
+        self.required_keys = tuple(required_keys)
+
+
+#: How much of a rejected segment's key names a warning may show. The names come
+#: from the model's reply, which can quote document text, so they are cut and
+#: capped, and the values are never logged.
+_LOGGED_KEY_NAME_CHARS = 40
+_LOGGED_KEY_NAMES = 20
+
+
+def _required_segment_keys(require_class: bool) -> Tuple[str, ...]:
+    """The keys every segment of a packet reply must carry."""
+    return ("ordinal_start_page", "ordinal_end_page") + (
+        ("type",) if require_class else ()
+    )
+
+
+def _logged_key_names(segment: Dict[str, Any]) -> List[str]:
+    """The key names of a rejected segment, cut and capped for a log line."""
+    names = [str(k)[:_LOGGED_KEY_NAME_CHARS] for k in segment]
+    if len(names) > _LOGGED_KEY_NAMES:
+        hidden = len(names) - _LOGGED_KEY_NAMES
+        names = names[:_LOGGED_KEY_NAMES] + [f"... {hidden} more"]
+    return names
 
 
 class ClassificationService:
@@ -5741,9 +5792,7 @@ class ClassificationService:
             least one page of ``document``.
         """
         parsed: List[Segment] = []
-        required_keys = ("ordinal_start_page", "ordinal_end_page") + (
-            ("type",) if require_class else ()
-        )
+        required_keys = _required_segment_keys(require_class)
 
         def resolve(ordinal: int) -> Optional[str]:
             if window_page_ids is None:
@@ -5757,8 +5806,12 @@ class ClassificationService:
             if not isinstance(segment, dict):
                 logger.warning(f"Segment {i} is not an object; skipping")
                 continue
-            if not all(k in segment for k in required_keys):
-                logger.warning(f"Segment {i} is missing required fields")
+            missing = [k for k in required_keys if k not in segment]
+            if missing:
+                logger.warning(
+                    f"Segment {i} is missing required fields {missing}; keys "
+                    f"present: {_logged_key_names(segment)}; skipping"
+                )
                 continue
 
             try:
@@ -7066,7 +7119,10 @@ class ClassificationService:
         # A reply that is not JSON at all gets one re-prompt asking for the JSON
         # only, on this same loop and whatever the validation settings, so the
         # splitting call gets it too. It used to fail the window, and with it a
-        # one-window document, on the first such reply (#2035).
+        # one-window document, on the first such reply (#2035). A reply that is
+        # JSON but whose every segment was rejected is the same kind of slip and
+        # draws on the same single re-prompt (#2695), so a window makes at most
+        # one format re-prompt whichever way its replies were malformed.
         parse_retries = 1
 
         attempt_content = content
@@ -7139,7 +7195,36 @@ class ClassificationService:
                         f"the reply to the validation re-prompt was unusable ({e})"
                     )
                     break
-                raise utils.attach_failure_metering(e, window_metering)
+                # Only a reply whose segments were all rejected is re-prompted.
+                # An empty reply, one with no segments, and one cut off at
+                # max_tokens are not: nothing in them says what to ask for, or
+                # the re-prompt would be cut off the same way.
+                if not isinstance(e, UnusableSegments) or not parse_retries:
+                    raise utils.attach_failure_metering(e, window_metering)
+                parse_retries -= 1
+                logger.warning(
+                    "Packet window %s: every segment in the model's reply for "
+                    "document %s was unusable; re-prompting with the required "
+                    "keys.",
+                    window_label,
+                    document.id,
+                )
+                # Single-turn: the model never sees the reply that failed, so the
+                # instruction states the contract rather than citing the reply.
+                attempt_content = content + [
+                    {
+                        "text": (
+                            f"Every segment must be a JSON object carrying each "
+                            f"of these keys: {', '.join(e.required_keys)}. Its "
+                            f"start page must not come after its end page, and "
+                            f"both must fall within the {len(window_page_ids)} "
+                            f"page(s) shown, numbered from 1. Reply with only the "
+                            f"JSON object, in the format asked for above, with no "
+                            f"other text before or after it."
+                        )
+                    }
+                ]
+                continue
             except Exception as e:
                 from idp_common.utils.bedrock_utils import is_input_token_overflow
 
@@ -7298,18 +7383,24 @@ class ClassificationService:
                 if isinstance(segment, dict):
                     segment["type"] = forced_class
 
+        # The splitting call is asked for ranges only — requiring a type here
+        # would reject every segment it correctly returns.
+        require_class = config.get("stage") != self.STAGE_SPLITTING
         segments = self._parse_model_segments(
             raw_segments,
             document,
             forced_class=forced_class,
             window_page_ids=window_page_ids,
-            # The splitting call is asked for ranges only — requiring a type
-            # here would reject every segment it correctly returns.
-            require_class=config.get("stage") != self.STAGE_SPLITTING,
+            require_class=require_class,
         )
         if not segments:
-            raise unusable(
-                "Every segment the model returned was unusable (see warnings above)"
+            raise utils.attach_failure_metering(
+                UnusableSegments(
+                    "Every segment the model returned was unusable (see warnings "
+                    "above)",
+                    required_keys=_required_segment_keys(require_class),
+                ),
+                window_metering,
             )
         return segments, window_metering
 
