@@ -611,6 +611,17 @@ def _backed_by(logical_id: str) -> str:
     return _ONE_BACKER.replace("BackerFunction", logical_id)
 
 
+_SECOND_BACKER = """\
+Resources:
+  SecondFunction:
+    Type: AWS::Lambda::Function
+  Second:
+    Type: AWS::CloudFormation::CustomResource
+    Properties:
+      ServiceToken: !GetAtt [SecondFunction, Arn]
+"""
+
+
 def test_released_backers_walks_every_supported_release_tag(tmp_path, monkeypatch):
     """The tag walk behind the snapshot, over a repository built here.
 
@@ -629,8 +640,9 @@ def test_released_backers_walks_every_supported_release_tag(tmp_path, monkeypatc
                 ["v0.6.0", "v0.10.0"],
                 {
                     # BackerFunction is gone here, and an upgrade from 0.5.16
-                    # still meets it: the walk is a union over the releases.
-                    "feature-platform/ext/template.yaml": _backed_by("SecondFunction"),
+                    # still meets it: the walk is a union over the releases. The
+                    # ServiceToken here is the list form of GetAtt.
+                    "feature-platform/ext/template.yaml": _SECOND_BACKER,
                     fun.HOST_TEMPLATE: _backed_by("HostFunction"),
                     fun.NOT_EXTENSIONS[0]: _backed_by("NotAnExtension"),
                     "feature-platform/ext/README.md": "not a template\n",
