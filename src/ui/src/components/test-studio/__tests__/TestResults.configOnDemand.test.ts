@@ -142,9 +142,8 @@ describe('TestResults', () => {
     // render needs the GraphQL client, settings and several parsed AWSJSON blobs.
     expect(SOURCE).toMatch(/loadRunConfig\(runConfig, runId, fetchRunConfig\)/);
     expect(SOURCE).toMatch(/setRunConfig\(loaded\.runConfig\)/);
-    // A fetch that finishes after the page moved to another run opens nothing.
-    expect(SOURCE).toMatch(/if \(shownRunId\.current !== runId\) return;/);
-    expect(SOURCE).toMatch(/shownRunId\.current = testRunId;/);
+    // A fetch that finishes after the page moved to another run opens nothing:
+    // rendered in TestResults.configExportStaleRun.test.tsx.
     expect(SOURCE).toMatch(/getMergedConfig\(configForRun\(runConfig, results\?\.testRunId\)\)/);
     expect(SOURCE).not.toMatch(/results\??\.config\b/);
   });

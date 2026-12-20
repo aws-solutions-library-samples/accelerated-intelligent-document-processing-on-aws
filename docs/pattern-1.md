@@ -241,7 +241,13 @@ if blueprint_arn:
         sanitized_class, name_mapping = self._sanitize_property_names(
             deepcopy(custom_class)
         )
-        ...
+        # The sanitized names are written back into custom_class, which is
+        # what the transform below reads
+        if name_mapping:
+            custom_class.clear()
+            custom_class.update(sanitized_class)
+            classes_modified = True
+
         blueprint_schema = self._transform_json_schema_to_bedrock_blueprint(
             custom_class
         )

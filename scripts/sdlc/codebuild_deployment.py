@@ -8942,8 +8942,11 @@ def _invoke_bedrock(prompt):
     """
     region = ci_region()
     bedrock = boto3.client("bedrock-runtime", region_name=region)
-    # Opus 4.8 rejects sampling params (temperature/top_p/top_k) with a 400 —
-    # do not add them back.
+    # No sampling params (temperature/top_p/top_k) are sent. idp_common's
+    # bedrock client strips all three for Opus 4.8 (_CLAUDE_4_7_BASE_NAMES).
+    # Live rejections are recorded for other models in that set (its comments,
+    # and docs/benchmarking/studies/greedy-decoding-tool-use.md), but none for
+    # Opus 4.8 itself, so measure before adding any of them back.
     response = bedrock.invoke_model(
         modelId=regional_model_id("us.anthropic.claude-opus-4-8", region),
         body=json.dumps(

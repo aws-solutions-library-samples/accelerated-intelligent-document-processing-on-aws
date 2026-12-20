@@ -44,6 +44,7 @@ import OmittedDetailNotice from './OmittedDetailNotice';
 import RunConfigExportAlert from './RunConfigExportAlert';
 import { configForRun, fetchRunConfig, loadRunConfig, type RunConfig, type RunConfigProblem } from './runConfigExport';
 import { asFiniteNumber, costCellLabels, formatCostUsd } from './formatCost';
+import { getErrorMessage } from '../../utils/errorUtils';
 import { emptyValueSummary } from './emptyValueMetrics';
 import { useFormatters } from '../../i18n/format';
 import {
@@ -73,6 +74,11 @@ const messages = defineMessages<{
   emptyPredictionsValue: { readonly count: number; readonly wrong: number };
   emptyPredictionsValueWithAuroc: { readonly count: number; readonly wrong: number; readonly auroc: string };
   olderSectionsNotScored: { readonly sections: number };
+  reRunFailedHeader: NoMessageValues;
+  reRunNoTestSet: NoMessageValues;
+  reRunInvalidFileCount: NoMessageValues;
+  reRunTooManyFiles: { readonly max: number };
+  reRunNoRun: NoMessageValues;
 }>({
   confidencePrefix: {
     id: 'testStudio.results.confidencePrefix',
@@ -105,7 +111,41 @@ const messages = defineMessages<{
     defaultMessage: '{sections, plural, one {# older section not scored} other {# older sections not scored}}',
     description: 'Appended to the empty-predictions value when some sections were evaluated before this measure existed.',
   },
+  reRunFailedHeader: {
+    id: 'testStudio.results.reRun.failed.header',
+    defaultMessage: 'The test run could not be started',
+    description:
+      'Header of an error in the Re-Run Test dialog on a test run results page, shown when the user chose Re-Run Test and no new run was started. The body under it says why, and may be a message from the service in English.',
+  },
+  reRunNoTestSet: {
+    id: 'testStudio.results.reRun.noTestSet',
+    defaultMessage: 'This test run does not name the test set it ran, so it cannot be run again.',
+    description: 'Body of the Re-Run Test dialog error when the test run being re-run has no test set recorded.',
+  },
+  reRunInvalidFileCount: {
+    id: 'testStudio.results.reRun.invalidFileCount',
+    defaultMessage: 'Number of files must be a whole number greater than zero.',
+    description: 'Body of the Re-Run Test dialog error when the Number of files field does not hold a positive whole number.',
+  },
+  reRunTooManyFiles: {
+    id: 'testStudio.results.reRun.tooManyFiles',
+    defaultMessage: 'Number of files cannot be more than {max}, the number of files in the test set.',
+    description:
+      'Body of the Re-Run Test dialog error when the Number of files field is larger than the test set. {max} is the number of files in the test set.',
+  },
+  reRunNoRun: {
+    id: 'testStudio.results.reRun.noRun',
+    defaultMessage: 'The service answered without a new test run. Check Test Executions before you try again.',
+    description:
+      'Body of the Re-Run Test dialog error when the request to start a test run returned no run. Test Executions is the Test Studio tab that lists test runs.',
+  },
 });
+
+/** Why the last Re-Run attempt started no run; `failed` carries the service's own message. */
+type ReRunProblem =
+  | { readonly kind: 'noTestSet' | 'invalidFileCount' | 'noRun' }
+  | { readonly kind: 'tooManyFiles'; readonly max: number }
+  | { readonly kind: 'failed'; readonly detail: string };
 
 interface CostItem {
   context: string;
@@ -1061,6 +1101,7 @@ interface SelectedRange {
 }
 
 const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): React.JSX.Element => {
+  const intl = useIntl();
   const { addTestRun } = useAppContext();
   const { versions } = useConfigurationVersions();
   // A user who does not open the Configuration page gets profile names as text, not links to the access notice.
@@ -1074,6 +1115,8 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [showReRunModal, setShowReRunModal] = useState(false);
   const [reRunContext, setReRunContext] = useState('');
   const [reRunNumberOfFiles, setReRunNumberOfFiles] = useState('');
+  // Why the last Re-Run attempt started no run, shown in the Re-Run dialog.
+  const [reRunProblem, setReRunProblem] = useState<ReRunProblem | null>(null);
   const [testSetFileCount, setTestSetFileCount] = useState<number | null>(null);
   const [testSetStatus, setTestSetStatus] = useState<string | null>(null);
   const [testSetFilePattern, setTestSetFilePattern] = useState<string | null>(null);
@@ -1094,16 +1137,25 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const [configLoading, setConfigLoading] = useState(false);
   // Why the last attempt to open the export found nothing to export, shown on the page.
   const [configProblem, setConfigProblem] = useState<RunConfigProblem | null>(null);
-  // The component is not remounted when the selected run changes, so a fetch
-  // still in flight compares against this before opening the export.
-  const shownRunId = useRef(testRunId);
-  shownRunId.current = testRunId;
+  // Why the last export from the open dialog failed, shown in the dialog.
+  const [exportProblem, setExportProblem] = useState<RunConfigProblem | null>(null);
+  // The component is not remounted when the selected run changes, and until the
+  // new run's results arrive it still shows the previous run's, with that run's
+  // Config button. The reset below runs for another run and again when the shown
+  // results change, and counts each time; an attempt to open the export notes the
+  // count when it starts, so a fetch still in flight across a reset knows it is
+  // stale and leaves the export closed. The reset clears the spinner, which is why
+  // a stale fetch can return without touching it.
+  const configRequest = useRef(0);
+  const shownResultsRunId = results?.testRunId;
   useEffect(() => {
+    configRequest.current += 1;
     setRunConfig(null);
     setConfigLoading(false);
     setConfigProblem(null);
+    setExportProblem(null);
     setShowConfigExportModal(false);
-  }, [testRunId]);
+  }, [testRunId, shownResultsRunId]);
 
   const checkTestSetStatus = async () => {
     if (!results?.testSetId) return;
@@ -1320,11 +1372,13 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
   const openConfigExportModal = async () => {
     if (!results?.testRunId) return;
     const runId = results.testRunId as string;
+    const request = configRequest.current;
     setConfigLoading(true);
     setConfigProblem(null);
     const loaded = await loadRunConfig(runConfig, runId, fetchRunConfig);
-    // The page shows another run now: this one's configuration is not its to export.
-    if (shownRunId.current !== runId) return;
+    // The page shows another run now: this one's configuration is not its to
+    // export, and the reset that made this attempt stale has cleared the spinner.
+    if (configRequest.current !== request) return;
     setConfigLoading(false);
     if (loaded.problem) {
       setRunConfig(null);
@@ -1332,6 +1386,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       return;
     }
     setRunConfig(loaded.runConfig);
+    setExportProblem(null);
     // Set default filename based on testRunId
     setConfigExportFileName(`test-run-${runId}-config`);
     setConfigExportFormat('json');
@@ -1344,6 +1399,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       const mergedConfig = getMergedConfig(configForRun(runConfig, results?.testRunId));
       if (!mergedConfig) {
         console.error('No config data available');
+        setExportProblem('exportFailed');
         return;
       }
 
@@ -1373,6 +1429,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       setShowConfigExportModal(false);
     } catch (err) {
       console.error('Export failed:', err);
+      setExportProblem('exportFailed');
     }
   };
 
@@ -1384,8 +1441,10 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
     const testSetId = results?.testSetId;
     console.log('Using testSetId:', testSetId);
 
+    setReRunProblem(null);
     if (!testSetId) {
       console.error('No testSetId found in results. Cannot re-run without testSetId.');
+      setReRunProblem({ kind: 'noTestSet' });
       return;
     }
 
@@ -1394,10 +1453,12 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
       const numFiles = parseInt(reRunNumberOfFiles.trim(), 10);
       if (isNaN(numFiles) || numFiles <= 0) {
         console.error('Invalid numberOfFiles value');
+        setReRunProblem({ kind: 'invalidFileCount' });
         return;
       }
       if (testSetFileCount !== null && numFiles > testSetFileCount) {
         console.error(`numberOfFiles (${numFiles}) exceeds test set file count (${testSetFileCount})`);
+        setReRunProblem({ kind: 'tooManyFiles', max: testSetFileCount });
         return;
       }
     }
@@ -1442,6 +1503,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         window.location.hash = '#/test-studio?tab=executions';
       } else {
         console.error('No startTestRun data in result');
+        setReRunProblem({ kind: 'noRun' });
       }
     } catch (err) {
       console.error('GraphQL call failed:', err);
@@ -1451,15 +1513,32 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
           console.error(`Error ${index}:`, errorItem.message);
         });
       }
+      setReRunProblem({ kind: 'failed', detail: getErrorMessage(err) });
     } finally {
       setReRunLoading(false);
     }
     console.log('=== handleReRun END ===');
   };
 
+  const reRunProblemText = (problem: ReRunProblem): string => {
+    switch (problem.kind) {
+      case 'failed':
+        return problem.detail;
+      case 'tooManyFiles':
+        return intl.formatMessage(messages.reRunTooManyFiles, { max: problem.max });
+      case 'noTestSet':
+        return intl.formatMessage(messages.reRunNoTestSet);
+      case 'invalidFileCount':
+        return intl.formatMessage(messages.reRunInvalidFileCount);
+      case 'noRun':
+        return intl.formatMessage(messages.reRunNoRun);
+    }
+  };
+
   const reRunButton = results?.testSetId ? (
     <Button
       onClick={() => {
+        setReRunProblem(null);
         setShowReRunModal(true);
       }}
       iconName="arrow-right"
@@ -1959,6 +2038,11 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         }
       >
         <SpaceBetween size="m">
+          {reRunProblem && (
+            <Alert type="error" dismissible onDismiss={() => setReRunProblem(null)} header={intl.formatMessage(messages.reRunFailedHeader)}>
+              {reRunProblemText(reRunProblem)}
+            </Alert>
+          )}
           <Box>
             <strong>Test Set:</strong> {String(results?.testSetName || 'N/A')}
             <br />
@@ -2076,6 +2160,7 @@ const TestResults = ({ testRunId, setSelectedTestRunId }: TestResultsProps): Rea
         }
       >
         <SpaceBetween direction="vertical" size="l">
+          <RunConfigExportAlert problem={exportProblem} onDismiss={() => setExportProblem(null)} />
           <FormField label="File format">
             <RadioGroup
               value={configExportFormat}

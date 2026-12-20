@@ -85,6 +85,7 @@ def _clear_alerts(section: Any) -> None:
     section.confidence_threshold_alerts = []
     section.confidence_alert_total = None
     section.missing_required_fields = []
+    section.missing_required_total = None
 
 
 def recount(document: Any) -> None:
@@ -97,7 +98,10 @@ def recount(document: Any) -> None:
         for section in document.sections or []
     )
     document.missing_required_field_count = sum(
-        len(section.missing_required_fields or [])
+        max(
+            len(section.missing_required_fields or []),
+            section.missing_required_total or 0,
+        )
         for section in document.sections or []
     )
 

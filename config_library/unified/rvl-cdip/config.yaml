@@ -5,7 +5,7 @@
 
 use_aws_blueprints: false
 
-notes: "RVL-CDIP document classification benchmark - 16 document classes - for pipeline mode (Bedrock LLM). Set use_aws_blueprints: true for Blueprint mode. Assessment and summarization disabled by default."
+notes: "RVL-CDIP document classification benchmark - 15 document classes - for pipeline mode (Bedrock LLM). Set use_aws_blueprints: true for Blueprint mode. Assessment and summarization disabled by default."
 
 extraction:
   confidence:
