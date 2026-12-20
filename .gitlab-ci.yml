@@ -693,13 +693,15 @@ dmn_engine_checks:
 # image's shell is BusyBox ash. The wait is counted in polls of 2 seconds rather
 # than read from a clock, so 60 seconds is a lower bound on the wall-clock wait
 # and a slow `docker info` lengthens it. DOCKER_WAIT_TIMEOUT_SECONDS overrides
-# the 60 and must be a whole number of seconds; anything else fails the job at
-# once, because `[ -ge ]` errors on a non-number, so the timeout branch is
-# never taken and the wait would never end. scripts/tests/test_docker_daemon_wait.py runs it with a stub `docker`.
-# Only `images_smoke` runs it: `govcloud_deploy`'s daemon cannot start on its
-# runner (see `.docker_in_docker_service`), and that job should add
-# `- *wait_for_docker_daemon` after its DOCKER_HOST export once it has a
-# privileged runner.
+# the 60. An empty value counts as unset and gives 60; any other value must be
+# a whole number of seconds, and anything else fails the job at once, because
+# `[ -ge ]` errors on a non-number, so the timeout branch is never taken and the
+# wait would never end. scripts/tests/test_docker_daemon_wait.py runs it with a
+# stub `docker`. Only `images_smoke` runs it: `govcloud_deploy`'s daemon cannot
+# start on its runner (see `.docker_in_docker_service`). Once that job has a
+# privileged runner it should add `- *wait_for_docker_daemon` after the
+# `apt-get install` line that installs the Docker CLI, not straight after its
+# DOCKER_HOST export, where `docker` is not yet installed.
 .wait_for_docker_daemon: &wait_for_docker_daemon
   - |
     docker_wait_timeout="${DOCKER_WAIT_TIMEOUT_SECONDS:-60}"

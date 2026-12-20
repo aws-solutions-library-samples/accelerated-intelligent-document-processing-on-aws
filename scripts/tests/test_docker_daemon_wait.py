@@ -138,5 +138,5 @@ def test_images_smoke_runs_the_wait_and_no_bare_docker_version():
     wait = _wait_script()
     assert wait in before, "images_smoke must run .wait_for_docker_daemon"
     after = before[before.index(wait) + 1 :]
-    assert not any(line.strip() == "docker version" for line in after), after
+    assert not any(line.strip().startswith("docker version") for line in after), after
     assert sum(entry == wait for entry in before) == 1
