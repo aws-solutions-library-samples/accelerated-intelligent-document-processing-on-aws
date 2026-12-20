@@ -1148,9 +1148,11 @@ The only top-k measurement in this repository found no effect: on Nova Lite
 Advanced extraction, `topK: 1` and the full greedy triple left the invalid
 tool-use failure rate unchanged
 ([greedy-decoding study](./benchmarking/studies/greedy-decoding-tool-use.md)).
-Claude 4.7 and later, xAI Grok and OpenAI GPT-6 Astra reject sampling parameters,
-so the accelerator omits them for those models and a configured `top_k` is
-silently ignored there. A/B test any change on your own documents.
+The accelerator omits the sampling parameters for Claude 4.7 and later, xAI Grok and
+OpenAI GPT-6 Astra, so a configured `top_k` is silently ignored on those models.
+Which of them were measured rejecting `top_k`, and which are stripped without a
+recorded `top_k` measurement, is set out in the study's routing table. A/B test any
+change on your own documents.
 
 ### Max Tokens Sizing
 

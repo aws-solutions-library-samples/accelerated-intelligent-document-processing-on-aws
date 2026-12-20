@@ -20,6 +20,7 @@ own ceiling of 405,000 bytes.
 """
 
 from datetime import datetime, timezone
+from itertools import zip_longest
 
 import boto3
 import pytest
@@ -29,7 +30,11 @@ from moto.dynamodb.models import dynamo_type
 
 from idp_common.dynamodb import service as service_module
 from idp_common.dynamodb.client import DynamoDBClient, DynamoDBError
-from idp_common.dynamodb.service import DocumentDynamoDBService
+from idp_common.dynamodb.service import (
+    DocumentDynamoDBService,
+    set_section_alerts,
+    set_section_missing_required_fields,
+)
 from idp_common.models import Document, Page, Section, Status
 from idp_common.stored_pages import (
     PAGES_ATTRIBUTE,
@@ -500,3 +505,416 @@ class TestTheRefitWrite:
             )
         assert refused.value.error_code == "ConditionalCheckFailedException"
         assert len(limited.updates) == count + 1
+
+
+# Section writes are held to the document-wide budgets.
+#
+# The per-section caps (50 confidence alerts, 50 missing required fields) alone
+# let a long document's sections hold many times the document-wide budgets
+# between them and fill the item. Measured with the real writers against this
+# module's size-limited table: with 50 alerts and 50 missing required fields per
+# section, named like ``Transactions[i].Amount``, the 45th section write of a
+# 1,500-page, 300-section document was refused. A section that carries either
+# list is now given what the budgets leave after the other stored sections, with
+# its true counts in the ``...Total`` fields: before the write, from a read of
+# ``Sections``, and again from the consistent read made when DynamoDB refuses
+# the write for the item's size (which covers a sibling write landing between
+# the two), before any room is made in the page list.
+
+ALERT_BUDGET = service_module._MAX_STORED_ALERTS_PER_DOCUMENT
+MISSING_BUDGET = service_module._MAX_STORED_MISSING_REQUIRED_PER_DOCUMENT
+PER_SECTION = service_module._MAX_STORED_ALERTS_PER_SECTION
+
+
+def _alerts(count, first_confidence=0.5):
+    # Distinct confidences, so the worst-first choice of a subset is visible.
+    return [
+        {
+            "attribute_name": f"Transactions[{i}].Amount",
+            "confidence": round(first_confidence + i / 1000, 3),
+            "confidence_threshold": 0.9,
+        }
+        for i in range(count)
+    ]
+
+
+def _missing(count):
+    return [
+        {
+            "attribute_name": f"Transactions[{i}].Date",
+            "confidence": 0.0,
+            "confidence_threshold": 0.9,
+        }
+        for i in range(count)
+    ]
+
+
+def _seed(table, document, extracted, alerts, missing, free_bytes, last=None):
+    """Store sections 0..n-1 as the per-section writer leaves them, with
+    ``alerts[i]``/``missing[i]`` entries, and pad the item to ``free_bytes``
+    under the ceiling. The stored maps are built with the module's own
+    serializers, written straight to the table. ``last``, when given, is the
+    (alerts, missing) the final slot already holds."""
+    item = _raw(table)
+    stored = list(item["Sections"])
+    counts = list(zip_longest(alerts, missing, fillvalue=0))
+    if last is not None:
+        counts += [(0, 0)] * (len(stored) - 1 - len(counts)) + [last]
+    for index, (n_alerts, n_missing) in enumerate(counts):
+        model = document.sections[index]
+        data = dict(stored[index])
+        data["OutputJSONUri"] = extracted[data["Id"]]
+        section = Section(
+            section_id=model.section_id,
+            classification=model.classification,
+            page_ids=model.page_ids,
+            confidence_threshold_alerts=_alerts(n_alerts),
+            missing_required_fields=_missing(n_missing),
+        )
+        set_section_alerts(data, section)
+        set_section_missing_required_fields(data, section)
+        stored[index] = data
+    pad = ITEM_LIMIT - free_bytes - _item_size({**item, "Sections": stored})
+    assert pad > 0, "the premise: the item has room before it is padded"
+    stored[0]["OutputJSONUri"] += "x" * pad
+    table.update_item(
+        Key=ITEM_KEY,
+        UpdateExpression="SET Sections = :s",
+        ExpressionAttributeValues={":s": stored},
+    )
+    item = _raw(table)
+    assert ITEM_LIMIT - free_bytes - 8 <= _item_size(item) <= ITEM_LIMIT - free_bytes
+    return item
+
+
+def _last_section(document, extracted, n_alerts=PER_SECTION, n_missing=PER_SECTION):
+    last = document.sections[-1]
+    last.extraction_result_uri = extracted[last.section_id]
+    last.confidence_threshold_alerts = _alerts(n_alerts, first_confidence=0.3)
+    last.missing_required_fields = _missing(n_missing)
+    return last
+
+
+def _page_list(item):
+    return item[PAGES_COMPRESSED_ATTRIBUTE]
+
+
+def _before_the_siblings(real):
+    """A ``_read_stored_sections`` that returns the stored sections without
+    their lists: a read made before the sibling writes that filled the item."""
+
+    def read(key):
+        return [
+            {
+                k: v
+                for k, v in entry.items()
+                if k
+                not in (
+                    "ConfidenceThresholdAlerts",
+                    "ConfidenceThresholdAlertsTotal",
+                    "MissingRequiredFields",
+                    "MissingRequiredFieldsTotal",
+                )
+            }
+            for entry in real(key)
+        ]
+
+    return read
+
+
+class TestASectionWriteIsHeldToTheDocumentBudgets:
+    def test_is_given_what_the_budgets_leave(self, service, table, limited):
+        # The other sections hold 980 of the 1,000 alerts and 290 of the 300
+        # missing fields: the last section keeps its 20 lowest-confidence alerts
+        # and its first 10 missing fields, with the true counts beside them, in
+        # one write, on an item with room to spare.
+        document, extracted = _classified(service)
+        alerts = [PER_SECTION] * 19 + [30]
+        missing = [PER_SECTION] * 5 + [40]
+        assert sum(alerts) == ALERT_BUDGET - 20
+        assert sum(missing) == MISSING_BUDGET - 10
+        before = _seed(table, document, extracted, alerts, missing, free_bytes=50_000)
+        last = _last_section(document, extracted)
+        count = len(limited.updates)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        item = _raw(table)
+        stored = item["Sections"][-1]
+        assert stored["OutputJSONUri"] == extracted[last.section_id]
+        assert [a["attributeName"] for a in stored["ConfidenceThresholdAlerts"]] == [
+            f"Transactions[{i}].Amount" for i in range(20)
+        ]
+        assert stored["ConfidenceThresholdAlertsTotal"] == PER_SECTION
+        assert [m["attributeName"] for m in stored["MissingRequiredFields"]] == [
+            f"Transactions[{i}].Date" for i in range(10)
+        ]
+        assert stored["MissingRequiredFieldsTotal"] == PER_SECTION
+        assert len(limited.updates) == count + 1
+        assert _page_list(item) == _page_list(before)
+        assert item["Sections"][:-1] == before["Sections"][:-1]
+
+    def test_stores_none_when_the_budgets_are_spent_and_keeps_the_counts(
+        self, service, table
+    ):
+        document, extracted = _classified(service)
+        _seed(
+            table,
+            document,
+            extracted,
+            [PER_SECTION] * 25,
+            [PER_SECTION] * 25,
+            free_bytes=50_000,
+        )
+        last = _last_section(document, extracted)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        stored = _raw(table)["Sections"][-1]
+        assert stored["OutputJSONUri"] == extracted[last.section_id]
+        assert stored["ConfidenceThresholdAlerts"] == []
+        assert stored["ConfidenceThresholdAlertsTotal"] == PER_SECTION
+        assert stored["MissingRequiredFields"] == []
+        assert stored["MissingRequiredFieldsTotal"] == PER_SECTION
+
+        # Readers see the same shape a capped whole-document write leaves.
+        section = service.get_document(KEY).sections[-1]
+        assert section.confidence_threshold_alerts == []
+        assert section.confidence_alert_total == PER_SECTION
+
+    def test_is_held_when_placed_by_id(self, service, table, limited):
+        document, extracted = _classified(service)
+        _seed(
+            table,
+            document,
+            extracted,
+            [PER_SECTION] * 25,
+            [PER_SECTION] * 25,
+            free_bytes=50_000,
+        )
+        last = _last_section(document, extracted)
+        count = len(limited.updates)
+
+        service.update_document_section(KEY, None, last)
+
+        stored = _raw(table)["Sections"][-1]
+        assert stored["Id"] == last.section_id
+        assert stored["ConfidenceThresholdAlerts"] == []
+        assert stored["ConfidenceThresholdAlertsTotal"] == PER_SECTION
+        assert len(limited.updates) == count + 1
+
+    def test_does_not_count_the_slot_it_replaces(self, service, table):
+        # The slot already holds this section's 50 alerts (extraction wrote it,
+        # assessment writes it again) and the others hold 950: not counting the
+        # slot, the section fits the budgets and nothing is cut.
+        document, extracted = _classified(service)
+        _seed(
+            table,
+            document,
+            extracted,
+            [PER_SECTION] * 19,
+            [0] * 19,
+            free_bytes=50_000,
+            last=(PER_SECTION, 0),
+        )
+        last = _last_section(document, extracted)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        stored = _raw(table)["Sections"][-1]
+        assert len(stored["ConfidenceThresholdAlerts"]) == PER_SECTION
+        assert "ConfidenceThresholdAlertsTotal" not in stored
+        assert len(stored["MissingRequiredFields"]) == PER_SECTION
+
+    def test_a_section_with_only_missing_fields_is_held(self, service, table):
+        # Extraction's shape: missing required fields and no alerts yet. The
+        # missing-field budget is spent, so none is stored, only the count.
+        document, extracted = _classified(service)
+        _seed(
+            table,
+            document,
+            extracted,
+            [0] * 6,
+            [PER_SECTION] * 6,
+            free_bytes=50_000,
+        )
+        last = _last_section(document, extracted, n_alerts=0)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        stored = _raw(table)["Sections"][-1]
+        assert stored["MissingRequiredFields"] == []
+        assert stored["MissingRequiredFieldsTotal"] == PER_SECTION
+        assert "ConfidenceThresholdAlerts" not in stored
+
+    def test_a_section_without_lists_is_written_without_a_read(
+        self, service, table, monkeypatch
+    ):
+        document, extracted = _classified(service)
+        reads = []
+        real_get = service.client.get_item
+        monkeypatch.setattr(
+            service.client,
+            "get_item",
+            lambda *a, **k: reads.append(a) or real_get(*a, **k),
+        )
+        last = _last_section(document, extracted, n_alerts=0, n_missing=0)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        assert reads == []
+        assert (
+            _raw(table)["Sections"][-1]["OutputJSONUri"] == (extracted[last.section_id])
+        )
+
+    def test_a_section_that_fits_is_written_whole(self, service, table, limited):
+        document, extracted = _classified(service)
+        last = _last_section(document, extracted)
+        count = len(limited.updates)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        stored = _raw(table)["Sections"][-1]
+        assert len(stored["ConfidenceThresholdAlerts"]) == PER_SECTION
+        assert "ConfidenceThresholdAlertsTotal" not in stored
+        assert len(limited.updates) == count + 1
+
+    def test_a_long_document_s_sections_all_land(self, service, table):
+        # The measured case, shortened: 48 sections written one by one, each at
+        # both per-section caps. Unbounded, the 45th write was refused.
+        document = _document(1500, 400, sections=48)
+        service.create_document(
+            Document(id=KEY, input_key=KEY, queued_time="2026-12-09T10:00:00Z")
+        )
+        service.update_document(document)
+        for index, section in enumerate(document.sections):
+            section.confidence_threshold_alerts = _alerts(PER_SECTION)
+            section.missing_required_fields = _missing(PER_SECTION)
+            service.update_document_section(KEY, index, section)
+
+        item = _raw(table)
+        assert all(s["OutputJSONUri"] for s in item["Sections"])
+        assert (
+            sum(len(s.get("ConfidenceThresholdAlerts") or []) for s in item["Sections"])
+            == ALERT_BUDGET
+        )
+        assert (
+            sum(len(s.get("MissingRequiredFields") or []) for s in item["Sections"])
+            == MISSING_BUDGET
+        )
+        assert all(
+            s.get("ConfidenceThresholdAlertsTotal") == PER_SECTION
+            for s in item["Sections"][ALERT_BUDGET // PER_SECTION :]
+        )
+        _assert_every_page_kept(item, count=1500)
+
+
+class TestARefusedSectionWrite:
+    """The read before the write predates sibling writes that filled the item."""
+
+    def test_is_held_from_the_consistent_read_without_touching_pages(
+        self, service, table, monkeypatch
+    ):
+        document, extracted = _classified(service)
+        alerts = [PER_SECTION] * 19 + [30]
+        missing = [PER_SECTION] * 5 + [40]
+        before = _seed(table, document, extracted, alerts, missing, free_bytes=4_000)
+        monkeypatch.setattr(
+            service,
+            "_read_stored_sections",
+            _before_the_siblings(service._read_stored_sections),
+        )
+
+        service.update_document_section(
+            KEY, SECTIONS - 1, _last_section(document, extracted)
+        )
+
+        item = _raw(table)
+        stored = item["Sections"][-1]
+        assert len(stored["ConfidenceThresholdAlerts"]) == 20
+        assert stored["ConfidenceThresholdAlertsTotal"] == PER_SECTION
+        assert len(stored["MissingRequiredFields"]) == 10
+        # The cut made the room: the page list is exactly as it was.
+        assert _page_list(item) == _page_list(before)
+        assert _item_size(item) <= ITEM_LIMIT
+
+    def test_the_premise_the_whole_section_does_not_fit_there(
+        self, service, table, monkeypatch
+    ):
+        # Without the budget the same write is refused and room is made in the
+        # page list instead.
+        document, extracted = _classified(service)
+        alerts = [PER_SECTION] * 19 + [30]
+        missing = [PER_SECTION] * 5 + [40]
+        before = _seed(table, document, extracted, alerts, missing, free_bytes=4_000)
+        monkeypatch.setattr(
+            service_module.DocumentDynamoDBService,
+            "_section_held_to_budget",
+            staticmethod(lambda *args: None),
+        )
+
+        service.update_document_section(
+            KEY, SECTIONS - 1, _last_section(document, extracted)
+        )
+
+        item = _raw(table)
+        assert len(item["Sections"][-1]["ConfidenceThresholdAlerts"]) == PER_SECTION
+        assert _page_list(item) != _page_list(before)
+
+    def test_is_held_when_placed_by_id(self, service, table, monkeypatch):
+        document, extracted = _classified(service)
+        before = _seed(
+            table,
+            document,
+            extracted,
+            [PER_SECTION] * 25,
+            [PER_SECTION] * 25,
+            free_bytes=400,
+        )
+        monkeypatch.setattr(
+            service,
+            "_read_stored_sections",
+            _before_the_siblings(service._read_stored_sections),
+        )
+        last = _last_section(document, extracted)
+
+        service.update_document_section(KEY, None, last)
+
+        item = _raw(table)
+        stored = item["Sections"][-1]
+        assert stored["Id"] == last.section_id
+        assert stored["ConfidenceThresholdAlerts"] == []
+        assert stored["ConfidenceThresholdAlertsTotal"] == PER_SECTION
+        assert _page_list(item) == _page_list(before)
+
+    def test_held_and_still_too_large_then_makes_room_in_the_page_list(
+        self, service, table, monkeypatch
+    ):
+        # Twenty free bytes: even the section with no alerts does not fit, so
+        # the page list is stored smaller and the HELD section is written.
+        document, extracted = _classified(service)
+        before = _seed(
+            table,
+            document,
+            extracted,
+            [PER_SECTION] * 25,
+            [PER_SECTION] * 25,
+            free_bytes=20,
+        )
+        monkeypatch.setattr(
+            service,
+            "_read_stored_sections",
+            _before_the_siblings(service._read_stored_sections),
+        )
+        last = _last_section(document, extracted)
+
+        service.update_document_section(KEY, SECTIONS - 1, last)
+
+        item = _raw(table)
+        stored = item["Sections"][-1]
+        assert stored["OutputJSONUri"] == extracted[last.section_id]
+        assert stored["ConfidenceThresholdAlerts"] == []
+        assert stored["ConfidenceThresholdAlertsTotal"] == PER_SECTION
+        assert len(_page_list(item)) < len(_page_list(before))
+        _assert_every_page_kept(item)
+        assert _item_size(item) <= ITEM_LIMIT

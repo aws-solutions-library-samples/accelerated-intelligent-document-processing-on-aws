@@ -1132,9 +1132,10 @@ things were wrong and both are fixed, because neither fix subsumes the other:
 
 - **`test-packages-cicd` ran every one of its pytest invocations serial,
   single-process, on a 16-vCPU runner** — 25 minutes, with `scripts/tests` alone at
-  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The nine measured above
-  20s now run `-n auto`; the rest stay serial because a majority of them finish in
-  under a second, where xdist's worker startup makes a suite *slower*.
+  640s for 3,858 tests and `lib/idp_sdk` at 441s for 2,663. The invocations
+  measured above 20s now run `-n auto`; the rest stay serial because a majority of
+  them finish in under a second, where xdist's worker startup makes a suite
+  *slower*.
   `PYTEST_XDIST` in the `Makefile` carries the selection rule and how to re-derive
   it — by timing in CI, not by counting tests, which is a poor proxy here.
 - **The lint half waited on the test half** for no reason — they share no inputs.

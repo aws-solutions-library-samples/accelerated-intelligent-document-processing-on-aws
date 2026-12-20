@@ -1425,7 +1425,8 @@ def compare_test_runs(test_run_ids):
     runs_methods: dict = {}
     # Each run's ``config`` as ``get_test_results`` returned it. The prediction below
     # hands it to ``_fit_test_run_reply``, which drops it as the results page's own
-    # ``getTestRun`` reply does (#2701, #2713).
+    # ``getTestRun`` reply does (#2701, #2713). It cannot change the prediction
+    # today: ``_fit_test_run_reply``'s default drops ``config`` before measuring.
     reply_configs: dict = {}
 
     # Fan out the sample-attribute-methods reads across runs in parallel.
@@ -1890,7 +1891,7 @@ def get_test_results(
             if not _cache_update_recently_queued(metadata):
                 _queue_cache_update(test_run_id)
 
-        return {
+        partial = {
             "testRunId": test_run_id,
             "testSetId": metadata.get("TestSetId"),
             "testSetName": metadata.get("TestSetName"),
@@ -1908,6 +1909,11 @@ def get_test_results(
             "testSetVersion": metadata.get("TestSetVersion"),
             "testSetDraftVersion": _as_int(metadata.get("TestSetDraftVersion")),
         }
+        # The run captured its configuration when it started, so it can be
+        # exported before its metrics are aggregated, as the cached branch allows.
+        if include_config:
+            partial["config"] = _get_test_run_config(test_run_id)
+        return partial
 
 
 # What ``_build_test_run_list`` and ``_display_status`` read from a run row, and

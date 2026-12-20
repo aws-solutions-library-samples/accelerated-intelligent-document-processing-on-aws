@@ -1566,12 +1566,20 @@ class TestPacketTextUnavailable:
 
     def test_one_page_with_text_is_enough_to_proceed(self):
         """A packet with a few image-only pages is ordinary; the guard is about
-        a packet with no text at all."""
+        a packet with no text at all.
+
+        The text is supplied by URI rather than as a list of reads in order, and
+        the request is checked for it: with a positional list, any read beyond
+        the third raised, the prompt held ``[Error loading page N content]`` for
+        every page, and the test passed on the call count alone.
+        """
         service = _service(modality={"images": False})
         document = _document(3)
-        texts = ["", "real text", ""]
+        page_two = "Invoice 0042, total due 118.00"
+        texts = {page.parsed_text_uri: "" for page in document.pages.values()}
+        texts[document.pages["2"].parsed_text_uri] = page_two
         with (
-            patch("idp_common.s3.get_text_content", side_effect=texts),
+            patch("idp_common.s3.get_text_content", side_effect=texts.__getitem__),
             patch.object(service, "_invoke_bedrock_model") as invoke,
         ):
             invoke.return_value = _bedrock_reply(
@@ -1579,7 +1587,75 @@ class TestPacketTextUnavailable:
             )
             result = service.packet_classify_document(document)
         assert invoke.call_count == 1
+        sent = "".join(
+            block["text"]
+            for block in invoke.call_args.kwargs["content"]
+            if "text" in block
+        )
+        assert page_two in sent
+        assert "[Error loading page" not in sent
         assert result.sections[0].page_ids == ["1", "2", "3"]
+
+
+@pytest.mark.unit
+class TestPacketPageTextIsReadOnce:
+    """At packet granularity each page's text is read from S3 once.
+
+    The no-text guard (``_packet_text_verdict``) reads every page to decide
+    whether there is anything to send, and the packet call, the splitting call
+    and section classification each used to read every page again. They are
+    now handed the text the guard read, so the request carries exactly what the
+    guard decided on.
+    """
+
+    @pytest.mark.parametrize("strategy", ["combined", "split_then_classify"])
+    def test_each_page_is_read_once_and_its_text_reaches_the_model(self, strategy):
+        service = _service(strategy=strategy, modality={"images": False})
+        document = _document(3)
+        texts = {
+            page.parsed_text_uri: f"page {page_id} says invoice number 00{page_id}"
+            for page_id, page in document.pages.items()
+        }
+        # One reply serves every call: the packet and splitting calls read
+        # "segments", section classification reads "class".
+        reply = _bedrock_reply(
+            [{"ordinal_start_page": 1, "ordinal_end_page": 3, "type": "invoice"}]
+        )
+        reply["response"]["output"]["message"]["content"][0]["text"] = json.dumps(
+            {
+                "segments": [
+                    {"ordinal_start_page": 1, "ordinal_end_page": 3, "type": "invoice"}
+                ],
+                "class": "invoice",
+            }
+        )
+        with (
+            patch(
+                "idp_common.s3.get_text_content", side_effect=texts.__getitem__
+            ) as read,
+            patch.object(
+                service, "_invoke_bedrock_model", return_value=reply
+            ) as invoke,
+        ):
+            result = service.classify_document(document)
+
+        assert result.status != Status.FAILED, result.errors
+        assert invoke.call_count == (2 if strategy == "split_then_classify" else 1)
+        reads = [call.args[0] for call in read.call_args_list]
+        assert sorted(reads) == sorted(texts)
+        # Every request carries the text that was read: the packet or splitting
+        # call sees every page, and section classification sees the pages it
+        # labels (the opening two, by default).
+        sent = [
+            "".join(
+                block["text"] for block in call.kwargs["content"] if "text" in block
+            )
+            for call in invoke.call_args_list
+        ]
+        assert all(text in sent[0] for text in texts.values())
+        if strategy == "split_then_classify":
+            labelled = [texts[document.pages[p].parsed_text_uri] for p in ("1", "2")]
+            assert all(text in sent[1] for text in labelled)
 
 
 # --------------------------------------------------------------------------
@@ -2507,6 +2583,171 @@ class TestAReplyWhoseEverySegmentIsRejected:
         assert "'k18'" in line
         assert "'k19'" not in line, "at most 20 names"
         assert "'... 11 more'" in line
+
+    def test_unreadable_ordinals_are_logged_by_type_and_never_by_value(self, caplog):
+        secret = "Account 12345678 belongs to Jane Doe"
+        bad = _segments_text(
+            {"ordinal_start_page": secret, "ordinal_end_page": 4, "type": "invoice"}
+        )
+        with caplog.at_level(logging.WARNING):
+            self._classify([_reply_text(bad, 300), _reply_text(self.GOOD, 700)])
+
+        line = next(
+            r.getMessage()
+            for r in caplog.records
+            if "unreadable page ordinals" in r.getMessage()
+        )
+        assert "(str, int)" in line
+        assert secret not in caplog.text
+
+    def test_a_class_name_from_the_reply_is_cut_and_capped_in_every_log_line(
+        self, caplog
+    ):
+        """An out-of-vocabulary ``type`` is logged twice, once as it is parsed and
+        once when validation re-prompts for it. Both cut it."""
+        long_class = "Jane Doe, account 12345678, " * 5
+        reply = _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": long_class},
+            *(
+                {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": f"c{n}"}
+                for n in range(30)
+            ),
+        )
+        with caplog.at_level(logging.WARNING):
+            self._classify([_reply_text(reply, 300), _reply_text(self.GOOD, 700)])
+
+        unknown = [
+            r.getMessage()
+            for r in caplog.records
+            if "Unknown document type" in r.getMessage()
+        ]
+        invalid = next(
+            r.getMessage()
+            for r in caplog.records
+            if "returned invalid class(es)" in r.getMessage()
+        )
+        assert unknown and invalid
+        assert long_class[:40] in caplog.text
+        assert long_class[:41] not in caplog.text
+        assert "'... 11 more'" in invalid, "at most 20 classes"
+
+
+#: Replies that parse as JSON but are not an object holding a ``segments``
+#: array, or whose segment carries a ``type`` that is not a string. Most used to
+#: raise from the parse (``AttributeError`` or ``TypeError``) and fail the window
+#: with no re-prompt; an unfenced array and an object with other keys failed it
+#: as "no segments". Two are here to pin the shared re-prompt rather than a
+#: crash: ``segments`` as an object was already re-prompted (its keys iterate as
+#: rejected segments), and a numeric ``type`` was kept and left to class
+#: validation.
+_WRONG_SHAPE = {
+    "a fenced array of segments": (
+        "```json\n"
+        + json.dumps(
+            [{"ordinal_start_page": 1, "ordinal_end_page": 4, "type": "invoice"}]
+        )
+        + "\n```"
+    ),
+    "a bare empty array": "[]",
+    "an unfenced array after prose": "Here are the segments: "
+    + json.dumps(
+        [
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": "invoice"},
+            {"ordinal_start_page": 3, "ordinal_end_page": 4, "type": "receipt"},
+        ]
+    ),
+    "an object with another key": json.dumps(
+        {"documents": [{"ordinal_start_page": 1, "ordinal_end_page": 4}]}
+    ),
+    "null": "null",
+    "a string": json.dumps("invoice"),
+    "a number": "4",
+    "segments is a number": json.dumps({"segments": 4}),
+    "segments is an object": json.dumps(
+        {"segments": {"ordinal_start_page": 1, "ordinal_end_page": 4}}
+    ),
+    "a type that is an array": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": ["invoice"]}
+    ),
+    "a type that is an object": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": {"name": "invoice"}}
+    ),
+    "a type that is a number": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": 7}
+    ),
+    "a type that is a boolean": _segments_text(
+        {"ordinal_start_page": 1, "ordinal_end_page": 4, "type": True}
+    ),
+    "an infinite page number": (
+        '{"segments": [{"ordinal_start_page": 1, "ordinal_end_page": Infinity,'
+        ' "type": "invoice"}]}'
+    ),
+    "an overflowing page number": (
+        '{"segments": [{"ordinal_start_page": 1e400, "ordinal_end_page": 4,'
+        ' "type": "invoice"}]}'
+    ),
+}
+
+
+@pytest.mark.unit
+class TestAReplyOfTheWrongShape:
+    """A reply that parses as JSON but is not an object holding a ``segments``
+    array is the same slip as one whose every segment is rejected, so it draws on
+    the same single re-prompt rather than failing the window on the first
+    occurrence."""
+
+    GOOD = TestAReplyWhoseEverySegmentIsRejected.GOOD
+    _classify = TestAReplyThatIsNotJsonIsRetriedOnce._classify
+
+    @pytest.mark.parametrize("shape", sorted(_WRONG_SHAPE))
+    def test_it_is_re_prompted_once_and_the_document_classified(self, shape):
+        result, calls = self._classify(
+            [_reply_text(_WRONG_SHAPE[shape], 300), _reply_text(self.GOOD, 700)]
+        )
+
+        assert result.status != Status.FAILED, result.errors
+        assert [(s.page_ids, s.classification) for s in result.sections] == [
+            (["1", "2"], "invoice"),
+            (["3", "4"], "receipt"),
+        ]
+        assert len(calls) == 2, "one re-prompt"
+        re_prompt = calls[1][-1]["text"]
+        assert _REQUIRED_KEYS_LINE in re_prompt
+        assert _JSON_ONLY_RE_PROMPT in re_prompt
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_it_shares_the_one_format_re_prompt(self):
+        wrong = _reply_text(_WRONG_SHAPE["a bare empty array"], 300)
+        result, calls = self._classify(
+            [wrong, _reply_text(_PROSE, 700), _reply_text(self.GOOD, 1)]
+        )
+
+        assert len(calls) == 2
+        assert result.status == Status.FAILED
+        assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_splitting_call_drops_a_type_that_is_not_a_string(self):
+        """The splitting call is not asked for a class, so a stray non-string
+        ``type`` costs it nothing: the range is kept, unlabeled."""
+        service = _service()
+        config = service._get_classification_config(service.STAGE_SPLITTING)
+        reply = _segments_text(
+            {"ordinal_start_page": 1, "ordinal_end_page": 2, "type": ["invoice"]}
+        )
+        with patch.object(
+            service, "_invoke_bedrock_model", return_value=_reply_text(reply, 300)
+        ):
+            segments, _ = service._classify_one_packet_window(
+                document=_document(2, with_images=False),
+                config=config,
+                pages_content={"1": "a", "2": "b"},
+                window_page_ids=["1", "2"],
+                window_label="1/1",
+                send_images=False,
+                forced_class=None,
+            )
+
+        assert [(s.page_ids, s.doc_class) for s in segments] == [(["1", "2"], None)]
 
 
 # --------------------------------------------------------------------------

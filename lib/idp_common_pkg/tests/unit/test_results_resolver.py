@@ -1823,6 +1823,37 @@ def test_get_test_results_missing_metrics_returns_partial_not_raises():
     assert "overallAccuracy" not in result or result["overallAccuracy"] is None
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("include_config", [True, False])
+def test_a_run_without_cached_metrics_returns_its_configuration_when_asked(
+    include_config,
+):
+    """A run whose metrics are not aggregated yet still captured its configuration
+    when it started, so the results page's Config export reads it as it does for
+    a run with cached metrics. Without it the page told the user the run had no
+    configuration."""
+    metadata = {
+        "PK": "testrun#run-1",
+        "SK": "metadata",
+        "Status": "COMPLETE",
+        "Config": {"Config": {"classes": [{"$id": "W2"}]}},
+    }
+    table = Mock()
+    table.get_item.return_value = {"Item": metadata}
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(index, "_queue_cache_update"),
+    ):
+        result = index.get_test_results("run-1", include_config=include_config)
+
+    assert "overallAccuracy" not in result
+    if include_config:
+        assert result["config"]["Config"]["classes"] == [{"$id": "W2"}]
+    else:
+        assert "config" not in result
+
+
 def _stale_cache_metadata(test_run_id, cached_metrics, status="COMPLETE"):
     """Terminal test run whose testRunResult is present but may be stale."""
     return {
@@ -4739,6 +4770,124 @@ def test_a_comparison_predicts_the_results_page_without_the_configuration():
     shed = [m for m in metrics if not m["fieldMetrics"]]
     assert len(shed) == 1
     assert shed[0]["comparisonOmittedDetail"] == ["fieldMetrics"]
+
+
+@pytest.mark.unit
+def test_the_results_page_budget_is_not_below_the_comparisons():
+    """A run's results page cannot lack a part the comparison still shows only
+    because ``getTestRun`` fits one run into at least the budget a comparison
+    fits all of its runs into. Below it, a run between the two sizes would keep
+    its field metrics in the comparison, with no notice there, while its own
+    results page dropped them. The grid test below measures the consequence at
+    scaled budgets; this pins the relation between the real ones."""
+    assert index._TEST_RUN_RESPONSE_BUDGET_BYTES >= index._COMPARE_METRICS_BUDGET_BYTES
+
+
+# Entry counts of each sheddable map, chosen so that at budgets scaled down by
+# ``_BUDGET_SCALE`` some runs fit their results page whole, some lose their field
+# metrics there, and some lose their confidence metrics too.
+_RUN_SHAPES = {
+    "tiny": (20, 20, 20),
+    "medium": (400, 200, 200),
+    "field_heavy": (1000, 200, 100),
+    "confidence_heavy": (600, 1200, 100),
+    "all_heavy": (1000, 1000, 1500),
+    "scores_heavy": (100, 100, 2500),
+}
+_BUDGET_SCALE = 100
+
+
+def _shaped_run(run_id, shape, config_bytes, never_stored):
+    fields, confidence, documents = _RUN_SHAPES[shape]
+    run = {
+        "testRunId": run_id,
+        "overallAccuracy": 0.8,
+        "totalCost": 10.0,
+        "fieldMetrics": {
+            f"Class.Field{i}": {"accuracy": 0.5, "tp": i % 7} for i in range(fields)
+        },
+        "confidenceMetrics": {
+            "fields": {f"Class.Field{i}": {"auroc": 0.7} for i in range(confidence)}
+        },
+        "weightedOverallScores": {f"doc{i}.pdf": 0.9 for i in range(documents)},
+        "costBreakdown": {"ocr": {"pages": {"value": 1}}},
+        "config": {"classes": ["x" * config_bytes]} if config_bytes else {},
+    }
+    if never_stored:
+        run["costBreakdown"] = {}
+        run["omittedDetail"] = ["costBreakdown"]
+    return run
+
+
+def _comparison_grid():
+    shapes = sorted(_RUN_SHAPES)
+    for i, first in enumerate(shapes):
+        for second in shapes[i:]:
+            for config_bytes in (0, 30_000):
+                yield [
+                    (first, config_bytes, False),
+                    (second, config_bytes, first == second),
+                ]
+    yield [("field_heavy", 0, False), ("confidence_heavy", 0, False), ("tiny", 0, True)]
+    yield [("all_heavy", 30_000, False), ("all_heavy", 0, False), ("medium", 0, False)]
+
+
+@pytest.mark.unit
+def test_the_comparison_notice_states_what_each_results_page_shows():
+    """For every run of a comparison, what the comparison view says about a part it
+    lacks must match what the run's own results page does: a part named in
+    ``comparisonOmittedDetail`` (the "the run's results page shows it" line) is
+    one ``getTestRun`` returns with its data, and every part ``getTestRun`` leaves
+    out is in the comparison's ``omittedDetail`` too, so the comparison never shows
+    a part the page lacks without saying so (#2713, after #2701).
+
+    The page is measured through the ``getTestRun`` handler, independently of the
+    prediction ``compare_test_runs`` makes. Both budgets are scaled down by the
+    same factor, so the relation between them is the real one and the runs stay
+    small; ``test_the_results_page_budget_is_not_below_the_comparisons`` pins that
+    relation. The counters assert the grid reaches each case it exists for."""
+    page_budget = index._TEST_RUN_RESPONSE_BUDGET_BYTES // _BUDGET_SCALE
+    compare_budget = index._COMPARE_METRICS_BUDGET_BYTES // _BUDGET_SCALE
+    reached = {"shown_on_page": 0, "page_lacks": 0, "comparison_dropped_confidence": 0}
+
+    with (
+        patch.object(index, "_TEST_RUN_RESPONSE_BUDGET_BYTES", page_budget),
+        patch.object(index, "_COMPARE_METRICS_BUDGET_BYTES", compare_budget),
+    ):
+        for spec in _comparison_grid():
+
+            def build(spec=spec):
+                return [
+                    _shaped_run(f"r{n}", shape, config_bytes, never_stored)
+                    for n, (shape, config_bytes, never_stored) in enumerate(spec)
+                ]
+
+            pages = {run["testRunId"]: _get_test_run(run) for run in build()}
+            originals = {run["testRunId"]: run for run in build()}
+            out = _compare(build())
+
+            for run_id, page in pages.items():
+                shown = out["metrics"][run_id]
+                page_lacks = set(page.get("omittedDetail") or [])
+                compared_lacks = set(shown.get("omittedDetail") or [])
+                said_on_page = set(shown.get("comparisonOmittedDetail") or [])
+                context = (spec, run_id, page_lacks, compared_lacks, said_on_page)
+
+                assert page_lacks <= compared_lacks, context
+                assert said_on_page == compared_lacks - page_lacks, context
+                for key in said_on_page:
+                    assert page[key] == originals[run_id][key], context
+                for key in index._COMPARE_SHEDDABLE_KEYS:
+                    if key not in compared_lacks:
+                        assert shown[key] == originals[run_id][key], context
+
+                reached["shown_on_page"] += bool(said_on_page)
+                reached["page_lacks"] += bool(page_lacks - {"costBreakdown"})
+                reached["comparison_dropped_confidence"] += (
+                    "confidenceMetrics" in compared_lacks
+                )
+
+    assert all(reached.values()), reached
 
 
 @pytest.mark.unit

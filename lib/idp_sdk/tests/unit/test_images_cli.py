@@ -181,10 +181,7 @@ def test_build_with_a_plan_and_check_bytecode(tools, source, tmp_path, capsys): 
     code = cli.main(["check-bytecode", "--store", str(store)])
     output = capsys.readouterr().out
     assert "Python images carry unchecked-hash bytecode" in output
-    # The stand-in compiler is this interpreter, so the 3.12 magic decides the verdict.
-    import sys
-
-    assert code == (0 if sys.version_info[:2] == (3, 12) else 1)
+    assert code == 0
 
 
 def test_a_failed_build_exits_one_with_the_reason(tools, source, tmp_path, capsys):  # noqa: F811
