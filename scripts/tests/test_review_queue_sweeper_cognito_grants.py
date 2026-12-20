@@ -51,7 +51,8 @@ environment decides whether those calls need a grant.
 The role is read strictly. Its statements come from the function's inline
 ``Policies`` and from any ``AWS::IAM::Policy`` or ``AWS::IAM::RolePolicy`` in the
 template attached to the function's generated role (``<Function>Role``), the shape
-this template uses to break a circular dependency. A policy that is not an inline
+this template uses to break a circular dependency. A statement wrapped in ``Fn::If``
+is read through both arms, since either may be deployed. A policy that is not an inline
 ``Statement`` document, an ``Action`` that is not a plain string (``Fn::If``, for
 instance), a ``NotAction``, an explicit ``Role``, ``ManagedPolicyArns``, or a managed
 policy attached to the generated role fails the check instead of being skipped, so a
@@ -61,6 +62,7 @@ grant cannot hide in a shape the reader does not understand.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -137,8 +139,20 @@ def _document_statements(document, where: str) -> list[dict]:
         f"{where} has a policy this check cannot read: {document!r}"
     )
     out = []
-    for statement in _as_list(document["Statement"]):
-        assert isinstance(statement, dict), (
+    pending = list(_as_list(document["Statement"]))
+    while pending:
+        statement = pending.pop(0)
+        if statement == {"Ref": "AWS::NoValue"}:
+            continue
+        if isinstance(statement, dict) and set(statement) == {"Fn::If"}:
+            # A conditional statement: either arm may be the one deployed.
+            arms = statement["Fn::If"]
+            assert isinstance(arms, list) and len(arms) == 3, (
+                f"{where} has a statement this check cannot read: {statement!r}"
+            )
+            pending.extend(arms[1:])
+            continue
+        assert isinstance(statement, dict) and "Effect" in statement, (
             f"{where} has a statement this check cannot read: {statement!r}"
         )
         out.append(statement)
@@ -390,7 +404,13 @@ def grant_problems(
             ]
         return []
     problems = []
-    missing = sorted(a for a in inbox_calls if a.lower() not in grants)
+    # A wildcard action covers the calls it matches; the "never calls" check below
+    # is what rejects it.
+    missing = sorted(
+        a
+        for a in inbox_calls
+        if not any(fnmatch.fnmatchcase(a.lower(), g) for g in grants)
+    )
     if missing:
         problems.append(
             f"{function} has {POOL_ENV}, so a group notice expands through "
@@ -462,6 +482,51 @@ def _policy(action, resource=POOL_RESOURCES[0]) -> dict:
             None,
             id="pool-lowercase-action-long-form-getatt",
         ),
+        pytest.param(
+            {
+                "Policies": [
+                    {
+                        "Statement": [
+                            {
+                                "Fn::If": [
+                                    "Cond",
+                                    _policy("cognito-idp:ListUsersInGroup")[
+                                        "Statement"
+                                    ][0],
+                                    {"Ref": "AWS::NoValue"},
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            },
+            None,
+            "the grant is dead",
+            id="no-pool-grant-in-conditional-statement",
+        ),
+        pytest.param(
+            {
+                **_POOL_ENV,
+                "Policies": [
+                    _policy(
+                        "cognito-idp:ListUsersInGroup",
+                        {
+                            "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:"
+                            "${AWS::Region}:${AWS::AccountId}:userpool/${UserPool}"
+                        },
+                    )
+                ],
+            },
+            None,
+            None,
+            id="pool-inbox-grant-on-sub-arn",
+        ),
+        pytest.param(
+            {**_POOL_ENV, "Policies": [_policy("cognito-idp:*")]},
+            None,
+            "grants ['cognito-idp:*'], which its code never calls",
+            id="pool-wildcard-action",
+        ),
         pytest.param(_POOL_ENV, None, "does not grant", id="pool-missing-grant"),
         pytest.param(
             {**_POOL_ENV, "Policies": [_policy("cognito-idp:ListUsersInGroup", "*")]},
@@ -524,6 +589,12 @@ def test_the_grant_rule_on_synthetic_roles(
             None,
             "NotAction",
             id="not-action",
+        ),
+        pytest.param(
+            {"Policies": [{"Statement": [{"Action": "cognito-idp:ListUsers"}]}]},
+            None,
+            "statement this check cannot read",
+            id="statement-without-effect",
         ),
         pytest.param(
             {},
