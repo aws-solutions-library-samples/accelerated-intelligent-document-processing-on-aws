@@ -312,6 +312,21 @@ class TestTheJobLimitIsWaitedOut:
             assert ceiling / 2 <= slept <= ceiling
         assert len(sleeps) == 3
 
+    def test_each_wait_is_jittered(self, no_deadline, monkeypatch):
+        """Page threads that hit the limit together must not retry together."""
+        draws = iter([0.5, 0.75, 1.0])
+        monkeypatch.setattr(tio.random, "uniform", lambda a, b: next(draws))
+        sleeps = []
+        tio.run_page(
+            _limited_client(3, "SUCCEEDED"),
+            "arn:p",
+            "s3://o/i.jpg",
+            "s3://w/o",
+            read_json=_reader,
+            sleep=sleeps.append,
+        )
+        assert sleeps == [1.0, 3.0, 8.0]
+
     def test_a_limit_that_does_not_clear_fails_as_retry_later(self, no_deadline):
         from idp_common.utils.transient_errors import is_transient_error
 
