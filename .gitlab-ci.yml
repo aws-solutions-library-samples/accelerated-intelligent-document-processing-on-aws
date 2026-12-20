@@ -655,27 +655,56 @@ dmn_engine_checks:
 
 # Docker for the jobs that build container images: a docker-in-docker service the
 # job's Docker CLI reaches over TCP, with DOCKER_HOST=tcp://127.0.0.1:2375 set by
-# each job. The service runs privileged, which the runner must allow: the
-# `arch:amd64` and `gov:amd64` runners start it without CAP_SYS_ADMIN, and dockerd
-# then exits at once on `mount: permission denied`, so a job using it needs a
-# runner that runs privileged pods (`sandbox:amd64`). The daemon listens on the
-# loopback interface only: on the Kubernetes executor the job and its services share the pod's network namespace,
-# so the job reaches it there, while the pod's own address (which other pods can
-# route to) has no listener. TLS is off for that reason, set on the service itself
-# because a job's script cannot reach a service's environment. The command names
-# `dockerd` explicitly: given only flags, the image's entrypoint adds its own
+# each job. Two jobs use it, and only one of them can use it today. The service
+# runs privileged, which the runner must allow, and the `arch:amd64` and
+# `gov:amd64` runners do not: they start it without CAP_SYS_ADMIN, and dockerd
+# then exits at once on `mount: permission denied`. `images_smoke` therefore runs
+# on `sandbox:amd64`, which runs privileged pods, and everything below describes
+# that job. `govcloud_deploy` also names this service, but it runs on the
+# unprivileged `gov:amd64` runner, so its image build cannot work there today:
+# dockerd never starts, and the job fails when publish first reaches Docker. That
+# needs a privileged GovCloud runner, which this file cannot provide.
+#
+# The daemon listens on the loopback interface only: on the Kubernetes executor
+# the job and its services share the pod's network namespace, so the job reaches
+# it there, while the pod's own address (which other pods can route to) has no
+# listener. TLS is off for that reason, set on the service itself because a job's
+# script cannot reach a service's environment. The command names `dockerd`
+# explicitly: given only flags, the image's entrypoint adds its own
 # `--host=tcp://0.0.0.0:2375`, which takes port 2375 first, and dockerd then exits
 # on `bind: address already in use` for the loopback listener. Nothing waits for
-# the service to accept connections, so a job polls `docker info` before using it. The
-# bind mounts the image build's Maven stage makes are resolved by the service's
-# daemon, so they need the job's build directory to be visible to the service as
-# well.
+# the service to accept connections, so `images_smoke` runs
+# `.wait_for_docker_daemon` below before using it. The bind mounts the image
+# build's Maven stage makes are resolved by the service's daemon, so they need the
+# job's build directory to be visible to the service as well.
 .docker_in_docker_service: &docker_in_docker_service
   - name: public.ecr.aws/docker/library/docker:27.5-dind
     alias: docker
     command: ["dockerd", "--host=tcp://127.0.0.1:2375", "--tls=false"]
     variables:
       DOCKER_TLS_CERTDIR: ""
+
+# Waits for the docker-in-docker service above to answer `docker info`, and fails
+# the job with the DOCKER_HOST it tried if it has not after 60 seconds, rather
+# than letting the job carry on to a less clear failure later. POSIX sh, because
+# the Docker CLI image's shell is BusyBox ash. The wait is counted in polls of
+# 2 seconds rather than read from a clock, so a slow `docker info` lengthens it;
+# DOCKER_WAIT_TIMEOUT_SECONDS overrides the 60 (scripts/tests/test_docker_daemon_wait.py
+# runs it with a stub `docker`).
+.wait_for_docker_daemon: &wait_for_docker_daemon
+  - |
+    docker_wait_timeout="${DOCKER_WAIT_TIMEOUT_SECONDS:-60}"
+    docker_waited=0
+    until docker info >/dev/null 2>docker-info.err; do
+      if [ "$docker_waited" -ge "$docker_wait_timeout" ]; then
+        cat docker-info.err
+        echo "Docker daemon at DOCKER_HOST=${DOCKER_HOST:-<unset>} did not become ready within ${docker_wait_timeout}s"
+        exit 1
+      fi
+      echo "waiting for dockerd at DOCKER_HOST=${DOCKER_HOST:-<unset>} (${docker_waited}s)"
+      sleep 2
+      docker_waited=$((docker_waited + 2))
+    done
 
 # The publish-time image build with real tools (`make images-smoke`): one arm64
 # image per recipe, built twice into different directories with the second build's
@@ -703,9 +732,7 @@ images_smoke:
     DOCKER_HOST: tcp://127.0.0.1:2375
     IMAGES_SMOKE_REQUIRE_DOCKER: "1"
   before_script:
-    - for i in $(seq 1 30); do docker info >/dev/null 2>docker-info.err && break; echo "waiting for dockerd ($i)"; sleep 2; done
-    - cat docker-info.err
-    - docker version
+    - *wait_for_docker_daemon
     - apk add --no-cache python3 py3-pip make git bash
     - python3 -m pip install --break-system-packages 'uv==0.13.9'
     - python3 --version && uv --version && docker buildx version
@@ -1574,7 +1601,9 @@ govcloud_deploy:
   # docker-in-docker service, the distribution's Docker CLI, and the pinned buildx
   # plugin that scripts/setup_build_tools.sh installs (checksum-verified). The
   # variables are exported in the script because a job-level `variables:` would
-  # replace the anchor's whole map.
+  # replace the anchor's whole map. The service cannot start on this job's
+  # unprivileged `gov:amd64` runner, so this image build does not work today; see
+  # the comment on `.docker_in_docker_service`.
   services: *docker_in_docker_service
   script:
     - export DOCKER_HOST=tcp://127.0.0.1:2375
