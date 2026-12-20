@@ -493,6 +493,7 @@
         "scripts/generate_routing_scenario_invoices.py": 84.34,
         "scripts/generate_run_step_catalog.py": 92.19,
         "scripts/generate_standard_classes.py": 0.0,
+        "scripts/git_revisions.py": 100.0,
         "scripts/hermetic_aws_env.py": 91.67,
         "scripts/hooks/check_commit_text.py": 98.48,
         "scripts/hooks/check_shared_branch.py": 95.46,

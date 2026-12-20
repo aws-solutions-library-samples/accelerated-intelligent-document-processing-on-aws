@@ -48,12 +48,21 @@ def show_at(root: Path, revision: str, path: str) -> str | None:
     Absence is decided from the tree listing, which exits zero and prints nothing
     for a path the tree lacks. A missing commit, tree or blob raises instead: the
     commit is checked first so the error names it, and a listed path whose blob
-    cannot be read fails in ``git show``.
+    cannot be read fails in ``git show``. The listing is NUL-separated (``-z``)
+    because otherwise git quotes a name holding a non-ASCII character or a ``"``,
+    and the quoted name would not compare equal to ``path``.
     """
     git(root, "cat-file", "-e", f"{revision}^{{commit}}")
     listed = git(
-        root, "--literal-pathspecs", "ls-tree", "--name-only", revision, "--", path
-    ).splitlines()
+        root,
+        "--literal-pathspecs",
+        "ls-tree",
+        "-z",
+        "--name-only",
+        revision,
+        "--",
+        path,
+    ).split("\0")
     if path not in listed:
         return None
     return git(root, "show", f"{revision}:{path}")

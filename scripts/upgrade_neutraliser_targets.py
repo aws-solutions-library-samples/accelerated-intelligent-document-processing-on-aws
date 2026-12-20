@@ -465,10 +465,12 @@ def working_tree_reader(root: Path = REPO_ROOT) -> Callable[[str], str | None]:
 def tag_reader(tag: str, root: Path = REPO_ROOT) -> Callable[[str], str | None]:
     """Read a path at ``tag``: None if the release did not have it.
 
-    That absence is real (a nested stack a release did not deploy yet), so it is
-    answered from the tag's tree listing. Every other git failure raises
-    ``GitError``, a tag whose commit this clone lacks included: ``git show`` reports
-    that one as a path missing from the tag, which used to read as absence (#2758).
+    Absence is answered from the tag's tree listing, and ``read_tree`` refuses it
+    with a ``TargetError`` naming the template. Every other git failure raises
+    ``GitError`` instead, a tag whose commit this clone lacks included: ``git show``
+    reports that one as a path missing from the tag, so it used to reach
+    ``read_tree`` as an absent template and fail with a message blaming the
+    template rather than the clone (#2758).
     """
 
     def read(path: str) -> str | None:

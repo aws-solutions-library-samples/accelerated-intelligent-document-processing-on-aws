@@ -304,6 +304,15 @@ def test_a_listed_path_whose_blob_is_missing_is_not_read_as_absent(tmp_path):
     assert unt.tag_reader("v0.6.0", repo)("nested/other/template.yaml") is None
 
 
+@pytest.mark.parametrize("name", ["caf\u00e9", 'a"b', "with space"])
+def test_a_path_git_would_quote_is_read_not_reported_absent(tmp_path, name):
+    """``ls-tree`` quotes a non-ASCII name or one holding ``"`` unless ``-z`` is
+    passed, and the quoted name never equals the path asked for."""
+    path = f"nested/{name}/template.yaml"
+    repo = tagged_repo(tmp_path, [(["v0.5.16"], {path: _CHILD})])
+    assert unt.tag_reader("v0.5.16", repo)(path) == _CHILD
+
+
 def test_the_snapshot_reads_the_tree(snapshot):
     """Non-vacuity: every release has custom resources in the root and nested stacks,
     including the cross-stack ServiceToken the pattern stack's configuration uses."""

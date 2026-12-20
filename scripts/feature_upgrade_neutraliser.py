@@ -133,8 +133,8 @@ def released_backers() -> dict[str, list[str]] | None:
     found: dict[str, set[str]] = {}
     for tag in tags:
         for path in _git(
-            "ls-tree", "-r", "--name-only", tag, "feature-platform"
-        ).split():
+            "ls-tree", "-r", "-z", "--name-only", tag, "feature-platform"
+        ).split("\0"):
             match = _TEMPLATE.match(path)
             if not match or path == HOST_TEMPLATE or path in NOT_EXTENSIONS:
                 continue

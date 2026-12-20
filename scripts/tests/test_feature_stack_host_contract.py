@@ -668,6 +668,17 @@ def test_released_backers_fails_on_a_template_whose_blob_is_missing(
         fun.released_backers()
 
 
+def test_released_backers_reads_a_directory_name_git_would_quote(tmp_path, monkeypatch):
+    """``ls-tree`` quotes a non-ASCII name unless ``-z`` is passed, and a quoted
+    name never matched the template pattern, so the extension was skipped."""
+    repo = tagged_repo(
+        tmp_path,
+        [(["v0.5.16"], {"feature-platform/caf\u00e9/template.yaml": _ONE_BACKER})],
+    )
+    monkeypatch.setattr(fun, "REPO_ROOT", repo)
+    assert fun.released_backers() == {"feature-platform/caf\u00e9": ["BackerFunction"]}
+
+
 def test_every_feature_neutralise_entry_is_a_target_of_its_templates_neutraliser():
     entries = _neutralise_entries()
     assert len(entries) >= 8, entries
