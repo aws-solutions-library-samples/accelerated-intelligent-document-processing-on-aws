@@ -67,7 +67,9 @@ def _stack(status, reason=None):
 
 
 def _add_status(stubber, status, reason=None):
-    stubber.add_response("describe_stacks", _stack(status, reason), {"StackName": STACK})
+    stubber.add_response(
+        "describe_stacks", _stack(status, reason), {"StackName": STACK}
+    )
 
 
 def _add_gone(stubber):
@@ -274,7 +276,9 @@ def account(cbd, monkeypatch, real_stack_delete_confirmation):
         monkeypatch.setattr(cbd, "run_command", acct.run_command)
         monkeypatch.setattr(cbd, "cleanup_iam_resources", acct.cleanup_iam_resources)
         monkeypatch.setattr(
-            cbd.boto3, "client", lambda service, **_kw: {"cloudformation": acct}[service]
+            cbd.boto3,
+            "client",
+            lambda service, **_kw: {"cloudformation": acct}[service],
         )
         monkeypatch.setattr(cbd, "cancel_bedrock_ingestion_jobs", lambda s: None)
         monkeypatch.setattr(cbd, "_read_stack_kms_key", lambda s: (None, []))
@@ -282,9 +286,7 @@ def account(cbd, monkeypatch, real_stack_delete_confirmation):
         monkeypatch.setattr(cbd, "_record_stack_for_sweep", lambda s: (None, []))
         # The 2742 crawler stop, when present, reads its own clients.
         if hasattr(cbd, "_stop_crawlers_before_delete"):
-            monkeypatch.setattr(
-                cbd, "_stop_crawlers_before_delete", lambda *a, **k: []
-            )
+            monkeypatch.setattr(cbd, "_stop_crawlers_before_delete", lambda *a, **k: [])
         monkeypatch.setattr(cbd, "STACK_DELETE_POLL_SECONDS", 0)
         monkeypatch.setattr(cbd, "STACK_DELETE_CONFIRM_SECONDS", 0.5)
         return acct
@@ -329,9 +331,7 @@ def test_a_failed_main_delete_keeps_the_iam_stack_and_is_a_finding(
     assert "✅ stack deleted" not in out
 
 
-def test_a_main_delete_still_running_at_the_deadline_keeps_the_iam_stack(
-    cbd, account
-):
+def test_a_main_delete_still_running_at_the_deadline_keeps_the_iam_stack(cbd, account):
     acct = account(_Account(never_finishes=True))
 
     findings = cbd.cleanup_stack({"stack_name": STACK})
@@ -355,9 +355,7 @@ def test_a_stack_already_gone_still_has_its_iam_stack_deleted(cbd, account):
 def test_a_failed_main_delete_fails_the_runs_teardown_verdict(cbd, account):
     account(_Account(fails=True))
 
-    teardown = cbd.teardown_primary_stack(
-        {"stack_name": STACK, "success": True}, STACK
-    )
+    teardown = cbd.teardown_primary_stack({"stack_name": STACK, "success": True}, STACK)
 
     assert teardown["retained"] is False
     assert len(teardown["findings"]) == 1
@@ -383,7 +381,7 @@ def _deleted_or_not(deleted):
 
 
 def test_a_stack_left_standing_fails_a_result_that_had_passed(cbd):
-    result = {"success": True}
+    result: dict = {"success": True}
     cbd._fold_stack_delete_failure(result, _not_deleted())
     assert result["success"] is False
     assert result["failure_type"] == "teardown"
@@ -391,7 +389,7 @@ def test_a_stack_left_standing_fails_a_result_that_had_passed(cbd):
 
 
 def test_an_earlier_failure_is_kept_first(cbd):
-    result = {"success": False, "error": "deploy broke", "failure_type": "deploy"}
+    result: dict = {"success": False, "error": "deploy broke", "failure_type": "deploy"}
     cbd._fold_stack_delete_failure(result, _not_deleted())
     assert result["failure_type"] == "deploy"
     assert result["error"].startswith("deploy broke; teardown: stack")
