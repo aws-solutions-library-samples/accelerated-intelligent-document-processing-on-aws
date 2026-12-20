@@ -394,7 +394,12 @@ caller does not state (`blueprintVersion`, and on Bedrock Data Automation
 `blueprintStage`) keeps the project's value, and a supplied version replaces it. A
 re-sync therefore leaves the project's pinned versions as they were. The
 `bedrock-data-automation` service model does not document what an entry with no
-`blueprintVersion` selects, so the code never removes one the project has.
+`blueprintVersion` selects, so the code never removes one the project has. A changed
+class is therefore sent with its new version and the stage the project already held
+(`LIVE` for a project this module created). That is the same combination
+`create_blueprint_version` already sends, since `CreateBlueprintVersion` returns both
+fields; the model does not say which of the two selects the blueprint when both are
+present, and this has not been checked against the live service.
 
 ### The project ARN is read through one accessor
 
