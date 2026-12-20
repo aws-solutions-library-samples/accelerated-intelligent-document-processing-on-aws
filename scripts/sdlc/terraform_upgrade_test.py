@@ -189,6 +189,15 @@ class UpgradeRewrite:
 #: appearance during the upgrade is what shows the pass ran.
 WEB_UI_REENCRYPTION_MARKER = re.compile(r"assets/\.encrypted-[0-9a-f]{16}")
 
+#: The files the web UI bundle carries verbatim from ``src/ui/public`` at the top of
+#: the bucket under fixed names, apart from the entry page, which has its own rule.
+#: Read from the source tree, so a file added there is covered without an edit.
+WEB_UI_STATIC_FILES = frozenset(
+    str(path.relative_to(REPO_ROOT / "src" / "ui" / "public"))
+    for path in (REPO_ROOT / "src" / "ui" / "public").rglob("*")
+    if path.is_file() and path.name != "index.html"
+)
+
 #: Custom resources whose physical id is the id of the run they start, so an
 #: upgrade that runs them again records a new one, and whose old physical
 #: resource is nothing that persists: a file copy or a settings write.
@@ -291,15 +300,17 @@ UPGRADE_REWRITES = (
         "which are added beside the old ones under content-hashed names",
     ),
     UpgradeRewrite(
-        "web-ui-bundle-file",
+        "web-ui-static-file",
         "web_ui_bucket",
         "changed",
-        re.compile(r"[^/]+"),
-        "on an upgrade to a release with the web UI deployer (0.7.0 on), it copies "
-        "the release's bundle over the earlier release's, so a file the bundle "
-        "carries at the top of the bucket "
-        "under a fixed name (browserconfig.xml, a favicon) is rewritten; features/, "
-        "which extensions write, is not covered",
+        re.compile(
+            "|".join(re.escape(name) for name in sorted(WEB_UI_STATIC_FILES)) or r"(?!)"
+        ),
+        "every web UI deployment uploads the whole bundle (and an earlier "
+        "release's UI build uploaded its whole output), so the files src/ui/public "
+        "copies verbatim under fixed names are written again, and an object stored "
+        "under SSE-KMS gets a new ETag on every upload even when its bytes are the "
+        "same; they are build output, like the entry page, not user data",
     ),
 )
 
