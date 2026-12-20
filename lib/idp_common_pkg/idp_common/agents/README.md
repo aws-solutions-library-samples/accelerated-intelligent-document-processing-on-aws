@@ -742,6 +742,25 @@ configuration as `10` so no deployment's event limit changes. See the
 carry it still validate; see
 [Advanced parameters](../../../../docs/error-analyzer.md#advanced-parameters-config-file-only).
 
+### An agent's model is built where a hook-only profile can refuse it
+
+A hook-only profile (`model_routing.require_lambda_hook`) sends every model call to
+a LambdaHook, and a Strands agent calls a model only through the model object it is
+given. So build an agent's model with `common/strands_bedrock_model.py`'s
+`create_strands_bedrock_model`, which refuses while the active profile is hook-only,
+or on the hook with `common/lambda_hook_model.py`'s `LambdaHookModel`, as agentic
+extraction does. Never pass `BedrockModel(...)`, a model id string or no model to
+`strands.Agent`: the last two make Strands build a default `BedrockModel` of its
+own. An agent built for one known profile rather than the active one refuses with
+`config/hook_only.py`'s `refuse_direct_agent_model_for_hook_only_profile(config,
+model_id)` before building a Bedrock model.
+
+`scripts/tests/test_strands_agents_hook_only.py` finds every Strands `Agent` in the
+tree by scanning the source, traces each one's `model` to where it is built, and
+fails on one it cannot trace to a registered builder; each builder is then driven
+under a hook-only profile. See
+[Hook-only profiles](../../../../docs/lambda-hook-inference.md#hook-only-profiles).
+
 ## Usage Examples
 
 ### Basic Conversation

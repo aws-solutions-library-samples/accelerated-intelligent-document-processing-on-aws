@@ -561,6 +561,9 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         "create_strands_bedrock_model",
         "BedrockModel",
         1,
+        # Refused while the active profile is hook-only; every Strands agent but
+        # agentic extraction builds its model here
+        # (scripts/tests/test_strands_agents_hook_only.py).
         ("route:create_strands_bedrock_model",),
     ),
     *(
@@ -693,6 +696,8 @@ MODEL_CLIENT_SITES: tuple[ModelClientSite, ...] = (
         "BedrockModel",
         1,
         # The Bedrock route of the agentic agent: a Bedrock model id in these.
+        # Refused when the profile is hook-only (hook_only.
+        # refuse_direct_agent_model_for_hook_only_profile, #2739).
         (
             "extraction.model",
             "extraction.validation.escalation_model",

@@ -167,7 +167,18 @@ def _load_cluster_images(s3_client, bucket, valid_keys, cluster_indices):
 
 
 def _get_multi_doc_config(config_version):
-    """Load multi_document discovery config from DynamoDB merged with system defaults."""
+    """Load multi_document discovery config from DynamoDB merged with system defaults.
+
+    Raises ``HookOnlyFeatureRefused`` when the profile is hook-only
+    (``model_routing.require_lambda_hook``): the analysis agent calls Bedrock and
+    has no hook path. ``startMultiDocDiscovery`` refuses such a profile before the
+    job starts; this covers a profile made hook-only while the job runs (#2739).
+    """
+    from idp_common.config.hook_only import (
+        HookOnlyFeatureRefused,
+        requires_lambda_hook,
+    )
+
     try:
         config_reader = ConfigurationReader()
         full_config = config_reader.get_merged_configuration(
@@ -175,7 +186,9 @@ def _get_multi_doc_config(config_version):
         )
         multi_doc_config = full_config.get("discovery", {}).get("multi_document", {})
         logger.info(f"Loaded multi_document config: analysis_model_id={multi_doc_config.get('analysis_model_id')}")
-        return multi_doc_config
     except Exception as e:
         logger.warning(f"Failed to load config, using defaults: {e}")
         return {}
+    if requires_lambda_hook(full_config):
+        raise HookOnlyFeatureRefused("multi_document_discovery")
+    return multi_doc_config
