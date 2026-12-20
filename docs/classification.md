@@ -976,10 +976,14 @@ throttle or another transient error stops the pass instead, and the classificati
 step is retried with the state machine's backoff, so one throttled call does not fail
 the document.
 
-A reply that is not JSON gets one re-prompt asking for the JSON only. If the second
-reply is not JSON either, the window fails with an error saying the model's reply
-could not be parsed. A reply cut off at `max_tokens` is not re-prompted; the window
-fails with an error saying it was cut off. Every call is metered. See the
+A reply that is not JSON gets one re-prompt asking for the JSON only. A reply that is
+JSON but whose every segment is unusable (a required key missing, unreadable or
+reversed page numbers, or no page of the document covered) gets the same re-prompt,
+with a line naming the keys each segment must carry. A window makes at most one such
+re-prompt, so if the second reply is unusable in either way the window fails with an
+error saying so. A reply with no segments at all, and a reply cut off at
+`max_tokens`, are not re-prompted; the window fails with an error saying which.
+Every call is metered. See the
 [classification module README](../lib/idp_common_pkg/idp_common/classification/README.md#windowing-and-merging)
 for the details.
 
