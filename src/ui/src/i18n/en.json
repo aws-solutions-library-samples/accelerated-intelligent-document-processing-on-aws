@@ -15923,6 +15923,22 @@
     "defaultMessage": "Confidence:",
     "description": "Prefix before a confidence calibration metric name in the test run breakdown table."
   },
+  "testStudio.results.configExport.fetchFailed.body": {
+    "defaultMessage": "The configuration this test run captured could not be loaded, so it cannot be exported. Try again in a moment.",
+    "description": "Body of the error shown when loading a test run’s captured configuration for export failed."
+  },
+  "testStudio.results.configExport.fetchFailed.header": {
+    "defaultMessage": "The configuration could not be loaded",
+    "description": "Header of an error on a test run results page, shown when the user chose to export the configuration the run captured and loading it failed."
+  },
+  "testStudio.results.configExport.noConfig.body": {
+    "defaultMessage": "This test run has no captured configuration, so there is nothing to export.",
+    "description": "Body of the warning shown when a test run has no captured configuration to export."
+  },
+  "testStudio.results.configExport.noConfig.header": {
+    "defaultMessage": "No configuration to export",
+    "description": "Header of a warning on a test run results page, shown when the user chose to export the configuration the run captured and the run has none."
+  },
   "testStudio.results.emptyPredictions": {
     "defaultMessage": "Empty Predictions",
     "description": "Metric name: fields the extractor returned no value for."
