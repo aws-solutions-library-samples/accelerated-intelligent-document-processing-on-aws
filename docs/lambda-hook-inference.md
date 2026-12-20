@@ -321,7 +321,9 @@ fails when this section and that module disagree.
   cold start, and a retry once the read works succeeds. The same applies to
   multi-document discovery's check of the profile it saves into. A read that can
   never succeed (the function denied access to the configuration table, for
-  example) is refused the same way and says to retry too. The function logs
+  example) is refused the same way, saying to retry, in a function that has
+  read no state for the profile; one that read a state before the reads began
+  failing keeps answering with that state. The function logs
   each failed read as `event=hook_only_state_unreadable` or
   `event=active_profile_setting_unreadable`, with the exception's type as
   `reason` and not its message, and for a DynamoDB access denial that type is
