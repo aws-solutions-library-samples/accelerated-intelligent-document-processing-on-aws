@@ -136,11 +136,24 @@ PUBLISHED_BUCKETS = {
 }
 
 
+#: The oldest release each Region's templates were published for, where that is later
+#: than the others' (each release's CHANGELOG ``Templates`` list). 0.5.16, an
+#: intermediate step, was never published in ca-central-1.
+FIRST_PUBLISHED_IN_REGION = {"ca-central-1": "0.6.12"}
+
+
+def _release_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split(".")[:3])
+
+
 def published_template_url(version: str, region: str) -> Optional[str]:
     """The published main template of ``version`` in ``region``, or None where the
-    project publishes none."""
+    project published none for that release."""
     bucket = PUBLISHED_BUCKETS.get(region)
     if not bucket:
+        return None
+    first = FIRST_PUBLISHED_IN_REGION.get(region)
+    if first and _release_key(version) < _release_key(first):
         return None
     return (
         f"https://s3.{region}.amazonaws.com/{bucket}/artifacts/genai-idp/"
@@ -222,9 +235,9 @@ def gsi_refusal(
             wheres.append(
                 f"{step} ({url})"
                 if url
-                else f"{step} (the project publishes no template in "
-                f"{region or 'this Region'}; use that release's template as you "
-                "deployed this stack)"
+                else f"{step} (the project publishes no template of {step} in "
+                f"{region or 'this Region'}: publish {step} yourself with idp-cli "
+                "publish)"
             )
         text += (
             f" Update the stack to release {', then '.join(wheres)} first, each of "

@@ -750,8 +750,46 @@ def test_a_region_with_no_published_template_is_told_so():
     refusal = upgrade.gsi_refusal(
         "TrackingTable", "t", ["A", "B"], [], region="ap-southeast-2", steps=["0.6.16"]
     )
-    assert "publishes no template in ap-southeast-2" in refusal
+    assert "publishes no template of 0.6.16 in ap-southeast-2" in refusal
     assert "https://" not in refusal
+
+
+def _changelog_regions(version: str) -> set[str]:
+    """The Regions the CHANGELOG's Templates list of ``version`` names."""
+    import re
+
+    text = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    section = text.split(f"\n## [{version}]", 1)[1].split("\n## [", 1)[0]
+    templates = section.split("\n## Templates", 1)[1]
+    return set(re.findall(r"https://s3\.([a-z0-9-]+)\.amazonaws\.com/", templates))
+
+
+@pytest.mark.parametrize(
+    "version",
+    sorted({r for steps in upgrade.INTERMEDIATE_RELEASES.values() for r, _ in steps}),
+)
+def test_a_url_is_given_only_where_that_release_was_published(version):
+    published = _changelog_regions(version)
+    assert published, version
+    for region in upgrade.PUBLISHED_BUCKETS:
+        url = upgrade.published_template_url(version, region)
+        assert (url is not None) == (region in published), (version, region, url)
+
+
+def test_a_release_never_published_in_the_region_is_told_so():
+    refusal = upgrade.gsi_refusal(
+        "TrackingTable",
+        "t",
+        ["A", "B", "C"],
+        [],
+        region="ca-central-1",
+        steps=["0.5.16", "0.6.16"],
+    )
+    assert (
+        "0.5.16 (the project publishes no template of 0.5.16 in ca-central-1" in refusal
+    )
+    assert "idp-main_0.5.16.yaml" not in refusal
+    assert "idp-main_0.6.16.yaml" in refusal
 
 
 TRACKING = ["AttributeLookupIndex", "TypeDateIndex", "TypeDateIndexV2"]

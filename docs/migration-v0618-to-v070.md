@@ -138,9 +138,10 @@ The direct update is refused before the table changes, in one of two places:
   first, each of which adds one index, then to this release.
   ```
 
-  In a Region where the project publishes no template, the parenthesis says `(the
-  project publishes no template in <region>; use that release's template as you
-  deployed this stack)` instead.
+  For a release the project did not publish in the stack's Region (0.5.16 was never
+  published in ca-central-1), the parenthesis says `(the project publishes no
+  template of <release> in <region>: publish <release> yourself with idp-cli
+  publish)` instead.
 - **A console update, or any other direct CloudFormation update**, is refused by the
   template itself. `ImageBootstrapPreflight` reads the live `TrackingTable` with
   `DescribeTable` before CloudFormation updates the table, because `TrackingTable` waits
