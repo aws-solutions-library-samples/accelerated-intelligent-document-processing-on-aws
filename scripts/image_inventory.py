@@ -17,11 +17,12 @@ Two spellings of an image function are read:
   ``Metadata.IdpImage: {source: <dir>, recipe: <recipe>}``. The publisher replaces the
   token with the image's manifest digest. Functions sharing a key share one image, so
   they must agree on its source and recipe.
-* **The legacy tag form** in today's templates:
-  ``!Sub "${ECRRepository.RepositoryUri}:<key>-${ImageVersion}"``. The key is the
-  literal text before the first substitution. A tag that is computed entirely
-  (``${DeciderImageBuild.ImageTag}``) has no literal key, so the function's logical id
-  stands in for it. This reader is deleted once no template uses the form.
+* **The legacy tag form**, which releases before 0.7.0 used when each stack built
+  its own images: ``!Sub "${ECRRepository.RepositoryUri}:<key>-${ImageVersion}"``.
+  The key is the literal text before the first substitution, and a tag computed
+  entirely has no literal key, so the function's logical id stands in for it. No
+  template in this tree uses the form; the reader and its test cases remain and
+  can be removed.
 
 An ``ImageUri`` in neither form is refused with an :class:`InventoryError` rather than
 skipped, because an image the inventory cannot read is an image nothing would build.

@@ -9,9 +9,9 @@ It is loaded from the checkout by path rather than copied into the SDK, so the
 publish and the gate can never disagree about which images exist.
 
 Only **digest-form** images are built here (``ImageUri:
-${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>``). A function still in the legacy tag
-form is built by its stack's own CodeBuild project until its template is converted,
-so it is not an image this build produces.
+${ImageRepositoryUri}@<IMAGE_DIGEST:<key>>``). The legacy tag form belongs to
+releases before 0.7.0, whose stacks built their own images; no template in this
+tree uses it, and a function in that form would not be an image this build produces.
 
 Keys: an image of the root stack or a nested stack keeps its template key; an image
 of a feature stack, which has a repository of its own, is keyed

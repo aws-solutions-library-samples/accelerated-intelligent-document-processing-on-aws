@@ -674,8 +674,9 @@ dmn_engine_checks:
 # image per recipe, built twice into different directories with the second build's
 # caches bypassed, compared byte for byte, and the bytecode of every Python image
 # read back. No AWS. The job image is the Docker CLI (with buildx) on Alpine, whose
-# python3 is CPython 3.12, the Lambda runtime's version; nothing is pip-installed,
-# because the image build imports only the standard library. COPY-only Dockerfiles
+# python3 is CPython 3.12, the Lambda runtime's version; only uv is pip-installed,
+# because the image build's own code imports only the standard library and runs
+# uv for dependency resolution. COPY-only Dockerfiles
 # build for arm64 here without emulation. IMAGES_SMOKE_REQUIRE_DOCKER makes an
 # unreachable daemon a failure rather than a skip. The BuildKit image is pinned in
 # images/base-images.lock.json and lives on Docker Hub; the project variables
