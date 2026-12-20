@@ -1823,6 +1823,37 @@ def test_get_test_results_missing_metrics_returns_partial_not_raises():
     assert "overallAccuracy" not in result or result["overallAccuracy"] is None
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("include_config", [True, False])
+def test_a_run_without_cached_metrics_returns_its_configuration_when_asked(
+    include_config,
+):
+    """A run whose metrics are not aggregated yet still captured its configuration
+    when it started, so the results page's Config export reads it as it does for
+    a run with cached metrics. Without it the page told the user the run had no
+    configuration."""
+    metadata = {
+        "PK": "testrun#run-1",
+        "SK": "metadata",
+        "Status": "COMPLETE",
+        "Config": {"Config": {"classes": [{"$id": "W2"}]}},
+    }
+    table = Mock()
+    table.get_item.return_value = {"Item": metadata}
+    with (
+        patch.dict(os.environ, {"TRACKING_TABLE": "tracking"}),
+        patch.object(index.dynamodb, "Table", return_value=table),
+        patch.object(index, "_queue_cache_update"),
+    ):
+        result = index.get_test_results("run-1", include_config=include_config)
+
+    assert "overallAccuracy" not in result
+    if include_config:
+        assert result["config"]["Config"]["classes"] == [{"$id": "W2"}]
+    else:
+        assert "config" not in result
+
+
 def _stale_cache_metadata(test_run_id, cached_metrics, status="COMPLETE"):
     """Terminal test run whose testRunResult is present but may be stale."""
     return {

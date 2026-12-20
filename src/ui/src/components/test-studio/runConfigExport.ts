@@ -10,6 +10,7 @@
  */
 
 import { generateClient } from '../../api/client-shim';
+import { parseTestRunConfig } from '../../graphql/awsjson-parsers';
 import { getTestRunConfig } from '../../graphql/generated';
 
 const client = generateClient();
@@ -32,6 +33,17 @@ export const configForRun = (held: RunConfig | null, testRunId: unknown): unknow
   held && held.testRunId === testRunId ? held.config : null;
 
 /**
+ * Whether `config` holds a captured configuration. The resolver answers `{}` for a
+ * run that captured none, and the body may sit under `Config`.
+ */
+export const isCapturedConfig = (config: unknown): boolean => {
+  const parsed = parseTestRunConfig(config) as Record<string, unknown> | null;
+  if (!parsed) return false;
+  const { Config: body = parsed } = parsed;
+  return typeof body === 'object' && body !== null && Object.keys(body).length > 0;
+};
+
+/**
  * The configuration of `testRunId`: the held one when it is that run's,
  * otherwise what `fetchConfig` returns. When there is none it says why, so the
  * page can tell a failed fetch from a run with no configuration; a failure is
@@ -45,7 +57,7 @@ export const loadRunConfig = async (
   if (held && configForRun(held, testRunId)) return { runConfig: held };
   try {
     const config = await fetchConfig(testRunId);
-    return config ? { runConfig: { testRunId, config } } : { problem: 'noConfig' };
+    return isCapturedConfig(config) ? { runConfig: { testRunId, config } } : { problem: 'noConfig' };
   } catch (err) {
     console.error('Failed to load the test run configuration:', err);
     return { problem: 'fetchFailed' };

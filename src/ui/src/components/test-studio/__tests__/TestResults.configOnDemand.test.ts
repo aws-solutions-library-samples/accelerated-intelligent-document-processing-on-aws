@@ -94,6 +94,18 @@ describe('loadRunConfig', () => {
     expect(await loadRunConfig(null, 'run-1', async () => null)).toEqual({ problem: 'noConfig' });
   });
 
+  it.each([{}, '{}', { Config: {} }, '{"Config": {}}'])(
+    'reads the empty configuration the resolver returns for a run that captured none (%j) as none',
+    async (empty) => {
+      expect(await loadRunConfig(null, 'run-1', async () => empty)).toEqual({ problem: 'noConfig' });
+    },
+  );
+
+  it('keeps a configuration sent as a string', async () => {
+    const sent = JSON.stringify(CONFIG);
+    expect(await loadRunConfig(null, 'run-1', async () => sent)).toEqual({ runConfig: { testRunId: 'run-1', config: sent } });
+  });
+
   it('says, rather than throws, that the fetch failed, so the page can tell the two apart', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(

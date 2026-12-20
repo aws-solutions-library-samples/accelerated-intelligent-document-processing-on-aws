@@ -1891,7 +1891,7 @@ def get_test_results(
             if not _cache_update_recently_queued(metadata):
                 _queue_cache_update(test_run_id)
 
-        return {
+        partial = {
             "testRunId": test_run_id,
             "testSetId": metadata.get("TestSetId"),
             "testSetName": metadata.get("TestSetName"),
@@ -1909,6 +1909,11 @@ def get_test_results(
             "testSetVersion": metadata.get("TestSetVersion"),
             "testSetDraftVersion": _as_int(metadata.get("TestSetDraftVersion")),
         }
+        # The run captured its configuration when it started, so it can be
+        # exported before its metrics are aggregated, as the cached branch allows.
+        if include_config:
+            partial["config"] = _get_test_run_config(test_run_id)
+        return partial
 
 
 # What ``_build_test_run_list`` and ``_display_status`` read from a run row, and

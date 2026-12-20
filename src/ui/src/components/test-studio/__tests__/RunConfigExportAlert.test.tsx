@@ -42,6 +42,16 @@ describe('RunConfigExportAlert', () => {
     expect(screen.queryByText('The configuration could not be loaded')).not.toBeInTheDocument();
   });
 
+  it('is an error when the fetch failed and a warning when there is no configuration', () => {
+    const failed = renderWithIntl(<RunConfigExportAlert problem="fetchFailed" onDismiss={() => {}} />);
+    expect(failed.container.querySelector('[class*="type-error"]')).not.toBeNull();
+    expect(failed.container.querySelector('[class*="type-warning"]')).toBeNull();
+    failed.unmount();
+    const none = renderWithIntl(<RunConfigExportAlert problem="noConfig" onDismiss={() => {}} />);
+    expect(none.container.querySelector('[class*="type-warning"]')).not.toBeNull();
+    expect(none.container.querySelector('[class*="type-error"]')).toBeNull();
+  });
+
   it('can be dismissed', () => {
     const onDismiss = vi.fn();
     renderWithIntl(<RunConfigExportAlert problem="fetchFailed" onDismiss={onDismiss} />);

@@ -55,10 +55,36 @@ describe('TestResults Config export', () => {
     expect(await screen.findByText('The configuration could not be loaded')).toBeInTheDocument();
   });
 
-  it('says on the page that the run has no configuration to export', async () => {
-    serve(async () => ({ data: { getTestRun: { config: null } } }));
+  it.each([null, {}])('says on the page that the run has no configuration to export (%j)', async (config) => {
+    serve(async () => ({ data: { getTestRun: { config } } }));
     await openExport();
     expect(await screen.findByText('No configuration to export')).toBeInTheDocument();
+  });
+
+  it('clears the alert when a new attempt loads the configuration', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let fail = true;
+    serve(async () => {
+      if (fail) throw new Error('network');
+      return { data: { getTestRun: { config: { Config: { a: 1 } } } } };
+    });
+    await openExport();
+    expect(await screen.findByText('The configuration could not be loaded')).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Config' }));
+    await vi.waitFor(() => expect(screen.queryByText('The configuration could not be loaded')).not.toBeInTheDocument());
+  });
+
+  it('clears the alert when the page moves to another run', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    serve(async () => {
+      throw new Error('network');
+    });
+    const { rerender } = renderWithIntl(<TestResults testRunId="run-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Config' }));
+    expect(await screen.findByText('The configuration could not be loaded')).toBeInTheDocument();
+    rerender(<TestResults testRunId="run-2" />);
+    await vi.waitFor(() => expect(screen.queryByText('The configuration could not be loaded')).not.toBeInTheDocument());
   });
 
   it('shows no alert when the configuration loads', async () => {
