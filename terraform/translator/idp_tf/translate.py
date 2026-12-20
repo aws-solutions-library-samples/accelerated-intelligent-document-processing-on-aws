@@ -2026,6 +2026,56 @@ class Translator:
                 self._bridge_log_bucket = f"var.{BRIDGE_LOG_BUCKET_VAR}"
         return self._bridge_log_bucket
 
+    def bridge_vpc_config(self) -> tuple[str, str] | None:
+        """``(vpc_config HCL, guard)`` for the bridge function, or None.
+
+        The ``VpcConfig`` this template's own unconditional functions most often
+        set, rendered exactly as theirs is (one ``dynamic "vpc_config"`` per
+        ``Fn::If`` branch with a value), so the bridge is attached to the VPC
+        under the same condition, with the same subnets and security groups, as
+        the template's functions (issue 2737). ``guard`` is the HCL boolean under
+        which that renders a block (``"true"`` for an unconditional one); the
+        bridge role is granted the Lambda VPC access policy under it. A value the
+        bridge cannot wait for (``_bridge_usable``) is ignored, and so is one
+        whose use would need a ``DependsOn`` edge dropped. Ties go to the first in
+        template order. None when no function of this template sets one.
+        """
+        if hasattr(self, "_bridge_vpc"):
+            return self._bridge_vpc
+        from .aws_mappers import LAMBDA, _block, _if_leaves
+
+        counts: dict[str, int] = {}
+        values: dict[str, Any] = {}
+        for res in self.t.get("Resources", {}).values():
+            if res.get("Type") != "AWS::Lambda::Function" or res.get("Condition"):
+                continue
+            v = res.get("Properties", {}).get("VpcConfig")
+            if v is None or v == NO_VALUE or self._bridge_usable(v) != set():
+                continue
+            key = json.dumps(v, sort_keys=True, default=str)
+            counts[key] = counts.get(key, 0) + 1
+            values.setdefault(key, v)
+        self._bridge_vpc: tuple[str, str] | None = None
+        if counts:
+            v = values[max(counts, key=lambda k: counts[k])]
+            # Rendering records references; they belong to no resource's plan.
+            saved, self._refs = self._refs, set()
+            try:
+                body = _block(
+                    self, "vpc_config", LAMBDA.spec["VpcConfig"][2], v, "CfnBridge"
+                )
+                guards = [g for g, _ in _if_leaves(self, v, [])]
+            finally:
+                self._refs = saved
+            if guards:
+                guard = (
+                    guards[0]
+                    if len(guards) == 1
+                    else " || ".join(f"({g})" for g in guards)
+                )
+                self._bridge_vpc = (body, guard)
+        return self._bridge_vpc
+
     def permissions_boundary_variable(self) -> str | None:
         """The variable for this template's ``PermissionsBoundaryArn``, if any."""
         if PERMISSIONS_BOUNDARY_PARAMETER in self.params:

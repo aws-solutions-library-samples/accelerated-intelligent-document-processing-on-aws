@@ -423,6 +423,79 @@ def test_every_bridge_takes_the_stack_key_and_logs_to_the_logging_bucket(
     assert key and "is_stackname_length_ok" not in key.group(1)
 
 
+_LOCAL_LINE = re.compile(r"^\s+(c_\w+)\s+= (.*)$", re.M)
+_LOCAL_REF = re.compile(r"\blocal\.(c_\w+)\b")
+
+
+def test_the_root_bridge_is_in_the_vpc_exactly_when_deploy_in_vpc_is_true(
+    standard_module, tmp_path
+):
+    """#2737: Terraform evaluates the root bridge's ``vpc_config`` guard and its
+    VPC access grant's ``count`` with ``deploy_in_vpc`` true and false: one block
+    and one grant when true, neither when false. The guard's conditions and the
+    module's variables are copied out, so nothing reads AWS. Skipped without the
+    binary cache ``make terraform-check`` leaves."""
+    text = (standard_module / "bridge.tf").read_text()
+    fn = text[text.index('resource "aws_lambda_function" "cfn_bridge" {') :]
+    fn = fn[: fn.index("\n}\n")]
+    guards = re.findall(r'dynamic "vpc_config" \{\s*for_each = (.*)$', fn, re.M)
+    assert guards == ["(local.c_deploy_in_vpc) ? [1] : []"], guards
+    assert "subnet_ids         = var.private_subnet_ids" in fn
+    assert "security_group_ids = [var.lambda_security_group_id]" in fn
+    count = re.search(
+        r'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" \{\s*'
+        r"count\s+= (.*)$",
+        text,
+        re.M,
+    )
+    assert count, "the bridge role has no VPC access grant"
+    cached = _cached_terraform()
+    if cached is None:
+        _no_terraform("no cached terraform binary; run `make terraform-check`")
+    exe, _ = cached
+    defined = dict(_LOCAL_LINE.findall((standard_module / "locals.tf").read_text()))
+    wanted, todo = {}, _LOCAL_REF.findall(guards[0] + count.group(1))
+    while todo:
+        name = todo.pop()
+        if name not in wanted:
+            wanted[name] = defined[name]
+            todo += _LOCAL_REF.findall(defined[name])
+    (tmp_path / "variables.tf").write_text(
+        (standard_module / "variables.tf").read_text()
+    )
+    (tmp_path / "locals.tf").write_text(
+        "locals {\n" + "".join(f"  {k} = {v}\n" for k, v in wanted.items()) + "}\n"
+    )
+    env = {**os.environ, "TF_IN_AUTOMATION": "1", "CHECKPOINT_DISABLE": "1"}
+    env.pop("TF_CLI_ARGS", None)
+    subprocess.run(  # nosec B603 - fixed argv, no shell
+        [str(exe), "init", "-backend=false", "-input=false", "-no-color"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    query = f"jsonencode({{blocks = {guards[0]}, grants = {count.group(1)}}})\n"
+
+    def evaluate(deploy_in_vpc: str) -> dict:
+        argv = [str(exe), "console", "-var", "stack_name=idp"]
+        argv += ["-var", "admin_email=a@example.com"]
+        argv += ["-var", f"deploy_in_vpc={deploy_in_vpc}"]
+        run = subprocess.run(  # nosec B603 - fixed argv, no shell
+            argv,
+            cwd=tmp_path,
+            env=env,
+            input=query,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(json.loads(run.stdout.strip()))
+
+    assert evaluate("true") == {"blocks": [1], "grants": 1}
+    assert evaluate("false") == {"blocks": [], "grants": 0}
+
+
 def test_translation_is_deterministic(standard_module, tmp_path):
     """Translating twice gives identical files, so a re-plan after the role
     rename is empty: nothing in a name depends on when it was generated."""

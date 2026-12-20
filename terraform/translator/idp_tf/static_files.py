@@ -45,6 +45,7 @@ def bridge_tf(
     boundary_var: str | None = None,
     kms_key: str | None = None,
     access_log_bucket: str | None = None,
+    vpc: tuple[str, str] | None = None,
 ) -> str:
     """Bridge Lambda, its role and its response bucket.
 
@@ -76,6 +77,14 @@ def bridge_tf(
     bridge bucket's server access logs go to it under
     ``cfn-bridge-logs/<stack_name>/``. None leaves that setting off: without a
     key the bucket is SSE-S3.
+
+    ``vpc`` is ``Translator.bridge_vpc_config``: the ``vpc_config`` the
+    template's own functions carry, and the guard it renders under. With it the
+    bridge is attached to the same subnets and security groups under the same
+    condition, and its role is given AWS's managed Lambda VPC access policy
+    under that guard, as SAM gives the template's functions, so Lambda can
+    create and delete the function's network interfaces. The function waits for
+    the attachment: Lambda refuses a VPC function whose role cannot.
     """
     role_lines = [f"name = {default_name('CfnBridge', 64, global_name=True)}"]
     if boundary_var:
@@ -118,6 +127,24 @@ resource "aws_s3_bucket_logging" "cfn_bridge" {{
         if access_log_bucket
         else ""
     )
+    function_deps = ["aws_iam_role_policy.cfn_bridge"]
+    if vpc:
+        vpc_blocks, guard = vpc
+        vpc_config = "\n" + "\n".join(f"  {line}" for line in vpc_blocks.splitlines())
+        count = "" if guard == "true" else f"\n  count      = ({guard}) ? 1 : 0"
+        vpc_access = f"""
+# The bridge is in the VPC under the same condition as the template's
+# functions (see its vpc_config), so its role can manage the function's
+# network interfaces under that condition too.
+resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" {{{count}
+  role       = aws_iam_role.cfn_bridge.name
+  policy_arn = "arn:${{local.pseudo.partition}}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+}}
+"""
+        function_deps.append("aws_iam_role_policy_attachment.cfn_bridge_vpc")
+    else:
+        vpc_config = ""
+        vpc_access = ""
     return f"""# Runs CloudFormation custom-resource handlers for Terraform. See
 # terraform/bridge/index.py in the source repository.
 
@@ -229,7 +256,7 @@ resource "aws_cloudwatch_log_group" "cfn_bridge" {{
   name_prefix       = "/${{var.{STACK_NAME_VAR}}}/lambda/CfnBridge-"
   retention_in_days = 30{log_group_kms}
 }}
-
+{vpc_access}
 resource "aws_lambda_function" "cfn_bridge" {{
   function_name    = "${{substr(var.{STACK_NAME_VAR}, 0, 40)}}-cfn-bridge"
   role             = aws_iam_role.cfn_bridge.arn
@@ -246,8 +273,8 @@ resource "aws_lambda_function" "cfn_bridge" {{
   logging_config {{
     log_format = "Text"
     log_group  = aws_cloudwatch_log_group.cfn_bridge.name
-  }}
-  depends_on = [aws_iam_role_policy.cfn_bridge]
+  }}{vpc_config}
+  depends_on = [{", ".join(function_deps)}]
 }}
 """
 

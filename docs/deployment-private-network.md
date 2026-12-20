@@ -768,7 +768,9 @@ discovery functions, the feature platform's main-stack extensions, and the funct
 that run only while the stack is created, updated or deleted (the custom resources).
 There is no exception list. `scripts/tests/test_every_function_in_vpc.py` fails when a
 function is added without a `VpcConfig`, and when one keeps a cfn_nag `W89` or checkov
-`CKV_AWS_117` suppression saying it needs no VPC.
+`CKV_AWS_117` suppression saying it needs no VPC. A Terraform deployment's
+custom-resource bridge, the one function the Terraform translator adds, is attached
+the same way as the functions around it.
 
 Where each function attaches:
 

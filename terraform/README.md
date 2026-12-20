@@ -232,6 +232,13 @@ on the first call, while its own role propagates. And it signs the response URL 
 the regional S3 endpoint, because the global endpoint answers a new bucket outside
 `us-east-1` with a 307, which `urllib` does not follow on `PUT`.
 
+With `DeployInVPC=true` the bridge is in the VPC like every other function. Its
+`vpc_config` is the one the module's own functions most often carry, rendered the same
+way, so it attaches under the same condition to the same subnets and security group,
+and its role is given AWS's managed `AWSLambdaVPCAccessExecutionRole` policy under
+that condition, as SAM gives the template's functions. With `DeployInVPC=false` it has
+neither. A module whose own functions have no `VpcConfig` gives its bridge none.
+
 The handler runs inside the bridge's synchronous invocation, so the bridge's 15-minute
 Lambda limit bounds every custom resource. The slowest one measured, the container
 image build, took under two minutes.
@@ -1125,7 +1132,7 @@ translator leaves that one `DependsOn` out of the key, because the root module's
 and says so in the translation report. A key that waits on any other custom resource
 is not used. The bridge's remaining baselined checks are on its Lambda function:
 `CKV_AWS_115` (no reserved concurrency), `CKV_AWS_116` (no dead-letter queue, as
-Terraform invokes it synchronously), `CKV_AWS_117` (not in a VPC), `CKV_AWS_173`
+Terraform invokes it synchronously), `CKV_AWS_173`
 (its environment is not encrypted with a customer key; it holds only its bucket's
 name), and its bucket's `CKV_AWS_21` (no versioning, as every object is regenerated
 or consumed once). The baseline gives each reason in full.

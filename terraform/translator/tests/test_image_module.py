@@ -246,22 +246,46 @@ def test_every_image_function_waits_for_the_bootstrap(standard):
     assert not late
 
 
+VPC_GUARD = re.compile(r'dynamic "vpc_config" \{\s*for_each = (.*)$', re.M)
+
+
 def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
+    """Every function of every module, including the ones the translator adds
+    (the custom-resource bridge, #2737), which no template resource names: a
+    generated function is in the VPC wherever the module's own functions are,
+    under one of the guards they use."""
     tree, sources = standard
     attached = 0
+    generated_attached = []
     for module, template in sources.items():
         report = _report(module)
         blocks = _blocks(module, "resource", "aws_lambda_function")
+        own: set[str] = set()
+        guards: set[str] = set()
         for lid, res in template["Resources"].items():
             if res.get("Type") not in FUNCTION_TYPES:
                 continue
-            body = blocks[_label(report[lid]["address"])]
+            label = _label(report[lid]["address"])
+            own.add(label)
+            body = blocks[label]
             in_vpc = "VpcConfig" in res["Properties"]
             assert ("vpc_config" in body) == in_vpc, f"{module.name}/{lid}"
             attached += in_vpc
+            guards |= set(VPC_GUARD.findall(body))
+        for label in sorted(set(blocks) - own):
+            body = blocks[label]
+            where = f"{module.name}/{label} (generated)"
+            assert ("vpc_config" in body) == bool(guards), where
+            assert set(VPC_GUARD.findall(body)) <= guards, where
+            if guards:
+                generated_attached.append(where)
     # Non-vacuity: the image bootstrap, the UI deployer and most pipeline
-    # functions are attached when DeployInVPC is true.
+    # functions are attached when DeployInVPC is true, and so is the bridge of
+    # every module that has one (root, pattern, knowledge base).
     assert attached, attached
+    assert len(generated_attached) == len(list(tree.rglob("bridge.tf"))) > 1, (
+        generated_attached
+    )
     bootstrap = _blocks(tree, "resource", "aws_lambda_function")[
         "image_bootstrap_function"
     ]
