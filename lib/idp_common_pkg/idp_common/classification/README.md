@@ -249,7 +249,8 @@ reply can quote document text. The same bound (`utils.LOGGED_REPLY_TEXT_CHARS` a
 `utils.LOGGED_REPLY_VALUES`, applied by `utils.logged_reply_value` and
 `utils.logged_reply_values`) applies to every value a classification log line takes
 from a reply: a class name in the packet path's parse and validation warnings and in
-the page path's parse, unknown-class, invalid-class, fallback and result lines; a
+the page path's parse, unknown-class, invalid-class, fallback and result lines, and in
+the split-then-classify labeling call's re-prompt and fallback lines; a
 segment's page ordinals; and a confidence, a candidate class name and a candidate
 list in `parse_confidence`, `parse_blueprint_confidence`, `parse_candidates` and
 `confidence_from_candidates`. A list or object there is logged by its type only. The
@@ -263,7 +264,8 @@ document's size rather than the numbers in the reply; a range reaching past the
 window still covers the pages inside it. A reply holding JSON the decoder refuses
 although it is well formed (an integer longer than `sys.get_int_max_str_digits()`,
 4,300 digits by default, or nesting deeper than the recursion limit) raises
-`UnusableSegments` and gets the same re-prompt, metered.
+`UnusableSegments` and gets the same re-prompt, metered, unless the reply was cut off
+at `max_tokens`, which fails the window as any cut-off reply does.
 The splitting call drops a `type` that is not a string and keeps the range. An unfenced
 bare array reaches this check as an object without `segments` (the JSON extractor
 returns its first element), and is re-prompted the same way. A reply whose `segments`

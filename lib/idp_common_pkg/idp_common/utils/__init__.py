@@ -548,8 +548,12 @@ def logged_reply_value(value: Any) -> str:
 
 def logged_reply_values(values: Iterable[Any]) -> List[str]:
     """Strings from a model's reply, each cut, and at most
-    :data:`LOGGED_REPLY_VALUES` of them, for a log line."""
-    names = [str(v)[:LOGGED_REPLY_TEXT_CHARS] for v in values]
+    :data:`LOGGED_REPLY_VALUES` of them, for a log line. A value that is not a
+    string is shown as :func:`logged_reply_value` shows it."""
+    names = [
+        v[:LOGGED_REPLY_TEXT_CHARS] if isinstance(v, str) else logged_reply_value(v)
+        for v in values
+    ]
     if len(names) > LOGGED_REPLY_VALUES:
         hidden = len(names) - LOGGED_REPLY_VALUES
         names = names[:LOGGED_REPLY_VALUES] + [f"... {hidden} more"]

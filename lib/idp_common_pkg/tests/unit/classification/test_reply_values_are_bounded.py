@@ -311,3 +311,97 @@ class TestTheRangeWalkIsClamped:
         """The bounded ``range`` is what makes the tests above able to fail."""
         with pytest.raises(_WalkTooLong):
             _bounded_range(10)(1, self.HUGE)
+
+
+@pytest.mark.unit
+class TestTheSectionLabelingPathBoundsTheClass:
+    """Split-then-classify labels each segment through
+    ``_invoke_with_class_validation``; its re-prompt and fallback lines cut the
+    class like the page path's, and the returned error keeps it whole."""
+
+    def test_an_invalid_class(self, caplog):
+        with patch("boto3.Session"):
+            service = ClassificationService(
+                region="us-west-2", config=_config(enforce=True), backend="bedrock"
+            )
+        config = service._get_classification_config(service.STAGE_CLASSIFICATION)
+        with (
+            patch.object(
+                service, "_invoke_bedrock_model", return_value=_reply({"class": QUOTED})
+            ),
+            caplog.at_level(logging.WARNING),
+        ):
+            doc_type, *_, error = service._invoke_with_class_validation(
+                [{"text": "segment"}], config, "segment 1"
+            )
+
+        assert doc_type == "unclassified"
+        assert error is not None and QUOTED in error
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("re-prompting with valid classes" in m for m in messages)
+        assert any("assigned fallback" in m for m in messages)
+        _assert_bounded(caplog.text)
+
+
+#: A page ordinal longer than the bound, which the reply can hold as a JSON
+#: integer of up to ``sys.get_int_max_str_digits()`` digits.
+LONG_ORDINAL = int("7" * (utils.LOGGED_REPLY_TEXT_CHARS + 30))
+
+
+@pytest.mark.unit
+class TestALongOrdinalIsCutInTheSegmentWarnings:
+    @pytest.mark.parametrize(
+        ("segment", "warning"),
+        [
+            (
+                {"ordinal_start_page": LONG_ORDINAL, "ordinal_end_page": 1},
+                "ends before it starts",
+            ),
+            (
+                {"ordinal_start_page": LONG_ORDINAL, "ordinal_end_page": LONG_ORDINAL},
+                "covers no page",
+            ),
+        ],
+    )
+    def test_it(self, caplog, segment, warning):
+        with caplog.at_level(logging.WARNING):
+            assert _parse({**segment, "type": "invoice"}, ["1", "2"], ["1", "2"]) == []
+        assert warning in caplog.text
+        digits = str(LONG_ORDINAL)
+        assert digits[: utils.LOGGED_REPLY_TEXT_CHARS] in caplog.text
+        assert digits[: utils.LOGGED_REPLY_TEXT_CHARS + 1] not in caplog.text
+
+
+@pytest.mark.unit
+class TestLoggedReplyValuesNeverRaises:
+    def test_values_that_are_not_strings(self):
+        import sys
+
+        huge = 10 ** (sys.get_int_max_str_digits() + 10)
+        assert utils.logged_reply_values([huge, {"k": QUOTED}, 7]) == [
+            "<int>",
+            "<dict>",
+            "7",
+        ]
+
+
+@pytest.mark.unit
+class TestTheUnwindowedClampFollowsThePageIds:
+    """Without a window an ordinal is a page ID, so the span is the document's
+    own integer page IDs, which need not start at 1."""
+
+    @pytest.mark.parametrize(
+        ("start", "end", "expected"),
+        [
+            (11, 10**18, ["11", "12"]),
+            (-(10**18), 10, ["10"]),
+        ],
+    )
+    def test_ids_from_ten(self, monkeypatch, start, end, expected):
+        monkeypatch.setattr(service_module, "range", _bounded_range(10), raising=False)
+        segments = _parse(
+            {"ordinal_start_page": start, "ordinal_end_page": end, "type": "invoice"},
+            None,
+            ["10", "11", "12"],
+        )
+        assert [s.page_ids for s in segments] == [expected]

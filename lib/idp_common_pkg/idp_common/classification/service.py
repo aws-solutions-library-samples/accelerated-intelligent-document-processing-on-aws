@@ -7463,8 +7463,17 @@ class ClassificationService:
             # ValueError, and nesting deeper than the recursion limit raises
             # RecursionError, from the extractor or from json.loads. Either used
             # to fail the window unmetered and with no re-prompt. It is a slip in
-            # the reply's format, so it gets the format re-prompt. The message
+            # the reply's format, so it gets the format re-prompt, unless the
+            # reply was cut off, which a re-prompt would repeat. The message
             # names the limit, never the reply's text.
+            from idp_common.utils.bedrock_utils import is_output_token_truncation
+
+            if is_output_token_truncation(response_with_metering):
+                raise unusable(
+                    f"Document {document.id}: the model's reply was cut off at "
+                    f"max_tokens ({config.get('max_tokens')}) before its JSON was "
+                    f"complete"
+                ) from e
             raise utils.attach_failure_metering(
                 UnusableSegments(
                     f"The model's reply held JSON that could not be read "
@@ -8303,6 +8312,7 @@ class ClassificationService:
         confidence: Optional[float] = None
         candidates: List[Dict[str, Any]] = []
         reason: Optional[str] = None
+        logged_error = ""
         validation_error: Optional[str] = None
 
         for attempt in range(max_retries + 1):
@@ -8350,10 +8360,15 @@ class ClassificationService:
             validation_error = (
                 f"Model returned invalid class '{doc_type or '(empty)'}' for {label}"
             )
+            # Logged with the class cut; the returned error keeps it whole.
+            logged_error = (
+                f"Model returned invalid class "
+                f"{utils.logged_reply_value(doc_type or '(empty)')} for {label}"
+            )
             if attempt < max_retries:
                 logger.warning(
                     "%s (attempt %d/%d); re-prompting with valid classes.",
-                    validation_error,
+                    logged_error,
                     attempt + 1,
                     max_retries + 1,
                 )
@@ -8372,7 +8387,7 @@ class ClassificationService:
         fallback = self._fallback_class()
         logger.error(
             "%s after %d attempt(s); assigned fallback '%s'.",
-            validation_error,
+            logged_error,
             max_retries + 1,
             fallback,
         )
