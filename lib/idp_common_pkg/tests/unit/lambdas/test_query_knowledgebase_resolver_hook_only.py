@@ -78,3 +78,22 @@ def test_with_the_setting_off_the_query_reaches_bedrock(resolver):
     client.retrieve_and_generate.assert_called_once()
     assert body["output"] == {"text": "An answer."}
     assert "systemMessage" not in body
+
+
+def test_an_unconfirmed_policy_leaves_under_its_own_name_without_calling_bedrock(
+    resolver, monkeypatch
+):
+    """#2765: the profile cannot be read and nothing is known of it. The resolver
+    raises ``HookOnlyPolicyUnconfirmed``, which the dispatcher maps to 503, rather
+    than answering in band as a hook-only refusal."""
+    module, client, state = resolver
+    state["on"] = False
+    monkeypatch.setattr(
+        hook_only,
+        "active_profile_hook_only_state",
+        lambda config_table_name=None, region=None: hook_only.POLICY_UNCONFIRMED,
+    )
+    with pytest.raises(hook_only.HookOnlyPolicyUnconfirmed) as refused:
+        _call(module)
+    assert type(refused.value).__name__ == "HookOnlyPolicyUnconfirmed"
+    client.retrieve_and_generate.assert_not_called()

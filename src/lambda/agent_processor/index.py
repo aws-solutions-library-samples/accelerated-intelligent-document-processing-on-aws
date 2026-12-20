@@ -28,6 +28,7 @@ from idp_common.api_adapter import caller_safe_error_summary
 from idp_common.chat_session_agents import orchestrator_selection, requested_agents
 from idp_common.config.hook_only import (
     HookOnlyFeatureRefused,
+    HookOnlyPolicyUnconfirmed,
     refuse_if_active_profile_is_hook_only,
 )
 from idp_common.utils.log_sanitizer import sanitize_event_for_logging
@@ -376,16 +377,28 @@ def handler(event, context):
                 break  # Success, exit retry loop
 
             except HookOnlyFeatureRefused as refused:
+                unconfirmed = isinstance(refused, HookOnlyPolicyUnconfirmed)
+                if unconfirmed and attempt < max_retries - 1:
+                    # The profile could not be read and no earlier reading is
+                    # known: retried like any transient failure.
+                    logger.warning(
+                        f"Model-routing policy unconfirmed on attempt "
+                        f"{attempt + 1}/{max_retries} for job {job_id}; retrying"
+                    )
+                    time.sleep(retry_delay) # semgrep-ignore: arbitrary-sleep - Intentional delay. Duration is hardcoded and not user-controlled.
+                    continue
                 # The active profile is hook-only: not retried, since a retry
                 # would be refused the same way, and stored with its own message,
-                # which names the setting rather than an error class.
+                # which names the setting rather than an error class. An
+                # unconfirmed policy that outlasted the retries is stored the
+                # same way; its message says to retry.
                 update_job_status(
                     job_id=job_id,
                     status="FAILED",
                     user_id=user_id,
                     error=str(refused),
                 )
-                return {"statusCode": 409, "body": str(refused)}
+                return {"statusCode": 503 if unconfirmed else 409, "body": str(refused)}
 
             except Exception as e:
                 logger.warning(f"Agent query processing failed on attempt {attempt + 1}/{max_retries} for job {job_id}: {str(e)}")

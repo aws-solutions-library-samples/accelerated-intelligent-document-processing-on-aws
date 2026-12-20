@@ -122,9 +122,11 @@ def _stub_modules() -> dict[str, types.ModuleType]:
     # No hook-only profile is active here; test_hook_only_refusal.py drives the
     # real refusal.
     mod("idp_common.config")
+    refused = type("HookOnlyFeatureRefused", (ValueError,), {})
     mod(
         "idp_common.config.hook_only",
-        HookOnlyFeatureRefused=type("HookOnlyFeatureRefused", (ValueError,), {}),
+        HookOnlyFeatureRefused=refused,
+        HookOnlyPolicyUnconfirmed=type("HookOnlyPolicyUnconfirmed", (refused,), {}),
         refuse_if_active_profile_is_hook_only=lambda *a, **k: None,
     )
     # Ownership is decided before the turn; these tests are about what the stream

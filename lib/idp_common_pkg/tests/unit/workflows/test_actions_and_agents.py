@@ -961,13 +961,16 @@ def hook_only_profile(monkeypatch):
     from idp_common.config import hook_only
 
     hook_only.reset_cache()
+    # "on" is True, False, or a state constant such as POLICY_UNCONFIRMED.
     state: dict[str, Any] = {"on": True, "tables": []}
 
-    def active(config_table_name=None):
+    def reading(config_table_name=None, region=None):
         state["tables"].append(config_table_name)
-        return state["on"]
+        if isinstance(state["on"], str):
+            return state["on"]
+        return hook_only.HOOK_ONLY_ON if state["on"] else hook_only.HOOK_ONLY_OFF
 
-    monkeypatch.setattr(hook_only, "active_profile_requires_lambda_hook", active)
+    monkeypatch.setattr(hook_only, "active_profile_hook_only_state", reading)
     yield state
     hook_only.reset_cache()
 
@@ -988,6 +991,30 @@ def test_a_hook_only_profile_refers_the_case_before_bedrock(world, hook_only_pro
     assert "agent_output" not in [
         e["type"] for e in world["runner"].cases.events(case_id)
     ]
+
+
+def test_an_unconfirmed_policy_is_retried_rather_than_referring_the_case(
+    world, hook_only_profile
+):
+    """#2765: the profile could not be read and nothing is known of it. The step
+    makes no model call and does not refer the case: it raises, and the step
+    function's ``raise_if_transient`` turns that into ``TransientError``, which
+    the compiled task's Retry lists."""
+    from idp_common.config import hook_only
+    from idp_common.utils.transient_errors import TransientError, raise_if_transient
+    from idp_common.workflows.compiler import TRANSIENT_ERRORS
+
+    hook_only_profile["on"] = hook_only.POLICY_UNCONFIRMED
+    world["runner"].agents.config_table_name = "config-table"
+    _approve(world)
+    case_id = _start(world)
+    world["bedrock"].answers = [{"text": "Dear clinic."}]
+    with pytest.raises(hook_only.HookOnlyPolicyUnconfirmed) as raised:
+        world["runner"].run(_agent_event(case_id))
+    assert world["bedrock"].calls == []
+    with pytest.raises(TransientError):
+        raise_if_transient(raised.value, where="workflow step")
+    assert TransientError.__name__ in TRANSIENT_ERRORS
 
 
 def test_with_the_setting_off_the_agent_step_reaches_bedrock(world, hook_only_profile):

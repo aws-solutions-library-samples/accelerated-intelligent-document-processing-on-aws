@@ -236,7 +236,10 @@ The settings that belong only to these features
 `discovery.multi_document` models) are not checked when a hook-only profile is
 saved, because the features do not run; the Configuration page shows them disabled.
 As a last line of defence, building any Strands agent on Bedrock is refused while
-the active profile is hook-only, whichever route asked for it.
+the active profile is hook-only, whichever route asked for it. When the profile
+cannot be read and no earlier reading is known, these refusals apply as well, with
+a message saying to retry (see
+[What a hook-only profile does not do](#what-a-hook-only-profile-does-not-do)).
 
 The other entries of [the table above](#model-calls-that-cannot-use-a-hook-yet)
 need nothing from a hook-only profile: the review-agent settings are ignored, the
@@ -285,8 +288,26 @@ fails when this section and that module disagree.
   features are refused too when the active profile has nothing stored and the
   `default` profile it follows cannot be found, with a message asking you to update
   the stack, which restores `default`.
-  If a read fails (a throttle, for example), the features run as they would
-  without the setting.
+  These two refusals are unchanged by what follows: both come from a read that
+  worked and found a record missing.
+- **A read that fails uses the last state that was read.** When reading the
+  active-profile record or the profile fails (a throttle or a network error, for
+  example), the check answers with the last state that Lambda function read for
+  that profile, however long ago, and does not read the active profile again
+  until the 15 seconds have passed. When the function has read no state for that
+  profile since it started, the features above are refused with a message saying
+  the model-routing policy could not be confirmed and to retry, and they do not
+  run. That refusal is told apart from the hook-only one: `startMultiDocDiscovery`
+  and `queryKnowledgeBase` answer it with HTTP 503 and
+  `errorType: "HookOnlyPolicyUnconfirmed"`, the streaming chat route with 503 and
+  `Retry-After`, a chat turn on the REST route with the message as its reply,
+  Agent Analysis jobs retry it before failing the job, workflow agent steps retry
+  it rather than referring the case, and the MCP gateway's search tool replies
+  with the message. The cost falls on deployments
+  with no hook-only profile too: one of these features can be refused when the
+  read fails before any state is known for the profile, typically on a function's
+  cold start, and a retry once the read works succeeds. The same applies to
+  multi-document discovery's check of the profile it saves into.
 - **The web UI decides from the profile list.** A user whose profile scope does
   not include the active profile still sees the features; their routes refuse.
 
