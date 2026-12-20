@@ -34,7 +34,6 @@ from __future__ import annotations
 import ast
 import copy
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -199,50 +198,8 @@ Resources:
 """
 
 
-#: The fixture's own git calls read no global or system configuration, so a
-#: developer's ``tag.gpgSign``, hooks or templates cannot change what is built.
-_ISOLATED_GIT = {
-    **os.environ,
-    "GIT_CONFIG_GLOBAL": os.devnull,
-    "GIT_CONFIG_NOSYSTEM": "1",
-}
-
-
-def _tagged_repo(tmp_path: Path, releases: list[tuple[list[str], dict[str, str]]]):
-    """A throwaway repository with one commit per ``(tags, {path: text})`` release.
-
-    ``core.hooksPath`` points at an empty directory so a machine-wide hook runner
-    cannot act on these commits."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    hooks = tmp_path / "empty-hooks"
-    hooks.mkdir()
-
-    def git(*args: str) -> None:
-        subprocess.run(
-            ["git", *args],
-            cwd=repo,
-            check=True,
-            capture_output=True,
-            env=_ISOLATED_GIT,
-        )
-
-    git("init", "-q")
-    git("config", "core.hooksPath", str(hooks))
-    git("config", "user.email", "dev@example.invalid")
-    git("config", "user.name", "dev")
-    git("config", "commit.gpgsign", "false")
-    git("config", "tag.gpgSign", "false")
-    for index, (tags, files) in enumerate(releases):
-        for path, text in files.items():
-            target = repo / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(text, encoding="utf-8")
-        git("add", "-A")
-        git("commit", "-q", "--allow-empty", "-m", f"release {index}")
-        for tag in tags:
-            git("tag", tag)
-    return repo
+from git_revisions import GitError  # noqa: E402
+from tag_repository import drop_object, tagged_repo  # noqa: E402
 
 
 def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
@@ -253,7 +210,7 @@ def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
     one owns its tags, so reading a release through ``git show``, following a nested
     stack, counting conditional layers and recording each release is exercised, and
     checked, in every clone."""
-    repo = _tagged_repo(
+    repo = tagged_repo(
         tmp_path,
         [
             (["v0.5.15"], {"template.yaml": _ROOT_V1}),
@@ -310,6 +267,41 @@ def test_build_snapshot_reads_each_release_from_its_own_tag(tmp_path):
             "defaultLogGroup": True,
         }
     }
+
+
+def _absent_child_repo(tmp_path: Path) -> Path:
+    return tagged_repo(
+        tmp_path,
+        [
+            (["v0.5.16"], {"template.yaml": _ROOT_V1}),
+            (
+                ["v0.6.0"],
+                {"template.yaml": _ROOT_V2, "nested/child/template.yaml": _CHILD},
+            ),
+        ],
+    )
+
+
+def test_a_tag_whose_commit_is_missing_is_not_read_as_an_absent_path(tmp_path):
+    """``git show <tag>:<path>`` on a tag whose commit the clone lacks reports the
+    path as not in the tag, which ``tag_reader`` used to return as None (#2758)."""
+    repo = _absent_child_repo(tmp_path)
+    drop_object(repo, "v0.6.0^{commit}")
+    with pytest.raises(GitError, match=r"v0\.6\.0\^\{commit\}"):
+        unt.tag_reader("v0.6.0", repo)("nested/child/template.yaml")
+    with pytest.raises(GitError, match=r"v0\.6\.0"):
+        unt.build_snapshot(["0.5.16", "0.6.0"], repo)
+    # The release whose objects are present still reads, absences included.
+    assert unt.tag_reader("v0.5.16", repo)("nested/child/template.yaml") is None
+    assert unt.tag_reader("v0.5.16", repo)("template.yaml") == _ROOT_V1
+
+
+def test_a_listed_path_whose_blob_is_missing_is_not_read_as_absent(tmp_path):
+    repo = _absent_child_repo(tmp_path)
+    drop_object(repo, "v0.6.0:nested/child/template.yaml")
+    with pytest.raises(GitError, match=r"`git show v0\.6\.0:"):
+        unt.tag_reader("v0.6.0", repo)("nested/child/template.yaml")
+    assert unt.tag_reader("v0.6.0", repo)("nested/other/template.yaml") is None
 
 
 def test_the_snapshot_reads_the_tree(snapshot):
