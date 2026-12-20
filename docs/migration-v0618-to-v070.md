@@ -126,13 +126,26 @@ rolls back as it was. Update in two steps instead:
 The direct update is refused before the table changes, in one of two places:
 
 - **`idp-cli upgrade check` and `idp-cli deploy`** refuse it before anything is
-  submitted. They compare each table's live indexes with the template's and name
-  v0.6.16 and its template for the stack's Region.
+  submitted. They compare each table's live indexes with the template's and print, on
+  one line:
+
+  ```text
+  ✗ the update would create 2 global secondary indexes (AttributeLookupIndex, TypeDateIndexV2)
+  on TrackingTable (<StackName>-TrackingTable-<suffix>), and DynamoDB allows one index creation
+  or deletion per table update, so CloudFormation would fail the update at that table and roll
+  it back. Update the stack to release 0.6.16
+  (https://s3.<region>.amazonaws.com/aws-ml-blog-<region>/artifacts/genai-idp/idp-main_0.6.16.yaml)
+  first, each of which adds one index, then to this release.
+  ```
+
+  In a Region where the project publishes no template, the parenthesis says `(the
+  project publishes no template in <region>; use that release's template as you
+  deployed this stack)` instead.
 - **A console update, or any other direct CloudFormation update**, is refused by the
   template itself. `ImageBootstrapPreflight` reads the live `TrackingTable` with
   `DescribeTable` before CloudFormation updates the table, because `TrackingTable` waits
   for it. If the table lacks more than one of the indexes the template declares, the
-  update fails a few minutes after it starts (measured from v0.6.13 in `us-west-2`: the
+  update fails within the first minutes (measured from v0.6.13 in `us-west-2`: the
   refusal 79 seconds after the update started, and the rollback complete at 127
   seconds). The stack events show this reason on `ImageBootstrapPreflight`, after
   CloudFormation's own `Received response status [FAILED] from custom resource. Message
@@ -160,7 +173,11 @@ The direct update is refused before the table changes, in one of two places:
   reason starting `BootstrapError: Could not read the indexes of this stack's
   TrackingTable`. With `DeployInVPC`, the subnets need a route to DynamoDB, for example
   its gateway endpoint. The update then rolls back. The table and its data are
-  unchanged, because the update stopped before it reached them.
+  unchanged, because the update stopped before it reached them. From v0.6.8 or
+  earlier, if the update turned on the time to live that v0.6.9 added to the
+  concurrency table before the refusal, the rollback can take half an hour or more,
+  because DynamoDB accepts turning it off again only some time later. Whether the
+  refusal comes first from such a release has not been measured.
 
 Under Terraform the check does nothing, because the provider adds the indexes one at a
 time.
