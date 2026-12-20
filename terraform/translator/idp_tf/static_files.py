@@ -132,14 +132,21 @@ resource "aws_s3_bucket_logging" "cfn_bridge" {{
     if vpc:
         vpc_blocks, guard = vpc
         vpc_config = "\n" + "\n".join(f"  {line}" for line in vpc_blocks.splitlines())
-        count = "" if guard == "true" else f"\n  count      = ({guard}) ? 1 : 0"
+        # Keyed by the policy's name, as the translated roles' attachments are,
+        # so an instance never moves to another index.
+        policies = (
+            'tomap({ "AWSLambdaVPCAccessExecutionRole" = "arn:${local.pseudo.partition}'
+            ':iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole" })'
+        )
+        each = policies if guard == "true" else f"({guard}) ? {policies} : tomap({{}})"
         vpc_access = f"""
 # The bridge is in the VPC under the same condition as the template's
 # functions (see its vpc_config), so its role can manage the function's
 # network interfaces under that condition too.
-resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" {{{count}
+resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" {{
+  for_each   = {each}
   role       = aws_iam_role.cfn_bridge.name
-  policy_arn = "arn:${{local.pseudo.partition}}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+  policy_arn = each.value
 }}
 """
         function_deps.append("aws_iam_role_policy_attachment.cfn_bridge_vpc")

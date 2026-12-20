@@ -293,17 +293,19 @@ def test_every_function_the_template_puts_in_the_vpc_is_in_it(standard):
             assert shape and shape in shapes, (where, shape)
             grant = grants.get(f"{label}_vpc", "")
             assert "AWSLambdaVPCAccessExecutionRole" in grant, where
+            each = re.search(r"^\s*for_each\s+= (.*)$", grant, re.M)
+            assert each, (where, grant)
             if shape[0].startswith("  vpc_config {"):
-                # Unconditional: always in the VPC, so the grant is uncounted.
-                assert len(shape) == 1 and "count" not in grant, (where, grant)
+                # Unconditional: always in the VPC, so the grant is too.
+                assert len(shape) == 1 and "?" not in each.group(1), (where, grant)
             else:
                 guard = [VPC_GUARD.search(b) for b in shape]
                 assert all(guard), (where, shape)
                 want = " || ".join(f"({g.group(1)})" for g in guard if g)
                 if len(guard) == 1:
                     want = want[1:-1]
-                count = rf"^\s*count\s+= \({re.escape(want)}\) \? 1 : 0$"
-                assert re.search(count, grant, re.M), (where, grant)
+                assert each.group(1).startswith(f"({want}) ? tomap("), (where, grant)
+                assert each.group(1).endswith(" : tomap({})"), (where, grant)
             generated_attached.append(where)
     # Non-vacuity: the image bootstrap, the UI deployer and most pipeline
     # functions are attached when DeployInVPC is true, and so is the bridge of

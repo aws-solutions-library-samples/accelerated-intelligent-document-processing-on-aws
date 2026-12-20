@@ -660,7 +660,13 @@ def test_the_bridge_is_in_the_vpc_under_the_templates_own_condition(vendored):
         r"depends_on = \[[^\]]*aws_iam_role_policy_attachment\.cfn_bridge_vpc\]", fn
     )
     grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
-    assert re.search(r"count\s+= \(local\.c_deploy_in_vpc\) \? 1 : 0", grant)
+    # Keyed by the policy's name, like the translated roles' attachments.
+    assert re.search(
+        r"for_each\s+= \(local\.c_deploy_in_vpc\) \? tomap\(\{ "
+        r'"AWSLambdaVPCAccessExecutionRole" = "[^"]+" \}\) : tomap\(\{\}\)\n',
+        grant,
+    )
+    assert re.search(r"policy_arn\s+= each\.value", grant)
     assert re.search(r"role\s+= aws_iam_role\.cfn_bridge\.name", grant)
     assert "policy/service-role/AWSLambdaVPCAccessExecutionRole" in grant
     assert "${local.pseudo.partition}" in grant
@@ -690,7 +696,7 @@ def test_the_bridge_takes_the_most_common_unconditional_vpc_config(vendored):
 
 def test_an_unconditional_vpc_config_gives_an_unconditional_bridge(vendored):
     """A function always in the VPC: the bridge's block is a plain one and its
-    grant has no count."""
+    grant has no condition."""
     from idp_tf.static_files import bridge_tf
 
     t = _vpc_bridge_template()
@@ -702,7 +708,8 @@ def test_an_unconditional_vpc_config_gives_an_unconditional_bridge(vendored):
     assert vpc[0].startswith("vpc_config {") and "dynamic" not in vpc[0]
     bridge = bridge_tf(None, vpc=vpc)
     grant = _block(bridge, 'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc"')
-    assert "count" not in grant
+    assert "count" not in grant and "?" not in grant
+    assert re.search(r'for_each\s+= tomap\(\{ "AWSLambdaVPCAccessExecutionRole"', grant)
     fn = _block(bridge, 'resource "aws_lambda_function" "cfn_bridge"')
     assert re.search(r"^  vpc_config \{$", fn, re.M)
 

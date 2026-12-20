@@ -431,10 +431,11 @@ def test_the_root_bridge_is_in_the_vpc_exactly_when_deploy_in_vpc_is_true(
     standard_module, tmp_path
 ):
     """#2737: Terraform evaluates the root bridge's ``vpc_config`` guard and its
-    VPC access grant's ``count`` with ``deploy_in_vpc`` true and false: one block
-    and one grant when true, neither when false. The guard's conditions and the
-    module's variables are copied out, so nothing reads AWS. Skipped without the
-    binary cache ``make terraform-check`` leaves."""
+    VPC access grant's ``for_each`` with ``deploy_in_vpc`` true and false: one
+    block and the grant keyed by the policy's name when true, neither when false.
+    The guard's conditions and the module's variables are copied out, and the
+    partition is stubbed, so nothing reads AWS. Skipped without the binary cache
+    ``make terraform-check`` leaves."""
     text = (standard_module / "bridge.tf").read_text()
     fn = text[text.index('resource "aws_lambda_function" "cfn_bridge" {') :]
     fn = fn[: fn.index("\n}\n")]
@@ -442,19 +443,20 @@ def test_the_root_bridge_is_in_the_vpc_exactly_when_deploy_in_vpc_is_true(
     assert guards == ["(local.c_deploy_in_vpc) ? [1] : []"], guards
     assert "subnet_ids         = var.private_subnet_ids" in fn
     assert "security_group_ids = [var.lambda_security_group_id]" in fn
-    count = re.search(
+    grant = re.search(
         r'resource "aws_iam_role_policy_attachment" "cfn_bridge_vpc" \{\s*'
-        r"count\s+= (.*)$",
+        r"for_each\s+= (.*)$",
         text,
         re.M,
     )
-    assert count, "the bridge role has no VPC access grant"
+    assert grant, "the bridge role has no VPC access grant"
     cached = _cached_terraform()
     if cached is None:
         _no_terraform("no cached terraform binary; run `make terraform-check`")
     exe, _ = cached
     defined = dict(_LOCAL_LINE.findall((standard_module / "locals.tf").read_text()))
-    wanted, todo = {}, _LOCAL_REF.findall(guards[0] + count.group(1))
+    wanted = {"pseudo": '{ partition = "aws" }'}
+    todo = _LOCAL_REF.findall(guards[0] + grant.group(1))
     while todo:
         name = todo.pop()
         if name not in wanted:
@@ -475,7 +477,7 @@ def test_the_root_bridge_is_in_the_vpc_exactly_when_deploy_in_vpc_is_true(
         capture_output=True,
         check=True,
     )
-    query = f"jsonencode({{blocks = {guards[0]}, grants = {count.group(1)}}})\n"
+    query = f"jsonencode({{blocks = {guards[0]}, grants = keys({grant.group(1)})}})\n"
 
     def evaluate(deploy_in_vpc: str) -> dict:
         argv = [str(exe), "console", "-var", "stack_name=idp"]
@@ -492,8 +494,11 @@ def test_the_root_bridge_is_in_the_vpc_exactly_when_deploy_in_vpc_is_true(
         )
         return json.loads(json.loads(run.stdout.strip()))
 
-    assert evaluate("true") == {"blocks": [1], "grants": 1}
-    assert evaluate("false") == {"blocks": [], "grants": 0}
+    assert evaluate("true") == {
+        "blocks": [1],
+        "grants": ["AWSLambdaVPCAccessExecutionRole"],
+    }
+    assert evaluate("false") == {"blocks": [], "grants": []}
 
 
 def test_translation_is_deterministic(standard_module, tmp_path):
