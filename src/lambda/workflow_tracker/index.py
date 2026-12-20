@@ -28,6 +28,9 @@ from idp_common.models import (  # type: ignore[import-untyped]
     document_wrapper_status,
     terminal_document_status,
 )
+from idp_common.stored_pages import (
+    is_item_size_error,  # type: ignore[import-untyped]
+)
 from idp_common.utils.log_sanitizer import (
     sanitize_event_for_logging,  # type: ignore[import-untyped]
 )
@@ -444,6 +447,36 @@ def _unsuccessful_run_document(
     return row
 
 
+def _write_terminal_status_alone(
+    object_key: str, document: Document, error: Exception
+) -> Document:
+    """Write only ``document``'s terminal status, for an item with no room for more.
+
+    ``update_document`` already makes room in the page list when DynamoDB
+    refuses a write for the item's size (#2499); this is for when that is not
+    enough, because what fills the item is not the page list. The status, the
+    workflow status and the completion time are what the document list and the
+    SDK read to see that the document is finished, so they are written alone,
+    and a document whose execution ended is not shown as running indefinitely.
+    Whatever else the completion would have written (sections, metering,
+    reports) is not stored on the item, and the error log says so.
+
+    Returns ``document``, the completion as this run knows it, for the rest of
+    the tracker. A refusal of this write too propagates.
+    """
+    logger.error(
+        f"The tracking item of {object_key} has no room for the completion update "
+        f"({error}); writing its terminal status alone. Its sections, usage and "
+        "report links from this run are not stored on the item"
+    )
+    document_service.update_document_status(
+        object_key,
+        document.status,
+        extra_attributes={"CompletionTime": document.completion_time},
+    )
+    return document
+
+
 def update_document_completion(
     object_key: str,
     workflow_status: str,
@@ -606,7 +639,12 @@ def update_document_completion(
         f"Updating document via document service with {len(document.metering)} metering entries "
         f"and {len(document.sections)} sections"
     )
-    updated_doc = document_service.update_document(document)
+    try:
+        updated_doc = document_service.update_document(document)
+    except Exception as e:
+        if not is_item_size_error(e):
+            raise
+        updated_doc = _write_terminal_status_alone(object_key, document, e)
     if workflow_status == "TIMED_OUT":
         _record_workflow_timeout(object_key)
 

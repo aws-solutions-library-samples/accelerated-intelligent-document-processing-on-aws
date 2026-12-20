@@ -2832,7 +2832,13 @@ be more certain than its least certain page.
   a list too large for it is stored compressed; when even that does not fit in
   what the rest of the record leaves, each page's `ClassReason` is cut from the
   middle to fit and carries a `… [N bytes elided] …` marker in its text. Every
-  page's class, confidence, boundary and locations are kept in full.
+  page's class, confidence, boundary and locations are kept in full. Extraction
+  adds to each section on the record after the page list was stored, so the
+  reasons can also be shortened later in processing, when a write would
+  otherwise not fit; the record is then written with the list stored smaller.
+  See the
+  [developer reference](../lib/idp_common_pkg/idp_common/dynamodb/README.md)
+  for how room is made.
 
   How many pages that takes depends on how much the model writes per page, how
   well that text compresses and how many sections the document has, since the
