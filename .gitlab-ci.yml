@@ -694,8 +694,8 @@ dmn_engine_checks:
 # than read from a clock, so 60 seconds is a lower bound on the wall-clock wait
 # and a slow `docker info` lengthens it. DOCKER_WAIT_TIMEOUT_SECONDS overrides
 # the 60 and must be a whole number of seconds; anything else fails the job at
-# once, because `[ -ge ]` reads a non-number as false and the wait would never
-# end. scripts/tests/test_docker_daemon_wait.py runs it with a stub `docker`.
+# once, because `[ -ge ]` errors on a non-number, so the timeout branch is
+# never taken and the wait would never end. scripts/tests/test_docker_daemon_wait.py runs it with a stub `docker`.
 # Only `images_smoke` runs it: `govcloud_deploy`'s daemon cannot start on its
 # runner (see `.docker_in_docker_service`), and that job should add
 # `- *wait_for_docker_daemon` after its DOCKER_HOST export once it has a

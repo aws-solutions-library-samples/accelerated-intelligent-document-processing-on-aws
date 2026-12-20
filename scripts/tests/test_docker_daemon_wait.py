@@ -103,8 +103,9 @@ def test_the_default_timeout_is_60_seconds(tmp_path):
 
 @pytest.mark.parametrize("value", ["60s", "-5", "1.5", "abc"])
 def test_a_timeout_that_is_not_a_whole_number_fails_at_once(tmp_path, value):
-    # `[ -ge ]` reads a non-number as false, so without the check the wait
-    # would never end; the subprocess timeout in `_run` catches that.
+    # `[ -ge ]` errors on a non-number, so the timeout branch is never taken
+    # and without the check the wait would never end; the subprocess timeout
+    # in `_run` catches that.
     result, calls = _run(tmp_path, "exit 1", value)
     assert result.returncode != 0, result.stdout
     assert "must be a whole number of seconds" in result.stdout, result.stdout
