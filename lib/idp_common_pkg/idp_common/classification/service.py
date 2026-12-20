@@ -621,7 +621,9 @@ class UnusableSegments(UnusablePacketReply):
     as a reply that is not JSON (#2695).
     """
 
-    def __init__(self, message: str, required_keys: Sequence[str]):
+    # Defaulted so the exception survives pickling and copying, which rebuild
+    # it from ``args`` (the message) alone.
+    def __init__(self, message: str, required_keys: Sequence[str] = ()):
         super().__init__(message)
         self.required_keys = tuple(required_keys)
 
@@ -7212,12 +7214,13 @@ class ClassificationService:
                 attempt_content = content + [
                     {
                         "text": (
-                            f"Every segment must be a JSON object with the keys "
-                            f"{', '.join(e.required_keys)}, and its page numbers "
-                            f"must fall within the {len(window_page_ids)} page(s) "
-                            f"shown, numbered from 1. Reply with only the JSON "
-                            f"object, in the format asked for above, with no other "
-                            f"text before or after it."
+                            f"Every segment must be a JSON object carrying each "
+                            f"of these keys: {', '.join(e.required_keys)}. Its "
+                            f"start page must not come after its end page, and "
+                            f"both must fall within the {len(window_page_ids)} "
+                            f"page(s) shown, numbered from 1. Reply with only the "
+                            f"JSON object, in the format asked for above, with no "
+                            f"other text before or after it."
                         )
                     }
                 ]

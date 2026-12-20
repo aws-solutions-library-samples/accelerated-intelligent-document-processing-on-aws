@@ -29,9 +29,11 @@ instead of being handed the new default.
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import logging
+import pickle
 from typing import Any, Dict, List, Optional
 from unittest.mock import patch
 
@@ -2282,8 +2284,20 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         assert result.status == Status.FAILED
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 300
 
+    @pytest.mark.parametrize(
+        "unusable",
+        [
+            json.dumps({"segments": []}),
+            # Every segment rejected: the re-prompt budget for that slip must not
+            # outrank keeping the answer already in hand (#2695).
+            json.dumps(
+                {"segments": [{"ordinal_start_page": 1, "ordinal_end_page": 4}]}
+            ),
+        ],
+        ids=["no segments", "every segment rejected"],
+    )
     def test_an_unusable_reply_to_a_class_re_prompt_keeps_the_first_answer(
-        self, caplog
+        self, caplog, unusable
     ):
         bad_class = json.dumps(
             {
@@ -2295,7 +2309,8 @@ class TestAReplyThatIsNotJsonIsRetriedOnce:
         result, calls = self._classify(
             [
                 _reply_text(bad_class, 300),
-                _reply_text(json.dumps({"segments": []}), 700),
+                _reply_text(unusable, 700),
+                _reply_text(bad_class, 1),
             ]
         )
 
@@ -2330,7 +2345,7 @@ def _segments_text(*segments: Any) -> str:
 
 #: The keys a combined packet call's segments must carry, as the re-prompt names
 #: them.
-_REQUIRED_KEYS_LINE = "with the keys ordinal_start_page, ordinal_end_page, type"
+_REQUIRED_KEYS_LINE = "these keys: ordinal_start_page, ordinal_end_page, type."
 
 
 @pytest.mark.unit
@@ -2380,10 +2395,19 @@ class TestAReplyWhoseEverySegmentIsRejected:
         re_prompt = calls[1][-1]["text"]
         assert _REQUIRED_KEYS_LINE in re_prompt
         assert "within the 4 page(s) shown" in re_prompt
+        assert "start page must not come after its end page" in re_prompt
         assert _JSON_ONLY_RE_PROMPT in re_prompt
         assert "previous" not in re_prompt, "single-turn: the reply is not cited"
         # Both calls were billed, so both are counted, each once.
         assert result.metering["Classification/bedrock/nova"]["inputTokens"] == 1000
+
+    def test_the_exception_survives_pickling_and_copying(self):
+        from idp_common.classification.service import UnusableSegments
+
+        error = UnusableSegments("unusable", required_keys=("type",))
+        for clone in (pickle.loads(pickle.dumps(error)), copy.copy(error)):
+            assert isinstance(clone, UnusableSegments)
+            assert str(clone) == "unusable"
 
     def test_two_unusable_replies_fail_the_window_after_one_re_prompt(self):
         bad = self.REJECTED["missing type"]
@@ -2442,7 +2466,7 @@ class TestAReplyWhoseEverySegmentIsRejected:
         assert [s.page_ids for s in segments] == [["1", "2"]]
         assert len(calls) == 2
         re_prompt = calls[1][-1]["text"]
-        assert "with the keys ordinal_start_page, ordinal_end_page, and" in re_prompt
+        assert "these keys: ordinal_start_page, ordinal_end_page." in re_prompt
         assert "type" not in re_prompt.split("Reply with")[0]
         assert metering["Classification/bedrock/nova"]["inputTokens"] == 1000
 
