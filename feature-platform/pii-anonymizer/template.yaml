@@ -434,7 +434,7 @@ Resources:
               Resource:
                 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -759,7 +759,7 @@ Resources:
               Resource:
                 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -884,7 +884,7 @@ Resources:
               Resource:
                 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn'
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup

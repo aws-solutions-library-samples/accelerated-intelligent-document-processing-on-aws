@@ -200,9 +200,9 @@ Deploying this solution requires an IAM role/user with the following permissions
 
 ### Runtime Roles
 
-The solution creates various IAM roles to run different components of the system. Key role scopes include:
-
 Every Lambda function with a log group declared in its template has a role that denies `logs:CreateLogGroup` on that group. The template creates the group with its retention period and encryption key before the function exists, so the deny changes nothing while the group is there. If the group is deleted, by a stack delete while the function is still running or by hand, the deny stops Lambda from recreating it on the function's next log delivery with no retention and no key.
+
+The solution creates various IAM roles to run different components of the system. Key role scopes include:
 
 #### Document Processing Roles
 * **Queue Processing Role**:

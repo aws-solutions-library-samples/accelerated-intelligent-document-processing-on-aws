@@ -206,7 +206,7 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
-        # Lambda recreates a deleted log group on the function's next invocation,
+        # Lambda recreates a deleted log group on the function's next log delivery,
         # with no retention and no key; denying the create keeps it deleted (#2736).
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:
@@ -539,7 +539,7 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowsApiFunctionLogGroup}:*"
-        # Lambda recreates a deleted log group on the function's next invocation,
+        # Lambda recreates a deleted log group on the function's next log delivery,
         # with no retention and no key; denying the create keeps it deleted (#2736).
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:
@@ -700,7 +700,7 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowStepsFunctionLogGroup}:*"
-        # Lambda recreates a deleted log group on the function's next invocation,
+        # Lambda recreates a deleted log group on the function's next log delivery,
         # with no retention and no key; denying the create keeps it deleted (#2736).
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:
@@ -1330,7 +1330,7 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTriggerFunctionLogGroup}:*"
-        # Lambda recreates a deleted log group on the function's next invocation,
+        # Lambda recreates a deleted log group on the function's next log delivery,
         # with no retention and no key; denying the create keeps it deleted (#2736).
         - PolicyName: KeepLogGroupDeleted
           PolicyDocument:

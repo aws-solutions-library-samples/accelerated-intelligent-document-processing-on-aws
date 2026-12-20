@@ -203,7 +203,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -265,7 +265,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -328,7 +328,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*"
                 - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:application-inference-profile/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -383,7 +383,7 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -437,7 +437,7 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -491,7 +491,7 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -551,7 +551,7 @@ Resources:
               Resource:
                 - !Sub "arn:${AWS::Partition}:s3:::${IDPWorkingBucket}/temp/lambdahook/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup

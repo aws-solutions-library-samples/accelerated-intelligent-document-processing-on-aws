@@ -272,7 +272,8 @@ meta-test fails if a new one is added and not listed) on five rules:
    backstop, not as a proven guarantee. Copy the shape from any function in
    `template.yaml`: a SAM function adds a `- Statement:` item to `Policies`,
    and a function with its own `AWS::IAM::Role` adds a `KeepLogGroupDeleted`
-   policy to the role.
+   policy to the role. A role shared by several functions names every group in
+   one policy (`KeepLogGroupsDeleted` on `FeaturePlatformLambdaRole`).
 
 The exemption list is *verified*, not trusted: an exempt function must be a
 `ServiceToken` target or have its ARN exported via a direct `GetAtt`, and must

@@ -245,8 +245,7 @@ The MLflow Logger Lambda has the following permissions:
 |------------|----------|---------|
 | `sagemaker-mlflow:*` | `*` | Full access to SageMaker MLflow APIs |
 | `kms:GenerateDataKey`, `kms:Decrypt` | Customer managed key | Encryption for CloudWatch logs |
-| `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | Log group | CloudWatch logging |
-| `logs:CreateLogGroup` denied | The function's own log group | Keeps a deleted log group from being recreated with no retention or key |
+| `logs:CreateLogStream`, `logs:PutLogEvents`; `logs:CreateLogGroup` denied on the function's own log group | Log group | CloudWatch logging, without recreating a deleted log group with no retention or key |
 | `s3:PutObject`, `s3:PutObjectAcl` | `sagemaker-<region>-<account>/mlflow-artifacts/*` | MLflow artifact storage in the SageMaker-managed S3 bucket |
 
 ## Configuration

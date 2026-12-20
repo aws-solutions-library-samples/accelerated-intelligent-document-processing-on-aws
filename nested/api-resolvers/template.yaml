@@ -651,7 +651,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -740,7 +740,7 @@ Resources:
               - kms:DescribeKey
             Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -817,7 +817,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -905,7 +905,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -1110,7 +1110,7 @@ Resources:
               Action: dynamodb:Scan
               Resource: !Ref UsersTableArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -1194,7 +1194,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -1400,7 +1400,7 @@ Resources:
                   # Root-stack name via parameter (nested template).
                   cloudwatch:namespace: !Ref StackName
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -1640,7 +1640,7 @@ Resources:
                 - sqs:SendMessage
               Resource: !GetAtt BulkReviewJobQueue.Arn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -1848,7 +1848,7 @@ Resources:
                 - !GetAtt BulkReviewJobQueue.Arn
                 - !GetAtt BulkReviewJobDLQ.Arn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -1967,7 +1967,7 @@ Resources:
                 - lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackName}-*-CopyToBaseline*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2038,7 +2038,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2118,7 +2118,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2259,7 +2259,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2357,7 +2357,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2449,7 +2449,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2622,7 +2622,7 @@ Resources:
                 Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:guardrail/${BedrockGuardrailId}"
               - !Ref AWS::NoValue
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2716,7 +2716,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2886,7 +2886,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -2957,7 +2957,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3071,7 +3071,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3188,7 +3188,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3261,7 +3261,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3330,7 +3330,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3512,7 +3512,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3662,7 +3662,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -3882,7 +3882,7 @@ Resources:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4034,7 +4034,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4195,7 +4195,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:${AWS::AccountId}:blueprint/*"
                 - !Sub "arn:${AWS::Partition}:textract:${AWS::Region}:aws:blueprint/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4366,7 +4366,7 @@ Resources:
                 Resource: !Ref MLflowLoggerFunctionArn
           - !Ref AWS::NoValue
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4490,7 +4490,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4668,7 +4668,7 @@ Resources:
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}"
                 - !Sub "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${NotificationsTableName}/index/UnreadIndex"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4843,7 +4843,7 @@ Resources:
                 - !Ref UsersTableArn
                 - !Sub "${UsersTableArn}/index/*"
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -4935,7 +4935,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -5028,7 +5028,7 @@ Resources:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -5100,7 +5100,7 @@ Resources:
                 - kms:DescribeKey
               Resource: !Ref CustomerManagedEncryptionKeyArn
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
@@ -5347,7 +5347,7 @@ Resources:
                 StringEquals:
                   "kms:EncryptionContext:purpose": idp-page-token
         - Statement:
-            # Lambda recreates a deleted log group on the function's next invocation,
+            # Lambda recreates a deleted log group on the function's next log delivery,
             # with no retention and no key; denying the create keeps it deleted (#2736).
             - Effect: Deny
               Action: logs:CreateLogGroup
