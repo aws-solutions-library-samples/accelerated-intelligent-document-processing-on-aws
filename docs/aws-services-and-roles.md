@@ -202,6 +202,8 @@ Deploying this solution requires an IAM role/user with the following permissions
 
 The solution creates various IAM roles to run different components of the system. Key role scopes include:
 
+Every Lambda function with a log group declared in its template has a role that denies `logs:CreateLogGroup` on that group. The template creates the group with its retention period and encryption key before the function exists, so the deny changes nothing while the group is there. If the group is deleted, by a stack delete while the function is still running or by hand, the deny stops Lambda from recreating it on the function's next log delivery with no retention and no key.
+
 #### Document Processing Roles
 * **Queue Processing Role**:
   * `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`
@@ -211,7 +213,7 @@ The solution creates various IAM roles to run different components of the system
   * `states:StopExecution` (scoped to executions of this stack's own state machine — used only to stop an execution the processor has just started when the document was aborted while that start was in flight, so the abort is not overwritten by a running workflow)
   * `s3:GetObject` on the Configuration bucket's `config_revisions/*` prefix, and `s3:ListBucket` on that bucket conditioned on the same prefix (reads the body of the configuration revision a document is pinned to, so BDA or Pipeline routing follows that revision; the prefix-scoped `ListBucket` is the grant every revision-body reader carries, because S3 answers a missing key with 403 rather than 404 to a caller with no `ListBucket`)
   * `cloudwatch:PutMetricData` (restricted by an `IAM` condition to the stack's own metric namespace — publishes the concurrency-counter drift the `ConcurrencyCounterDriftAlarm` watches)
-  * `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents`
+  * `logs:CreateLogStream`, `logs:PutLogEvents`, with `logs:CreateLogGroup` denied on its own log group
 
 * **Step Functions Execution Role**:
   * `lambda:InvokeFunction`

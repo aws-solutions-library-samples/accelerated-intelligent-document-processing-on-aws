@@ -206,6 +206,17 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next invocation,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${DmnEngineFunctionLogGroup}"
+                  - !GetAtt DmnEngineFunctionLogGroup.Arn
 
   DmnEngineFunction:
     Type: AWS::Lambda::Function
@@ -528,6 +539,17 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowsApiFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next invocation,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowsApiFunctionLogGroup}"
+                  - !GetAtt WorkflowsApiFunctionLogGroup.Arn
 
   WorkflowsApiFunction:
     Type: AWS::Serverless::Function
@@ -678,6 +700,17 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowStepsFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next invocation,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowStepsFunctionLogGroup}"
+                  - !GetAtt WorkflowStepsFunctionLogGroup.Arn
 
   WorkflowStepsFunction:
     Type: AWS::Serverless::Function
@@ -1297,6 +1330,17 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTriggerFunctionLogGroup}:*"
+        # Lambda recreates a deleted log group on the function's next invocation,
+        # with no retention and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupDeleted
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WorkflowTriggerFunctionLogGroup}"
+                  - !GetAtt WorkflowTriggerFunctionLogGroup.Arn
 
   WorkflowTriggerFunction:
     Type: AWS::Serverless::Function

@@ -100,6 +100,14 @@ Resources:
                   - kms:Decrypt
                 Resource: !Ref CustomerManagedEncryptionKeyArn
               - !Ref AWS::NoValue
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next invocation,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${BedrockConverseV2ProxyFunctionLogGroup}"
+                - !GetAtt BedrockConverseV2ProxyFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref BedrockConverseV2ProxyFunctionLogGroup
 

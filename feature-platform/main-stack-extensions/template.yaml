@@ -501,6 +501,28 @@ Resources:
                     - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ApplyFeatureConfigPresetFunctionLogGroup}"
                     - !GetAtt ApplyFeatureConfigPresetFunctionLogGroup.Arn
           - !Ref AWS::NoValue
+        # The same for every other function sharing this role: Lambda recreates a
+        # deleted log group on the function's next invocation, with no retention
+        # and no key; denying the create keeps it deleted (#2736).
+        - PolicyName: KeepLogGroupsDeleted
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Deny
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListInstalledFeaturesFunctionLogGroup}"
+                  - !GetAtt ListInstalledFeaturesFunctionLogGroup.Arn
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${ListCatalogFeaturesFunctionLogGroup}"
+                  - !GetAtt ListCatalogFeaturesFunctionLogGroup.Arn
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GetFeatureLaunchUrlFunctionLogGroup}"
+                  - !GetAtt GetFeatureLaunchUrlFunctionLogGroup.Arn
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${CheckFeatureEntitlementFunctionLogGroup}"
+                  - !GetAtt CheckFeatureEntitlementFunctionLogGroup.Arn
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${SubscribeFeatureFunctionLogGroup}"
+                  - !GetAtt SubscribeFeatureFunctionLogGroup.Arn
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${UnsubscribeFeatureFunctionLogGroup}"
+                  - !GetAtt UnsubscribeFeatureFunctionLogGroup.Arn
         - PolicyName: InstalledFeaturesTableAccess
           PolicyDocument:
             Version: '2012-10-17'

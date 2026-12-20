@@ -578,6 +578,14 @@ Resources:
               Condition:
                 'ForAllValues:StringLike':
                   'dynamodb:LeadingKeys': ['testset#confbench*']
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next invocation,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${PlannerFunctionLogGroup}"
+                - !GetAtt PlannerFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref PlannerFunctionLogGroup
 
@@ -624,6 +632,14 @@ Resources:
               Condition:
                 'ForAllValues:StringLike':
                   'dynamodb:LeadingKeys': ['testset#confbench*']
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next invocation,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${IngestWorkerFunctionLogGroup}"
+                - !GetAtt IngestWorkerFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref IngestWorkerFunctionLogGroup
 
@@ -671,6 +687,14 @@ Resources:
               Condition:
                 'ForAllValues:StringLike':
                   'dynamodb:LeadingKeys': ['testset#confbench*']
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next invocation,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FinalizeFunctionLogGroup}"
+                - !GetAtt FinalizeFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref FinalizeFunctionLogGroup
 
@@ -714,6 +738,14 @@ Resources:
             - Effect: Allow
               Action: [kms:Decrypt, kms:DescribeKey, kms:GenerateDataKey]
               Resource: { 'Fn::ImportValue': !Sub '${MainStackName}-CustomerManagedEncryptionKeyArn' }
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next invocation,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FailFunctionLogGroup}"
+                - !GetAtt FailFunctionLogGroup.Arn
       LoggingConfig:
         LogGroup: !Ref FailFunctionLogGroup
 
@@ -863,6 +895,14 @@ Resources:
                 'Fn::Sub':
                   - 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${T}'
                   - T: { 'Fn::ImportValue': !Sub '${MainStackName}-TrackingTableName' }
+        - Statement:
+            # Lambda recreates a deleted log group on the function's next invocation,
+            # with no retention and no key; denying the create keeps it deleted (#2736).
+            - Effect: Deny
+              Action: logs:CreateLogGroup
+              Resource:
+                - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${FeatureApiFunctionLogGroup}"
+                - !GetAtt FeatureApiFunctionLogGroup.Arn
       Events:
         # Methods are listed explicitly rather than using ANY: an `ANY /{proxy+}`
         # route matches OPTIONS too, bypassing API Gateway's built-in CORS
