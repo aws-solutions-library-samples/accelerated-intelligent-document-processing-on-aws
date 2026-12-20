@@ -1916,8 +1916,12 @@ def step_result_row(result: dict) -> dict:
                 "error": "",
                 "skip_reason": reason or "no reason given",
             }
-        if result.get("warning"):
-            return {"status": "warning", "error": "", "warning": result["warning"]}
+        if "warning" in result:
+            return {
+                "status": "warning",
+                "error": "",
+                "warning": result["warning"] or "no warning text given",
+            }
         return {"status": "passed", "error": ""}
     return {"status": "failed", "error": result.get("error", "Unknown error")}
 
@@ -2535,9 +2539,10 @@ def test_step7_test_studio(stack_name):
                     break
 
             if not test_run_id:
-                return skipped_step(
-                    "result verification not run: could not read the test run ID "
-                    "from the run-inference output"
+                # The inference ran; only its verification did not.
+                return warned_step(
+                    "the test run started but its run ID could not be read from "
+                    "the run-inference output, so the result was not verified"
                 )
 
             print(f"Test run ID: {test_run_id}")

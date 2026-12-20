@@ -98,6 +98,11 @@ class TestTheRow:
         row = cbd.step_result_row({"success": True, "warning": WARNING_TEXT})
         assert row == {"status": "warning", "error": "", "warning": WARNING_TEXT}
 
+    def test_a_warning_with_no_text_still_says_warning(self, cbd):
+        row = cbd.step_result_row({"success": True, "warning": ""})
+        assert row["status"] == "warning"
+        assert row["warning"] == "no warning text given"
+
     def test_warned_step_is_the_shape_the_row_reads(self, cbd):
         assert cbd.step_result_row(cbd.warned_step(WARNING_TEXT))["status"] == (
             "warning"
@@ -429,7 +434,10 @@ class TestEveryStepSkipIsExplicit:
 
         monkeypatch.setattr(cbd.boto3, "client", lambda *a, **k: _Client())
 
-    def test_step7_without_a_test_run_id_is_a_skip(self, cbd, monkeypatch):
+    def test_step7_without_a_test_run_id_is_a_warning(self, cbd, monkeypatch):
+        """The inference ran, so this is not a skip; only the result check
+        did not happen."""
+
         class _Client:
             def describe_stacks(self, StackName):
                 return {
@@ -453,8 +461,8 @@ class TestEveryStepSkipIsExplicit:
             cbd, "run_command", lambda cmd, check=True, **k: _Completed(stdout="")
         )
         row = cbd.step_result_row(cbd.test_step7_test_studio("idp-x"))
-        assert row["status"] == "skipped"
-        assert "test run ID" in row["skip_reason"]
+        assert row["status"] == "warning"
+        assert "run ID" in row["warning"]
 
     def test_textract_insights_steps_skip_explicitly(self, cbd, monkeypatch):
         monkeypatch.setattr(cbd, "textract_insights_unavailable", lambda: SKIP_REASON)
