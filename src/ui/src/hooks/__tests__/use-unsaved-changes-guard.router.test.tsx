@@ -75,10 +75,23 @@ const onPopStateSeen = () => {
  * Resolves after the next `popstate` has been dispatched to every listener: the
  * promise continuation is a microtask, which runs once the timer task dispatching
  * the event has returned.
+ *
+ * It rejects if no `popstate` arrives within a bound far above any passing run, so a
+ * hook that stops producing the event fails here, naming what was awaited, instead
+ * of hanging to the test timeout with its act() still open for the next test.
  */
-const nextPopState = () =>
-  new Promise<void>((resolve) => {
-    popStateWaiters.push(resolve);
+const POPSTATE_BOUND_MS = 5000;
+const nextPopState = (awaited: string) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      popStateWaiters = popStateWaiters.filter((waiter) => waiter !== settle);
+      reject(new Error(`no popstate within ${POPSTATE_BOUND_MS} ms for ${awaited}`));
+    }, POPSTATE_BOUND_MS);
+    const settle = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    popStateWaiters.push(settle);
   });
 
 let historyGo: MockInstance<History['go']>;
@@ -92,10 +105,14 @@ let historyGo: MockInstance<History['go']>;
 const traverse = async (delta: number) => {
   await act(async () => {
     const goCallsBefore = historyGo.mock.calls.length;
-    const moved = nextPopState();
+    const moved = nextPopState(`history.go(${delta})`);
     window.history.go(delta);
     await moved;
-    if (historyGo.mock.calls.length > goCallsBefore + 1) await nextPopState();
+    const guardSteps = historyGo.mock.calls.length - goCallsBefore - 1;
+    // The guard answers a declined move with at most one step back; a second would
+    // move a real browser twice, though jsdom resolves both to the same entry.
+    expect(guardSteps).toBeLessThanOrEqual(1);
+    if (guardSteps === 1) await nextPopState("the guard's step back");
   });
 };
 
@@ -127,7 +144,7 @@ describe('useUnsavedChangesGuard under HashRouter', () => {
       // A fragment navigation fires `popstate` from a jsdom timer; the router renders
       // from that event.
       await act(async () => {
-        const moved = nextPopState();
+        const moved = nextPopState('the hash change to #/edit');
         window.location.hash = '#/edit';
         await moved;
       });
