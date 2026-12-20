@@ -32,6 +32,7 @@ from idp_sdk._core.images.store import Store
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 STUB = Path(__file__).parent / "fixtures" / "images_stub_tools.py"
+PYC_STANDIN = Path(__file__).parent / "fixtures" / "pyc_312_standin.py"
 LOCK = REPO_ROOT / "images" / "base-images.lock.json"
 
 
@@ -55,10 +56,19 @@ def tools(tmp_path, monkeypatch):
         "BUILDKIT_IMAGE",
     ):
         monkeypatch.delenv(name, raising=False)
+    compiler = sys.executable
+    if sys.version_info[:2] != (3, 12):
+        # Another minor version would write cpython-3XX.pyc files the image check
+        # rightly reports as missing; PYC_STANDIN makes it write 3.12's names.
+        compiler = str(bin_dir / "python3.12-standin")
+        Path(compiler).write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{PYC_STANDIN}" "$@"\n'
+        )
+        Path(compiler).chmod(Path(compiler).stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(
         python_build,
         "find_compiler",
-        lambda runner: python_build.Compiler(sys.executable, "3.12.0"),
+        lambda runner: python_build.Compiler(compiler, "3.12.0"),
     )
 
     def calls(tool=None, sub=None):
@@ -664,12 +674,8 @@ def test_every_python_image_carries_unchecked_hash_bytecode(tools, source, tmp_p
 
     findings = bytecode_report(tmp_path / "one" / "oci", report.records)
     assert set(findings) == {"fn-a", "fn-b", "chat"}
-    # The stand-in compiler is this interpreter, so the magic is checked for 3.12 only.
     for key, problems in findings.items():
-        if sys.version_info[:2] == (3, 12):
-            assert problems == [], key
-        else:
-            assert all("magic" in p for p in problems), (key, problems)
+        assert problems == [], key
 
 
 class _InspectRunner:
