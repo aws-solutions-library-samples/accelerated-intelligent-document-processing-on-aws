@@ -178,8 +178,11 @@ def test_every_template_variant_is_translated_and_validated(
         names = ["defaults", "every_toggle_inverted"] + (["probe"] if probe else [])
         return [tc.PlanCase(n, {}) for n in names]
 
-    def fake_plan_one(exe, workdir, cases):
+    partitions: dict[str, str] = {}
+
+    def fake_plan_one(exe, workdir, cases, pseudo):
         planned.append((workdir.name, tuple(c.name for c in cases)))
+        partitions[workdir.name] = pseudo[0]
         return plan_passes["value"], ""
 
     monkeypatch.setattr(tc, "translate", fake_translate)
@@ -216,6 +219,10 @@ def test_every_template_variant_is_translated_and_validated(
         )
         for label in labels
     )
+
+    # The govcloud variant is planned in its own partition.
+    assert partitions["terraform@1.7.5-template.yaml[govcloud]"] == "aws-us-gov"
+    assert partitions["terraform@1.7.5-template.yaml[standard]"] == "aws"
 
     # A plan that fails fails the gate.
     plan_passes["value"] = False

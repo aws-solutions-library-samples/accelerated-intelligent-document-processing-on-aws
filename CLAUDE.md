@@ -676,8 +676,9 @@ variable validations and the template's rules. A real `terraform plan` is not
 possible offline, because the module's `aws_caller_identity` and
 `aws_secretsmanager_random_password` data sources call AWS even under
 `-refresh=false` and every `skip_*` provider setting. A mock plan skips the real
-provider's own plan logic, and the plan runs with no credentials and its proxy
-pointed at a closed local port. OpenTofu is validated but not planned, because its
+provider's own plan logic, the mocks report each variant's own partition (the
+`govcloud` variant plans in `aws-us-gov`), and the plan runs with no credentials
+and its proxy pointed at a closed local port. OpenTofu is validated but not planned, because its
 mocks fill computed attributes with random strings at plan time, which the AWS
 provider's validators and the module's expressions reject. The reasoning and the
 measurements are in `scripts/terraform_check.py`. Nothing it runs reaches AWS: the

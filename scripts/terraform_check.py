@@ -65,12 +65,17 @@ Why a mock plan and not ``terraform plan``: the module reads
 ``aws_caller_identity`` and ``aws_secretsmanager_random_password``, data sources
 the provider answers by calling AWS during plan, so even ``plan -refresh=false``
 with fake credentials and every ``skip_*`` provider setting stops at
-``GetCallerIdentity``. Mock providers answer every data source and leave every
-computed attribute unknown, exactly as a first plan against empty state does, and
-the run is given no credentials and a proxy on a closed local port, so a call
-that tried to leave the machine would fail the run rather than reach AWS. What a
-mock skips is the real provider's own plan-time logic (``CustomizeDiff``, plan
-modifiers, a value only AWS can supply).
+``GetCallerIdentity``. Mock providers answer every data source without a call,
+and leave a resource's computed attributes unknown, as a first plan against empty
+state does. A data source's attributes get generated values instead (random
+strings, zero, false, empty collections), except for ``aws_partition``,
+``aws_region`` and ``aws_caller_identity``, which the mocks give realistic values
+because the module indexes mappings and conditions by them: the partition and
+region are per variant (``PLAN_PSEUDO_PARAMETERS``), so the govcloud variant is
+planned in ``aws-us-gov``. The run is given no credentials, no ``TF_VAR_*``, and a
+proxy on a closed local port, so a call that tried to leave the machine would fail
+the run rather than reach AWS. What a mock skips is the real provider's own
+plan-time logic (``CustomizeDiff``, plan modifiers, a value only AWS can supply).
 
 Why Terraform only: OpenTofu's test framework fills a mocked resource's computed
 attributes with **random** strings during plan as well as apply, with no option to
@@ -539,10 +544,16 @@ def check_one(
 
 # --- The offline plan (step 5; see the module docstring) -----------------------
 
-#: The tool whose test framework leaves a mocked computed attribute unknown at
-#: plan time. OpenTofu fills it with a random string, which is why it is not
-#: plan-checked (module docstring).
-PLAN_TOOLS = ("terraform",)
+#: Tools step 5 does not run with. OpenTofu's test framework fills a mocked
+#: resource's computed attributes with random strings at plan time, where
+#: Terraform leaves them unknown, so a plan under OpenTofu fails on values no real
+#: plan holds (module docstring). Registered in scripts/tests/gate_exemptions.json.
+PLAN_EXCLUDED_TOOLS = ("tofu",)
+
+
+def plan_checked(binary: Binary) -> bool:
+    return binary.tool not in PLAN_EXCLUDED_TOOLS
+
 
 PLAN_TESTS_DIR = "zz_gate_plan_tests"
 
@@ -584,37 +595,64 @@ PLAN_COMPANION_VALUES: dict[str, object] = {
 PLAN_RULE_PROBE_VARIABLES: dict[str, object] = {"deploy_in_vpc": "true"}
 PLAN_RULE_PROBE_EXPECTS = "terraform_data.cfn_rule_deploy_in_vpc_requires_params"
 
-#: The three data sources the root reads its pseudo-parameters from, given
-#: realistic values because the module indexes mappings by partition and region.
-#: Every other data source and computed attribute is left to the mock.
-PLAN_MOCK_PROVIDERS = """\
-mock_provider "aws" {
-  mock_data "aws_partition" {
-    defaults = {
-      partition  = "aws"
-      dns_suffix = "amazonaws.com"
-    }
-  }
-  mock_data "aws_region" {
-    defaults = {
-      name   = "us-east-1"
-      region = "us-east-1"
-    }
-  }
-  mock_data "aws_caller_identity" {
-    defaults = {
-      account_id = "123456789012"
-    }
-  }
+#: The partition and region the mocks report, per template variant. The module
+#: reads its pseudo-parameters from ``aws_partition`` and ``aws_region`` and
+#: indexes mappings and conditions by them, so the govcloud variant is planned in
+#: its own partition: planned as commercial AWS, its GovCloud-only lookups and
+#: branches would never be evaluated.
+PLAN_PSEUDO_PARAMETERS: dict[str | None, tuple[str, str]] = {
+    None: ("aws", "us-east-1"),
+    "headless": ("aws", "us-east-1"),
+    "govcloud": ("aws-us-gov", "us-gov-west-1"),
 }
 
-mock_provider "time" {}
+
+def plan_pseudo_parameters(variant: str | None) -> tuple[str, str]:
+    if variant not in PLAN_PSEUDO_PARAMETERS:
+        raise GateError(
+            f"no partition and region for variant {variant!r}: add it to "
+            "PLAN_PSEUDO_PARAMETERS in scripts/terraform_check.py"
+        )
+    return PLAN_PSEUDO_PARAMETERS[variant]
+
+
+def mock_providers(partition: str, region: str) -> str:
+    """The ``mock_provider`` blocks of the generated test file.
+
+    The three data sources the root reads its pseudo-parameters from get
+    realistic values. Every other data source gets generated values (random
+    strings, zero, false, empty collections), and a resource's computed
+    attributes stay unknown, as in a first plan against empty state.
+    """
+    return f"""\
+mock_provider "aws" {{
+  mock_data "aws_partition" {{
+    defaults = {{
+      partition  = "{partition}"
+      dns_suffix = "amazonaws.com"
+    }}
+  }}
+  mock_data "aws_region" {{
+    defaults = {{
+      name   = "{region}"
+      region = "{region}"
+    }}
+  }}
+  mock_data "aws_caller_identity" {{
+    defaults = {{
+      account_id = "123456789012"
+    }}
+  }}
+}}
+
+mock_provider "time" {{}}
 """
+
 
 #: Where the plan's HTTP(S) traffic is sent: a closed port on the loopback
 #: interface, so any request that tried to leave the machine fails the run.
 PLAN_OFFLINE_PROXY = "http://127.0.0.1:9"
-PLAN_TIMEOUT_SECONDS = 1800
+PLAN_TIMEOUT_SECONDS = 900
 
 _VARIABLE_BLOCK = re.compile(r'^variable "(\w+)" \{\n(.*?)^\}', re.S | re.M)
 _TOGGLE_VALIDATION = re.compile(r'contains\(\["(?:true", "false|false", "true)"\]')
@@ -729,12 +767,15 @@ def _hcl_value(value: object) -> str:
     return json.dumps(value)
 
 
-def render_plan_tests(cases: list[PlanCase]) -> str:
-    """A ``.tftest.hcl`` holding one ``command = plan`` run per case."""
+def render_plan_tests(
+    cases: list[PlanCase], pseudo: tuple[str, str] = PLAN_PSEUDO_PARAMETERS[None]
+) -> str:
+    """A ``.tftest.hcl`` holding one ``command = plan`` run per case, with the
+    mocks reporting the ``(partition, region)`` in ``pseudo``."""
     out = [
         "# Written by scripts/terraform_check.py: the offline plan of make",
         "# terraform-check. Not part of the generated module.",
-        PLAN_MOCK_PROVIDERS,
+        mock_providers(*pseudo),
     ]
     for case in cases:
         out.append(f'run "{case.name}" {{')
@@ -752,11 +793,15 @@ def render_plan_tests(cases: list[PlanCase]) -> str:
 
 
 def plan_env() -> dict[str, str]:
-    """No credentials, no AWS configuration, and no route off the machine."""
+    """No credentials, no AWS configuration, and no route off the machine.
+
+    ``TF_VAR_*`` is dropped too: an exported one would override the cases'
+    variables, so the "defaults" run would plan whatever the shell had set.
+    """
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("AWS_", "TF_CLI_ARGS"))
+        if not k.startswith(("AWS_", "TF_CLI_ARGS", "TF_VAR_"))
         and k.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
     }
     env.update(
@@ -796,7 +841,12 @@ def _error_blocks(text: str) -> list[str]:
     return ["\n".join(b).rstrip() for b in blocks]
 
 
-def plan_one(exe: Path, workdir: Path, cases: list[PlanCase]) -> tuple[bool, str]:
+def plan_one(
+    exe: Path,
+    workdir: Path,
+    cases: list[PlanCase],
+    pseudo: tuple[str, str] = PLAN_PSEUDO_PARAMETERS[None],
+) -> tuple[bool, str]:
     """Run ``terraform test`` over ``cases`` in an initialised ``workdir``.
 
     Returns ``(passed, report)``. Passed only when the binary exits 0 *and*
@@ -805,16 +855,19 @@ def plan_one(exe: Path, workdir: Path, cases: list[PlanCase]) -> tuple[bool, str
     """
     tests = workdir / PLAN_TESTS_DIR
     tests.mkdir(exist_ok=True)
-    (tests / "plan.tftest.hcl").write_text(render_plan_tests(cases))
-    result = subprocess.run(  # nosec B603 - fixed argv, no shell
-        [str(exe), "test", f"-test-directory={PLAN_TESTS_DIR}", "-no-color"],
-        cwd=workdir,
-        env=plan_env(),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=PLAN_TIMEOUT_SECONDS,
-    )
+    (tests / "plan.tftest.hcl").write_text(render_plan_tests(cases, pseudo))
+    try:
+        result = subprocess.run(  # nosec B603 - fixed argv, no shell
+            [str(exe), "test", f"-test-directory={PLAN_TESTS_DIR}", "-no-color"],
+            cwd=workdir,
+            env=plan_env(),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=PLAN_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"    timed out after {PLAN_TIMEOUT_SECONDS}s"
     text = result.stdout + result.stderr
     runs = [line.strip() for line in text.splitlines() if line.startswith('  run "')]
     summary = _TEST_SUMMARY.findall(text)
@@ -1049,14 +1102,20 @@ def run(args: argparse.Namespace) -> int:
                 if not fmt_check(binary, exe, label, directory):
                     fmt_failed.append(f"{binary} fmt on {label}")
 
-        run_plans(results, dict(modules), modules[0][0], args.plan_jobs)
+        run_plans(
+            results,
+            dict(modules),
+            variant_label("template.yaml", None),
+            args.plan_jobs,
+            {variant_label(t, v): plan_pseudo_parameters(v) for t, v in variants},
+        )
 
     print(
         "\nbinary             variant                     install   init  validate"
         "  errors  warnings     plan  result"
     )
     for r in results:
-        plan = r.plan if r.plan == "n/a" else f"{r.plan_s:.0f}s"
+        plan = f"{r.plan_s:.0f}s" if r.plan == "ok" else r.plan
         print(
             f"{str(r.binary):<18} {r.variant:<26} {r.install_s:7.1f}s "
             f"{r.init_s:5.1f}s {r.validate_s:8.1f}s {r.errors:7d} {r.warnings:9d} "
@@ -1072,29 +1131,41 @@ def run(args: argparse.Namespace) -> int:
     print(
         "\nterraform-check: every binary initialised and validated every variant's "
         "module, and found it and every idp-cli root file fmt-clean; "
-        f"{', '.join(planned) or 'no binary'} planned every variant offline"
+        + (
+            f"{', '.join(planned)} planned every variant offline"
+            if planned
+            else "NO module was planned offline (no Terraform binary was given)"
+        )
     )
     return 0
 
 
 def run_plans(
-    results: list[Result], modules: dict[str, Path], standard: str, jobs: int
+    results: list[Result],
+    modules: dict[str, Path],
+    standard: str,
+    jobs: int,
+    pseudo: dict[str, tuple[str, str]],
 ) -> None:
     """Step 5 over every validated module of a plan-checked binary, ``jobs`` at once.
 
     Each ``terraform test`` process is close to single-threaded (measured: CPU
     time within 10% of wall time), so running them side by side is what keeps the
-    step's wall time near one module's plans rather than the sum.
+    step's wall time near one module's plans rather than the sum. ``pseudo`` maps
+    each variant label to the partition and region its mocks report.
     """
-    pending = [r for r in results if r.ok and r.binary.tool in PLAN_TOOLS]
-    skipped = sorted(
-        {str(r.binary) for r in results if r.binary.tool not in PLAN_TOOLS}
-    )
+    pending = [r for r in results if r.ok and plan_checked(r.binary)]
+    skipped = sorted({str(r.binary) for r in results if not plan_checked(r.binary)})
     if skipped:
         print(
             f"\n== offline plan: not run for {', '.join(skipped)} (OpenTofu's mocks "
             "fill computed attributes with random values at plan time; see "
             "scripts/terraform_check.py)"
+        )
+    if not any(plan_checked(r.binary) for r in results):
+        print(
+            "\n== offline plan: SKIPPED, not a pass: --binaries names no Terraform "
+            "release, so no module was planned"
         )
     if not pending:
         return
@@ -1107,7 +1178,7 @@ def run_plans(
     def one(r: Result) -> tuple[Result, bool, str, float]:
         assert r.workdir is not None and r.exe is not None
         started = time.monotonic()
-        passed, report = plan_one(r.exe, r.workdir, cases[r.variant])
+        passed, report = plan_one(r.exe, r.workdir, cases[r.variant], pseudo[r.variant])
         return r, passed, report, time.monotonic() - started
 
     started = time.monotonic()

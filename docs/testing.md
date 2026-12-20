@@ -381,10 +381,14 @@ other enumerated parameters keep their defaults.
 A real `terraform plan` is not possible offline. The module reads
 `aws_caller_identity` and `aws_secretsmanager_random_password`, which the provider
 answers by calling AWS even with `-refresh=false`, fake credentials and every
-`skip_*` provider setting. The mocks answer every data source and leave computed
-attributes unknown, as a first plan against empty state does, but they skip the real
-provider's own plan logic. The plan runs with no AWS credentials and its proxy
-pointed at a closed local port. OpenTofu is validated but not planned: its test
+`skip_*` provider setting. The mocks answer every data source without a call and
+leave a resource's computed attributes unknown, as a first plan against empty state
+does, but they skip the real provider's own plan logic. A data source's attributes
+get generated values (random strings, zero, false, empty collections), except for the
+partition, region and account id, which get realistic values per variant: the
+`govcloud` variant is planned in the `aws-us-gov` partition, so its GovCloud-only
+lookups and branches are evaluated. The plan runs with no AWS credentials, no
+`TF_VAR_*` variables, and its proxy pointed at a closed local port. OpenTofu is validated but not planned: its test
 framework fills mocked computed attributes with random strings at plan time, and the
 AWS provider's validators and the module's expressions reject them where an ARN, an
 identifier or a custom resource's JSON result is expected.

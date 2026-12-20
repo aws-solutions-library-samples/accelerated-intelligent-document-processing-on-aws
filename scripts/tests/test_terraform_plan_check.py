@@ -58,16 +58,26 @@ def _no_terraform(reason: str) -> NoReturn:
     pytest.skip(reason)
 
 
+def _makefile_pins() -> list[str]:
+    """The four binaries the Makefile pins, the default TERRAFORM_CHECK_BINARIES."""
+    text = (REPO_ROOT / "Makefile").read_text()
+
+    def pin(name: str) -> str:
+        match = re.search(rf"^{name} := (\S+)$", text, re.M)
+        assert match, f"{name} is not declared in the Makefile"
+        return match.group(1)
+
+    return [
+        f"terraform@{pin('TERRAFORM_FLOOR_VERSION')}",
+        f"terraform@{pin('TERRAFORM_LATEST_VERSION')}",
+        f"tofu@{pin('OPENTOFU_FLOOR_VERSION')}",
+        f"tofu@{pin('OPENTOFU_LATEST_VERSION')}",
+    ]
+
+
 def _pinned_plan_binaries() -> list[str]:
-    if os.environ.get("TERRAFORM_CHECK_BINARIES"):
-        specs = os.environ["TERRAFORM_CHECK_BINARIES"].split()
-    else:
-        text = (REPO_ROOT / "Makefile").read_text()
-        specs = [
-            "terraform@" + re.search(rf"^{name} := (\S+)$", text, re.M).group(1)  # type: ignore[union-attr]
-            for name in ("TERRAFORM_FLOOR_VERSION", "TERRAFORM_LATEST_VERSION")
-        ]
-    return [s for s in specs if s.split("@", 1)[0] in gate.PLAN_TOOLS]
+    specs = os.environ.get("TERRAFORM_CHECK_BINARIES", "").split() or _makefile_pins()
+    return [s for s in specs if gate.plan_checked(gate.Binary.parse(s))]
 
 
 MAPPING = """\
@@ -311,7 +321,52 @@ def test_opentofu_is_not_plan_checked():
     """OpenTofu's mocks fill computed attributes with random strings at plan
     time (the module docstring has the measurement), so planning with it would
     fail on values no real plan holds."""
-    assert gate.PLAN_TOOLS == ("terraform",)
+    assert gate.PLAN_EXCLUDED_TOOLS == ("tofu",)
+    assert gate.plan_checked(gate.Binary.parse("terraform@1.7.5"))
+    assert not gate.plan_checked(gate.Binary.parse("tofu@1.10.10"))
+
+
+def test_the_opentofu_exclusion_still_shields_a_pinned_binary():
+    """Non-vacuity of ``PLAN_EXCLUDED_TOOLS`` (registered in
+    gate_exemptions.json): every excluded tool must still have a pinned release,
+    or the exclusion shields nothing and should be deleted."""
+    pinned_tools = {spec.split("@", 1)[0] for spec in _makefile_pins()}
+    for tool in gate.PLAN_EXCLUDED_TOOLS:
+        assert tool in pinned_tools, (
+            f"PLAN_EXCLUDED_TOOLS names {tool!r}, which the Makefile no longer pins: "
+            "the exclusion shields nothing; delete it and its registry entry"
+        )
+    # And at least one pinned binary is planned, or step 5 would be vacuous.
+    assert any(gate.plan_checked(gate.Binary.parse(spec)) for spec in _makefile_pins())
+
+
+def test_every_variant_has_a_partition_and_govcloud_is_planned_in_its_own():
+    """The mocks report each variant's partition and region; GovCloud-only
+    lookups and branches would never be evaluated in ``aws``."""
+    for _, variant in gate.template_variants():
+        gate.plan_pseudo_parameters(variant)
+    assert gate.plan_pseudo_parameters("govcloud") == ("aws-us-gov", "us-gov-west-1")
+    text = gate.render_plan_tests([gate.PlanCase("defaults", {})], ("aws-us-gov", "r"))
+    assert 'partition  = "aws-us-gov"' in text and 'region = "r"' in text
+    with pytest.raises(gate.GateError, match="PLAN_PSEUDO_PARAMETERS"):
+        gate.plan_pseudo_parameters("a-new-variant")
+
+
+def test_an_exported_tf_var_does_not_reach_the_plan(monkeypatch):
+    monkeypatch.setenv("TF_VAR_deploy_in_vpc", "true")
+    assert "TF_VAR_deploy_in_vpc" not in gate.plan_env()
+
+
+def test_a_plan_that_times_out_fails_with_a_message(tmp_path, monkeypatch):
+    exe = tmp_path / "terraform"
+    exe.write_text("#!/bin/sh\nsleep 5\n")
+    exe.chmod(0o755)
+    work = tmp_path / "w"
+    work.mkdir()
+    monkeypatch.setattr(gate, "PLAN_TIMEOUT_SECONDS", 0.2)
+    passed, report = gate.plan_one(exe, work, _two_cases())
+    assert not passed
+    assert "timed out" in report
 
 
 # --- with a pinned Terraform binary --------------------------------------------
@@ -411,3 +466,28 @@ def test_a_rule_that_stopped_refusing_fails_the_probe(spec, tmp_path):
     passed, report = gate.plan_one(exe, module, gate.plan_cases(module, probe=True))
     assert not passed, report
     assert "rule_probe_deploy_in_vpc_without_network" in report
+
+
+@pytest.mark.parametrize("spec", _pinned_plan_binaries())
+def test_a_lookup_missing_the_govcloud_partition_fails_only_in_govcloud(spec, tmp_path):
+    """A partition-keyed mapping without the ``aws-us-gov`` key plans in ``aws``
+    and fails in GovCloud, which is why the govcloud variant's mocks report it."""
+    partition_mapping = (
+        "locals {\n"
+        '  console_domain = { "aws" = "console.aws.amazon.com" }'
+        "[data.aws_partition.current.partition]\n"
+        "}\n"
+    )
+    module = _write(tmp_path / "m", {"partition.tf": partition_mapping})
+    exe = _initialised(spec, module)
+    assert _validates(exe, module)
+    cases = gate.plan_cases(module, probe=False)
+    passed, report = gate.plan_one(
+        exe, module, cases, gate.plan_pseudo_parameters(None)
+    )
+    assert passed, report
+    passed, report = gate.plan_one(
+        exe, module, cases, gate.plan_pseudo_parameters("govcloud")
+    )
+    assert not passed, report
+    assert "aws-us-gov" in report, report
