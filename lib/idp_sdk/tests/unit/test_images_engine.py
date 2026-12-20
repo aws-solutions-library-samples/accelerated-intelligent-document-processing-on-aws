@@ -670,3 +670,65 @@ def test_every_python_image_carries_unchecked_hash_bytecode(tools, source, tmp_p
             assert problems == [], key
         else:
             assert all("magic" in p for p in problems), (key, problems)
+
+
+class _InspectRunner:
+    """Answers `docker buildx inspect` with each of ``outputs`` in turn."""
+
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.bootstraps = 0
+
+    def run(self, command, what, cwd=None, timeout=3600, check=True):
+        import subprocess
+
+        if "--bootstrap" in command:
+            self.bootstraps += 1
+            return subprocess.CompletedProcess(command, 0, self.outputs.pop(0), "")
+        return subprocess.CompletedProcess(command, 0, "Name: idp-publish\n", "")
+
+
+def _buildkit():
+    from idp_sdk._core.images.settings import ImageRef
+
+    return ImageRef("docker.io/moby/buildkit:v0.35.2", "sha256:" + "ab" * 32)
+
+
+def test_the_builder_is_asked_again_until_buildkitd_reports_its_version(monkeypatch):
+    from idp_sdk._core.images import engine
+
+    monkeypatch.setattr(engine.time, "sleep", lambda _s: None)
+    runner = _InspectRunner(
+        ["Name: idp-publish\nStatus: running\n"] * 2
+        + ["Status: running\nBuildKit version:      v0.35.2\n"]
+    )
+    assert engine.ensure_builder(runner, "idp-publish", _buildkit()) == "0.35.2"
+    assert runner.bootstraps == 3
+
+
+def test_a_builder_that_never_reports_a_version_fails_showing_what_it_said(
+    monkeypatch,
+):
+    from idp_sdk._core.images import engine
+
+    monkeypatch.setattr(engine.time, "sleep", lambda _s: None)
+    attempts = engine.BUILDER_VERSION_ATTEMPTS
+    runner = _InspectRunner(["Name: idp-publish\nStatus: inactive\n"] * attempts)
+    with pytest.raises(BuildError, match="Status: inactive"):
+        engine.ensure_builder(runner, "idp-publish", _buildkit())
+    assert runner.bootstraps == attempts
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("Name: idp\nBuildKit version: v0.35.2\n", "0.35.2"),
+        ("Driver: docker-container\n Buildkit:  v0.12.6 extra\n", "0.12.6"),
+        ("Name: idp\nBuildkit:\n", None),
+        ("Name: idp\nStatus: running\n", None),
+    ],
+)
+def test_the_buildkit_version_is_read_from_either_inspect_format(output, expected):
+    from idp_sdk._core.images import engine
+
+    assert engine.buildkit_version_of(output) == expected
