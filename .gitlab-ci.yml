@@ -662,8 +662,8 @@ dmn_engine_checks:
 # on `sandbox:amd64`, which runs privileged pods, and everything below describes
 # that job. `govcloud_deploy` also names this service, but it runs on the
 # unprivileged `gov:amd64` runner, so its image build cannot work there today:
-# dockerd never starts, and the job fails at its first Docker command (the
-# builder setup in scripts/setup_build_tools.sh, before publish runs). That
+# dockerd never starts, and the job fails in the toolchain check in
+# scripts/setup_build_tools.sh, before publish runs. That
 # needs a privileged GovCloud runner, which this file cannot provide.
 #
 # The daemon listens on the loopback interface only: on the Kubernetes executor
@@ -685,16 +685,30 @@ dmn_engine_checks:
     variables:
       DOCKER_TLS_CERTDIR: ""
 
-# Waits for the docker-in-docker service above to answer `docker info`, and fails
-# the job with the DOCKER_HOST it tried if it has not after 60 seconds, rather
-# than letting the job carry on to a less clear failure later. POSIX sh, because
-# the Docker CLI image's shell is BusyBox ash. The wait is counted in polls of
-# 2 seconds rather than read from a clock, so 60 seconds is a lower bound on the
-# wall-clock wait and a slow `docker info` lengthens it; DOCKER_WAIT_TIMEOUT_SECONDS overrides the 60 (scripts/tests/test_docker_daemon_wait.py
-# runs it with a stub `docker`).
+# Waits for the docker-in-docker service above to answer `docker info`, and if it
+# has not after 60 seconds, prints the last `docker info` error and fails the job
+# with a message naming the DOCKER_HOST it tried. The failure is the wait's own,
+# rather than left to whatever Docker command follows it, and a daemon that comes
+# up after a few polls prints no stale error. POSIX sh, because the Docker CLI
+# image's shell is BusyBox ash. The wait is counted in polls of 2 seconds rather
+# than read from a clock, so 60 seconds is a lower bound on the wall-clock wait
+# and a slow `docker info` lengthens it. DOCKER_WAIT_TIMEOUT_SECONDS overrides
+# the 60 and must be a whole number of seconds; anything else fails the job at
+# once, because `[ -ge ]` reads a non-number as false and the wait would never
+# end. scripts/tests/test_docker_daemon_wait.py runs it with a stub `docker`.
+# Only `images_smoke` runs it: `govcloud_deploy`'s daemon cannot start on its
+# runner (see `.docker_in_docker_service`), and that job should add
+# `- *wait_for_docker_daemon` after its DOCKER_HOST export once it has a
+# privileged runner.
 .wait_for_docker_daemon: &wait_for_docker_daemon
   - |
     docker_wait_timeout="${DOCKER_WAIT_TIMEOUT_SECONDS:-60}"
+    case "$docker_wait_timeout" in
+      *[!0-9]*)
+        echo "DOCKER_WAIT_TIMEOUT_SECONDS must be a whole number of seconds, not '$docker_wait_timeout'"
+        exit 1
+        ;;
+    esac
     docker_waited=0
     until docker info >/dev/null 2>docker-info.err; do
       if [ "$docker_waited" -ge "$docker_wait_timeout" ]; then

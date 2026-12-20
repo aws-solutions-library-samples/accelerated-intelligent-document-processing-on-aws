@@ -5,8 +5,8 @@
 
 `.wait_for_docker_daemon` in `.gitlab-ci.yml` polls `docker info` until the
 service answers. It used to be a bounded `for` loop that fell through after its
-last attempt, so a daemon that never started let the job carry on to a later and
-less clear failure. These tests extract the script from the YAML and run it
+last attempt and left the failure to the `docker version` call after it, and
+printed the last poll's error even when the daemon did come up. These tests extract the script from the YAML and run it
 under `sh` with a stub `docker` and a stub `sleep` on PATH, so the timeout is
 exercised in polls rather than in wall-clock time.
 
@@ -27,7 +27,10 @@ ROOT = Path(__file__).resolve().parents[2]
 GITLAB = ROOT / ".gitlab-ci.yml"
 SH = shutil.which("sh")
 
-pytestmark = pytest.mark.skipif(SH is None, reason="no POSIX sh on PATH")
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.skipif(SH is None, reason="no POSIX sh on PATH"),
+]
 
 
 def _ci():
@@ -96,6 +99,22 @@ def test_the_default_timeout_is_60_seconds(tmp_path):
     assert result.returncode != 0
     assert "did not become ready within 60s" in result.stdout, result.stdout
     assert calls == 31, calls  # one poll every 2 seconds from 0 to 60
+
+
+@pytest.mark.parametrize("value", ["60s", "-5", "1.5", "abc"])
+def test_a_timeout_that_is_not_a_whole_number_fails_at_once(tmp_path, value):
+    # `[ -ge ]` reads a non-number as false, so without the check the wait
+    # would never end; the subprocess timeout in `_run` catches that.
+    result, calls = _run(tmp_path, "exit 1", value)
+    assert result.returncode != 0, result.stdout
+    assert "must be a whole number of seconds" in result.stdout, result.stdout
+    assert calls == 0, calls
+
+
+def test_an_empty_timeout_falls_back_to_60_seconds(tmp_path):
+    result, _ = _run(tmp_path, "exit 1", "")
+    assert result.returncode != 0
+    assert "did not become ready within 60s" in result.stdout, result.stdout
 
 
 def test_a_daemon_that_answers_ends_the_wait_at_once(tmp_path):
