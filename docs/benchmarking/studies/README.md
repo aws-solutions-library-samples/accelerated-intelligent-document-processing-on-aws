@@ -7,6 +7,12 @@ SPDX-License-Identifier: MIT-0
 
 # Benchmark studies — one question each
 
+Each study answers one engineering question, measured once during development. Where a
+study changed a default or a recommendation, the current recommendation is stated in
+[Benchmarks by Problem Set](../../benchmark-guidance/index.md) and the
+[Configuration Guidance](../config-guidance.md); read those first when choosing a
+configuration.
+
 Everything in this folder was measured with the same harness, on a deployed stack, under
 the same honesty rules as the [Configuration Guidance](../config-guidance.md) — but each
 file answers **one** question that came up during development, once, and is not

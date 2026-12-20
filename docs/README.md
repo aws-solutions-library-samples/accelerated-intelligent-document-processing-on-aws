@@ -93,11 +93,7 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Test Studio](./test-studio.md) - Interactive testing with curated datasets
 - [Creating Custom Test Sets](./creating-custom-test-sets.md) - End-to-end workflow for building a test set with ground truth from scratch
 - [MLflow Experiment Tracking](./mlflow-integration.md) - Optional logging of test-run metrics and configuration to Amazon SageMaker with MLflow
-- [Benchmarking Guide](./benchmarking/index.md) - The repeatable benchmark harness across document sizes and configuration options, and how to read its results
 - [Configuration Guidance](./benchmarking/config-guidance.md) - Measured guidance for choosing configuration options, from the benchmark suite
-- [Benchmark Studies](./benchmarking/studies/README.md) - Single-question measurements made during development (confidence calibration, prompt caching and others)
-- [Release Benchmark Audit Trail](./benchmarking/releases/README.md) - One benchmark comparison per release against the previous published release
-- [Release Validation Records](./release-validation/README.md) - One record per release of the tests that need a real deployed stack
 
 ## AI Agents & Analytics
 
@@ -176,6 +172,15 @@ This folder contains detailed documentation on various aspects of the GenAI Inte
 - [Setup: WSL](./setup-development-env-WSL.md) - Development environment setup for Windows Subsystem for Linux
 - [Setup: Windows](./setup-development-env-windows.md) - Native Windows development environment setup
 - [Using Notebooks](./using-notebooks-with-idp-common.md) - Guide for using Jupyter notebooks with the IDP Common Library
+
+## Release Quality
+
+Maintainer records of how each release is measured and validated. For help choosing a configuration, see [Benchmarks by Problem Set](#benchmarks-by-problem-set) and [Configuration Guidance](./benchmarking/config-guidance.md) instead.
+
+- [Benchmarking Guide](./benchmarking/index.md) - The repeatable benchmark harness across document sizes and configuration options, and how to read its results
+- [Release Benchmark Audit Trail](./benchmarking/releases/README.md) - One benchmark comparison per release against the previous published release
+- [Release Validation Records](./release-validation/README.md) - One record per release of the tests that need a real deployed stack
+- [Benchmark Studies](./benchmarking/studies/README.md) - Single-question measurements made during development (confidence calibration, prompt caching and others)
 
 ## Migration
 
