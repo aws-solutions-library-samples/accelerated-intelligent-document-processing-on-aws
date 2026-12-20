@@ -86,11 +86,13 @@ Each step includes comprehensive retry logic for handling transient errors:
 ### Lambda Functions
 
 #### OCR Function
-- **Purpose**: Processes input PDFs using Amazon Textract or Amazon Bedrock
+- **Purpose**: Converts input documents to page images and text with the OCR backend the configuration selects
 - **Key Features**:
-  - Supports two OCR backends:
-    - Amazon Textract (default)
-    - Amazon Bedrock LLMs (Claude, Nova)
+  - Supports five `ocr.backend` values: Amazon Textract (`textract`, the default),
+    Amazon Bedrock LLMs (`bedrock`), Amazon Bedrock Data Automation (`bda`),
+    [Amazon Textract Insights](./textract-insights.md#as-an-ocr-backend-in-pipeline-mode)
+    (`textract-insights`), and image-only (`none`). The values and what each does
+    are listed in [Bedrock OCR Configuration](./idp-configuration-best-practices.md#bedrock-ocr-configuration)
   - Concurrent page processing with ThreadPoolExecutor
   - **Configurable Image Processing**: Enhanced image resizing with aspect-ratio preservation
   - **Configurable DPI**: Adjustable DPI for PDF-to-image conversion
@@ -284,7 +286,7 @@ Bedrock OCR is configured through the pattern's configuration files. The OCR bac
 
 ```yaml
 ocr:
-  backend: "bedrock"  # Options: "textract", "bedrock", "none"
+  backend: "bedrock"  # Options: "textract", "bedrock", "bda", "textract-insights", "none"
   model_id: "us.anthropic.claude-sonnet-4-6"
   system_prompt: "You are an expert OCR system. Extract all text from the provided image accurately, preserving layout where possible."
   task_prompt: "Extract all text from this document image. Preserve the layout, including paragraphs, tables, and formatting."
