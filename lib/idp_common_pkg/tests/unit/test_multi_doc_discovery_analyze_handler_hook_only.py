@@ -73,8 +73,11 @@ def test_a_hook_only_profile_is_refused_before_the_agent_is_built(
 
 
 @pytest.fixture
-def real_state():
-    """Requested by a test that drives the shared hook-only check itself."""
+def real_state(monkeypatch):
+    """Requested by a test that drives the shared hook-only check itself. With no
+    configuration table name the active-profile check answers "not hook-only"
+    without a read, so only the job profile's state is under test."""
+    monkeypatch.delenv("CONFIGURATION_TABLE_NAME", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -83,8 +86,11 @@ def _state_not_hook_only(analyze_handler, request):
     if "real_state" in request.fixturenames:
         yield
         return
-    with patch.object(
-        analyze_handler, "_profile_hook_only_state", return_value=HOOK_ONLY_OFF
+    with (
+        patch.object(
+            analyze_handler, "_profile_hook_only_state", return_value=HOOK_ONLY_OFF
+        ),
+        patch.object(hook_only, "refuse_if_active_profile_is_hook_only"),
     ):
         yield
 
@@ -163,8 +169,13 @@ def test_the_state_machine_retries_an_unconfirmed_policy_before_failing():
     task = asl["States"]["AnalyzeClusters"]["Iterator"]["States"][
         "AnalyzeSingleCluster"
     ]
-    retried = [e for r in task.get("Retry", []) for e in r["ErrorEquals"]]
-    assert "HookOnlyPolicyUnconfirmed" in retried
+    retriers = [
+        r
+        for r in task.get("Retry", [])
+        if "HookOnlyPolicyUnconfirmed" in r["ErrorEquals"]
+    ]
+    assert len(retriers) == 1, task.get("Retry")
+    assert retriers[0].get("MaxAttempts", 3) >= 1, retriers[0]
 
 
 def test_a_profile_that_is_not_hook_only_is_analysed_as_before(analyze_handler):
@@ -173,3 +184,57 @@ def test_a_profile_that_is_not_hook_only_is_analysed_as_before(analyze_handler):
     with patch.object(analyze_handler, "ConfigurationReader", reader):
         config = analyze_handler._get_multi_doc_config("plain")
     assert config == {"analysis_model_id": "us.amazon.nova-pro"}
+
+
+@pytest.mark.parametrize(
+    ("state", "flag"),
+    [
+        (hook_only.ACTIVE_PROFILE_UNKNOWN, "pointer_missing"),
+        (hook_only.DEFAULT_PROFILE_MISSING, "default_missing"),
+        (HOOK_ONLY_ON, None),
+    ],
+)
+def test_every_state_other_than_off_refuses_with_its_own_message(
+    analyze_handler, state, flag
+):
+    """No active-profile record and a missing default profile refuse too, as on
+    the other routes, and each says why rather than "the profile is hook-only"."""
+    reader = MagicMock()
+    with (
+        patch.object(analyze_handler, "_profile_hook_only_state", return_value=state),
+        patch.object(analyze_handler, "ConfigurationReader", reader),
+    ):
+        with pytest.raises(HookOnlyFeatureRefused) as excinfo:
+            analyze_handler._get_multi_doc_config("job-profile")
+    assert not isinstance(excinfo.value, HookOnlyPolicyUnconfirmed)
+    if flag:
+        assert getattr(excinfo.value, flag) is True
+    else:
+        assert "'job-profile'" in str(excinfo.value)
+    reader.assert_not_called()
+
+
+def test_an_unconfirmed_active_profile_is_raised_from_the_handler(analyze_handler):
+    """The active profile's refusal is raised here, outside analyze_cluster's
+    ``except Exception``, so the state machine's retrier sees it."""
+    reader = MagicMock()
+    with (
+        patch.object(
+            hook_only,
+            "refuse_if_active_profile_is_hook_only",
+            side_effect=HookOnlyPolicyUnconfirmed("multi_document_discovery"),
+        ),
+        patch.object(analyze_handler, "ConfigurationReader", reader),
+    ):
+        with pytest.raises(HookOnlyPolicyUnconfirmed):
+            analyze_handler._get_multi_doc_config("job-profile")
+    reader.assert_not_called()
+
+
+def test_a_job_with_no_profile_checks_the_active_one(analyze_handler, real_state):
+    with patch.object(
+        hook_only, "active_profile_hook_only_state", return_value=HOOK_ONLY_ON
+    ) as active:
+        with pytest.raises(HookOnlyFeatureRefused):
+            analyze_handler._get_multi_doc_config(None)
+    active.assert_called_once_with()

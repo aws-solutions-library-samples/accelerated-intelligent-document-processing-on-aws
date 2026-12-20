@@ -313,16 +313,20 @@ fails when this section and that module disagree.
   `errorType: "HookOnlyPolicyUnconfirmed"`, the streaming chat route with 503 and
   `Retry-After`, a chat turn on the REST route with the message as its reply,
   Agent Analysis jobs retry it before failing the job, workflow agent steps retry
-  it before the case refers, and the MCP gateway's search tool replies
-  with the message. The cost falls on deployments
+  it before the case refers, each cluster analysis of a multi-document
+  discovery job retries it three times before failing the job, and the MCP
+  gateway's search tool replies with the message. The cost falls on deployments
   with no hook-only profile too: one of these features can be refused when the
   read fails before any state is known for the profile, typically on a function's
   cold start, and a retry once the read works succeeds. The same applies to
   multi-document discovery's check of the profile it saves into. A read that can
   never succeed (the function denied access to the configuration table, for
-  example) is refused the same way and says to retry too; the function's log
-  names the error (`event=hook_only_state_unreadable` or
-  `event=active_profile_setting_unreadable`).
+  example) is refused the same way and says to retry too. The function logs
+  each failed read as `event=hook_only_state_unreadable` or
+  `event=active_profile_setting_unreadable`, with the exception's type as
+  `reason` and not its message, and for a DynamoDB access denial that type is
+  the generic `ClientError`, so the line shows that a read failed rather than
+  why.
 - **The web UI decides from the profile list.** A user whose profile scope does
   not include the active profile still sees the features; their routes refuse.
 

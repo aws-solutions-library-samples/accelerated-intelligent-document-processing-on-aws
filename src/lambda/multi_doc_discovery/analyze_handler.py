@@ -182,20 +182,43 @@ def _get_multi_doc_config(config_version):
     which the state machine retries before failing the job. Only when the
     configuration cannot be read but the profile is known not to be hook-only does
     the analysis continue on the defaults (``{}``).
+
+    The active profile is checked here too, before any agent is built. The agent
+    factory checks it again, but inside ``DiscoveryAgent.analyze_cluster``, whose
+    ``except Exception`` would turn a refusal into a cluster error result, so the
+    job would neither retry nor fail.
     """
     from idp_common.config.hook_only import (
+        ACTIVE_PROFILE_UNKNOWN,
+        DEFAULT_PROFILE_MISSING,
         HOOK_ONLY_OFF,
         POLICY_UNCONFIRMED,
+        REQUIRE_LAMBDA_HOOK_SETTING,
         HookOnlyFeatureRefused,
         HookOnlyPolicyUnconfirmed,
+        refuse_if_active_profile_is_hook_only,
         requires_lambda_hook,
     )
 
+    feature = "multi_document_discovery"
     state = _profile_hook_only_state(config_version)
     if state == POLICY_UNCONFIRMED:
-        raise HookOnlyPolicyUnconfirmed("multi_document_discovery")
+        raise HookOnlyPolicyUnconfirmed(feature)
+    if state == ACTIVE_PROFILE_UNKNOWN:
+        raise HookOnlyFeatureRefused(feature, pointer_missing=True)
+    if state == DEFAULT_PROFILE_MISSING:
+        raise HookOnlyFeatureRefused(feature, default_missing=True)
     if state != HOOK_ONLY_OFF:
-        raise HookOnlyFeatureRefused("multi_document_discovery")
+        raise HookOnlyFeatureRefused(
+            feature,
+            message=(
+                f"Multi-document discovery did not run for configuration profile "
+                f"'{config_version or 'active'}': it is hook-only "
+                f"({REQUIRE_LAMBDA_HOOK_SETTING}: true) and this feature's model "
+                "calls cannot go through a LambdaHook."
+            ),
+        )
+    refuse_if_active_profile_is_hook_only(feature)
 
     try:
         config_reader = ConfigurationReader()

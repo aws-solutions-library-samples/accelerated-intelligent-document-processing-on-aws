@@ -986,9 +986,11 @@ def refuse_direct_agent_model_for_hook_only_profile(config: Any, model_id: str) 
     """Raise :class:`HookOnlyFeatureRefused` when ``config`` is hook-only and ``model_id`` is not the hook.
 
     For a Strands agent built for one known profile (agentic extraction and
-    agentic policy discovery, multi-document discovery's analysis agent), rather
-    than for the active one :func:`refuse_direct_agent_if_active_profile_is_hook_only`
-    reads. The save-time check already refuses a hook-only profile whose model
+    agentic policy discovery), rather than for the active one
+    :func:`refuse_direct_agent_if_active_profile_is_hook_only` reads.
+    Multi-document discovery's analysis agent does not use this: its handler
+    refuses the job's profile whatever the model, through
+    :func:`profile_hook_only_state`. The save-time check already refuses a hook-only profile whose model
     settings name Bedrock, so this is reached only by a profile stored without
     that check; it is here so that such a profile still makes no direct call.
     """
