@@ -221,9 +221,11 @@ def _refuse_if_hook_only(caller: AgentCaller) -> None:
     through a LambdaHook. A scripted step calls no model and is not refused.
 
     ``HookOnlyPolicyUnconfirmed`` (the profile could not be read and no earlier
-    reading is known) does not refer the case: it is raised as it is, and the
-    step function re-raises it as ``TransientError`` (its ``retry_later`` is
-    True), which the compiled task's Retry lists, so the step runs again.
+    reading is known) does not refer the case at once: it is raised as it is,
+    and the step function re-raises it as ``TransientError`` (its
+    ``retry_later`` is True), which the compiled task's Retry lists, so the step
+    runs again. Only when the retries run out does the task's Catch record the
+    error and refer the case.
     """
     from ..config.hook_only import (
         HookOnlyFeatureRefused,

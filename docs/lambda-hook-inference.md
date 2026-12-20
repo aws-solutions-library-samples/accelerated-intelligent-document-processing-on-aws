@@ -302,7 +302,7 @@ fails when this section and that module disagree.
   `errorType: "HookOnlyPolicyUnconfirmed"`, the streaming chat route with 503 and
   `Retry-After`, a chat turn on the REST route with the message as its reply,
   Agent Analysis jobs retry it before failing the job, workflow agent steps retry
-  it rather than referring the case, and the MCP gateway's search tool replies
+  it before the case refers, and the MCP gateway's search tool replies
   with the message. The cost falls on deployments
   with no hook-only profile too: one of these features can be refused when the
   read fails before any state is known for the profile, typically on a function's

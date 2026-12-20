@@ -660,9 +660,8 @@ class HookOnlyFeatureRefused(ValueError):
 
 #: The refusal while the hook-only state cannot be read and none is known.
 POLICY_UNCONFIRMED_MESSAGE = (
-    "{name} could not confirm the model-routing policy "
-    f"({REQUIRE_LAMBDA_HOOK_SETTING}) of the configuration profile, so it did not "
-    "run; retry."
+    "{name} did not run: could not confirm the model-routing policy "
+    f"({REQUIRE_LAMBDA_HOOK_SETTING}) of the configuration profile; retry."
 )
 
 

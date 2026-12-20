@@ -993,13 +993,14 @@ def test_a_hook_only_profile_refers_the_case_before_bedrock(world, hook_only_pro
     ]
 
 
-def test_an_unconfirmed_policy_is_retried_rather_than_referring_the_case(
+def test_an_unconfirmed_policy_is_retried_before_the_case_refers(
     world, hook_only_profile
 ):
     """#2765: the profile could not be read and nothing is known of it. The step
-    makes no model call and does not refer the case: it raises, and the step
-    function's ``raise_if_transient`` turns that into ``TransientError``, which
-    the compiled task's Retry lists."""
+    makes no model call and does not refer the case at once: it raises, and the
+    step function's ``raise_if_transient`` turns that into ``TransientError``,
+    which the compiled task's Retry lists (its Catch refers the case only when
+    the retries run out)."""
     from idp_common.config import hook_only
     from idp_common.utils.transient_errors import TransientError, raise_if_transient
     from idp_common.workflows.compiler import TRANSIENT_ERRORS
