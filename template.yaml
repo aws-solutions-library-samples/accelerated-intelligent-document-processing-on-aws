@@ -19955,13 +19955,20 @@ Resources:
               Resource: !If [UseSuppliedKmsKey, !GetAtt CustomerManagedKmsKeyCheckG2.KeyArn, !GetAtt CustomerManagedEncryptionKey.Arn]
             # An API resolver takes its caller from the event, so no role but the
             # REST dispatcher may invoke one (scripts/tests/test_resolver_invoke_grants.py).
-            # No resolver backs a custom resource, so none is a target either.
+            # One resolver also backs a custom resource and so is a target: the MCP
+            # credential manager, whose previous-release copy carries the resolver
+            # tag on stacks deployed from builds between the tag and the move to
+            # images. The shim answers the probe this role sends, so that one target
+            # is left out of the deny; the Allow above still reaches only targets.
             - Effect: Deny
               Action: lambda:InvokeFunction
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*"
               Condition:
                 StringEquals:
                   "aws:ResourceTag/idp:api-resolver": "true"
+                StringNotEquals:
+                  "aws:ResourceTag/aws:cloudformation:logical-id":
+                    - McpCredentialManagerFunction
             - Effect: Allow
               Action: lambda:GetCodeSigningConfig
               Resource: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:code-signing-config:*"
