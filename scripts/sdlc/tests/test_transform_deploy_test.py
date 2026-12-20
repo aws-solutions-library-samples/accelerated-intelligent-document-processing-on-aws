@@ -616,3 +616,20 @@ def test_phase_rejects_arguments_that_would_bypass_the_state_file(
     rc, _ = _phase(wired, tmp_path, "deploy", *extra)
     assert rc == 2
     assert not any("idp-cli deploy" in c for c in wired["commands"])
+
+
+def test_a_variant_whose_stack_is_left_standing_fails(wired, monkeypatch):
+    # The variant passed; its stack delete did not complete, so it fails (#2753).
+    wired["resources"] = dict(CORE)
+    finding = "stack idp-0101-000000-headless was not deleted: final status X"
+    monkeypatch.setattr(
+        tdt.cbd,
+        "cleanup_stack",
+        lambda r: tdt.cbd.TeardownFindings(
+            [finding], stack_deleted=False, stack_finding=finding
+        ),
+    )
+    result = _run("headless", wired)
+    assert result["success"] is False
+    assert result["failure_type"] == "teardown"
+    assert result["error"] == finding

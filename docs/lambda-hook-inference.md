@@ -236,9 +236,17 @@ The settings that belong only to these features
 `discovery.multi_document` models) are not checked when a hook-only profile is
 saved, because the features do not run; the Configuration page shows them disabled.
 As a last line of defence, building any Strands agent on Bedrock is refused while
-the active profile is hook-only, whichever route asked for it. When the profile
-cannot be read and no earlier reading is known, these refusals apply as well, with
-a message saying to retry (see
+the active profile is hook-only, whichever route asked for it. An agent built for a
+particular profile is also refused when that profile is hook-only, active or not:
+agentic extraction and agentic policy discovery with a model other than
+`LambdaHook`, and each cluster analysis of a multi-document discovery job.
+`scripts/tests/test_strands_agents_hook_only.py` scans the source for every
+Strands agent and model it can find and fails on one whose model is not built in
+one of these refusing places or on the hook; its docstring lists the shapes the
+scan does not follow. Agentic extraction and agentic policy discovery check the
+configuration they are already running with, so there is no separate read to
+fail. When a profile cannot be read and no earlier reading is known, the other
+refusals apply as well, with a message saying to retry (see
 [What a hook-only profile does not do](#what-a-hook-only-profile-does-not-do)).
 
 The other entries of [the table above](#model-calls-that-cannot-use-a-hook-yet)
@@ -294,10 +302,13 @@ fails when this section and that module disagree.
   active-profile record or the profile fails (a throttle or a network error, for
   example), the check answers with the last state that Lambda function read for
   that profile, however long ago, and does not read the active profile again
-  until the 15 seconds have passed. When the function has read no state for that
-  profile since it started, the features above are refused with a message saying
-  the model-routing policy could not be confirmed and to retry, and they do not
-  run. That refusal is told apart from the hook-only one: `startMultiDocDiscovery`
+  until the 15 seconds have passed. When it is the active-profile record that
+  cannot be read, the check cannot tell which profile is active, so the answer is
+  the last state it read for the profile that was active then; a profile
+  activated since is read once the record can be read again. When the function
+  has read no state for the profile since it started, the features above are
+  refused with a message saying the model-routing policy could not be confirmed
+  and to retry, and they do not run. That refusal is told apart from the hook-only one: `startMultiDocDiscovery`
   and `queryKnowledgeBase` answer it with HTTP 503 and
   `errorType: "HookOnlyPolicyUnconfirmed"`, the streaming chat route with 503 and
   `Retry-After`, a chat turn on the REST route with the message as its reply,
@@ -307,7 +318,11 @@ fails when this section and that module disagree.
   with no hook-only profile too: one of these features can be refused when the
   read fails before any state is known for the profile, typically on a function's
   cold start, and a retry once the read works succeeds. The same applies to
-  multi-document discovery's check of the profile it saves into.
+  multi-document discovery's check of the profile it saves into. A read that can
+  never succeed (the function denied access to the configuration table, for
+  example) is refused the same way and says to retry too; the function's log
+  names the error (`event=hook_only_state_unreadable` or
+  `event=active_profile_setting_unreadable`).
 - **The web UI decides from the profile list.** A user whose profile scope does
   not include the active profile still sees the features; their routes refuse.
 

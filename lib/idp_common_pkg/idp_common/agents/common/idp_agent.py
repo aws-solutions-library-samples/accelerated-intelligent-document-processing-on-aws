@@ -105,8 +105,11 @@ class IDPAgent(Agent):
             If monitoring setup fails, agent creation continues without monitoring
             to ensure robustness in production environments.
         """
-        # Initialize as empty Agent first, then copy all attributes from the provided agent
-        super().__init__(tools=[], system_prompt="", model=None)
+        # Initialize as empty Agent first, then copy all attributes from the provided agent.
+        # The wrapped agent's own model is passed: with model=None Strands builds a
+        # default BedrockModel, which is never used here and is a model client no
+        # hook-only check has seen (#2739).
+        super().__init__(tools=[], system_prompt="", model=agent.model)
         # Copy all attributes from the existing agent
         for attr, value in agent.__dict__.items():
             setattr(self, attr, value)

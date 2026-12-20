@@ -627,6 +627,15 @@ AGENT_REFUSAL_MESSAGE = (
 )
 
 
+#: The refusal of a Strands agent built for a hook-only profile with a model that
+#: is not ``LambdaHook`` (:func:`refuse_direct_agent_model_for_hook_only_profile`).
+DIRECT_AGENT_MODEL_MESSAGE = (
+    "This agent is turned off because its configuration profile is hook-only "
+    f"({REQUIRE_LAMBDA_HOOK_SETTING}: true) and its model is '{{model_id}}', which "
+    f"would be called on Bedrock. Set the model to {LAMBDA_HOOK_MODEL}."
+)
+
+
 class HookOnlyFeatureRefused(ValueError):
     """A feature that cannot use a hook was asked for while the active profile is hook-only.
 
@@ -634,7 +643,8 @@ class HookOnlyFeatureRefused(ValueError):
     the profile is what turns it off. The REST dispatcher sets the status from the
     exception's class *name*, so a resolver it invokes re-raises this as a plain
     ``ValueError`` (400, message kept); this class name would become a 500.
-    ``feature_key`` is None for the agent backstop.
+    ``feature_key`` is None for the agent backstop. ``message`` replaces the
+    derived message.
     """
 
     def __init__(
@@ -643,18 +653,24 @@ class HookOnlyFeatureRefused(ValueError):
         *,
         pointer_missing: bool = False,
         default_missing: bool = False,
+        message: Optional[str] = None,
     ):
         self.feature_key = feature_key
         self.pointer_missing = pointer_missing
         self.default_missing = default_missing
-        if default_missing:
-            message = DEFAULT_MISSING_MESSAGE.format(name=_feature_name(feature_key))
-        elif pointer_missing:
-            message = POINTER_MISSING_MESSAGE.format(name=_feature_name(feature_key))
-        elif feature_key:
-            message = refusal_message(feature_key)
-        else:
-            message = AGENT_REFUSAL_MESSAGE
+        if not message:
+            if default_missing:
+                message = DEFAULT_MISSING_MESSAGE.format(
+                    name=_feature_name(feature_key)
+                )
+            elif pointer_missing:
+                message = POINTER_MISSING_MESSAGE.format(
+                    name=_feature_name(feature_key)
+                )
+            elif feature_key:
+                message = refusal_message(feature_key)
+            else:
+                message = AGENT_REFUSAL_MESSAGE
         super().__init__(message)
 
 
@@ -964,6 +980,27 @@ def refuse_direct_agent_if_active_profile_is_hook_only(
     refused = _refusal(None, config_table_name)
     if refused is not None:
         raise refused
+
+
+def refuse_direct_agent_model_for_hook_only_profile(config: Any, model_id: str) -> None:
+    """Raise :class:`HookOnlyFeatureRefused` when ``config`` is hook-only and ``model_id`` is not the hook.
+
+    For a Strands agent built for one known profile (agentic extraction and
+    agentic policy discovery, multi-document discovery's analysis agent), rather
+    than for the active one :func:`refuse_direct_agent_if_active_profile_is_hook_only`
+    reads. The save-time check already refuses a hook-only profile whose model
+    settings name Bedrock, so this is reached only by a profile stored without
+    that check; it is here so that such a profile still makes no direct call.
+    """
+    if model_id == LAMBDA_HOOK_MODEL or not requires_lambda_hook(config):
+        return
+    logger.info(
+        "event=hook_only_feature_refused feature=agent model_id=%s state=profile",
+        model_id,
+    )
+    raise HookOnlyFeatureRefused(
+        None, message=DIRECT_AGENT_MODEL_MESSAGE.format(model_id=model_id)
+    )
 
 
 def reset_cache() -> None:

@@ -247,11 +247,18 @@ meta-test fails if a new one is added and not listed) on five rules:
    `Fn::Sub` scalar and list form, `Fn::Join`, `Ref`, `GetAtt`, nested.
 4. A log group's `Condition` matches its function's, so a group is never created
    where its function is absent, nor missing where it is present.
-5. A custom-resource handler (a `ServiceToken` target) with a declared log
-   group has a role that denies `logs:CreateLogGroup` on that group, naming it
-   both as `!GetAtt <Group>.Arn` and as the bare
-   `arn:${AWS::Partition}:logs:...:log-group:${<Group>}`, with no `Condition`
-   and not behind `Fn::If`. CloudFormation sends the handler a
+5. Every function with a declared log group has a role that denies
+   `logs:CreateLogGroup` on that group, naming it both as `!GetAtt <Group>.Arn`
+   and as the bare `arn:${AWS::Partition}:logs:...:log-group:${<Group>}`, with
+   no `Condition`, and not behind `Fn::If` unless the `Fn::If` is on the
+   group's own `Condition` (the shape a role shared by several functions
+   needs). Every function is either covered by this rule or listed in
+   `CUSTOM_RESOURCE_ONLY`, and `test_rule_5_universe_is_closed` fails on one
+   that is neither (#2736). Any function whose group is deleted while it can
+   still run, by a stack delete during a scheduled, queued or API-driven
+   invocation or by hand, recreates the group on its next log delivery, under
+   its own role, with no retention and no KMS key. The custom-resource handler
+   is the case where that is certain. CloudFormation sends the handler a
    `Delete` while deleting the stack, and Lambda delivers that invocation's
    last lines a few seconds after the function, its role and its group are
    gone; the delivery recreates the group under the function's role, with no
@@ -262,8 +269,11 @@ meta-test fails if a new one is added and not listed) on five rules:
    policy makes the role depend on it, so CloudFormation deletes the group
    after the role rather than alongside it. On a live delete that delay is
    what kept every group gone; the deny was not exercised, so treat it as the
-   backstop, not as a proven guarantee. Copy the shape from any
-   `ServiceToken` handler in `template.yaml`.
+   backstop, not as a proven guarantee. Copy the shape from any function in
+   `template.yaml`: a SAM function adds a `- Statement:` item to `Policies`,
+   and a function with its own `AWS::IAM::Role` adds a `KeepLogGroupDeleted`
+   policy to the role. A role shared by several functions names every group in
+   one policy (`KeepLogGroupsDeleted` on `FeaturePlatformLambdaRole`).
 
 The exemption list is *verified*, not trusted: an exempt function must be a
 `ServiceToken` target or have its ARN exported via a direct `GetAtt`, and must

@@ -2501,7 +2501,7 @@
     },
     "scripts/tests/test_lambda_log_groups.py::CUSTOM_RESOURCE_ONLY": {
       "kind": "exemption",
-      "turnsOff": "the dedicated-log-group and retention rules for the listed log groups",
+      "turnsOff": "the dedicated-log-group and retention rules for the listed log groups, and rule 5's CreateLogGroup deny, whose universe-closure test accepts a function with no declared group only when it is listed here",
       "premise": [
         "JUDGEMENT"
       ],
@@ -3745,6 +3745,20 @@
       "issues": [
         2626
       ]
+    },
+    "scripts/tests/test_review_queue_sweeper_cognito_grants.py::PINNED_COGNITO_CALLS": {
+      "kind": "enforced-universe",
+      "memberKind": "an (IAM action, module path) pair for a Cognito call in ReviewQueueSweeperFunction's import closure",
+      "turnsOff": "nothing in a gate. The set is compared for EQUALITY with the Cognito calls the scan derives from the sweeper's import closure, so a call added anywhere in that closure, or one removed, fails test_no_cognito_call_is_added_to_the_sweeper_without_a_decision.",
+      "premise": [
+        "JUDGEMENT"
+      ],
+      "ratchet": "universe-closure",
+      "ratchetEvidence": "scripts/tests/test_review_queue_sweeper_cognito_grants.py",
+      "issues": [
+        2740
+      ],
+      "reason": "The grant check reads a function with no USER_POOL_ID as one that cannot call Cognito, which holds only while every Cognito call in its closure takes its pool id from USER_POOL_ID or from a caller holding one. That is true of the four pinned calls (notifications/recipients.py refuses a group recipient without USER_POOL_ID before creating a client; review_queues/annotators.py runs only under create_review_queue_service, which the sweeper does not call), and is a judgement about those call sites rather than something the scan computes. Pinning the exact set is what keeps that judgement from silently covering a new call: one that gets a pool id another way, such as a hard-coded id, would otherwise pass the grant check with no grant."
     }
   }
 }
