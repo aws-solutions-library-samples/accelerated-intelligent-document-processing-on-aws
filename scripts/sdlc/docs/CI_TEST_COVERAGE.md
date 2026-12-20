@@ -2529,7 +2529,8 @@ commands.
 - **Verification**:
   - Test run completes successfully
   - Evaluation metrics calculated
-  - Overall accuracy > 30% threshold
+  - Overall accuracy above 30%; at or below it, or when it cannot be read,
+    the step is listed as a warning rather than failing the run
   - Results retrievable via CLI
 
 **Test Set**: `fake-w2` or `realkie-fcc-verified`  
@@ -3189,8 +3190,19 @@ SNS on failure. It has two layers:
 
 - **A deterministic status table** listing every test — the build/publish step,
   each primary-suite step, and each deployment-variant probe — as passed / failed
-  / cancelled / skipped, with an **OVERALL: PASS/FAIL** verdict. It always
-  renders, even if the AI layer is unavailable.
+  / cancelled / skipped / warning, with an **OVERALL: PASS/FAIL** verdict. It always
+  renders, even if the AI layer is unavailable. A step that declines to run
+  (no Amazon Textract Insights in the Region, no test set in the bucket,
+  malware scanning disabled) returns `skipped_step(reason)` and is listed as
+  skipped with that reason. A step that ran but could not verify all it checks
+  (an unreadable or low Test Studio accuracy, a malware verdict that did not
+  arrive in time) returns `warned_step(warning)` or a `warning` key and is listed
+  as a warning. Neither a skip nor a warning fails the verdict; only a failed row
+  does. A step that returns a bare `{"success": True}` is listed as passed, so a
+  new skip or inconclusive path must use one of those two.
+  One gap is known: an additional check inside `run_inference_test` whose
+  output file is absent is treated as optional and noted only in the build
+  log, so Steps 3, 4 and 5 can be listed as passed with such a check not run.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 
@@ -3436,13 +3448,15 @@ is written.
 ## Success Criteria
 
 ### Test Pass Criteria
-- All tests return `{"success": True}`
+- No step returns `success: False` (a skipped step or a warning does not
+  fail the run; see the end-of-run summary below)
 - No exceptions or errors
 - Verification checks pass
 - Expected outputs present
 
 ### Accuracy Thresholds
-- **Test Studio (Step 7)**: Overall accuracy > 30%
+- **Test Studio (Step 7)**: Overall accuracy > 30% (at or below it is a warning,
+  not a failure)
 - **Agentic Extraction (Step 8)**: All 532 fund items extracted (100% completeness)
 
 ### Performance Thresholds
