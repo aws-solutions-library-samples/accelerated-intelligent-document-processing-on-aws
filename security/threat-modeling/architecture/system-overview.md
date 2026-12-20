@@ -737,8 +737,12 @@ route adds to the trust model:
   CloudFormation templates do not, unless it has a reasoned entry in
   `scripts/terraform_scan_baseline.json` (or, for checks with no CloudFormation
   counterpart, a pinned count in `scripts/terraform_scan_tf_only_baseline.json`).
-  The generated module itself is never planned or applied, and a scanner sees only
-  what its rules look at.
+  With each pinned Terraform release the gate also plans the generated module
+  offline against mock providers, with no AWS credentials and its proxy pointed at
+  a closed local port, which evaluates its `count`s, lookups, validations and
+  template rules; no provider is configured that could call AWS, no real
+  provider plans it and it is never applied, and a scanner sees only what its
+  rules look at.
 
 ## 8. Security Test Coverage
 

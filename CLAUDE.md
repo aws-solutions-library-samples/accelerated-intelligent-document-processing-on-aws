@@ -665,11 +665,27 @@ translates `template.yaml` with `terraform/translator` offline, then runs
 and OpenTofu release pinned in the `Makefile` (`TERRAFORM_*_VERSION`,
 `OPENTOFU_*_VERSION`, mirrored in both CI configs and asserted by
 `test_ci_gate_parity.py`). Errors fail it and warnings do not. It proves the
-generated HCL loads and checks against the provider schemas, and nothing it runs
-reaches AWS: the generated module is never planned or applied, and its binary tests
-run `terraform plan` and `terraform apply -auto-approve` offline, on fixtures with
-local state holding only `terraform_data` resources and the module's own variables
-and rules. It needs network access: binaries are installed only when their archive
+generated HCL loads and checks against the provider schemas. With each pinned
+**Terraform** release it then plans every variant offline: `terraform test` with
+`command = plan` runs and `mock_provider` blocks for `aws` and `time`, under the
+defaults, under every `"true"`/`"false"` parameter inverted at once, and under a
+probe the template rule `DeployInVPCRequiresParams` must refuse. That evaluates
+what `validate` cannot, because `validate` sees every variable as unknown: `count`
+and `for_each`, parameter-keyed mapping lookups, conversions of concrete values,
+variable validations and the template's rules. A real `terraform plan` is not
+possible offline, because the module's `aws_caller_identity` and
+`aws_secretsmanager_random_password` data sources call AWS even under
+`-refresh=false` and every `skip_*` provider setting. A mock plan skips the real
+provider's own plan logic, the mocks report each variant's own partition (the
+`govcloud` variant plans in `aws-us-gov`), and the plan runs with no credentials
+and its proxy pointed at a closed local port. OpenTofu is validated but not planned, because its
+mocks fill computed attributes with random strings at plan time, which the AWS
+provider's validators and the module's expressions reject. The reasoning and the
+measurements are in `scripts/terraform_check.py`. Nothing it runs reaches AWS: the
+generated module is never applied, and its binary tests run `terraform plan` and
+`terraform apply -auto-approve` offline, on fixtures with local state holding only
+`terraform_data` resources and the module's own variables and rules. It needs
+network access: binaries are installed only when their archive
 matches both the published `SHA256SUMS` and the hash committed in
 `scripts/terraform_binaries.lock.json`, which also pins the provider versions.
 
