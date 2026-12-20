@@ -710,6 +710,14 @@ class Section:
     ``hitl.route_missing_required_fields`` on, each entry is a ``missing_required``
     review reason (``review_queues.reasons.build_reasons``); legacy HITL does not
     trigger on it."""
+    missing_required_total: Optional[int] = None
+    """How many required fields this section really has missing, when the list
+    above holds fewer. The counterpart of :attr:`confidence_alert_total`: the
+    tracking row caps the stored list and records the true figure beside it
+    (``MissingRequiredFieldsTotal``), the row reader puts it here, and a document
+    reloaded from the row writes it back unchanged. ``None`` means the list is
+    complete. ``run_plan.clearing.recount`` counts ``max(len(list), total)``.
+    Serialized only when set."""
     processing_issues: List["ProcessingIssue"] = field(default_factory=list)
     """Structured issues detected for this section (assessment incomplete,
     recovered-with-retries, extraction incomplete, …). Rolled up to
@@ -772,6 +780,7 @@ class Section:
             confidence_threshold_alerts=data.get("confidence_threshold_alerts", []),
             confidence_alert_total=_optional_int(data.get("confidence_alert_total")),
             missing_required_fields=list(data.get("missing_required_fields") or []),
+            missing_required_total=_optional_int(data.get("missing_required_total")),
             processing_issues=[
                 ProcessingIssue.from_dict(pi)
                 for pi in data.get("processing_issues", [])
@@ -805,6 +814,9 @@ class Section:
         # Only emit when non-empty to keep output compact / back-compatible.
         if self.missing_required_fields:
             result["missing_required_fields"] = self.missing_required_fields
+        # Only when the list above is known to be incomplete.
+        if self.missing_required_total is not None:
+            result["missing_required_total"] = self.missing_required_total
         if self.processing_issues:
             result["processing_issues"] = [
                 pi.to_dict() for pi in self.processing_issues
@@ -1330,6 +1342,8 @@ class Document:
                 section_dict["missing_required_fields"] = (
                     section.missing_required_fields
                 )
+            if section.missing_required_total is not None:
+                section_dict["missing_required_total"] = section.missing_required_total
             # Same convention as the pages above: omitted when not scored.
             if section.confidence is not None:
                 section_dict["confidence"] = section.confidence
@@ -1492,6 +1506,9 @@ class Document:
                     ),
                     missing_required_fields=list(
                         section_data.get("missing_required_fields") or []
+                    ),
+                    missing_required_total=_optional_int(
+                        section_data.get("missing_required_total")
                     ),
                     processing_issues=[
                         ProcessingIssue.from_dict(pi)

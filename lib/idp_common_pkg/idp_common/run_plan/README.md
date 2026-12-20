@@ -339,7 +339,10 @@ document history (`document_history.carry_section_edits`):
   because the stages write over their own outputs and the role that sends that
   message may delete only under the document's `review/` folder.
 - `recount(document)` sets the document's alert and missing-field counts from its
-  sections. The apply-review step calls it too.
+  sections. Each section counts the larger of its stored list and its true total
+  (`confidence_alert_total`, `missing_required_total`), which the tracking-row
+  reader restores for a section whose stored list was capped. The apply-review
+  step calls it too.
 
 `clear_policy_rule_validation(document, *, s3=None, output_bucket=None)` clears
 only that stage: the field, and the files. Process Changes calls it.

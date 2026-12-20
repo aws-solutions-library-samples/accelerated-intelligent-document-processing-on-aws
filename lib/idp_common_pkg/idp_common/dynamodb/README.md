@@ -427,7 +427,10 @@ shows up as a missing field in the UI, not as a schema error.
   lowest-confidence alerts and the first missing required fields the budgets
   leave after the entries every other stored section holds (none when they are
   spent), with its true counts in `ConfidenceThresholdAlertsTotal` and
-  `MissingRequiredFieldsTotal`, the same shape any capped write leaves. A section
+  `MissingRequiredFieldsTotal`, the same shape any capped write leaves. The row
+  reader restores both totals on the `Section` (`confidence_alert_total`,
+  `missing_required_total`), and every writer stores the larger of the list's
+  length and that total, so a load followed by a write keeps them. A section
   carrying neither is written without a read. The sections written first are
   served first; the other sections are not rewritten, because a sibling Map
   iteration may be writing them, and the next whole-document write fair-shares

@@ -635,9 +635,15 @@ def set_section_missing_required_fields(
     order, and ``MissingRequiredFieldsTotal`` appears only when something was
     dropped. Omitted entirely when there is nothing to report, so a section with
     no required fields missing is byte-identical to what older code wrote.
+
+    As in ``set_section_alerts``, the total written is the larger of the list's
+    length and ``Section.missing_required_total``, so a section loaded from a
+    capped row and written back keeps the true figure rather than the stored
+    subset's length, and a total with an empty list still writes the total.
     """
     entries = list(section.missing_required_fields or [])
-    if not entries:
+    total = max(len(entries), section.missing_required_total or 0)
+    if not total:
         return
     cap = _MAX_STORED_MISSING_REQUIRED_PER_SECTION
     if limit is not None:
@@ -653,9 +659,10 @@ def set_section_missing_required_fields(
         for entry in entries[:cap]
         if isinstance(entry, dict)
     ]
-    section_data["MissingRequiredFields"] = stored
-    if len(stored) < len(entries):
-        section_data["MissingRequiredFieldsTotal"] = len(entries)
+    if entries:
+        section_data["MissingRequiredFields"] = stored
+    if len(stored) < total:
+        section_data["MissingRequiredFieldsTotal"] = total
 
 
 def _carries_stored_lists(section_data: Mapping[str, Any]) -> bool:
@@ -1514,6 +1521,17 @@ class DocumentDynamoDBService:
                         ),
                         missing_required_fields=_read_alert_shaped_list(
                             section_data.get("MissingRequiredFields")
+                        ),
+                        # The same for the missing required fields.
+                        missing_required_total=(
+                            int(missing_total)
+                            if (
+                                missing_total := section_data.get(
+                                    "MissingRequiredFieldsTotal"
+                                )
+                            )
+                            is not None
+                            else None
                         ),
                         processing_issues=processing_issues,
                         instance_count=int(section_data.get("InstanceCount") or 0),
