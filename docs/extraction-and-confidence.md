@@ -991,14 +991,14 @@ section beside the rest of its report. The report names the extraction modes
 
 #### Schema validation and model escalation
 
-Agentic extraction can validate its output against the **full class JSON
+Both extraction modes validate their output against the **full class JSON
 Schema** — including `format` keywords (`date`, `email`, `uuid`, …) that
-type-checking alone misses — and, on failure, **escalate the failing fields to a
+type-checking alone misses — and, on failure, can **escalate the failing fields to a
 stronger model**:
 
 ```yaml
 extraction:
-  mode: advanced   # selects the agentic path; agentic.enabled is derived from it
+  mode: advanced   # or simple; validation runs in both modes
   validation:                  # sits under `extraction`, not under `extraction.agentic`
     enabled: true
     check_formats: true        # enforce JSON-Schema 'format' (ISO-8601 dates, etc.)
