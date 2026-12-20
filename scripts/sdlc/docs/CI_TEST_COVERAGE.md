@@ -3190,7 +3190,12 @@ SNS on failure. It has two layers:
 - **A deterministic status table** listing every test — the build/publish step,
   each primary-suite step, and each deployment-variant probe — as passed / failed
   / cancelled / skipped, with an **OVERALL: PASS/FAIL** verdict. It always
-  renders, even if the AI layer is unavailable.
+  renders, even if the AI layer is unavailable. A step that declines to run
+  (no Amazon Textract Insights in the Region, no test set in the bucket,
+  malware scanning disabled) returns `skipped_step(reason)` and is listed as
+  skipped with that reason. A skip does not fail the verdict; only a failed row
+  does. A step that returns a bare `{"success": True}` is listed as passed, so a
+  new skip path must use `skipped_step`.
 - **An AI (Bedrock) narrative** on both pass and fail — a short PASS report, or a
   grounded root-cause analysis for an infrastructure or test failure.
 

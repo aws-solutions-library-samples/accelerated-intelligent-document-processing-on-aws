@@ -1875,6 +1875,40 @@ def cleanup_iam_resources(stack_name):
     return verify_iam_resources_gone(stack_name)
 
 
+def skipped_step(reason: str) -> dict:
+    """The result a test step returns when it did not run, and why.
+
+    `success` is True so a skip does not fail the run, and `skipped` with its
+    `reason` is what keeps it from being read as a pass: step_result_row turns it
+    into a `skipped` row, which every summary renders as skipped with the reason.
+    Every step that declines to run returns this rather than a bare
+    `{"success": True}`, which renders as a pass.
+    """
+    print(f"  ⏭️  SKIPPED: {reason}")
+    return {"success": True, "skipped": True, "reason": reason}
+
+
+def step_result_row(result: dict) -> dict:
+    """The step_results row for one step's returned result.
+
+    A row is ``{"status": "passed" | "skipped" | "failed", "error": str}``, and a
+    skipped row also carries ``skip_reason``. A skip keeps ``success`` True on the
+    result, so it never fails the verdict; it is told apart here, and only here,
+    so the summary does not render a step that did not run as passed. A skip that
+    gives no reason still renders as a skip, saying so.
+    """
+    if result.get("success"):
+        if result.get("skipped"):
+            reason = result.get("reason") or result.get("detail") or ""
+            return {
+                "status": "skipped",
+                "error": "",
+                "skip_reason": reason or "no reason given",
+            }
+        return {"status": "passed", "error": ""}
+    return {"status": "failed", "error": result.get("error", "Unknown error")}
+
+
 def test_step3_default_config(stack_name):
     """Step 3: Test with default config (Pipeline mode)"""
     print("Step 3: Testing with default config (Pipeline mode)...")
@@ -2182,8 +2216,7 @@ def test_step18_textract_insights_blueprint_mode(stack_name):
     print("Step 18: Testing Blueprint mode on Amazon Textract Insights...")
     reason = textract_insights_unavailable()
     if reason:
-        print(f"  ⏭️  SKIPPED: {reason}")
-        return {"success": True, "skipped": True, "reason": reason}
+        return skipped_step(reason)
 
     config_version = "test-textract-insights"
     config_path = _textract_insights_preset(blueprint_mode=True)
@@ -2256,8 +2289,7 @@ def test_step19_textract_insights_ocr(stack_name):
     print("Step 19: Testing the Amazon Textract Insights OCR backend...")
     reason = textract_insights_unavailable()
     if reason:
-        print(f"  ⏭️  SKIPPED: {reason}")
-        return {"success": True, "skipped": True, "reason": reason}
+        return skipped_step(reason)
 
     config_version = "test-textract-insights-ocr"
     config_path = _textract_insights_preset(blueprint_mode=False)
@@ -2437,10 +2469,7 @@ def test_step7_test_studio(stack_name):
                 break
 
         if not test_set_bucket:
-            print(
-                "⚠️  S3TestSetBucketName not found in stack outputs, skipping Test Studio test"
-            )
-            return {"success": True}
+            return skipped_step("S3TestSetBucketName not found in stack outputs")
 
         s3_client = boto3.client("s3")
         try:
@@ -2453,10 +2482,7 @@ def test_step7_test_studio(stack_name):
             ]
 
             if not test_sets:
-                print(
-                    f"⚠️  No test sets found in {test_set_bucket}, skipping Test Studio test"
-                )
-                return {"success": True}
+                return skipped_step(f"no test sets found in {test_set_bucket}")
 
             print(f"Found test sets: {', '.join(test_sets)}")
 
@@ -2492,10 +2518,10 @@ def test_step7_test_studio(stack_name):
                     break
 
             if not test_run_id:
-                print(
-                    "⚠️  Could not extract test run ID from output, skipping result verification"
+                return skipped_step(
+                    "result verification not run: could not read the test run ID "
+                    "from the run-inference output"
                 )
-                return {"success": True}
 
             print(f"Test run ID: {test_run_id}")
             print("Retrieving test results using idp-cli test-result...")
@@ -2539,10 +2565,8 @@ def test_step7_test_studio(stack_name):
                 print("⚠️  Could not parse accuracy from output, but test completed")
                 return {"success": True}
 
-        except Exception as e:
-            print(f"⚠️  Could not access test set bucket: {e}")
-
-        return {"success": True}
+        except Exception as e:  # noqa: BLE001 - reported as a skip, as before
+            return skipped_step(f"could not use the test set bucket: {e}")
 
     except Exception as e:
         print(f"❌ Test Studio test failed: {e}")
@@ -3015,10 +3039,7 @@ def test_step11_test_compare(stack_name):
                 break
 
         if not test_set_bucket:
-            print(
-                "⚠️  S3TestSetBucketName not found in stack outputs, skipping test-compare test"
-            )
-            return {"success": True}
+            return skipped_step("S3TestSetBucketName not found in stack outputs")
 
         s3_client = boto3.client("s3")
         try:
@@ -3031,10 +3052,7 @@ def test_step11_test_compare(stack_name):
             ]
 
             if not test_sets:
-                print(
-                    f"⚠️  No test sets found in {test_set_bucket}, skipping test-compare test"
-                )
-                return {"success": True}
+                return skipped_step(f"no test sets found in {test_set_bucket}")
 
             print(f"Found test sets: {', '.join(test_sets)}")
 
@@ -3177,9 +3195,8 @@ def test_step11_test_compare(stack_name):
                 print("✅ test-compare test completed successfully")
                 return {"success": True}
 
-        except Exception as e:
-            print(f"⚠️  Could not access test set bucket: {e}")
-            return {"success": True}
+        except Exception as e:  # noqa: BLE001 - reported as a skip, as before
+            return skipped_step(f"could not use the test set bucket: {e}")
 
     except Exception as e:
         print(f"❌ test-compare test failed: {e}")
@@ -4969,15 +4986,10 @@ def test_step17_malware_gate(stack_name):
     # would fail for a reason that is not a defect.
     malware_mode = os.environ.get("IDP_INTEGRATION_MALWARE_MODE", "CREATE_PLAN")
     if malware_mode == "DISABLED":
-        print(
-            "  ⏭️  SKIPPED: the stack was deployed with MalwareScanning=DISABLED, "
-            "so there is no gate to exercise."
+        return skipped_step(
+            "the stack was deployed with MalwareScanning=DISABLED, so there is no "
+            "gate to exercise"
         )
-        return {
-            "success": True,
-            "skipped": True,
-            "reason": "MalwareScanning=DISABLED for this deploy",
-        }
 
     outputs = _stack_outputs(stack_name)
     input_bucket = outputs.get("S3InputBucketName") or outputs.get("InputBucketName")
@@ -7732,18 +7744,21 @@ def deploy_and_test_stack(
         )
 
         def _record(test_name, result=None, exc=None):
-            if exc is None and result.get("success"):
-                print(f"✅ {test_name} passed")
-                step_results[test_name] = {"status": "passed", "error": ""}
-                return
             if exc is not None:
                 err = str(exc)
                 print(f"❌ {test_name} exception: {err}")
+                step_results[test_name] = {"status": "failed", "error": err}
+                failures.append((test_name, err))
+                return
+            row = step_result_row(result)
+            step_results[test_name] = row
+            if row["status"] == "passed":
+                print(f"✅ {test_name} passed")
+            elif row["status"] == "skipped":
+                print(f"⏭️  {test_name} skipped: {row['skip_reason']}")
             else:
-                err = result.get("error", "Unknown error")
-                print(f"❌ {test_name} failed: {err}")
-            step_results[test_name] = {"status": "failed", "error": err}
-            failures.append((test_name, err))
+                print(f"❌ {test_name} failed: {row['error']}")
+                failures.append((test_name, row["error"]))
 
         # No `with` block: its shutdown(wait=True) would join a wedged step on
         # the deadline path below, which is the wait the deadline exists to end.
@@ -7774,7 +7789,9 @@ def deploy_and_test_stack(
                 "its reserve of the build's remaining time"
             )
             recorded = {name for name, _ in failures} | {
-                name for name, row in step_results.items() if row["status"] == "passed"
+                name
+                for name, row in step_results.items()
+                if row["status"] in ("passed", "skipped")
             }
             for future, test_name in futures.items():
                 if test_name in recorded:
@@ -8929,6 +8946,31 @@ def terraform_failure_prompt(result, stack_name):
     """)
 
 
+def pass_summary_test_lines(step_results):
+    """The per-test list of a PASS summary, and its pass/skip count.
+
+    Read from the run's step_results rows, so a step that was skipped is listed
+    as skipped with its reason rather than ticked: a skip keeps the run green,
+    and a list that ticks every step says it ran. A step with no row (a result
+    built without step_results) is listed as passed, which is all a successful
+    result without rows can say. Returns ``(lines, counts)``, ``counts`` being
+    e.g. ``"16 passed, 2 skipped"``.
+    """
+    rows = step_results or {}
+    lines, passed, skipped = [], 0, 0
+    for i, (_, step, name, desc) in enumerate(ALL_TEST_STEPS, 1):
+        row = rows.get(f"{step}: {name}") or {}
+        if row.get("status") == "skipped":
+            skipped += 1
+            reason = row.get("skip_reason") or "no reason given"
+            lines.append(f"• Test {i} ({step}): {desc} ⏭️ SKIPPED — {reason}")
+        else:
+            passed += 1
+            lines.append(f"• Test {i} ({step}): {desc} ✓")
+    counts = f"{passed} passed, {skipped} skipped" if skipped else f"{passed} passed"
+    return "\n".join(lines), counts
+
+
 def generate_deployment_summary(result, stack_name, template_url):
     """Generate deployment summary using Bedrock API.
 
@@ -8945,33 +8987,33 @@ def generate_deployment_summary(result, stack_name, template_url):
         # test list is always included below the narrative, and if Bedrock is
         # unavailable the except-clause fallback still yields a usable summary.
         if result.get("success"):
-            test_lines = "\n".join(
-                f"• Test {i} ({step}): {desc} ✓"
-                for i, (_, step, _, desc) in enumerate(ALL_TEST_STEPS, 1)
-            )
+            test_lines, counts = pass_summary_test_lines(result.get("step_results"))
             deterministic = dedent(f"""
             🚀 DEPLOYMENT RESULTS
 
             📋 Stack Status: {stack_name} deployed successfully
             📦 Template: {template_url}
 
-            ✅ All Tests Passed ({len(ALL_TEST_STEPS)} tests):
+            ✅ No Test Failed ({counts}):
             {{test_lines}}
             """).format(test_lines=test_lines)
 
             success_prompt = dedent(f"""
-            An IDP CloudFormation deployment succeeded and ALL post-deployment
-            smoke tests passed. Write a brief, upbeat PASS report.
+            An IDP CloudFormation deployment succeeded and no post-deployment
+            smoke test failed. Write a brief, upbeat PASS report.
 
             Stack Name: {stack_name}
             Template: {template_url}
-            Tests that passed:
+            Tests ({counts}; a line marked SKIPPED did not run, for the
+            reason given):
             {test_lines}
 
             GROUNDING RULES — follow strictly:
-            • State only what the evidence supports: the deploy succeeded and
-              every listed test passed. Do NOT invent metrics, timings, or
-              coverage claims not present above.
+            • State only what the evidence supports: the deploy succeeded, the
+              tests marked ✓ passed, and the tests marked SKIPPED did not run.
+              Never describe a skipped test as passed. Do NOT invent metrics,
+              timings, or coverage claims not present above.
+            • If any test was skipped, name it and its reason in one bullet.
             • Remind the reader (one bullet) that these are deploy + smoke
               checks, not exhaustive functional coverage.
 
@@ -8979,10 +9021,11 @@ def generate_deployment_summary(result, stack_name, template_url):
 
             🚀 DEPLOYMENT RESULTS — ✅ PASS
 
-            📋 Status: {stack_name} deployed; all {len(ALL_TEST_STEPS)} tests passed
+            📋 Status: {stack_name} deployed; {counts}
 
             ✅ What passed:
             • One concise bullet naming the test areas covered
+            • Only if a test was skipped: one bullet naming it and its reason
             • One bullet noting these are deploy + smoke checks, not full coverage
 
             Keep each bullet under 75 characters.
@@ -14029,7 +14072,10 @@ def build_consolidated_summary(
         step_results = (primary_result or {}).get("step_results")
         if step_results:
             for label, info in step_results.items():
-                lines.append(row(info["status"], label, info.get("error", "")))
+                # A skipped row's detail is why it did not run; it never fails
+                # the verdict, which only a failed row does.
+                detail = info.get("skip_reason") or info.get("error", "")
+                lines.append(row(info["status"], label, detail))
                 if info["status"] == "failed":
                     overall_ok = False
         else:
