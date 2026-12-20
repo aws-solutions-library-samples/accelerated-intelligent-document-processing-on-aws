@@ -129,6 +129,14 @@ def default_jobs() -> int:
 # --------------------------------------------------------------------------- #
 
 
+#: How many times, and how far apart, the builder is asked for its version, and
+#: how long a repeated ``inspect`` may take. The first one may pull the BuildKit
+#: image, so it keeps the long timeout; by a repeat the container exists.
+BUILDER_VERSION_ATTEMPTS = 10
+BUILDER_VERSION_RETRY_SECONDS = 3.0
+BUILDER_VERSION_RETRY_TIMEOUT = 60
+
+
 def ensure_builder(runner: Runner, builder: str, buildkit: ImageRef) -> str:
     """Create the docker-container builder if missing, start it; its BuildKit version.
 
@@ -167,16 +175,38 @@ def ensure_builder(runner: Runner, builder: str, buildkit: ImageRef) -> str:
             raise BuildError(
                 f"could not create the builder {builder}: {created.stderr.strip()[-500:]}"
             )
-    started = runner.run(
-        ["docker", "buildx", "inspect", "--bootstrap", builder],
-        f"starting the builder {builder}",
-        timeout=600,
+    # `inspect --bootstrap` can return with the node's container started but its
+    # buildkitd not yet answering, and then prints no version line (measured on a
+    # docker-in-docker daemon). Asking again once buildkitd is up does report it.
+    output = ""
+    for attempt in range(BUILDER_VERSION_ATTEMPTS):
+        if attempt:
+            time.sleep(BUILDER_VERSION_RETRY_SECONDS)
+        output = runner.run(
+            ["docker", "buildx", "inspect", "--bootstrap", builder],
+            f"starting the builder {builder}",
+            timeout=BUILDER_VERSION_RETRY_TIMEOUT if attempt else 600,
+        ).stdout
+        version = buildkit_version_of(output)
+        if version:
+            return version
+    raise BuildError(
+        f"the builder {builder} did not report a BuildKit version after "
+        f"{BUILDER_VERSION_ATTEMPTS} attempts: {output.strip()[-1000:]}"
     )
-    for line in started.stdout.splitlines():
+
+
+def buildkit_version_of(inspect_output: str) -> str | None:
+    """The BuildKit version ``docker buildx inspect`` printed, without the ``v``.
+
+    Recent buildx prints ``BuildKit version: v0.35.2``; older releases print
+    ``Buildkit: v0.12.6``. ``None`` when the output has no such line.
+    """
+    for line in inspect_output.splitlines():
         label, _, value = line.partition(":")
-        if label.strip().lower() in ("buildkit version", "buildkit"):
+        if label.strip().lower() in ("buildkit version", "buildkit") and value.strip():
             return value.strip().split()[0].lstrip("v")
-    raise BuildError(f"the builder {builder} did not report a BuildKit version")
+    return None
 
 
 def buildx_command(
